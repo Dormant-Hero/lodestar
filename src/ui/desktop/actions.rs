@@ -90,6 +90,8 @@ pub(crate) enum Action {
     SaveFolderRight(GameId, std::path::PathBuf),
     /// Menu → Save backups, Settings' "Backups use …" row: the Save backups page (backups.rs).
     BackupsPage,
+    /// … with these backups shown (`BackedUp::key`).
+    BackupsOf(String),
     /// Right-click → OptiScaler… (or Launch options → OptiScaler…).
     OptiScaler(GameId),
     /// A sidebar entry's right-click → Back up saves of these games.
@@ -362,6 +364,7 @@ impl DesktopUi {
             Action::AnotherSaveFolder(id, old) => st.choose_another_folder(id, old),
             Action::SaveFolderRight(id, folder) => st.folder_is_right(id, folder),
             Action::BackupsPage => self.open_backups_page(st, backups::BackupsPage::default()),
+            Action::BackupsOf(key) => self.open_backups_page(st, backups::BackupsPage::of(key)),
             Action::OptiScaler(id) => self.dlg.optiscaler = super::optiscaler_ui::OptiDlg::open(st, id),
             Action::BackUpSaves(ids) => st.back_up_saves(&ids),
             Action::HideSidebarSection(key) => {

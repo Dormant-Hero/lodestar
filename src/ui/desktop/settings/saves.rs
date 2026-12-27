@@ -341,8 +341,7 @@ fn uses_line(st: &AppState) -> (String, String) {
     if t.backups == 0 {
         return ("No backups yet".into(), "Play a game, or back up all saves now".into());
     }
-    let mut sub =
-        format!("{} of {}", plural(t.backups, "backup", "backups"), plural(t.games, "game's saves", "games' saves"));
+    let mut sub = format!("{} of {}", plural(t.backups, "backup", "backups"), st.backed_up_count());
     if st.config.save_backups.total_limit_mb.is_some_and(|mb| t.bytes > mb.saturating_mul(1024 * 1024)) {
         sub.push_str(" · Over the space you set: the oldest go at the next backup, except those always kept");
     }

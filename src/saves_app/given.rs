@@ -5,10 +5,14 @@
 use super::*;
 use crate::saves::Given;
 
-/// The button that takes a wrong pick back, and what it does.
-pub const NOT_ITS: &str = "Not this game's";
-pub const NOT_ITS_MORE: &str =
-    "You restored these backups to this game. This lists them apart again: no save is changed.";
+/// The button that takes a wrong pick for the game, or the memory card, `id` back, and what it does.
+pub fn not_its(id: GameId) -> (&'static str, &'static str) {
+    if cards::is_card_id(id) {
+        ("Not this card's", "You restored these backups to this card. This lists them apart again: no save is changed.")
+    } else {
+        ("Not this game's", "You restored these backups to this game. This lists them apart again: no save is changed.")
+    }
+}
 
 /// Said where a game's backups are listed.
 pub fn given_line(from: &str) -> String {
@@ -28,7 +32,7 @@ impl AppState {
         // (Not while it isn't known whose number it is: they may be the game's that had it before.)
         let its = |key: &str| {
             let keys = c.linked(key);
-            let g = self.library.games.iter().find(|g| keys.contains(&c.key(g)))?;
+            let g = self.library.games.iter().chain(self.card_items()).find(|g| keys.contains(&c.key(g)))?;
             (!self.saves.numbers_open.contains(&g.id)).then_some(g.id)
         };
         let given = c.given.iter().filter(|(k, _)| !owned.contains(*k));
@@ -50,6 +54,11 @@ impl AppState {
         if e.latest().is_none() || self.undecided().contains(key) {
             return vec![];
         }
+        // (A memory card's: only onto a card, and one with the same file name.)
+        if let Some(file) = crate::saves::emu::card::file_name(key) {
+            let same = |g: &&Game| crate::saves::emu::card::file_name(&g.source_id).as_ref() == Some(&file);
+            return self.card_items().filter(same).map(|g| g.id).collect();
+        }
         let source = e.backups.first().map(|b| b.game.source.clone()).unwrap_or_default();
         let console = console_in(&e.backups);
         let can = |g: &&Game| can_back_up(g) && console_of(g) == console && !self.saves.numbers_open.contains(&g.id);
@@ -60,8 +69,17 @@ impl AppState {
 
     /// What the question before a restore says when the backup is of a game that isn't in the library.
     pub fn given_note(&self, id: GameId, backup: &Path) -> Option<String> {
-        let (_, from) = self.stray(backup)?;
-        let to = self.library.get(id)?.display_name();
+        let (key, from) = self.stray(backup)?;
+        let g = self.saves_game(id)?;
+        let to = g.display_name();
+        // (Two cards with the same file name: only where they are tells them apart.)
+        if let Some((was, now)) = crate::saves::emu::card::place(&key).zip(crate::saves::emu::card::place(&g.source_id))
+        {
+            return Some(format!(
+                "This backup is of another card with the same file name, {was}. It goes onto {now}. From then on, its \
+                 backups are listed with this card's, where you can undo that."
+            ));
+        }
         Some(format!(
             "This backup is of {from}, not of {to}. From then on, the backups of {from} are listed with {to}'s, where \
              you can undo that."
@@ -73,7 +91,7 @@ impl AppState {
         // (Refused below, saying why: nothing is given then.)
         let waits = self.saves.restoring.is_some() || self.restore_waits(id);
         if let Some((key, _)) = self.stray(&backup).filter(|(key, _)| !waits && self.give_targets(key).contains(&id))
-            && let Some(g) = self.library.get(id)
+            && let Some(g) = self.saves_game(id)
         {
             let (to, name) = (self.config.save_backups.key(g), g.name.clone());
             self.config.save_backups.given.insert(key.clone(), Given { to, name, ..Default::default() });

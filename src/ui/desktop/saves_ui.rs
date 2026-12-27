@@ -17,7 +17,7 @@ use crate::saves::{
     NO_STATES, NOT_PLAYED, NOT_PLAYED_ADD, REGISTRY_TOO, RESTORE_NOTE, SHARED_PREFIX_NOTE, UNKNOWN_GAME, cloud_note,
     short_path, size_label,
 };
-use crate::saves_app::{NUMBER_OTHER, NUMBER_SAME};
+use crate::saves_app::{NUMBER_OTHER, NUMBER_SAME, cards};
 use egui::{RichText, vec2};
 use std::path::{Path, PathBuf};
 
@@ -49,7 +49,7 @@ pub(crate) struct SavesDlg {
 impl SavesDlg {
     /// Opens on a game and starts looking for its saves and backups.
     pub fn open(st: &mut AppState, id: GameId) -> Option<SavesDlg> {
-        let name = st.library.get(id)?.display_name().to_string();
+        let name = st.saves_game(id)?.display_name().to_string();
         st.look_at_saves(id);
         Some(SavesDlg {
             id,
@@ -95,7 +95,7 @@ impl DesktopUi {
     pub(super) fn saves_dialog(&mut self, ctx: &egui::Context, st: &mut AppState) {
         let Some(mut d) = self.dlg.saves.take() else { return };
         // Backups switched off, or the game gone, while it was open.
-        if !st.config.save_backups.enabled || st.library.get(d.id).is_none() {
+        if !st.config.save_backups.enabled || st.saves_game(d.id).is_none() {
             st.close_saves_view();
             return;
         }
@@ -157,11 +157,21 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
                     None => card(ui, pal, |ui| empty_row(ui, "Looking for its saves…", true, pal)),
                     Some(v) if v.locked => card(ui, pal, |ui| empty_row(ui, crate::saves::LOCKED_NOTE, false, pal)),
                     Some(v) => {
-                        folders(ui, st, d, v, pal, &mut asked);
+                        let card = cards::is_card_id(d.id);
+                        if card {
+                            let on = st.card_games(d.id, true);
+                            let on = on.map_or_else(|| cards::NOTHING.to_string(), |on| cards::on_line(&on));
+                            hint_text(ui, &format!("{on} {}", cards::ABOUT), pal);
+                            ui.add_space(6.0);
+                        } else {
+                            folders(ui, st, d, v, pal, &mut asked);
+                        }
                         number(ui, st, d.id, pal, &mut asked);
                         backups(ui, st, d.id, v, blocked, pal, &mut asked);
-                        ui.add_space(8.0);
-                        own_folders(ui, st, d, v, pal, &mut asked);
+                        if !card {
+                            ui.add_space(8.0);
+                            own_folders(ui, st, d, v, pal, &mut asked);
+                        }
                     }
                 }
             });
@@ -560,12 +570,13 @@ fn number(ui: &mut egui::Ui, st: &AppState, id: GameId, pal: &Pal, asked: &mut A
         number_card(ui, &ask, pal, asked);
     }
     // Backups of another game the player restored to this one.
+    let (label, more) = crate::saves_app::not_its(id);
     for (key, from) in st.given_to(id) {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(crate::saves_app::given_line(&from)).size(12.5).color(pal.dim));
-            let undo = egui::Button::new(RichText::new(crate::saves_app::NOT_ITS).size(12.5));
+            let undo = egui::Button::new(RichText::new(label).size(12.5));
             let undo = ui.add_enabled(st.saves.restoring.is_none(), undo);
-            if undo.on_hover_text(crate::saves_app::NOT_ITS_MORE).clicked() {
+            if undo.on_hover_text(more).clicked() {
                 asked.take_back = Some(key);
             }
         });
@@ -670,7 +681,9 @@ fn confirm_restore(
     let mut answer = None;
     // (Not answered by the second click of a double-click on Restore….)
     let (_, close) = modal_esc_only(ctx, "ls_save_restore_confirm", pal, 440.0, |ui| {
-        title(ui, &format!("Restore {}?", b.what()), Some(name), pal, fam);
+        let card = crate::saves::emu::card::is_key(&b.game.key());
+        let head = if card { cards::ASK.to_string() } else { format!("Restore {}?", b.what()) };
+        title(ui, &head, Some(name), pal, fam);
         let note = if none_here {
             "There are no saves of it on this computer now, so there is nothing to keep first."
         } else {
@@ -678,6 +691,7 @@ fn confirm_restore(
         };
         let only = if b.settings { format!("{} ", crate::saves::SETTINGS_BACKUP) } else { String::new() };
         let text = format!("Restore the backup from {}? {only}{note}", when_in_text(b.created));
+        let text = if card { cards::ask_line(name, b.created) } else { text };
         ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
         for note in notes.iter().flatten() {
             ui.add_space(6.0);

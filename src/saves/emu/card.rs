@@ -1,0 +1,69 @@
+//! A memory card that many games save on. It is backed up and restored whole, as an item of its own beside the
+//! games: once, however many of them were played.
+
+use super::pcsx2::{self, CardFile};
+use super::ps2card;
+use crate::model::{EmuRef, Game, GameId, Source};
+use std::hash::{Hash, Hasher};
+use std::path::Path;
+
+/// How a card's id starts. (An emulated game's starts with its ROM folder's id.)
+const PREFIX: &str = "card:";
+/// What a backup of one says it was made with ([`super::SaveFile::core`]).
+pub const CORE: &str = "PCSX2";
+
+/// The card as an item to back up. Its id goes by where it is, from the home folder on: the same card, whatever
+/// it is called, and the same after a new install.
+pub fn item(c: &CardFile, home: &Path) -> Game {
+    let source_id = format!("{PREFIX}{}", crate::saves::find::portable(&c.path, None, None, &super::real(home)));
+    // (Below zero: no game of the library's. Never kept.)
+    let mut hash = std::hash::DefaultHasher::new();
+    source_id.hash(&mut hash);
+    let id = -((hash.finish() >> 2) as GameId) - 1;
+    let emu = EmuRef {
+        platform: "sony_playstation2".into(),
+        rom: c.path.clone(),
+        emulator: pcsx2::ID.into(),
+        ..Default::default()
+    };
+    Game { id, source: Source::Emulator, source_id, emu: Some(emu), ..Game::blank(&c.name) }
+}
+
+/// Whether backups under this key (`GameRef::key`) are a card's.
+pub fn is_key(key: &str) -> bool {
+    key.strip_prefix(Source::Emulator.key()).and_then(|k| k.strip_prefix('-')).is_some_and(|id| id.starts_with(PREFIX))
+}
+
+/// The name of a card's file, by its id or its backups' key.
+pub fn file_name(key: &str) -> Option<String> {
+    let at = key.split_once(PREFIX)?.1;
+    Some(at.rsplit('/').next()?.to_string())
+}
+
+/// Where a card is, by its id or its backups' key: "~/.config/PCSX2/memcards/Mcd001.ps2".
+pub fn place(key: &str) -> Option<String> {
+    let at = key.split_once(PREFIX)?.1;
+    Some(at.strip_prefix("<home>").map_or_else(|| at.to_string(), |rest| format!("~{rest}")))
+}
+
+/// The card's file.
+pub fn file(g: &Game) -> Option<&Path> {
+    let is = g.source == Source::Emulator && g.source_id.starts_with(PREFIX);
+    g.emu.as_ref().filter(|_| is).map(|e| e.rom.as_path())
+}
+
+/// There is something on the card to back up: not when it is empty, or was wiped. None: it can't be read.
+pub fn has_games(file: &Path) -> Option<bool> {
+    match ps2card::read_file(file).ok()? {
+        ps2card::Card::Saves(v) => Some(ps2card::has_games(&v)),
+        ps2card::Card::Blank | ps2card::Card::Not => Some(false),
+    }
+}
+
+/// What is there may be replaced by a card, or backed up as one.
+pub fn may_be(file: &Path) -> bool {
+    matches!(ps2card::read_file(file), Ok(ps2card::Card::Saves(_) | ps2card::Card::Blank))
+}
+
+#[cfg(test)]
+mod tests;

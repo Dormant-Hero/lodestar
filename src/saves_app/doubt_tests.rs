@@ -126,10 +126,10 @@ fn a_folder_is_ticked_once_it_is_known_to_hold_saves() {
     assert!(w.st.new_folders(id).is_empty());
     assert_eq!((w.st.folders(id), w.st.unsure_folder(id)), (Folders::Unsure(Some(&own)), Some(own.as_path())));
     assert!(!ticked(&w, id));
-    // Played, and written then: by itself, with no page open.
+    // Played for the last hour, and written then: by itself, with no page open.
     w.st.saves.page_view = None;
     w.st.saves.view = None;
-    played(&mut w, id, 0);
+    played(&mut w, id, -1);
     settle(&mut w.st);
     settle(&mut w.st);
     assert_eq!(w.st.folders(id), Folders::Right);

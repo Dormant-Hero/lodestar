@@ -1,0 +1,416 @@
+//! Memory cards that many games save on, as `AppState` handles them. Made-up cards and games in a test home;
+//! no emulator is started.
+
+use super::cards::{OnCard, count_line, folders_line, is_card_id, not_here};
+use super::restore_tests::{World, put, world};
+use super::tests::settle;
+use super::*;
+use crate::emulation::detect::InstallKind;
+use crate::emulation::registry::Registry;
+use crate::model::EmuRef;
+use crate::saves::emu::card;
+use crate::saves::emu::pcsx2::tests::pcsx2;
+use crate::saves::emu::ps2card::tests::{File, card as made_card};
+use crate::saves::rules::When;
+use std::sync::Arc;
+
+const CARDS: &str = ".config/PCSX2/memcards";
+const FLATPAK: &str = ".var/app/net.pcsx2.PCSX2/config/PCSX2/memcards";
+const SYSTEM: (&str, &[File]) = ("BADATA-SYSTEM", &[("BXDATA-SYSTEM", 5, 1)]);
+
+/// A card with Quest and Racer on it, each written on that day.
+fn card_of(quest: u8, racer: u8) -> Vec<u8> {
+    let (q, r) = ([("save", 10, quest)], [("save", 20, racer)]);
+    made_card(8, true, &[SYSTEM, ("BASLUS-12345QUEST", &q), ("BESLES-54321RACER", &r)])
+}
+
+/// Five PlayStation 2 games and PCSX2, with these cards in its folder.
+fn setup(cards: &[(&str, &[u8])]) -> World {
+    let mut w = world(&[]);
+    w.st.saves.started = true;
+    let names = [("Quest", "SLUS-12345"), ("Racer", "SLES-54321"), ("Three", ""), ("Four", ""), ("Five", "")];
+    for (i, (name, serial)) in names.into_iter().enumerate() {
+        let rom = w.home.join(format!("roms/ps2/{name}.iso"));
+        put(&rom, b"rom");
+        let serial = Some(serial.to_string()).filter(|s| !s.is_empty());
+        let emu = EmuRef { platform: "sony_playstation2".into(), rom, serial, ..Default::default() };
+        let source_id = format!("ps2/{name}.iso");
+        let id = i as GameId + 1;
+        w.st.library.games.push(Game { id, source: Source::Emulator, source_id, emu: Some(emu), ..Game::blank(name) });
+    }
+    w.st.library = crate::library::Library::new(std::mem::take(&mut w.st.library.games));
+    for (name, bytes) in cards {
+        put(&w.home.join(CARDS).join(name), bytes);
+    }
+    let path = w.home.join("bin/pcsx2-qt");
+    installed(&mut w, InstallKind::Binary { path });
+    w
+}
+
+/// PCSX2 is installed as `kind`, and its cards were looked at.
+fn installed(w: &mut World, kind: InstallKind) {
+    let reg = Registry { emulators: vec![pcsx2(kind, "")], config: Default::default(), home: w.home.clone() };
+    w.st.saves.cards.emulators = Some(Arc::new(reg));
+    looked(w);
+}
+
+/// The cards are looked at now, and what that starts is done.
+fn looked(w: &mut World) {
+    w.st.cards_changed();
+    for _ in 0..500 {
+        w.st.poll_cards();
+        if w.st.cards_known() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(w.st.cards_known());
+    settle(&mut w.st);
+}
+
+fn cards(w: &World) -> Vec<GameId> {
+    w.st.card_items().map(|g| g.id).collect()
+}
+
+fn listed(w: &mut World) {
+    w.st.count_saves();
+    settle(&mut w.st);
+}
+
+fn kinds(w: &mut World, id: GameId) -> Vec<Kind> {
+    listed(w);
+    w.st.backups_of(id).iter().map(|b| b.kind).collect()
+}
+
+fn play(w: &mut World, id: GameId) {
+    w.st.saves_after_play(id);
+    looked(w);
+}
+
+/// The question before the newest backup is put back, once all of it is known.
+fn question(w: &mut World, id: GameId, backup: &Path) -> String {
+    w.st.count_newer(id, backup);
+    assert!(w.st.restore_looks());
+    for _ in 0..500 {
+        settle(&mut w.st);
+        w.st.poll_cards();
+        if !w.st.restore_looks() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!w.st.restore_looks());
+    w.st.emulated_note(id, backup).unwrap()
+}
+
+#[test]
+fn a_card_is_backed_up_once_however_many_games_were_played() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1)), ("Mcd002.ps2", &made_card(8, true, &[SYSTEM]))]);
+    let ids = cards(&w);
+    assert_eq!(ids.len(), 2);
+    for id in 1..=2 {
+        w.st.saves_after_play(id);
+    }
+    looked(&mut w);
+    assert_eq!(kinds(&mut w, ids[0]), [Kind::AfterPlay], "two games, one copy");
+    assert!(kinds(&mut w, ids[1]).is_empty(), "no game's saves on it");
+    // Played without saving.
+    play(&mut w, 1);
+    assert_eq!(kinds(&mut w, ids[0]).len(), 1);
+    // Its backup is the whole file.
+    let b = w.st.backups_of(ids[0]).remove(0);
+    let mut zip = crate::saves::archive::Reader::open(&b.path).unwrap();
+    let (index, mut out) = (zip.index().unwrap(), vec![]);
+    zip.extract(&index.files[0], &mut out).unwrap();
+    assert!(index.files.len() == 1 && out == card_of(1, 1));
+    // "Back up all" has it too, and says of the games where their saves are.
+    put(&w.home.join(CARDS).join("Mcd001.ps2"), &card_of(2, 1));
+    looked(&mut w);
+    w.st.back_up_all_saves();
+    settle(&mut w.st);
+    assert_eq!(kinds(&mut w, ids[0]), [Kind::Manual, Kind::AfterPlay]);
+    let groups = w.st.left_out_groups().unwrap();
+    assert_eq!(groups.iter().map(|(k, v)| (*k, v.len())).collect::<Vec<_>>(), [(LeftOut::OnCard, 5)]);
+    assert!(w.st.toasts.last().unwrap().text.contains("5 with their saves on memory cards"));
+}
+
+#[test]
+fn a_game_of_its_own_schedule_doesnt_hold_its_card_back() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1))]);
+    let id = cards(&w)[0];
+    w.st.set_game_when(1, Some(When::ByHand));
+    play(&mut w, 1);
+    assert_eq!(kinds(&mut w, id), [Kind::AfterPlay]);
+    // The card's own choice counts.
+    w.st.set_game_when(id, Some(When::ByHand));
+    put(&w.home.join(CARDS).join("Mcd001.ps2"), &card_of(2, 1));
+    play(&mut w, 2);
+    assert_eq!(kinds(&mut w, id).len(), 1);
+    // A game on another console says nothing of these cards.
+    w.st.set_game_when(id, None);
+    w.st.library.games[2].emu.as_mut().unwrap().platform = "sony_playstation".into();
+    play(&mut w, 3);
+    assert_eq!(kinds(&mut w, id).len(), 1);
+}
+
+#[test]
+fn a_daily_backup_of_five_games_makes_one_copy_of_their_card() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1))]);
+    let id = cards(&w)[0];
+    w.st.config.save_backups.set_when(When::Daily);
+    w.st.saves.timer.at = Some(std::time::Instant::now());
+    w.st.saves_timer();
+    settle(&mut w.st);
+    assert_eq!(kinds(&mut w, id), [Kind::Timed]);
+}
+
+#[test]
+fn a_restore_brings_the_whole_card_back_and_can_be_undone() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1)), ("Mcd002.ps2", &card_of(5, 5))]);
+    let (id, other) = (cards(&w)[0], cards(&w)[1]);
+    w.st.back_up_game_saves(id);
+    settle(&mut w.st);
+    listed(&mut w);
+    let first = w.st.backups_of(id).remove(0).path;
+    let said = question(&mut w, id, &first);
+    assert!(said.contains("whole card") && said.contains("Nothing on the card has changed"), "{said}");
+    // Racer was played on, and another game is new.
+    let later = [
+        SYSTEM,
+        ("BASLUS-12345QUEST", &[("save", 10, 1)][..]),
+        ("BESLES-54321RACER", &[("save", 20, 9)][..]),
+        ("BASLUS-99999NEW", &[("save", 1, 9)][..]),
+    ];
+    let later = made_card(8, true, &later);
+    let file = w.home.join(CARDS).join("Mcd001.ps2");
+    put(&file, &later);
+    w.st.saves.newer = None;
+    let said = question(&mut w, id, &first);
+    assert!(said.contains("goes back too: Racer."), "{said}");
+    assert!(said.contains("gone from the card: BASLUS-99999NEW."), "{said}");
+    assert!(!said.contains("Quest") && said.contains("backed up first"), "{said}");
+    w.st.restore_saves(id, first.clone());
+    settle(&mut w.st);
+    assert!(std::fs::read(&file).unwrap() == card_of(1, 1));
+    assert!(std::fs::read(file.with_file_name("Mcd002.ps2")).unwrap() == card_of(5, 5), "the other card stays");
+    // Undone: the same bytes as before.
+    listed(&mut w);
+    let undo = w.st.backups_of(id).into_iter().find(|b| b.kind == Kind::BeforeRestore).unwrap().path;
+    w.st.restore_saves(id, undo);
+    settle(&mut w.st);
+    assert!(std::fs::read(&file).unwrap() == later);
+    assert!(w.st.backups_of(other).is_empty());
+}
+
+#[test]
+fn a_wiped_card_keeps_its_backups_the_newest() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1))]);
+    let id = cards(&w)[0];
+    play(&mut w, 1);
+    let file = w.home.join(CARDS).join("Mcd001.ps2");
+    put(&file, &vec![0xff; 8_650_752]);
+    // (Also when Lodestar didn't look at it since.)
+    w.st.back_up_game_saves(id);
+    settle(&mut w.st);
+    play(&mut w, 1);
+    assert_eq!(kinds(&mut w, id).len(), 1);
+    let b = w.st.backups_of(id).remove(0).path;
+    let said = question(&mut w, id, &b);
+    assert!(said.contains("no saves on the card here now"), "{said}");
+    assert_eq!(w.st.cards_to_back_up().count(), 0);
+    w.st.restore_saves(id, b);
+    settle(&mut w.st);
+    assert!(std::fs::read(&file).unwrap() == card_of(1, 1));
+    // The page has its games again, and "Back up all" the card.
+    w.st.poll_cards();
+    while !w.st.cards_known() {
+        w.st.poll_cards();
+    }
+    assert_eq!(w.st.cards_to_back_up().count(), 1);
+    assert_eq!(w.st.card_games(id, true).as_deref(), Some("Quest, Racer"));
+}
+
+/// Many people have a card for each game: only those written since their backup are read after a play.
+#[test]
+fn only_the_cards_written_since_are_backed_up_after_a_play() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1)), ("Mcd002.ps2", &card_of(2, 2))]);
+    let ids = cards(&w);
+    let written = |w: &World, name: &str, ago: u64| {
+        let f = std::fs::File::options().write(true).open(w.home.join(CARDS).join(name)).unwrap();
+        f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(ago)).unwrap();
+    };
+    written(&w, "Mcd001.ps2", 3600);
+    written(&w, "Mcd002.ps2", 3600);
+    looked(&mut w);
+    assert_eq!(w.st.cards_written(), ids, "no backup yet");
+    play(&mut w, 1);
+    assert!(ids.iter().all(|id| kinds(&mut w, *id).len() == 1));
+    assert!(w.st.cards_written().is_empty());
+    put(&w.home.join(CARDS).join("Mcd002.ps2"), &card_of(3, 3));
+    looked(&mut w);
+    assert_eq!(w.st.cards_written(), [ids[1]]);
+}
+
+/// A game may have several saves on a card: one more is a change to it, not a game the backup doesn't have.
+#[test]
+fn the_question_speaks_of_games_not_of_saves() {
+    const SLOT: &[File] = &[("save", 1, 1)];
+    let of = |saves: &[&'static str]| {
+        let saves: Vec<_> = saves.iter().map(|s| (*s, SLOT)).chain([SYSTEM]).collect();
+        made_card(8, true, &saves)
+    };
+    let mut w = setup(&[("Mcd001.ps2", &of(&["BASLUS-12345SLOT1", "BASLUS-77777GONE"]))]);
+    let id = cards(&w)[0];
+    w.st.back_up_game_saves(id);
+    listed(&mut w);
+    let b = w.st.backups_of(id).remove(0).path;
+    let file = w.home.join(CARDS).join("Mcd001.ps2");
+    put(&file, &of(&["BASLUS-12345SLOT1", "BASLUS-12345SLOT2"]));
+    let said = question(&mut w, id, &b);
+    assert!(said.contains("This game changed since then and goes back too: Quest."), "{said}");
+    assert!(said.contains("isn't on the card now, and its saves come back: BASLUS-77777GONE."), "{said}");
+    assert!(!said.contains("will be gone"), "{said}");
+    std::fs::write(&b, b"cut off").unwrap();
+    w.st.saves.newer = None;
+    let said = question(&mut w, id, &b);
+    assert!(said.contains("can't read which games are in this backup"), "{said}");
+}
+
+#[test]
+fn a_card_that_may_not_be_opened_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1))]);
+    let (id, file) = (cards(&w)[0], w.home.join(CARDS).join("Mcd001.ps2"));
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::File::open(&file).is_ok() {
+        return; // (Run as root.)
+    }
+    w.st.back_up_game_saves(id);
+    settle(&mut w.st);
+    let said: Vec<&str> = w.st.toasts.iter().map(|t| t.text.as_str()).collect();
+    assert!(said.iter().any(|t| t.contains("Lodestar can't read") && t.contains("Mcd001.ps2")), "{said:?}");
+    assert!(kinds(&mut w, id).is_empty());
+}
+
+#[test]
+fn a_card_that_cant_be_read_is_backed_up_and_the_question_says_so() {
+    let mut damaged = card_of(1, 1);
+    damaged[60..64].copy_from_slice(&u32::MAX.to_le_bytes());
+    let mut w = setup(&[("Mcd001.ps2", &damaged)]);
+    let id = cards(&w)[0];
+    assert!(w.st.card_games(id, true).unwrap().contains("can't tell"));
+    play(&mut w, 1);
+    assert_eq!(kinds(&mut w, id), [Kind::AfterPlay]);
+    let b = w.st.backups_of(id).remove(0).path;
+    assert!(question(&mut w, id, &b).contains("can't read which games are in this backup"));
+}
+
+#[test]
+fn several_games_restored_at_once_leave_the_cards_alone() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1))]);
+    let id = cards(&w)[0];
+    play(&mut w, 1);
+    listed(&mut w);
+    let e = w.st.backed_up_games().remove(0);
+    assert!(e.id == Some(id) && e.is_card() && e.restorable() && !e.tickable());
+    let file = w.home.join(CARDS).join("Mcd001.ps2");
+    put(&file, &card_of(7, 7));
+    w.st.restore_latest(&[id, 1]);
+    settle(&mut w.st);
+    assert!(std::fs::read(&file).unwrap() == card_of(7, 7));
+    assert!(w.st.latest_notes_now(&[1]).notes.iter().any(|n| n.contains("Memory cards aren't restored here")));
+}
+
+#[test]
+fn a_game_page_says_which_card_has_its_saves() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1)), ("Mcd002.ps2", &made_card(8, true, &[SYSTEM]))]);
+    let status = |w: &mut World, id: GameId| {
+        w.st.saves.page_view = None;
+        w.st.look_for_page(id);
+        settle(&mut w.st);
+        w.st.save_status(id).unwrap()
+    };
+    let line = |w: &mut World, id| status(w, id).line(crate::model::now_unix());
+    assert_eq!(
+        line(&mut w, 1),
+        "Its saves are on PCSX2 memory card 1, shared with 1 other game. The card is backed up as a whole (not backed \
+         up yet)."
+    );
+    play(&mut w, 1);
+    listed(&mut w);
+    assert!(line(&mut w, 2).contains("last backup"));
+    let SaveStatus::OnCard(OnCard::Some(v)) = status(&mut w, 3) else { panic!() };
+    assert_eq!(v.iter().map(|c| c.id).collect::<Vec<_>>(), [cards(&w)[0]], "it has no number: any may have them");
+    // A card kept as a folder.
+    std::fs::remove_file(w.home.join(CARDS).join("Mcd001.ps2")).unwrap();
+    put(&w.home.join(CARDS).join("Mcd001.ps2/_pcsx2_superblock"), b"x");
+    put(&w.home.join(CARDS).join("Mcd001.ps2/BASLUS-12345QUEST/save"), b"x");
+    looked(&mut w);
+    assert!(line(&mut w, 1).contains("keeps as a folder"));
+}
+
+/// The same card in another install of PCSX2: its backups are found by the player's pick, and only a card with
+/// the same file name is offered, never a game.
+#[test]
+fn backups_of_a_card_from_another_install() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1))]);
+    let old = cards(&w)[0];
+    play(&mut w, 1);
+    listed(&mut w);
+    for n in ["Mcd001.ps2", "Mcd002.ps2"] {
+        put(&w.home.join(FLATPAK).join(n), &card_of(4, 4));
+    }
+    std::fs::rename(w.home.join(".config/PCSX2"), w.home.join("old")).unwrap();
+    installed(&mut w, InstallKind::Flatpak { app_id: "net.pcsx2.PCSX2".into() });
+    let ids = cards(&w);
+    assert!(ids.len() == 2 && !ids.contains(&old) && ids.iter().all(|id| is_card_id(*id)));
+    let e = w.st.backed_up_games().remove(0);
+    assert!(e.id.is_none() && card::is_key(&e.key));
+    assert!(ids.iter().all(|id| w.st.backups_of(*id).is_empty()), "not by their name");
+    assert_eq!(w.st.give_targets(&e.key), [ids[0]]);
+    let said = w.st.given_note(ids[0], &e.latest().unwrap().path).unwrap();
+    assert!(said.contains("name, ~/.config/PCSX2/memcards/Mcd001.ps2. It goes onto ~/.var/app/"), "{said}");
+    assert!(!not_here(&e.key, true).contains("make a card"));
+    assert!(not_here(&e.key, false).contains("make a card called Mcd001.ps2"));
+    w.st.restore_to(ids[0], e.latest().unwrap().path.clone());
+    settle(&mut w.st);
+    assert!(std::fs::read(w.home.join(FLATPAK).join("Mcd001.ps2")).unwrap() == card_of(1, 1));
+    assert_eq!(kinds(&mut w, ids[0]), [Kind::BeforeRestore, Kind::AfterPlay]);
+}
+
+#[test]
+fn a_card_missed_while_the_folder_was_away_isnt_forgotten_before_it_is_looked_for() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1))]);
+    let id = cards(&w)[0];
+    w.st.missed([id].into_iter());
+    w.st.saves.cards = Default::default();
+    w.st.saves.timer.at = Some(std::time::Instant::now());
+    w.st.saves_timer();
+    settle(&mut w.st);
+    let path = w.home.join("bin/pcsx2-qt");
+    installed(&mut w, InstallKind::Binary { path });
+    w.st.saves.timer.at = Some(std::time::Instant::now());
+    w.st.saves_timer();
+    settle(&mut w.st);
+    assert_eq!(kinds(&mut w, id), [Kind::Timed]);
+}
+
+/// Cards count apart from games, and only those that have a backup.
+#[test]
+fn games_and_cards_are_counted_apart() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1)), ("Mcd002.ps2", &card_of(2, 1))]);
+    listed(&mut w);
+    let line = |w: &World| {
+        assert_eq!(w.st.games_and_cards().1.len(), 2);
+        w.st.backed_up_count()
+    };
+    assert_eq!(line(&w), "0 games");
+    let id = cards(&w)[0];
+    w.st.back_up_game_saves(id);
+    listed(&mut w);
+    assert_eq!(line(&w), "1 memory card");
+    assert_eq!(count_line(2, 1), "2 games and 1 memory card");
+    let one = folders_line(&["A"]);
+    assert!(one.contains("keeps it as a folder"), "{one}");
+    assert!(folders_line(&["A", "B"]).contains("A, B. PCSX2 keeps them as folders"));
+}
