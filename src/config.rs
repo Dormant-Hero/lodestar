@@ -901,7 +901,7 @@ pub struct LaunchersConfig {
     /// player something) and while it runs.
     pub hide_steam: bool,
     /// Close Steam when its game ends, only a Steam Lodestar started (cold start, `steam -silent`)
-    /// and only once it is idle (cloud sync done), through `steam -shutdown`. Off by default:
+    /// and only once it is idle (cloud sync done, no update being installed), through `steam -shutdown`. Off by default:
     /// Steam is slow to start again and many keep it running for Steam Input, the overlay, friends.
     pub close_steam_after: bool,
     /// Keep Steam running for controller support (Steam Input layouts need it): never closed,
