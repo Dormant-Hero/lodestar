@@ -2,6 +2,7 @@
 //!
 //! * `find`: finding the other PCs on the home network, and being found.
 //! * `firewall`: the command that lets the other PC in.
+//! * `games`: which game of the other PC is which game here.
 //! * `home`: which network this PC is on, and whether it is the player's own.
 //! * `identity`: this Lodestar's own key, and how a key is written.
 //! * `link`: an encrypted connection to another Lodestar (TLS 1.3 with both keys checked).
@@ -15,6 +16,9 @@
 
 pub mod find;
 pub mod firewall;
+// (Until saves are shared.)
+#[allow(dead_code)]
+pub mod games;
 pub mod home;
 pub mod identity;
 pub mod link;
