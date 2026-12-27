@@ -23,6 +23,8 @@ pub struct Card {
     pub games: Vec<String>,
     /// … their numbers.
     serials: HashSet<String>,
+    /// When its file was last written (Unix seconds).
+    written: Option<i64>,
 }
 
 impl Card {
@@ -36,8 +38,15 @@ impl Card {
     }
 }
 
-/// What a card and one of its backups differ in. None: one of them can't be read.
-type Answer = Option<Changes>;
+/// What a card and one of its backups differ in.
+type Answer = Result<Changes, Blind>;
+
+/// Whose list of saves can't be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Blind {
+    Backup,
+    Card,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Changes {
@@ -45,6 +54,8 @@ struct Changes {
     changed: Vec<String>,
     /// The games only on the card now.
     new: Vec<String>,
+    /// The games only in the backup.
+    back: Vec<String>,
     /// The card has the same saves as the backup.
     same: bool,
     /// No game's saves are on it now.
@@ -68,6 +79,9 @@ pub struct Cards {
     pub(super) emulators: Option<Arc<Registry>>,
 }
 
+/// How long after a game closed the cards are looked at: the emulator may still be writing them.
+const AFTER_PLAY: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 0 } else { 5 });
+
 /// Whether `id` is a card's, not a game's.
 pub fn is_card_id(id: GameId) -> bool {
     id < 0
@@ -78,7 +92,7 @@ const NOT_MANY: &str = "Memory cards aren't restored here, as each holds many ga
                         backups page to restore it.";
 /// Said over the cards on the Save backups page.
 pub const ABOUT: &str = "Each card holds many games' saves in one file, so it is backed up and restored whole. Restoring \
-                         one takes every game on it back.";
+                         one brings back every game on it.";
 /// Said of a card with no game's saves on it.
 pub const NOTHING: &str = "No game has saves on it now.";
 
@@ -99,8 +113,18 @@ pub fn ask_line(name: &str, created: i64) -> String {
     format!("{name} goes back to the backup of {}.", crate::saves::store::when_in_text(created))
 }
 
-/// Said of a card that isn't here (any more).
-pub const NOT_HERE: &str = "This card isn't on this computer now.";
+/// Said of backups (under `key`) whose card isn't here (any more). `can`: they can go onto another.
+pub fn not_here(key: &str, can: bool) -> String {
+    let here = "Lodestar finds no such card on this computer now.";
+    match card::file_name(key).filter(|_| !can) {
+        Some(f) => format!(
+            "{here} To restore it, make a card called {f} in PCSX2, then open this page again. If a damaged {f} is \
+             there, move it away first."
+        ),
+        None => here.into(),
+    }
+}
+
 /// In the question before a card is restored.
 const WHOLE: &str = "This puts the whole card back, with every game on it, not only one.";
 const UNDO: &str = "The card as it is now is backed up first, so you can undo this.";
@@ -199,7 +223,10 @@ fn look(reg: &Registry, titles: &Titles) -> Vec<Card> {
             On::Nothing => vec![],
         };
         let serials = folders.iter().filter_map(|f| ps2card::serial(f)).map(crate::emulation::romdb::norm_serial);
+        let written = std::fs::metadata(&c.path).and_then(|m| m.modified()).ok();
+        let written = written.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
         Card {
+            written,
             serials: serials.collect(),
             games: titles_of(folders.into_iter(), titles),
             game: card::item(&c, &reg.home),
@@ -228,43 +255,67 @@ fn saves_in(path: &Path) -> Option<Vec<Save>> {
 
 /// What a restore of `backup` over the card at `file` changes.
 fn changes(backup: &Path, file: &Path, titles: &Titles) -> Answer {
-    let then = saves_in(backup)?;
+    let then = saves_in(backup).ok_or(Blind::Backup)?;
     let now = match ps2card::read_file(file) {
-        Ok(ps2card::Card::Saves(v)) => v?,
+        Ok(ps2card::Card::Saves(v)) => v.ok_or(Blind::Card)?,
         Ok(ps2card::Card::Blank) => vec![],
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
-        _ => return None,
+        _ => return Err(Blind::Card),
     };
     let same = then == now;
     let empty = !now.iter().any(|s| !ps2card::is_system(&s.folder));
     let Compared { changed, new } = ps2card::compare(&then, &now);
+    let gone = ps2card::compare(&now, &then).new;
     let names = |v: &[Save]| titles_of(v.iter().map(|s| s.folder.as_str()), titles);
-    Some(Changes { changed: names(&changed), new: names(&new), same, empty })
+    let (in_backup, on_card) = (names(&then), names(&now));
+    // (A game may have several saves: one more, or one less, is a change to the game.)
+    let (more, new) = names(&new).into_iter().partition(|n| in_backup.contains(n));
+    let (less, back) = names(&gone).into_iter().partition(|n| on_card.contains(n));
+    let mut changed: Vec<String> = [names(&changed), more, less].concat();
+    changed.sort_by_key(|n| n.to_lowercase());
+    changed.dedup();
+    Ok(Changes { changed, new, back, same, empty })
 }
 
 /// What the question before a card is restored says. `c`: None while it is looked up.
 fn question(c: Option<&Answer>) -> String {
     let more = match c {
         None => return format!("{WHOLE} {UNDO}"),
-        Some(None) => {
+        Some(Err(Blind::Card)) => {
             "Every game on it goes back to that day. Lodestar can't tell which ones changed since.".to_string()
         }
-        Some(Some(Changes { empty: true, .. })) => {
+        Some(Err(Blind::Backup)) => "Every game on it goes back to that day. Lodestar can't read which games are in \
+                                     this backup, so it can't tell what changes."
+            .to_string(),
+        Some(Ok(Changes { empty: true, .. })) => {
             return format!("{WHOLE}\n\nThere are no saves on the card here now.");
         }
-        Some(Some(Changes { same: true, .. })) => "Nothing on the card has changed since then.".into(),
-        Some(Some(Changes { changed, new, .. })) => {
-            let mut v = vec![];
-            if !changed.is_empty() {
-                v.push(format!("These games changed since then and go back too: {}.", ticked_names(changed)));
-            }
-            if !new.is_empty() {
-                v.push(format!(
-                    "The backup has no saves of these games, so theirs will be gone from the card: {}.",
-                    ticked_names(new)
-                ));
-            }
-            v.join("\n\n")
+        Some(Ok(Changes { same: true, .. })) => "Nothing on the card has changed since then.".into(),
+        Some(Ok(Changes { changed, new, back, .. })) => {
+            // (Those to be gone are all named.)
+            let lines = [
+                (
+                    changed,
+                    ticked_names(changed),
+                    "This game changed since then and goes back too",
+                    "These games changed since then and go back too",
+                ),
+                (
+                    new,
+                    new.join(", "),
+                    "The backup has no saves of this game, so its saves will be gone from the card",
+                    "The backup has no saves of these games, so theirs will be gone from the card",
+                ),
+                (
+                    back,
+                    ticked_names(back),
+                    "This game isn't on the card now, and its saves come back",
+                    "These games aren't on the card now, and their saves come back",
+                ),
+            ];
+            let said = lines.into_iter().filter(|(v, ..)| !v.is_empty());
+            let said = said.map(|(v, names, one, many)| format!("{}: {names}.", if v.len() == 1 { one } else { many }));
+            said.collect::<Vec<_>>().join("\n\n")
         }
     };
     [WHOLE, &more, UNDO].into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n\n")
@@ -279,7 +330,7 @@ impl AppState {
         let games = games.iter().map(|g| g.to_string()).collect();
         let game = card::item(&c, &self.paths.home);
         let id = game.id;
-        self.saves.cards.all.push(Card { game, on, games, serials: Default::default() });
+        self.saves.cards.all.push(Card { game, on, games, serials: Default::default(), written: None });
         self.name_backups();
         id
     }
@@ -371,14 +422,14 @@ impl AppState {
     /// Per tick: look for the cards once the emulators are known, when the library changed or after a play;
     /// then back up those a game was played on.
     pub(super) fn poll_cards(&mut self) {
-        if let Some(rx) = &self.saves.cards.comparing
-            && let Ok((backup, answer)) = rx.try_recv()
-        {
-            self.saves.cards.comparing = None;
-            if let Some((_, b, a)) = &mut self.saves.cards.asked
-                && *b == backup
-            {
-                *a = Some(answer);
+        if let Some(rx) = &self.saves.cards.comparing {
+            let got = rx.try_recv();
+            if got != Err(crossbeam_channel::TryRecvError::Empty) {
+                self.saves.cards.comparing = None;
+                if let Some((_, b, a)) = &mut self.saves.cards.asked {
+                    // (The question isn't left waiting.)
+                    *a = Some(got.ok().filter(|(of, _)| of == b).map_or(Err(Blind::Card), |(_, answer)| answer));
+                }
             }
         }
         if let Some(rx) = &self.saves.cards.looking {
@@ -404,9 +455,11 @@ impl AppState {
             return;
         }
         let titles = self.ps2_titles();
+        let wait = if self.saves.cards.played { AFTER_PLAY } else { Default::default() };
         let (tx, rx) = crossbeam_channel::bounded(1);
         let ui = self.ctx().clone();
         std::thread::spawn(move || {
+            std::thread::sleep(wait);
             let _ = tx.send(look(&reg, &titles));
             ui.request_repaint();
         });
@@ -421,11 +474,19 @@ impl AppState {
             // (Whose backups are whose goes by them too.)
             self.name_backups();
         }
-        if std::mem::take(&mut self.saves.cards.played) {
-            let ids: Vec<GameId> = self.cards_to_back_up().map(|g| g.id).collect();
+        // (Not when one was played after this look began: the next is for that.)
+        if !self.saves.cards.due && std::mem::take(&mut self.saves.cards.played) {
             // (Each by itself: it says so when a card was backed up, as after any play.)
-            ids.into_iter().for_each(|id| self.saves_after_play(id));
+            self.cards_written().into_iter().for_each(|id| self.saves_after_play(id));
         }
+    }
+
+    /// The cards written since their newest backup, as far as their files say: some people have one for each game.
+    pub(super) fn cards_written(&self) -> Vec<GameId> {
+        let totals = self.saves.totals.as_ref();
+        let newest = |c: &Card| totals?.per_game.get(&self.config.save_backups.key(&c.game)).map(|n| n.1);
+        let since = |c: &&Card| c.written.zip(newest(c)).is_none_or(|(written, newest)| written >= newest);
+        self.saves.cards.all.iter().filter(|c| c.to_back_up()).filter(since).map(|c| c.game.id).collect()
     }
 
     /// The cards may have changed: look again.

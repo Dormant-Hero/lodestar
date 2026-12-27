@@ -250,6 +250,9 @@ impl AppState {
         if r.as_ref().is_ok_and(|r| !r.same && r.left_alone == 0) {
             self.not_missed(id);
         }
+        if super::cards::is_card_id(id) {
+            self.cards_changed();
+        }
     }
 
     /// Forget the missed games that are backed up another way now, or only by hand, and those gone from the

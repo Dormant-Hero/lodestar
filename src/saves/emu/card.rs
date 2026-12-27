@@ -40,6 +40,12 @@ pub fn file_name(key: &str) -> Option<String> {
     Some(at.rsplit('/').next()?.to_string())
 }
 
+/// Where a card is, by its id or its backups' key: "~/.config/PCSX2/memcards/Mcd001.ps2".
+pub fn place(key: &str) -> Option<String> {
+    let at = key.split_once(PREFIX)?.1;
+    Some(at.strip_prefix("<home>").map_or_else(|| at.to_string(), |rest| format!("~{rest}")))
+}
+
 /// The card's file.
 pub fn file(g: &Game) -> Option<&Path> {
     let is = g.source == Source::Emulator && g.source_id.starts_with(PREFIX);

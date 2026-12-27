@@ -570,12 +570,13 @@ fn number(ui: &mut egui::Ui, st: &AppState, id: GameId, pal: &Pal, asked: &mut A
         number_card(ui, &ask, pal, asked);
     }
     // Backups of another game the player restored to this one.
+    let (label, more) = crate::saves_app::not_its(id);
     for (key, from) in st.given_to(id) {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(crate::saves_app::given_line(&from)).size(12.5).color(pal.dim));
-            let undo = egui::Button::new(RichText::new(crate::saves_app::NOT_ITS).size(12.5));
+            let undo = egui::Button::new(RichText::new(label).size(12.5));
             let undo = ui.add_enabled(st.saves.restoring.is_none(), undo);
-            if undo.on_hover_text(crate::saves_app::NOT_ITS_MORE).clicked() {
+            if undo.on_hover_text(more).clicked() {
                 asked.take_back = Some(key);
             }
         });

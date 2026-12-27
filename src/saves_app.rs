@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 pub mod cards;
 pub mod doubt;
 mod given;
-pub use given::{NOT_ITS, NOT_ITS_MORE, given_line};
+pub use given::{given_line, not_its};
 mod learn;
 mod numbers;
 pub use numbers::{NUMBER_OTHER, NUMBER_SAME, NumberAsk};

@@ -106,6 +106,10 @@ impl ControllerUi {
             for c in on.cards() {
                 v.push(Item::action(format!("Show {}", c.name), Act::BackupsGame(c.key.clone())));
             }
+            // (Of a folder the player had added, say.)
+            if let Some(own) = st.backed_up_games().into_iter().find(|e| e.id == Some(id)) {
+                v.push(Item::action("Its own backups", Act::BackupsGame(own.key)));
+            }
             return v;
         }
         let blocked = st.restore_waits(id);
@@ -624,8 +628,11 @@ fn choice_menu<T: Copy + PartialEq>(
 
 /// The backups of another game the player restored to this one, with the way to take that back.
 pub(super) fn given_items(st: &AppState, id: GameId, v: &mut Vec<Item>) {
+    let (label, more) = crate::saves_app::not_its(id);
     for (key, from) in st.given_to(id) {
-        v.push(Item::info("Backups of another game", crate::saves_app::given_line(&from)));
-        v.push(Item::action(crate::saves_app::NOT_ITS, Act::TakeBack(key)).with_help(crate::saves_app::NOT_ITS_MORE));
+        let head =
+            if crate::saves_app::cards::is_card_id(id) { "Backups of another card" } else { "Backups of another game" };
+        v.push(Item::info(head, crate::saves_app::given_line(&from)));
+        v.push(Item::action(label, Act::TakeBack(key)).with_help(more));
     }
 }

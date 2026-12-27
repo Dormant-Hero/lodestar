@@ -5,10 +5,14 @@
 use super::*;
 use crate::saves::Given;
 
-/// The button that takes a wrong pick back, and what it does.
-pub const NOT_ITS: &str = "Not this game's";
-pub const NOT_ITS_MORE: &str =
-    "You restored these backups to this game. This lists them apart again: no save is changed.";
+/// The button that takes a wrong pick for the game, or the memory card, `id` back, and what it does.
+pub fn not_its(id: GameId) -> (&'static str, &'static str) {
+    if cards::is_card_id(id) {
+        ("Not this card's", "You restored these backups to this card. This lists them apart again: no save is changed.")
+    } else {
+        ("Not this game's", "You restored these backups to this game. This lists them apart again: no save is changed.")
+    }
+}
 
 /// Said where a game's backups are listed.
 pub fn given_line(from: &str) -> String {
@@ -65,8 +69,17 @@ impl AppState {
 
     /// What the question before a restore says when the backup is of a game that isn't in the library.
     pub fn given_note(&self, id: GameId, backup: &Path) -> Option<String> {
-        let (_, from) = self.stray(backup)?;
-        let to = self.saves_game(id)?.display_name();
+        let (key, from) = self.stray(backup)?;
+        let g = self.saves_game(id)?;
+        let to = g.display_name();
+        // (Two cards with the same file name: only where they are tells them apart.)
+        if let Some((was, now)) = crate::saves::emu::card::place(&key).zip(crate::saves::emu::card::place(&g.source_id))
+        {
+            return Some(format!(
+                "This backup is of another card with the same file name, {was}. It goes onto {now}. From then on, its \
+                 backups are listed with this card's, where you can undo that."
+            ));
+        }
         Some(format!(
             "This backup is of {from}, not of {to}. From then on, the backups of {from} are listed with {to}'s, where \
              you can undo that."

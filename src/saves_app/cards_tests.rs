@@ -1,7 +1,7 @@
 //! Memory cards that many games save on, as `AppState` handles them. Made-up cards and games in a test home;
 //! no emulator is started.
 
-use super::cards::{OnCard, is_card_id};
+use super::cards::{OnCard, is_card_id, not_here};
 use super::restore_tests::{World, put, world};
 use super::tests::settle;
 use super::*;
@@ -186,7 +186,7 @@ fn a_restore_brings_the_whole_card_back_and_can_be_undone() {
     put(&file, &later);
     w.st.saves.newer = None;
     let said = question(&mut w, id, &first);
-    assert!(said.contains("go back too: Racer."), "{said}");
+    assert!(said.contains("goes back too: Racer."), "{said}");
     assert!(said.contains("gone from the card: BASLUS-99999NEW."), "{said}");
     assert!(!said.contains("Quest") && said.contains("backed up first"), "{said}");
     w.st.restore_saves(id, first.clone());
@@ -217,9 +217,63 @@ fn a_wiped_card_keeps_its_backups_the_newest() {
     let b = w.st.backups_of(id).remove(0).path;
     let said = question(&mut w, id, &b);
     assert!(said.contains("no saves on the card here now"), "{said}");
+    assert_eq!(w.st.cards_to_back_up().count(), 0);
     w.st.restore_saves(id, b);
     settle(&mut w.st);
     assert!(std::fs::read(&file).unwrap() == card_of(1, 1));
+    // The page has its games again, and "Back up all" the card.
+    w.st.poll_cards();
+    while !w.st.cards_known() {
+        w.st.poll_cards();
+    }
+    assert_eq!(w.st.cards_to_back_up().count(), 1);
+    assert_eq!(w.st.card_games(id, true).as_deref(), Some("Quest, Racer"));
+}
+
+/// Many people have a card for each game: only those written since their backup are read after a play.
+#[test]
+fn only_the_cards_written_since_are_backed_up_after_a_play() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1)), ("Mcd002.ps2", &card_of(2, 2))]);
+    let ids = cards(&w);
+    let written = |w: &World, name: &str, ago: u64| {
+        let f = std::fs::File::options().write(true).open(w.home.join(CARDS).join(name)).unwrap();
+        f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(ago)).unwrap();
+    };
+    written(&w, "Mcd001.ps2", 3600);
+    written(&w, "Mcd002.ps2", 3600);
+    looked(&mut w);
+    assert_eq!(w.st.cards_written(), ids, "no backup yet");
+    play(&mut w, 1);
+    assert!(ids.iter().all(|id| kinds(&mut w, *id).len() == 1));
+    assert!(w.st.cards_written().is_empty());
+    put(&w.home.join(CARDS).join("Mcd002.ps2"), &card_of(3, 3));
+    looked(&mut w);
+    assert_eq!(w.st.cards_written(), [ids[1]]);
+}
+
+/// A game may have several saves on a card: one more is a change to it, not a game the backup doesn't have.
+#[test]
+fn the_question_speaks_of_games_not_of_saves() {
+    const SLOT: &[File] = &[("save", 1, 1)];
+    let of = |saves: &[&'static str]| {
+        let saves: Vec<_> = saves.iter().map(|s| (*s, SLOT)).chain([SYSTEM]).collect();
+        made_card(8, true, &saves)
+    };
+    let mut w = setup(&[("Mcd001.ps2", &of(&["BASLUS-12345SLOT1", "BASLUS-77777GONE"]))]);
+    let id = cards(&w)[0];
+    w.st.back_up_game_saves(id);
+    listed(&mut w);
+    let b = w.st.backups_of(id).remove(0).path;
+    let file = w.home.join(CARDS).join("Mcd001.ps2");
+    put(&file, &of(&["BASLUS-12345SLOT1", "BASLUS-12345SLOT2"]));
+    let said = question(&mut w, id, &b);
+    assert!(said.contains("This game changed since then and goes back too: Quest."), "{said}");
+    assert!(said.contains("isn't on the card now, and its saves come back: BASLUS-77777GONE."), "{said}");
+    assert!(!said.contains("will be gone"), "{said}");
+    std::fs::write(&b, b"cut off").unwrap();
+    w.st.saves.newer = None;
+    let said = question(&mut w, id, &b);
+    assert!(said.contains("can't read which games are in this backup"), "{said}");
 }
 
 #[test]
@@ -248,7 +302,7 @@ fn a_card_that_cant_be_read_is_backed_up_and_the_question_says_so() {
     play(&mut w, 1);
     assert_eq!(kinds(&mut w, id), [Kind::AfterPlay]);
     let b = w.st.backups_of(id).remove(0).path;
-    assert!(question(&mut w, id, &b).contains("can't tell which ones changed"));
+    assert!(question(&mut w, id, &b).contains("can't read which games are in this backup"));
 }
 
 #[test]
@@ -314,6 +368,10 @@ fn backups_of_a_card_from_another_install() {
     assert!(e.id.is_none() && card::is_key(&e.key));
     assert!(ids.iter().all(|id| w.st.backups_of(*id).is_empty()), "not by their name");
     assert_eq!(w.st.give_targets(&e.key), [ids[0]]);
+    let said = w.st.given_note(ids[0], &e.latest().unwrap().path).unwrap();
+    assert!(said.contains("name, ~/.config/PCSX2/memcards/Mcd001.ps2. It goes onto ~/.var/app/"), "{said}");
+    assert!(!not_here(&e.key, true).contains("make a card"));
+    assert!(not_here(&e.key, false).contains("make a card called Mcd001.ps2"));
     w.st.restore_to(ids[0], e.latest().unwrap().path.clone());
     settle(&mut w.st);
     assert!(std::fs::read(w.home.join(FLATPAK).join("Mcd001.ps2")).unwrap() == card_of(1, 1));

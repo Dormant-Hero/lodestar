@@ -787,8 +787,11 @@ fn game_panel(
         (None, _) => {
             let can = !st.give_targets(&e.key).is_empty();
             let more = if can { " If you have it under another name, restore its saves to that game." } else { "" };
-            let line =
-                if e.is_card() { cards::NOT_HERE.into() } else { format!("This game isn't in your library.{more}") };
+            let line = if e.is_card() {
+                cards::not_here(&e.key, can)
+            } else {
+                format!("This game isn't in your library.{more}")
+            };
             let text = RichText::new(line).size(12.5).color(pal.dim);
             ui.add(egui::Label::new(text).wrap());
             if can {
@@ -822,10 +825,11 @@ fn game_panel(
     }
     // Backups of another game the player restored to this one.
     for (key, from) in e.id.map(|id| st.given_to(id)).unwrap_or_default() {
+        let (label, more) = crate::saves_app::not_its(e.id.unwrap_or_default());
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(crate::saves_app::given_line(&from)).size(12.5).color(pal.dim));
-            let undo = ui.add_enabled(!busy, egui::Button::new(RichText::new(crate::saves_app::NOT_ITS).size(12.5)));
-            if undo.on_hover_text(crate::saves_app::NOT_ITS_MORE).clicked() {
+            let undo = ui.add_enabled(!busy, egui::Button::new(RichText::new(label).size(12.5)));
+            if undo.on_hover_text(more).clicked() {
                 *click = Some(Click::TakeBack(key));
             }
         });
