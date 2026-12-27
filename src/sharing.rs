@@ -1,5 +1,6 @@
 //! Sharing between the player's own PCs on their home network.
 //!
+//! * `find`: finding the other PCs on the home network, and being found.
 //! * `firewall`: the command that lets the other PC in.
 //! * `home`: which network this PC is on, and whether it is the player's own.
 //! * `identity`: this Lodestar's own key, and how a key is written.
@@ -14,6 +15,7 @@
 // (Until the app uses it.)
 #![allow(dead_code)]
 
+pub mod find;
 pub mod firewall;
 pub mod home;
 pub mod identity;

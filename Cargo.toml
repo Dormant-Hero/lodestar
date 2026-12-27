@@ -61,6 +61,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 spake2 = "=0.4.0"
 # … and finding them on the home network (multicast DNS), over the right network card.
 if-addrs = "0.15"
+mdns-sd = "0.23.1"
 # What zbus runs on: a time limit for telling KDE about a new icon (`icon::kde`).
 tokio = { version = "1", features = ["rt", "time"] }
 
