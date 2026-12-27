@@ -4,7 +4,9 @@
 //! `~/.var/app/io.itch.itch/config/itch/db/butler.db` (Flatpak), opened read-only + immutable.
 //! Tables used: `caves` (one per install: id (uuid), game_id, installed_at, last_touched_at,
 //! seconds_run, verdict (JSON: basePath + candidates with flavor), install_location_id,
-//! install_folder_name), `games` (id, title, short_text, cover_url …), `install_locations` (id, path).
+//! install_folder_name, upload_id), `games` (id, title, short_text, cover_url …), `install_locations`
+//! (id, path), `uploads` (one per download: type, and `windows` / `linux` / `osx`: which of that system's
+//! computers it is for, "all", "386" or "amd64", empty for none).
 //! Columns are probed first, so schema drift degrades instead of failing.
 //! Art: itch keeps no predictable local copy of covers, so art is left to the metadata fetcher.
 //! Launch: `itch://caves/<cave id>/launch`.
@@ -62,8 +64,15 @@ fn read_db(path: &Path) -> anyhow::Result<Vec<ScannedGame>> {
     } else {
         ("", "NULL")
     };
+    let uploads = common::table_columns(&conn, "uploads");
+    let its_upload = uploads.contains("id") && caves.contains("upload_id");
+    let u = |col: &str| {
+        if its_upload && uploads.contains(col) { format!("u.{col}") } else { "NULL".into() }
+    };
+    let up_join = if its_upload { "LEFT JOIN uploads u ON u.id = c.upload_id" } else { "" };
     let sql = format!(
-        "SELECT c.id, g.title, {}, {}, {}, {}, {}, {}, {} FROM caves c JOIN games g ON g.id = c.game_id {loc_join}",
+        "SELECT c.id, g.title, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {} \
+         FROM caves c JOIN games g ON g.id = c.game_id {loc_join} {up_join}",
         c("seconds_run"),
         c("last_touched_at"),
         c("verdict"),
@@ -71,6 +80,10 @@ fn read_db(path: &Path) -> anyhow::Result<Vec<ScannedGame>> {
         loc_path,
         g("short_text"),
         c("installed_size"),
+        u("type"),
+        u("windows"),
+        u("linux"),
+        u("osx"),
     );
     let mut st = conn.prepare(&sql)?;
     let rows = st.query_map([], |r| {
@@ -84,6 +97,7 @@ fn read_db(path: &Path) -> anyhow::Result<Vec<ScannedGame>> {
             location: text(r, 6),
             short_text: text(r, 7),
             size: r.get::<_, Option<i64>>(8).ok().flatten(),
+            upload: Upload { kind: text(r, 9), windows: text(r, 10), linux: text(r, 11), osx: text(r, 12) },
         })
     })?;
     let mut out = vec![];
@@ -119,6 +133,30 @@ struct Row {
     location: String,
     short_text: String,
     size: Option<i64>,
+    upload: Upload,
+}
+
+/// The download a game was installed from, as its developer marked it on itch.io.
+struct Upload {
+    kind: String,
+    windows: String,
+    linux: String,
+    osx: String,
+}
+
+impl Upload {
+    /// The system it is for; one that is for several runs as the Linux game it also is.
+    fn platform(&self) -> Option<String> {
+        let marked = |s: &str| !s.is_empty() && s != "0";
+        let p = match self {
+            u if u.kind == "html" => "browser",
+            u if marked(&u.linux) => "linux",
+            u if marked(&u.windows) => "windows",
+            u if marked(&u.osx) => "mac",
+            _ => return None,
+        };
+        Some(p.into())
+    }
 }
 
 impl Row {
@@ -149,7 +187,9 @@ impl Row {
             .and_then(|c| c.first())
             .and_then(|c| c.get("flavor"))
             .and_then(|f| f.as_str())
-            .and_then(flavor_platform);
+            .and_then(flavor_platform)
+            // itch may have listed no program at all; the download still says what it is for.
+            .or_else(|| self.upload.platform());
         Some(g)
     }
 }
@@ -204,6 +244,41 @@ mod tests {
         assert_eq!(w.platform.as_deref(), Some("windows"));
         assert!(!w.installed, "folder missing");
         assert_eq!(w.install_dir, Some(home.join("Games/itch/windows-thing")));
+    }
+
+    #[test]
+    fn a_download_says_the_platform_where_itch_lists_no_program() {
+        let up = |kind: &str, windows: &str, linux: &str, osx: &str| Upload {
+            kind: kind.into(),
+            windows: windows.into(),
+            linux: linux.into(),
+            osx: osx.into(),
+        };
+        assert_eq!(up("default", "all", "", "").platform().as_deref(), Some("windows"));
+        assert_eq!(up("default", "amd64", "amd64", "all").platform().as_deref(), Some("linux"));
+        assert_eq!(up("default", "", "", "all").platform().as_deref(), Some("mac"));
+        assert_eq!(up("html", "", "", "").platform().as_deref(), Some("browser"));
+        assert_eq!(up("default", "", "0", "").platform(), None, "not marked");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let db = home.join(".config/itch/db/butler.db");
+        make_db(&db, home);
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let platform = || {
+            let games = scan(&ctx(home)).unwrap();
+            games.into_iter().find(|g| g.name == "Windows Thing").unwrap().platform
+        };
+        let verdict = |v: &str| conn.execute("UPDATE caves SET verdict = ?1 WHERE game_id = 12345", [v]).unwrap();
+        verdict(r#"{"totalSize":10,"candidates":null}"#);
+        assert_eq!(platform().as_deref(), Some("windows"), "from its download");
+        // What itch found in the folder comes first.
+        verdict(r#"{"candidates":[{"path":"thing","depth":1,"flavor":"linux"}]}"#);
+        assert_eq!(platform().as_deref(), Some("linux"));
+        // An earlier itch app without that table: read as before.
+        verdict(r#"{"candidates":null}"#);
+        conn.execute_batch("DROP TABLE uploads").unwrap();
+        assert_eq!(platform(), None);
     }
 
     #[test]

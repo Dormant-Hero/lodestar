@@ -37,3 +37,12 @@ CREATE TABLE caves (
     install_folder_name TEXT,
     custom BOOLEAN
 );
+CREATE TABLE uploads (
+    id INTEGER PRIMARY KEY,
+    filename TEXT,
+    channel_name TEXT,
+    type TEXT,
+    windows TEXT,
+    linux TEXT,
+    osx TEXT
+);

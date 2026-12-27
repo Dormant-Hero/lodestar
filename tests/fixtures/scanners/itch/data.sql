@@ -10,3 +10,6 @@ VALUES ('0b5ac1e5-6f2d-4a3e-9d4c-1a2b3c4d5e6f', 90058, 1, '2023-04-01T10:00:00.1
        ('a1b2c3d4-0000-4000-8000-00000000beef', 12345, 2, '2023-04-01T10:00:00Z', NULL, 0,
         '{"totalSize":10,"candidates":[{"path":"thing.exe","depth":1,"flavor":"windows","arch":"386","size":10}]}',
         10, 'games', 'windows-thing', 0);
+INSERT INTO uploads (id, filename, channel_name, type, windows, linux, osx)
+VALUES (1, 'celeste-linux.zip', 'linux', 'default', '', 'all', ''),
+       (2, 'thing-windows.zip', 'windows', 'default', 'all', '', '');
