@@ -1,7 +1,7 @@
 //! Memory cards that many games save on, as `AppState` handles them. Made-up cards and games in a test home;
 //! no emulator is started.
 
-use super::cards::{Now, OnCard, Pick, WHAT, count_line, folders_line, is_card_id, not_here};
+use super::cards::{Now, OnCard, Pick, WHAT, count_line, folders_line, is_card_id, names_of, not_here};
 use super::restore_tests::{World, put, world};
 use super::tests::settle;
 use super::*;
@@ -497,6 +497,73 @@ fn a_save_made_since_stays_on_the_card() {
     let mut on: Vec<&str> = on.iter().map(|s| s.folder.as_str()).collect();
     on.sort();
     assert_eq!(on, ["BADATA-SYSTEM", "BASLUS-12345SLOT1", "BASLUS-12345SLOT2", "BASLUS-12345SLOT3"]);
+}
+
+/// The same game sold in two countries is two games with saves of their own, whatever they are called.
+#[test]
+fn two_versions_of_a_game_go_back_one_by_one() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1))]);
+    let mut games = std::mem::take(&mut w.st.library.games);
+    games[1].name = "Quest".into();
+    w.st.library = crate::library::Library::new(games);
+    looked(&mut w);
+    let id = cards(&w)[0];
+    assert_eq!(w.st.card_games(id, true).unwrap(), "Quest (Europe), Quest (USA)");
+    w.st.back_up_game_saves(id);
+    listed(&mut w);
+    let b = w.st.backups_of(id).remove(0).path;
+    let file = w.home.join(CARDS).join("Mcd001.ps2");
+    put(&file, &card_of(5, 9));
+    question(&mut w, id, &b);
+    let (usa, europe) = ("Quest (USA)".to_string(), "Quest (Europe)".to_string());
+    assert_eq!(choices(&w, id, &b), [(europe.clone(), Now::Changed), (usa.clone(), Now::Changed)]);
+    let pick = Pick::Game(usa.clone());
+    let text = w.st.card_question(id, &b, 0, Some(&pick)).text;
+    assert!(text.starts_with("Only Quest (USA) goes back"), "{text}");
+    w.st.restore_part(id, b.clone(), &pick);
+    settle(&mut w.st);
+    let said = w.st.saves.restored.clone().unwrap().1.unwrap();
+    assert!(said.starts_with("Saves restored for Quest (USA)."), "{said}");
+    question(&mut w, id, &b);
+    assert_eq!(choices(&w, id, &b), [(europe, Now::Changed), (usa, Now::Same)]);
+}
+
+/// One of them came on the card since the backup: it is told apart too, and would be gone with the whole card.
+#[test]
+fn a_second_version_of_a_game_since_the_backup() {
+    let one = made_card(8, true, &[SYSTEM, ("BASLUS-12345QUEST", &[("save", 10, 1)])]);
+    let mut w = setup(&[("Mcd001.ps2", &one)]);
+    let mut games = std::mem::take(&mut w.st.library.games);
+    games[1].name = "Quest".into();
+    w.st.library = crate::library::Library::new(games);
+    looked(&mut w);
+    let id = cards(&w)[0];
+    assert_eq!(w.st.card_games(id, true).unwrap(), "Quest");
+    w.st.back_up_game_saves(id);
+    listed(&mut w);
+    let b = w.st.backups_of(id).remove(0).path;
+    put(&w.home.join(CARDS).join("Mcd001.ps2"), &card_of(1, 1));
+    let said = question(&mut w, id, &b);
+    assert!(said.contains("will be gone from the card: Quest (Europe)."), "{said}");
+    assert_eq!(choices(&w, id, &b), [("Quest (USA)".into(), Now::Same)]);
+}
+
+#[test]
+fn games_of_one_name_are_told_apart() {
+    let name = |of: &[&str], titles: &[(&str, &str)]| {
+        let titles = titles.iter().map(|(s, n)| (s.to_string(), n.to_string())).collect();
+        let names = names_of(of.iter().copied(), &titles);
+        of.iter().map(|f| names.get(*f).cloned().unwrap_or_default()).collect::<Vec<_>>()
+    };
+    let (us, us2, eu, jp) = ("BASLUS-12345A", "BASCUS-97777A", "BESLES-54321A", "BISLPM-65432A");
+    let titles = &[("SLUS12345", "Quest"), ("SCUS97777", "Quest"), ("SLES54321", "Quest"), ("SLPM65432", "Quest")];
+    // Alone, or with more saves of its own, it is just called that.
+    assert_eq!(name(&[us, "BASLUS-12345B", "BADATA-SYSTEM"], titles), ["Quest", "Quest", ""]);
+    assert_eq!(name(&[us, eu, jp], titles), ["Quest (USA)", "Quest (Europe)", "Quest (Japan)"]);
+    // Two from one country, or one that is called so already: by their numbers.
+    assert_eq!(name(&[us, us2, eu], titles), ["Quest (SLUS-12345)", "Quest (SCUS-97777)", "Quest (Europe)"]);
+    let titles = &[("SLUS12345", "Quest"), ("SCUS97777", "Quest (USA)"), ("SLES54321", "Quest")];
+    assert_eq!(name(&[us, us2, eu], titles), ["Quest (SLUS-12345)", "Quest (USA)", "Quest (Europe)"]);
 }
 
 /// With nothing on the card here to keep, or nothing known of it, only the whole card is offered.

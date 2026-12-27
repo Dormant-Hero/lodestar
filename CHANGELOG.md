@@ -26,8 +26,9 @@
   played a PlayStation 2 game in PCSX2, and with "Back up all", when something on it changed. A card can have its own
   choice of when it is backed up and how long its backups are kept.
 - **Restore one game from a memory card, or the whole card.** Pick a game in a card's backup and only its saves go back:
-  every other game on the card stays as it is. For the whole card, Lodestar first names the games that changed since that
-  backup. Either way the card as it is now is backed up first. Restoring several games at once leaves memory cards alone.
+  every other game on the card stays as it is, also the same game from another country. For the whole card, Lodestar
+  first names the games that changed since that backup. Either way the card as it is now is backed up first. Restoring
+  several games at once leaves memory cards alone.
 - A PlayStation 2 game's page says which card its saves are on. Cards that PCSX2 keeps as folders, and save states,
   aren't backed up yet.
 - **Backups missed while the backup folder was away are caught up on.** Play while its drive isn't connected, and the

@@ -280,44 +280,62 @@ impl OnCard {
     }
 }
 
-/// The names of the games with these saves, each once. (Not the console's own settings.)
-fn titles_of<'a>(folders: impl Iterator<Item = &'a str>, titles: &Titles) -> Vec<String> {
-    let mut out: Vec<String> = vec![];
-    for folder in folders.filter(|f| !ps2card::is_system(f)) {
+/// Where a game with this number was sold, when the number says so.
+fn sold_in(serial: &str) -> Option<&'static str> {
+    match serial.as_bytes() {
+        [b'S', _, b'U', ..] => Some("USA"),
+        [b'S', _, b'E', ..] => Some("Europe"),
+        [b'S', _, b'P', ..] => Some("Japan"),
+        _ => None,
+    }
+}
+
+/// What the game of each of these saves is called, by the save's folder. (Not the console's own settings.) Two
+/// numbers are two games, each with its own saves: when they have one name, it says which is which.
+pub(super) fn names_of<'a>(folders: impl Iterator<Item = &'a str>, titles: &Titles) -> HashMap<String, String> {
+    let of = |folder: &'a str| {
         let serial = ps2card::serial(folder);
         let known = serial.and_then(|s| titles.get(&crate::emulation::romdb::norm_serial(s)).cloned());
-        // ("Quest (USA)": where it was sold says nothing here.)
+        // ("Quest (USA)": where it was sold says nothing yet.)
         let listed = || {
             let all = crate::emulation::romdb::by_serial("Sony - PlayStation 2", serial?);
             Some(all.first()?.name.split(" (").next()?.to_string())
         };
-        let name = known.or_else(listed).unwrap_or_else(|| folder.to_string());
-        if !out.contains(&name) {
-            out.push(name);
-        }
-    }
-    out.sort_by_key(|n| n.to_lowercase());
+        (folder, serial, known.or_else(listed).unwrap_or_else(|| folder.to_string()))
+    };
+    let all: Vec<(&str, Option<&str>, String)> = folders.filter(|f| !ps2card::is_system(f)).map(of).collect();
+    let told = |(folder, serial, name): &(&str, Option<&str>, String)| {
+        let of_name = all.iter().filter(|(.., n)| n == name);
+        let numbers: HashSet<&str> = of_name.map(|(folder, serial, _)| serial.unwrap_or(folder)).collect();
+        let Some(serial) = serial.filter(|_| numbers.len() > 1) else { return (folder.to_string(), name.clone()) };
+        let with = |what: &str| format!("{name} ({what})");
+        let only = |place: &&str| {
+            numbers.iter().filter(|n| sold_in(n) == Some(*place)).count() == 1
+                && !all.iter().any(|(.., n)| *n == with(place))
+        };
+        (folder.to_string(), with(sold_in(serial).filter(only).unwrap_or(serial)))
+    };
+    all.iter().map(told).collect()
+}
+
+/// Each once, in order.
+fn in_order(names: impl Iterator<Item = String>) -> Vec<String> {
+    let each: HashSet<String> = names.collect();
+    let mut out: Vec<String> = each.into_iter().collect();
+    out.sort_by_cached_key(|n| (n.to_lowercase(), n.clone()));
     out
 }
 
-/// The games with these saves, each with its folders.
-fn games_of(saves: &[Save], titles: &Titles) -> Vec<(String, Vec<String>)> {
-    let name = |s: &Save| titles_of(std::iter::once(s.folder.as_str()), titles).pop();
-    let mut out: Vec<(String, Vec<String>)> = vec![];
-    for s in saves {
-        let Some(name) = name(s) else { continue };
-        match out.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, folders)) => folders.push(s.folder.clone()),
-            None => out.push((name, vec![s.folder.clone()])),
-        }
-    }
-    out.sort_by_cached_key(|(n, _)| n.to_lowercase());
-    out
+/// The games with these saves, each with its folders. `names`: see [`names_of`].
+fn games_of(saves: &[Save], names: &HashMap<String, String>) -> Vec<(String, Vec<String>)> {
+    let its = |name: &String| saves.iter().map(|s| s.folder.clone()).filter(|f| names.get(f) == Some(name)).collect();
+    let all = in_order(saves.iter().filter_map(|s| names.get(&s.folder).cloned()));
+    all.into_iter().map(|name| (name.clone(), its(&name))).collect()
 }
 
 /// The games in a backup of the card, as they are to those on it now.
-fn in_backup(then: &[Save], now: &[Save], titles: &Titles) -> Vec<InBackup> {
-    let on_card = games_of(now, titles);
+fn in_backup(then: &[Save], now: &[Save], names: &HashMap<String, String>) -> Vec<InBackup> {
+    let on_card = games_of(now, names);
     let same = |f: &String| then.iter().find(|s| s.folder == *f) == now.iter().find(|s| s.folder == *f);
     let of = |(name, folders): (String, Vec<String>)| {
         let here = on_card.iter().find(|(n, _)| *n == name).map(|(_, f)| f.as_slice()).unwrap_or_default();
@@ -329,7 +347,7 @@ fn in_backup(then: &[Save], now: &[Save], titles: &Titles) -> Vec<InBackup> {
         let more = here.iter().any(|f| !folders.contains(f));
         InBackup { name, folders, now: state, more }
     };
-    games_of(then, titles).into_iter().map(of).collect()
+    games_of(then, names).into_iter().map(of).collect()
 }
 
 /// The cards here: reads PCSX2's settings and each card's list of saves.
@@ -346,7 +364,7 @@ fn look(reg: &Registry, titles: &Titles) -> Vec<Card> {
         Card {
             written,
             serials: serials.collect(),
-            games: titles_of(folders.into_iter(), titles),
+            games: in_order(names_of(folders.into_iter(), titles).into_values()),
             game: card::item(&c, &reg.home),
             on: c.on,
         }
@@ -381,12 +399,14 @@ fn changes(backup: &Path, file: &Path, titles: &Titles) -> Answer {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (vec![], false),
         _ => return Err(Blind::Card),
     };
-    let games = if formatted { in_backup(&then, &now, titles) } else { vec![] };
+    // (Of both together: a game is called the same in the backup and on the card.)
+    let called = names_of(then.iter().chain(&now).map(|s| s.folder.as_str()), titles);
+    let games = if formatted { in_backup(&then, &now, &called) } else { vec![] };
     let same = then == now;
     let empty = !now.iter().any(|s| !ps2card::is_system(&s.folder));
     let Compared { changed, new } = ps2card::compare(&then, &now);
     let gone = ps2card::compare(&now, &then).new;
-    let names = |v: &[Save]| titles_of(v.iter().map(|s| s.folder.as_str()), titles);
+    let names = |v: &[Save]| in_order(v.iter().filter_map(|s| called.get(&s.folder).cloned()));
     let (in_backup, on_card) = (names(&then), names(&now));
     // (A game may have several saves: one more, or one less, is a change to the game.)
     let (more, new) = names(&new).into_iter().partition(|n| in_backup.contains(n));
