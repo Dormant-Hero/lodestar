@@ -242,4 +242,7 @@ pub fn compare(then: &[Save], now: &[Save]) -> Compared {
 }
 
 #[cfg(test)]
+mod put;
+
+#[cfg(test)]
 pub(crate) mod tests;
