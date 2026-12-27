@@ -118,6 +118,8 @@ pub enum Doubt {
     Older,
     /// A backup was put back by hand there.
     PutBack,
+    /// One was put back by hand here since: the player wanted these.
+    PutBackHere,
     /// The game runs in a new Wine prefix there.
     NewPlace,
     /// Most of the files here would go.
@@ -139,7 +141,15 @@ pub enum Stand {
 }
 
 /// How `theirs` (all of the other PC's: `state`) stand to `here`. `away`: the files here that would be put away.
-pub fn stand(note: Option<&Note>, here: &[Here], theirs: &[Theirs], state: &State, away: &[PathBuf]) -> Stand {
+/// `by_hand`: when a backup was last put back here (below 0: that can't be told).
+pub fn stand(
+    note: Option<&Note>,
+    here: &[Here],
+    theirs: &[Theirs],
+    state: &State,
+    away: &[PathBuf],
+    by_hand: Option<i64>,
+) -> Stand {
     let now: HashMap<&PathBuf, &Here> = here.iter().map(|h| (&h.path, h)).collect();
     let coming: BTreeSet<&PathBuf> = theirs.iter().map(|t| &t.path).collect();
     let same = theirs.iter().all(|t| now.get(&t.path).is_some_and(|h| h.sha == t.sha));
@@ -181,6 +191,9 @@ pub fn stand(note: Option<&Note>, here: &[Here], theirs: &[Theirs], state: &Stat
     doubt(before.bytes > state.bytes.saturating_mul(crate::saves::store::FAR_MORE), Doubt::FarLess);
     doubt(note.earlier.contains(&state.digest), Doubt::Older);
     doubt(state.by_hand.is_some() && state.by_hand != before.by_hand, Doubt::PutBack);
+    // (These may be what the note has because they were put back: word that the other PC had taken newer ones from
+    // here can get lost.)
+    doubt(by_hand.is_some_and(|t| t < 0 || t >= note.at), Doubt::PutBackHere);
     doubt(before.holds() && state.place != before.place, Doubt::NewPlace);
     doubt(away.len() * 2 > here.len(), Doubt::MostGo);
     let replaced = |t: &Theirs| {

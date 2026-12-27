@@ -562,6 +562,29 @@ fn a_backup_put_back_there_is_asked_about() {
     desk.get(&lap, false).unwrap();
 }
 
+/// The laptop took newer saves from here, and word of it got lost. Then an older backup is put back here: the
+/// laptop's aren't newer than that, though the note has just these.
+#[test]
+fn a_backup_put_back_here_is_asked_about() {
+    let (desk, lap) = (pc("4"), pc("12"));
+    let job = |j: Job| {
+        let mut list = Some((desk.ctx.paths.cache_dir.clone(), list()));
+        do_job(&desk.ctx, j, &mut list, &desk.running, &|_| {}, &|| false);
+    };
+    desk.save("slot.sav", "one");
+    lap.get(&desk, false).unwrap();
+    job(Job::Backup { games: vec![desk.game.clone()], kind: Kind::Manual, by_hand: true });
+    let old = desk.undos().remove(0).path;
+    let noted = desk.note.borrow().clone();
+    desk.save("slot.sav", "two");
+    lap.get(&desk, false).unwrap();
+    *desk.note.borrow_mut() = noted;
+    job(Job::Restore { game: desk.game.clone(), backup: old, agreed: vec![] });
+    put(&desk.saves().join("slot.sav"), "one");
+    assert_eq!(desk.get(&lap, false).unwrap_err(), Stand::Ask(vec![Doubt::PutBackHere]));
+    assert_eq!(desk.all(), saves(&[("slot.sav", "one")]));
+}
+
 /// A file here that isn't sent (settings), which the other PC takes for a save.
 #[test]
 fn a_file_that_isnt_a_save_here_is_asked_about() {

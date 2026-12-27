@@ -354,6 +354,7 @@ fn doubt_line(d: Doubt, pc: &str) -> Option<String> {
         Doubt::FarLess => format!("{pc}'s saves are much smaller than before. Was the game started anew there?"),
         Doubt::Older => format!("{pc}'s saves are the same as at an earlier time."),
         Doubt::PutBack => format!("A backup was restored on {pc}."),
+        Doubt::PutBackHere => "You restored a backup on this PC.".into(),
         Doubt::NewPlace => format!("The game was set up anew on {pc}."),
         Doubt::MostGo => format!("Most of the save files on this PC aren't on {pc} any more."),
         Doubt::OnlyHere => "It would replace a file that only this PC has.".into(),

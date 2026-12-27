@@ -374,7 +374,7 @@ impl OnePc<'_> {
         let note = came.note.as_ref();
         let away = note::put_away(note, &here, &theirs, false, may_go);
         let away_asked = note::put_away(note, &here, &theirs, true, may_go);
-        let stand = note::stand(note, &here, &theirs, &state, &away);
+        let stand = note::stand(note, &here, &theirs, &state, &away, self.by_hand());
 
         let same: BTreeMap<&PathBuf, &str> = theirs.iter().map(|t| (&t.path, t.sha.as_str())).collect();
         let mine =

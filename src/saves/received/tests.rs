@@ -29,7 +29,7 @@ fn note(files: &[(&str, &str)]) -> Note {
 fn stands(n: Option<&Note>, h: &[(&str, &str)], t: &[(&str, &str)]) -> Stand {
     let (h, theirs) = (here(h), theirs(t));
     let away = put_away(n, &h, &theirs, false, |_| true);
-    stand(n, &h, &theirs, &state(t), &away)
+    stand(n, &h, &theirs, &state(t), &away, None)
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn a_change_there_that_looks_odd_is_asked_about() {
         let (h, th) = (here(&old), theirs(t));
         let mut s = state(t);
         change(&mut s);
-        stand(Some(n), &h, &th, &s, &put_away(Some(n), &h, &th, false, |_| true))
+        stand(Some(n), &h, &th, &s, &put_away(Some(n), &h, &th, false, |_| true), None)
     };
     assert_eq!(with(&n, &new, &|_| {}), Stand::Newer);
     let ask = |d: &[Doubt]| Stand::Ask(d.to_vec());
@@ -81,6 +81,21 @@ fn a_change_there_that_looks_odd_is_asked_about() {
     let mut apart = n.clone();
     apart.mine.get_mut("<home>/s/a").unwrap().both = false;
     assert_eq!(with(&apart, &new, &|_| {}), ask(&[Doubt::OnlyHere]));
+}
+
+/// Put back by hand here since the note was made, these are what the player wants, though the note has them too.
+#[test]
+fn saves_put_back_here_since_are_asked_about() {
+    let (old, new) = ([("a", "1")], [("a", "2")]);
+    let with = |at: i64, by_hand| {
+        let n = Note { at, ..note(&old) };
+        stand(Some(&n), &here(&old), &theirs(&new), &state(&new), &[], by_hand)
+    };
+    assert_eq!(with(10, None), Stand::Newer);
+    assert_eq!(with(10, Some(9)), Stand::Newer, "settled since");
+    for t in [10, 11, -1] {
+        assert_eq!(with(10, Some(t)), Stand::Ask(vec![Doubt::PutBackHere]), "{t}");
+    }
 }
 
 #[test]
