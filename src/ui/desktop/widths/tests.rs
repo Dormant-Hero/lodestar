@@ -1,0 +1,278 @@
+use super::*;
+use crate::config::DesktopView;
+use crate::library::Library;
+use crate::model::Source;
+use crate::theme::parts::Part;
+use crate::ui::desktop::tests::fake_game;
+use egui::{Event, PointerButton, pos2};
+
+/// The desktop window over a home of its own, drawn frame by frame.
+struct Window {
+    ui: DesktopUi,
+    st: AppState,
+    width: f32,
+    /// What the panels' ids start from.
+    root: Id,
+    dir: tempfile::TempDir,
+}
+
+impl Window {
+    fn new(view: DesktopView) -> Window {
+        let dir = tempfile::tempdir().unwrap();
+        let st = AppState::for_test(dir.path());
+        let mut w = Window::over(st, dir);
+        w.st.config.desktop.view = view;
+        w.settle();
+        w
+    }
+
+    fn over(mut st: AppState, dir: tempfile::TempDir) -> Window {
+        st.library = Library::new((1..=30).map(|i| fake_game(i, &format!("Game {i}"), Source::Steam)).collect());
+        Window { ui: DesktopUi::new(), st, width: 1480.0, root: Id::NULL, dir }
+    }
+
+    /// Quit and start again: only what is in the settings file is left.
+    fn restart(mut self) -> Window {
+        self.st.save_config();
+        let Window { width, dir, st, .. } = self;
+        drop(st);
+        let mut w = Window { width, ..Window::over(AppState::for_test_from_saved(dir.path()), dir) };
+        w.settle();
+        w
+    }
+
+    fn frame(&mut self, events: Vec<Event>) {
+        let ctx = self.st.ctx().clone();
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(self.width, 900.0)));
+        let input = egui::RawInput { events, screen_rect, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            self.root = ui.scope_id();
+            self.ui.show(ui, &mut self.st);
+        });
+        out.textures_delta.clear();
+    }
+
+    /// Enough frames for a panel to slide in or out.
+    fn settle(&mut self) {
+        for _ in 0..30 {
+            self.frame(vec![]);
+        }
+    }
+
+    fn resize(&mut self, width: f32) {
+        self.width = width;
+        self.settle();
+    }
+
+    fn theme(&mut self, key: &str) {
+        self.st.use_theme(Part::Desktop, key);
+        assert_eq!(self.st.desktop_theme.key, key);
+        self.settle();
+    }
+
+    fn drawn(&self, panel: SidePanel) -> Rect {
+        let salt = match panel {
+            SidePanel::Sidebar => "ls_explorer",
+            SidePanel::List => "ls_details_list",
+            SidePanel::Details => "ls_details_panel",
+        };
+        PanelState::load(self.st.ctx(), self.root.with(salt)).expect("the panel was drawn").outer_rect
+    }
+
+    /// How wide the panel was drawn.
+    fn width_of(&self, panel: SidePanel) -> f32 {
+        self.drawn(panel).width()
+    }
+
+    /// The width in the settings for the theme in use.
+    fn kept(&self, panel: SidePanel) -> Option<f32> {
+        self.st.config.desktop.panel_width(self.st.desktop_identity().unwrap(), panel)
+    }
+
+    /// Take the panel's edge, from inside it, and move it until the panel is `by` wider.
+    fn pull(&mut self, panel: SidePanel, by: f32) -> Pos2 {
+        let r = self.drawn(panel);
+        let (edge, out) = if panel == SidePanel::Details { (r.left(), -1.0) } else { (r.right(), 1.0) };
+        let at = |t: f32| pos2(edge + out * by * t, 500.0);
+        let grab = pos2(edge - out * 2.0, 500.0);
+        self.frame(vec![Event::PointerMoved(grab)]);
+        self.frame(vec![button(grab, true)]);
+        for i in 1..=8 {
+            self.frame(vec![Event::PointerMoved(at(i as f32 / 8.0))]);
+        }
+        at(1.0)
+    }
+
+    /// Flick the panel shut: the last move and the release arrive in one frame.
+    fn flick_shut(&mut self, panel: SidePanel) {
+        self.pull(panel, -20.0);
+        let at = pos2(if panel == SidePanel::Details { self.width - 5.0 } else { 5.0 }, 500.0);
+        self.frame(vec![Event::PointerMoved(at), button(at, false)]);
+        self.settle();
+    }
+
+    fn drag(&mut self, panel: SidePanel, by: f32) {
+        let at = self.pull(panel, by);
+        self.frame(vec![button(at, false)]);
+        self.settle();
+    }
+}
+
+fn button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() }
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1.0
+}
+
+#[test]
+fn a_dragged_width_is_there_again_after_a_restart() {
+    for (view, panel) in [
+        (DesktopView::Grid, SidePanel::Sidebar),
+        (DesktopView::List, SidePanel::Sidebar),
+        (DesktopView::Details, SidePanel::Sidebar),
+        (DesktopView::Grid, SidePanel::Details),
+        (DesktopView::List, SidePanel::Details),
+        (DesktopView::Details, SidePanel::List),
+    ] {
+        let mut w = Window::new(view);
+        let usual = w.width_of(panel);
+        w.drag(panel, 70.0);
+        assert!(near(w.width_of(panel), usual + 70.0), "{view:?} {panel:?}: {}", w.width_of(panel));
+        assert!(w.ui.config_dirty.is_some(), "the settings are saved soon after");
+        let dragged = w.width_of(panel);
+        let w = w.restart();
+        assert_eq!(w.width_of(panel), dragged, "{view:?} {panel:?}");
+        let others = [SidePanel::Sidebar, SidePanel::List, SidePanel::Details].into_iter().filter(|p| *p != panel);
+        assert!(others.into_iter().all(|p| w.kept(p).is_none()), "{view:?} {panel:?}");
+    }
+}
+
+/// The first frame already has the kept width: nothing jumps at the start.
+#[test]
+fn the_window_opens_at_the_kept_width() {
+    let mut w = Window::new(DesktopView::Grid);
+    w.drag(SidePanel::Sidebar, 50.0);
+    let dragged = w.kept(SidePanel::Sidebar).expect("kept");
+    w.st.save_config();
+    let Window { dir, st, .. } = w;
+    drop(st);
+    let mut w = Window::over(AppState::for_test_from_saved(dir.path()), dir);
+    w.frame(vec![]);
+    assert_eq!(w.width_of(SidePanel::Sidebar), dragged);
+}
+
+#[test]
+fn a_width_is_kept_only_once_the_edge_is_let_go() {
+    let mut w = Window::new(DesktopView::Grid);
+    let usual = w.width_of(SidePanel::Sidebar);
+    let at = w.pull(SidePanel::Sidebar, 60.0);
+    assert!(w.st.config.desktop.theme_choices.is_empty() && w.ui.config_dirty.is_none(), "while it is dragged");
+    w.frame(vec![button(at, false)]);
+    let kept = w.kept(SidePanel::Sidebar).expect("kept");
+    assert!(near(kept, usual + 60.0), "{kept}");
+}
+
+/// Without a drag nothing is kept and no panel is anywhere but where it was, whatever the
+/// window's size, the view, the theme, or a click on an edge.
+#[test]
+fn nothing_is_kept_without_a_drag() {
+    let mut w = Window::new(DesktopView::Grid);
+    w.theme("Lodestar");
+    let usual = w.width_of(SidePanel::Sidebar);
+    let before = toml::to_string_pretty(&w.st.config).unwrap();
+    for width in [900.0, 700.0, 2400.0, 1480.0] {
+        for view in [DesktopView::Grid, DesktopView::List, DesktopView::Details] {
+            w.st.config.desktop.view = view;
+            w.resize(width);
+        }
+    }
+    w.theme("Lodestar Ambient");
+    w.theme("Lodestar");
+    w.st.config.desktop.view = DesktopView::Grid;
+    w.settle();
+    let edge = pos2(w.drawn(SidePanel::Sidebar).right(), 500.0);
+    w.frame(vec![Event::PointerMoved(edge)]);
+    w.frame(vec![button(edge, true)]);
+    w.frame(vec![button(edge, false)]);
+    w.settle();
+    assert_eq!(w.width_of(SidePanel::Sidebar), usual);
+    assert_eq!(toml::to_string_pretty(&w.st.config).unwrap(), before);
+}
+
+#[test]
+fn each_theme_has_its_own_widths() {
+    let mut w = Window::new(DesktopView::Grid);
+    let widths = |w: &Window| (w.width_of(SidePanel::Sidebar), w.width_of(SidePanel::Details));
+    let usual = widths(&w);
+    w.drag(SidePanel::Sidebar, 80.0);
+    w.drag(SidePanel::Details, -40.0);
+    let first = widths(&w);
+    assert!(near(first.0, usual.0 + 80.0) && near(first.1, usual.1 - 40.0), "{first:?}");
+    w.theme("Lodestar Ambient");
+    assert_eq!(widths(&w), usual);
+    w.drag(SidePanel::Sidebar, 30.0);
+    let second = widths(&w);
+    assert!(near(second.0, usual.0 + 30.0) && second.1 == usual.1, "{second:?}");
+    w.theme("Lodestar");
+    assert_eq!(widths(&w), first);
+    w.theme("Lodestar Ambient");
+    assert_eq!(widths(&w.restart()), second);
+}
+
+/// A small window draws a kept width smaller but doesn't change it, not even when the player
+/// pulls at the edge without room to move it.
+#[test]
+fn a_width_the_window_forced_is_never_kept() {
+    let mut w = Window::new(DesktopView::Grid);
+    w.drag(SidePanel::Details, 200.0);
+    let dragged = w.kept(SidePanel::Details).expect("kept");
+    assert!(near(dragged, 580.0), "{dragged}");
+    w.resize(900.0);
+    let forced = 900.0 - w.width_of(SidePanel::Sidebar) - 240.0;
+    assert_eq!(w.width_of(SidePanel::Details), forced, "the games keep 240");
+    w.drag(SidePanel::Details, 90.0);
+    assert_eq!(w.kept(SidePanel::Details), Some(dragged));
+    w.resize(2400.0);
+    assert_eq!(w.width_of(SidePanel::Details), dragged);
+    w.resize(900.0);
+    let mut w = w.restart();
+    assert_eq!(w.width_of(SidePanel::Details), forced);
+    w.resize(1480.0);
+    assert_eq!(w.width_of(SidePanel::Details), dragged);
+    // A drag there is a choice like any other.
+    w.resize(900.0);
+    w.drag(SidePanel::Details, -60.0);
+    let chosen = w.kept(SidePanel::Details).expect("kept");
+    assert!(near(chosen, forced - 60.0), "{chosen}");
+}
+
+/// Pulling the edge past the smallest width closes the panel, as it always did, slowly or in
+/// one flick; shown again, it is as wide as before.
+#[test]
+fn a_panel_hidden_and_shown_again_has_its_kept_width() {
+    for (panel, flick) in [
+        (SidePanel::Sidebar, false),
+        (SidePanel::Sidebar, true),
+        (SidePanel::Details, false),
+        (SidePanel::Details, true),
+    ] {
+        let mut w = Window::new(DesktopView::Grid);
+        w.drag(panel, 60.0);
+        let dragged = w.width_of(panel);
+        if flick {
+            w.flick_shut(panel);
+        } else {
+            w.drag(panel, 40.0 - dragged);
+        }
+        let shown = w.st.config.desktop.show_sidebar && w.st.config.desktop.show_details_panel;
+        assert!(!shown, "{panel:?} is closed");
+        assert_eq!(w.kept(panel), Some(dragged), "{panel:?}");
+        let mut w = w.restart();
+        w.st.config.desktop.show_sidebar = true;
+        w.st.config.desktop.show_details_panel = true;
+        w.settle();
+        assert_eq!(w.width_of(panel), dragged, "{panel:?}");
+    }
+}
