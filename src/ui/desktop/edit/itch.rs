@@ -20,6 +20,11 @@ impl EditDlg {
 
     /// Proton is chosen, but not which program it runs.
     pub(super) fn itch_problem(&self) -> Option<String> {
+        let install = self.installs.iter().find_map(|i| i.install_dir.as_deref());
+        let prefix = self.itch.prefix.as_deref().filter(|_| self.itch_proton().is_some());
+        if let Some(why) = prefix.and_then(|p| crate::launch::itch::prefix_problem(p, install)) {
+            return Some(why.into());
+        }
         let unknown = self.itch_game()?.held == Some(ItchHeld::NoProgram) && self.itch.program.is_none();
         (unknown && self.itch_proton().is_some())
             .then(|| "Installation: choose the game's program to start it with Proton".into())

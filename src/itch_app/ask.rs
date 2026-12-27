@@ -266,10 +266,22 @@ impl AppState {
 
     fn itch_look(&mut self, id: GameId) {
         let Some(g) = self.library.get(id) else { return };
+        let prefix = self.itch_prefix(g);
+        if let Some(why) = prefix.and_then(|p| crate::launch::itch::prefix_problem(&p, g.install_dir.as_deref())) {
+            self.itch.ask = None;
+            self.notify_error(why);
+            return;
+        }
         let fetch = played(g) > PLAYED;
         let ways = self.itch_ways(g);
         self.itch.ask = Some(Ask { id, kind: AskKind::Looking });
         self.saves_send(Job::ItchLook { ways, fetch });
+    }
+
+    /// The prefix `g` starts in with Proton.
+    fn itch_prefix(&self, g: &Game) -> Option<PathBuf> {
+        let own = g.installs.iter().find(|i| i.via == Install::PROTON)?;
+        ItchProton::of(&g.edits.itch.over(&own.launch)).prefix
     }
 
     fn itch_ways(&self, g: &Game) -> Ways {

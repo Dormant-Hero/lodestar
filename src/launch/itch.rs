@@ -21,6 +21,9 @@ pub(super) fn with_proton(
         bail!("Lodestar can't find the game's program. Choose it in Edit → Installation, or pick the itch app there.");
     }
     let home = host.home.clone().unwrap_or_else(|| PathBuf::from("/"));
+    if runs.prefix.as_deref().is_some_and(|p| not_its_own(p, &home, game.install_dir.as_deref())) {
+        bail!(NOT_ITS_OWN);
+    }
     let build = build(&runs, game.edits.itch.proton.is_some(), || cached_protons(&home));
     let Some(build) = build else {
         bail!("No Proton found. Install one in Steam, or GE-Proton with ProtonUp-Qt, to start this game.");
@@ -32,6 +35,32 @@ pub(super) fn with_proton(
         notes.push(format!("The Proton build it used is gone: it runs with {}.", build.name));
     }
     Ok(ItchProton { proton: Some(build.path), ..Default::default() }.over(spec))
+}
+
+const NOT_ITS_OWN: &str =
+    "The Wine prefix set for this game is in or around the itch app's folders. Choose another in Edit → Installation.";
+
+/// Why a game installed in `install` can't have the prefix `prefix`.
+pub(crate) fn prefix_problem(prefix: &Path, install: Option<&Path>) -> Option<&'static str> {
+    let home = super::host().home.as_deref()?;
+    not_its_own(prefix, home, install).then_some(NOT_ITS_OWN)
+}
+
+/// Whether `prefix` is one of the itch app's folders (the Windows folder all its games share, too) or the game's
+/// `install` folder, is in one, or has one in it: Proton would write there.
+fn not_its_own(prefix: &Path, home: &Path, install: Option<&Path>) -> bool {
+    let at = real(prefix);
+    let its = [".wine", ".config/itch", ".var/app/io.itch.itch"].map(|p| home.join(p));
+    its.iter().map(PathBuf::as_path).chain(install).map(real).any(|x| at.starts_with(&x) || x.starts_with(&at))
+}
+
+/// `p` with its links followed, as far as it is there.
+fn real(p: &Path) -> PathBuf {
+    match (std::fs::canonicalize(p), p.parent(), p.file_name()) {
+        (Ok(p), ..) => p,
+        (_, Some(up), Some(name)) => real(up).join(name),
+        _ => p.to_path_buf(),
+    }
 }
 
 /// How `game` is started with Proton now, for making its prefix before that.
@@ -166,6 +195,33 @@ mod tests {
         make_prefix(&own).unwrap();
         let (script, ..) = prefix_script(&launch(None)).unwrap();
         assert!(script.ends_with("/one/proton run wineboot -u"), "{script}");
+    }
+
+    #[test]
+    fn a_prefix_is_never_one_of_the_itch_apps_folders() {
+        let t = tempfile::tempdir().unwrap();
+        let at = |p: &str| t.path().join(p);
+        fs::create_dir_all(at(".wine/drive_c")).unwrap();
+        fs::create_dir_all(at("games/valley")).unwrap();
+        std::os::unix::fs::symlink(at(".wine"), at("linked")).unwrap();
+        let bad = |p: &str| not_its_own(&at(p), t.path(), Some(&at("games/valley")));
+        for p in [
+            ".wine",
+            ".wine/drive_c",
+            "linked",
+            "linked/new",
+            "",
+            ".var",
+            ".var/app/io.itch.itch/data",
+            ".config/itch/prefix",
+            "games",
+            "games/valley/pfx",
+        ] {
+            assert!(bad(p), "{p}");
+        }
+        for p in ["Games/Lodestar/Valley", "games/valley 2", ".wine-valley", ".var/app/other"] {
+            assert!(!bad(p), "{p}");
+        }
     }
 
     #[test]
