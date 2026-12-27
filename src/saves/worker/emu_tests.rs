@@ -501,3 +501,63 @@ fn saves_go_from_one_retroarch_to_another_kind_of_it() {
     assert!(compared.try_recv().unwrap().is_err());
     assert!(!lap.ra.join("saves/VBA-M").exists() && !lap.ra.join("saves/mGBA/Quest.srm").exists());
 }
+
+/// PCSX2 with a memory card in a made-up home: the item that is backed up, and the card's file.
+fn card_home() -> (Home, GameInfo, PathBuf) {
+    use crate::saves::emu::{card, pcsx2, ps2card};
+    let mut h = home("sony_playstation2", "ps2/Quest.iso", &[]);
+    let kind = crate::emulation::detect::InstallKind::Binary { path: h.home.join("bin/pcsx2-qt") };
+    h.reg.emulators = vec![pcsx2::tests::pcsx2(kind, "")];
+    let file = write(&h.home.join(".config/PCSX2/memcards/Mcd001.ps2"), &a_card(1));
+    let found = pcsx2::CardFile { path: file.clone(), name: "PCSX2 memory card 1".into(), on: pcsx2::On::Saves(None) };
+    assert!(ps2card::read_file(&file).is_ok());
+    let mut info = GameInfo::of(&card::item(&found, &h.home), &Default::default());
+    // (The library's games: the card isn't one of them.)
+    info.emu = Some(crate::saves::emu::EmuGame { game: Arc::new(card::item(&found, &h.home)), ..h.emu() });
+    (h, info, file)
+}
+
+fn a_card(day: u8) -> Vec<u8> {
+    crate::saves::emu::ps2card::tests::card(8, true, &[("BASLUS-12345QUEST", &[("save", 10, day)])])
+}
+
+/// PCSX2 started at any moment while a card is put back, also with the new one in its place already: the old card
+/// is there again, whole.
+#[test]
+fn an_emulator_started_during_the_swap_gets_the_old_card() {
+    let (h, card, file) = card_home();
+    job(&h, Job::Backup { games: vec![card.clone()], kind: Kind::Manual, by_hand: true });
+    let b = store::list_game(&h.home.join("backups"), &card.game, &Default::default()).remove(0).path;
+    let exe = h.home.join("bin/pcsx2-qt");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::copy("/bin/sleep", &exe).unwrap();
+    crate::test_support::chmod_exe(&exe);
+    fs::write(&file, a_card(2)).unwrap();
+    let open = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mut stopped = 0;
+    for nth in 1.. {
+        let (mut n, exe, started) = (0, exe.clone(), open.clone());
+        WHEN_LOOKED.set(Some(Box::new(move || {
+            n += 1;
+            if n == nth {
+                *started.borrow_mut() = Some(std::process::Command::new(&exe).arg("60").spawn().unwrap());
+            }
+        })));
+        let got = job(&h, Job::Restore { game: card.clone(), backup: b.clone(), agreed: vec![] });
+        WHEN_LOOKED.set(None);
+        let r = got.into_iter().find_map(|d| if let Done::Restored { result, .. } = d { Some(result) } else { None });
+        let r = r.expect("a result");
+        let Some(mut pcsx2) = open.borrow_mut().take() else {
+            r.unwrap();
+            break;
+        };
+        pcsx2.kill().unwrap();
+        pcsx2.wait().unwrap();
+        assert!(r.unwrap_err().contains("Close it first"), "{nth}");
+        assert!(fs::read(&file).unwrap() == a_card(2), "{nth}");
+        stopped += 1;
+    }
+    // Before the copy, before the swap, during it, and after the card's turn.
+    assert_eq!(stopped, 4);
+    assert!(fs::read(&file).unwrap() == a_card(1));
+}

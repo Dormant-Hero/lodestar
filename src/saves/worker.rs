@@ -1027,6 +1027,8 @@ impl PutBack<'_> {
         let mut watch = Watch::of(&roots, dirs.clone(), game.steam_appid, &env.home);
         watch.named = places.emu.as_ref().and_then(|e| Watch::named(e, &env.home));
         let idle = || -> Result<(), String> {
+            #[cfg(test)]
+            WHEN_LOOKED.with_borrow_mut(|f| f.as_mut().map(|f| f()));
             if running.lock().contains(&game.id) {
                 return Err(format!("Close {} first: saves are never restored while the game runs.", game.game.name));
             }
@@ -1487,6 +1489,8 @@ fn changed_since(
 thread_local! {
     /// What a test does right before a backup is written.
     static BEFORE_WRITING: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
+    /// … and right before a restore looks whether the game runs.
+    static WHEN_LOOKED: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
