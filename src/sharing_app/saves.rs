@@ -293,6 +293,9 @@ fn remove(came: &Came) {
     let _ = std::fs::remove_file(&came.zip);
 }
 
+/// Said of games that save on a memory card, which holds other games' saves too.
+pub const CARDS: &str = "Saves on memory cards can't be shared between your PCs yet.";
+
 /// Why the saves on the PC `pc` ("this PC" when they are here) can't be used now.
 fn why_not(no: No, pc: Option<&str>) -> String {
     let on = pc.map_or("this PC".to_string(), str::to_string);
@@ -307,6 +310,7 @@ fn why_not(no: No, pc: Option<&str>) -> String {
         ),
         No::Unread => format!("Not all of its save folders on {on} can be read."),
         No::WholeGame => "Its save is a copy of the whole game.".into(),
+        No::OnCard => format!("It saves on a memory card on {on}. {CARDS}"),
         No::Program => "There is a program among its saves, and programs are never sent.".into(),
         No::Running => format!("Close it on {on} first."),
         No::JustChanged => format!("It saved on {on} just now. Try again in a minute."),
@@ -599,6 +603,7 @@ impl AppState {
     fn answer_question(&mut self, q: Question) {
         let Some(pc) = self.sharing.pcs.iter().find(|p| p.key == q.from).cloned() else { return };
         let off = self.sharing_needs_backups();
+        // (Games of the library only: a memory card, an item of the save backups too, isn't one.)
         let there = |st: &AppState, id| st.library.get(id).is_some_and(|g| can_back_up(g) && !g.hidden);
         // (Whoever asked may be gone: then a reply goes nowhere.)
         match q.what {

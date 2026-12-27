@@ -110,6 +110,9 @@ impl ControllerUi {
             if let Some(own) = st.backed_up_games().into_iter().find(|e| e.id == Some(id)) {
                 v.push(Item::action("Its own backups", Act::BackupsGame(own.key)));
             }
+            if st.sharing.status().is_some() && !st.sharing.pcs.is_empty() {
+                v.push(Item::info("Your other PCs", crate::sharing_app::saves::CARDS));
+            }
             return v;
         }
         let blocked = st.restore_waits(id);

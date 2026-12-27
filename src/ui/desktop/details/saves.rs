@@ -321,6 +321,9 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
         };
         ui.add(egui::Label::new(RichText::new(text).size(look.text_pt - 1.0).color(colour)).wrap());
     }
+    if matches!(s.status, SaveStatus::OnCard(_)) {
+        shared_saves::on_card(ui, &s.pcs, look.text_pt - 1.0, pal);
+    }
     if !matches!(s.status, SaveStatus::NoRom | SaveStatus::Streamed | SaveStatus::Off | SaveStatus::OnCard(_)) {
         acts.extend(shared_saves::rows(ui, id, &s.pcs, look.text_pt, pal));
         this_game(ui, s, pal, look, &mut acts);

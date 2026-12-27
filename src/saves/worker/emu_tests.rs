@@ -561,3 +561,11 @@ fn an_emulator_started_during_the_swap_gets_the_old_card() {
     assert_eq!(stopped, 4);
     assert!(fs::read(&file).unwrap() == a_card(1));
 }
+
+/// A game played in PCSX2 has no saves of its own to send, and that is said.
+#[test]
+fn a_game_that_saves_on_a_card_says_so_to_another_pc() {
+    use crate::saves::received::{No, gather};
+    let (h, ..) = card_home();
+    assert_eq!(gather(&h.info(), &h.env(), None, &[], 1).err(), Some(No::OnCard));
+}

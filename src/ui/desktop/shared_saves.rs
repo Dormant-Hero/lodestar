@@ -6,7 +6,7 @@ use super::{Action, Pal};
 use crate::app::AppState;
 use crate::db::sharing::PairedPc;
 use crate::model::GameId;
-use crate::sharing_app::saves::{Answered, Shown, exchange_line};
+use crate::sharing_app::saves::{Answered, CARDS, Shown, exchange_line};
 use egui::{RichText, Ui};
 
 /// The question and its answers: which was clicked.
@@ -63,6 +63,14 @@ pub(crate) fn of_game(st: &AppState, id: GameId) -> Vec<WithPc> {
         }
     };
     st.sharing.pcs.iter().map(with).collect()
+}
+
+/// For a game whose saves are on a memory card: why there is nothing to click.
+pub(crate) fn on_card(ui: &mut Ui, pcs: &[WithPc], size: f32, pal: &Pal) {
+    if !pcs.is_empty() {
+        ui.add_space(6.0);
+        ui.add(egui::Label::new(RichText::new(CARDS).size(size).color(pal.dim)).wrap());
+    }
 }
 
 pub(crate) fn rows(ui: &mut Ui, id: GameId, pcs: &[WithPc], size: f32, pal: &Pal) -> Vec<Action> {

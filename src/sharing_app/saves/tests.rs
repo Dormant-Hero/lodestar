@@ -202,6 +202,43 @@ fn a_games_saves_are_got_and_go_back_after_playing_there() {
     assert_eq!(names(10)[7..], ["Game 7", "2 more games"]);
 }
 
+/// A memory card is an item of the save backups with a number of its own, below zero. It holds many games' saves:
+/// another PC isn't told of it, and gets nothing by asking for that number.
+#[test]
+fn a_memory_card_is_neither_told_of_nor_given() {
+    let mut t = Two::new(GAMES, GAMES);
+    let card = t.desk.pretend_card("Mcd001.ps2", "PCSX2 memory card 1", &["Quest"]);
+    assert!(card < 0 && t.desk.saves_game(card).is_some());
+    let (from, to) = (key(&t.lap), pc(&t.lap).id);
+    let ask = |t: &mut Two, what| t.desk.answer_question(Question { from, what });
+    let (reply, told) = bounded(1);
+    ask(&mut t, Asked::Games { reply });
+    let told = told.try_recv().unwrap();
+    assert!(told.len() == 4 && told.iter().all(|g| g.id > 0));
+    let (reply, said) = bounded(1);
+    ask(&mut t, Asked::Saves { game: card, known: None, reply });
+    assert_eq!(said.try_recv(), Ok(Err(No::NotThere)));
+    let (reply, said) = bounded(1);
+    ask(&mut t, Asked::Still { game: card, digest: String::new(), reply });
+    assert_eq!(said.try_recv(), Ok(Err(No::NotThere)));
+    let of = |t: &Two| t.desk.saves_game(card).map(|g| t.desk.game_info(g).game).unwrap();
+    ask(&mut t, Asked::Settled { game: card, theirs: 1, digest: String::new(), state: Default::default() });
+    let desk_pc = pc(&t.desk).id;
+    assert!(t.desk.db.shared_game(desk_pc, &of(&t)).unwrap().note.is_none());
+    // Offered, and always taken from there: nothing is got for it.
+    let desk_key = key(&t.desk);
+    t.lap.sharing.pcs[0].takes = true;
+    let (reply, said) = bounded(1);
+    t.lap.answer_question(Question { from: desk_key, what: Asked::Offer { games: vec![card], reply } });
+    assert_eq!(said.try_recv(), Ok(Ok(())));
+    t.settle();
+    assert_eq!((went(&t.lap), on_their_way(&t.desk)), (vec![], 0));
+    // Nor when it is asked for here.
+    t.lap.get_saves(to, Which::Game(card));
+    t.settle();
+    assert_eq!(went(&t.lap), vec![]);
+}
+
 /// Not started while its saves are being put in their place; another game is, and it is afterwards.
 #[test]
 fn a_game_isnt_started_while_its_saves_are_replaced() {

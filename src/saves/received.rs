@@ -42,6 +42,8 @@ pub enum No {
     Unread,
     /// The save is a copy of the whole game.
     WholeGame,
+    /// It saves on a memory card, beside other games.
+    OnCard,
     /// A program is among them.
     Program,
     /// The game, or something that writes its saves, runs.
@@ -92,6 +94,11 @@ pub fn gather(g: &GameInfo, env: &Env, m: Option<&Manifest>, backed: &[CloudSour
     }
     if l.found.too_many || !l.found.unread.is_empty() {
         return Err(No::Unread);
+    }
+    if l.found.roots.is_empty()
+        && l.emu.as_ref().is_some_and(|s| matches!(s.unplaced, Some(super::emu::Unplaced::Card(_))))
+    {
+        return Err(No::OnCard);
     }
     let mut whole = roots_in(g, env, &l);
     if let Some(e) = &g.emu {
