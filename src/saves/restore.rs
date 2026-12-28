@@ -357,6 +357,9 @@ struct Journal {
     /// [`Rest::sets`].
     #[serde(default)]
     sets: Vec<PathBuf>,
+    /// The files in them that the restore leaves as they are, the same before and after it, with their checksums.
+    #[serde(default)]
+    same: Vec<(PathBuf, String)>,
 }
 
 impl Journal {
@@ -678,7 +681,13 @@ fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Resul
                 let sha = if dest == FsKind::File { sha_of(&e.dest) } else { None };
                 sha.is_none() || (sha.as_deref() != Some(e.new_sha.as_str()) && sha != e.old_sha)
             };
-            let played: HashSet<Option<&Path>> = j.entries.iter().filter(written).map(|e| j.set(e)).collect();
+            let mut played: HashSet<Option<&Path>> = j.entries.iter().filter(written).map(|e| j.set(e)).collect();
+            // (In a folder that is one save, a file the restore left alone tells as well. One that is only new doesn't:
+            // a file manager or a sync tool may have put it there.)
+            let changed =
+                |(p, sha): &&(PathBuf, String)| walk::kind_of(p) != FsKind::Missing && sha_of(p).as_ref() != Some(sha);
+            let of = |(p, _): &(PathBuf, String)| j.sets.iter().find(|s| p.starts_with(s)).map(PathBuf::as_path);
+            played.extend(j.same.iter().filter(changed).filter_map(of).map(Some));
             // (Nor is a part put back beside a folder made again.)
             let (left, back): (Vec<&Entry>, Vec<&Entry>) =
                 j.entries.iter().partition(|e| r.lost.is_some() || played.contains(&j.set(e)));
@@ -1603,6 +1612,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         steam_appid: req.steam_appid,
         whole: req.rest.and_then(|r| r.card.clone()),
         sets: req.rest.map(|r| r.sets.clone()).unwrap_or_default(),
+        same: vec![],
     };
     j.stages.sort();
     // The folders to make: missing save folders, and the folders on the way to new files.
@@ -1699,6 +1709,10 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             had_original: true,
         });
     }
+    let swapped: HashSet<&PathBuf> = j.entries.iter().map(|e| &e.dest).collect();
+    let stays = |p: &PathBuf| j.sets.iter().any(|s| p.starts_with(s)) && !swapped.contains(p);
+    let same: Vec<_> = old_sha.iter().filter(|(p, _)| stays(p)).map(|(p, sha)| (p.clone(), sha.clone())).collect();
+    j.same = same;
     for s in &j.stages {
         archive::sync_dir(Some(s));
     }

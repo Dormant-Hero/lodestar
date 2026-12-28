@@ -503,6 +503,7 @@ fn a_finished_restore_only_tidies() {
     let j = Journal {
         whole: None,
         sets: vec![],
+        same: vec![],
         game: "Made-up Quest".into(),
         machine: machine_id(),
         backup: f.backup.clone(),
@@ -1073,6 +1074,7 @@ fn an_unfinished_restore_is_known_by_the_folder_it_puts_saves_in() {
         steam_appid: None,
         whole: None,
         sets: vec![],
+        same: vec![],
     };
     let is = |folder: &str| unfinished_in(t.path(), Path::new(folder));
     assert!(!is("/games/valley"));
@@ -1252,6 +1254,47 @@ fn a_save_that_is_a_folder_is_the_old_or_the_new_one() {
             } else {
                 assert_eq!(now, before, "{p:?}");
             }
+            no_leftovers(&f);
+        }
+    }
+}
+
+/// `one` and `two` are one save each, and a backup of both is put back over newer ones; `same` in them stays.
+fn whole_folders(f: &Fx, idle: &dyn Fn() -> Result<(), String>, faults: Faults) -> Result<Restored, Error> {
+    let its = ["one/a", "one/b", "one/same", "two/a", "two/same"];
+    its.iter().for_each(|file| put(&f.saves.join(file), file.as_bytes()));
+    let files = its.map(PathBuf::from).into();
+    let root = RootIn { path: f.saves.clone(), portable: String::new(), files };
+    let kind = archive::Kind::Manual;
+    let backup = f.home.join("whole.zip");
+    archive::write(&backup, &Plan { game: game(), kind, created: 1_500, roots: vec![root], skipped: vec![] }).unwrap();
+    for file in its.iter().filter(|file| !file.ends_with("same")) {
+        put(&f.saves.join(file), format!("since {file}").as_bytes());
+    }
+    let rest = Rest { sets: vec![f.saves.join("one"), f.saves.join("two")], ..Default::default() };
+    let shared = &|_: &Path| true;
+    restore(&Request { backup: &backup, rest: Some(&rest), shared, fits_file: shared, ..req(f, idle) }, faults)
+}
+
+/// After a cut-off, a change to a file the restore left alone is play too: nothing older goes beside it. A file that
+/// is only new isn't: the save goes back as it was, and the file stays.
+#[test]
+fn a_file_the_restore_left_alone_tells_of_play_too() {
+    for p in [Point::Place(0), Point::Aside(1), Point::Place(2), Point::Commit] {
+        for (file, played) in [("one/same", true), ("one/.directory", false)] {
+            let f = fx();
+            whole_folders(&f, &idle, Faults { fail: None, crash: Some(p) }).unwrap_err();
+            put(&f.saves.join(file), b"written since");
+            let left = snapshot(&f.saves);
+            let r = recover(&f.journal, &|_| Ok(())).unwrap();
+            assert!(r.settled && r.unknown.is_empty() && r.played_since == played, "{p:?} {file} {r:?}");
+            let now = snapshot(&f.saves);
+            assert_eq!(now[Path::new(file)], b"written since");
+            for one in ["one/a", "one/b"].map(Path::new) {
+                let was = format!("since {}", one.display()).into_bytes();
+                assert_eq!(now.get(one), if played { left.get(one) } else { Some(&was) }, "{p:?} {file}");
+            }
+            assert_eq!(now[Path::new("two/a")], b"since two/a", "{p:?}: the other save goes back all the same");
             no_leftovers(&f);
         }
     }
