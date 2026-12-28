@@ -45,7 +45,7 @@ fn app(dir: &Path, games: &[(&str, &str)], prefix: &str) -> AppState {
     st
 }
 
-fn key(st: &AppState) -> crate::sharing::identity::PublicKey {
+pub(crate) fn key(st: &AppState) -> crate::sharing::identity::PublicKey {
     st.db.sharing_key().unwrap().unwrap()
 }
 
@@ -71,7 +71,7 @@ impl Two {
         two
     }
 
-    fn connect(&mut self) {
+    pub fn connect(&mut self) {
         let on = |st: &AppState| {
             let s = st.sharing.status();
             s.is_some_and(|s| s.pcs.values().any(|p| p.connected)) && st.sharing.pcs.iter().all(|p| p.seen.is_some())
@@ -81,7 +81,17 @@ impl Two {
         std::thread::sleep(Duration::from_millis(300));
     }
 
-    fn until(&mut self, done: impl Fn(&Two) -> bool) -> bool {
+    /// The two, whoever else is paired.
+    pub fn connect_first(&mut self) {
+        let on = |st: &AppState| {
+            let s = st.sharing.status();
+            s.is_some_and(|s| s.pcs.get(&st.sharing.pcs[0].key).is_some_and(|p| p.connected))
+        };
+        assert!(self.until(|t| on(&t.desk) && on(&t.lap)));
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    pub fn until(&mut self, done: impl Fn(&Two) -> bool) -> bool {
         let t = Instant::now();
         while t.elapsed() < SOON {
             for st in [&mut self.desk, &mut self.lap] {
@@ -127,7 +137,7 @@ pub(crate) fn read(st: &AppState, game: &str, name: &str) -> Option<String> {
     fs::read_to_string(st.paths.home.join(".local/share").join(game).join(name)).ok()
 }
 
-fn pc(st: &AppState) -> PairedPc {
+pub(crate) fn pc(st: &AppState) -> PairedPc {
     st.sharing.pcs[0].clone()
 }
 
@@ -135,7 +145,7 @@ pub(crate) fn id(st: &AppState, name: &str) -> GameId {
     st.library.games.iter().find(|g| g.name == name).unwrap().id
 }
 
-fn went(st: &AppState) -> Vec<(String, Went)> {
+pub(crate) fn went(st: &AppState) -> Vec<(String, Went)> {
     let r = &st.sharing.exchanges.reports[&pc(st).id];
     r.went.iter().map(|w| (w.1.clone(), w.2.clone())).collect()
 }

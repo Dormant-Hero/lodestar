@@ -36,6 +36,8 @@ pub(crate) struct WithPc {
     name: String,
     /// It is connected, and nothing is under way with it.
     ready: bool,
+    /// How they stand, when saves go by themselves; true: that PC has others.
+    stands: Option<(String, bool)>,
     line: Option<(String, bool)>,
     question: Option<Shown>,
 }
@@ -58,6 +60,7 @@ pub(crate) fn of_game(st: &AppState, id: GameId) -> Vec<WithPc> {
             pc: pc.id,
             name: pc.name.clone(),
             ready: connected && !ex.busy(pc.id),
+            stands: st.by_itself_line(pc, id),
             line: exchange_line(st, pc).filter(|_| its),
             question: ex.open.iter().find(|o| (o.pc(), o.game()) == (pc.id, id)).map(|o| st.open_shown(o)),
         }
@@ -91,7 +94,7 @@ pub(crate) fn rows(ui: &mut Ui, id: GameId, pcs: &[WithPc], size: f32, pal: &Pal
                 acts.push(Action::SendSaves(p.pc, id));
             }
         });
-        if let Some((line, warn)) = &p.line {
+        for (line, warn) in p.stands.iter().chain(&p.line) {
             let color = if *warn { tone(ChipTone::Warn, pal) } else { pal.dim };
             ui.add(egui::Label::new(RichText::new(line).size(size).color(color)).wrap());
         }

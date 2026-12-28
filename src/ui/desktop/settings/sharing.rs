@@ -6,6 +6,7 @@ use super::*;
 use crate::db::sharing::PairedPc;
 use crate::sharing::pair::{Side, clean_name};
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
+use crate::sharing_app::by_itself::{BY_ITSELF, by_itself_note};
 use crate::sharing_app::saves::{Answered, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
     BLOCKED, COPY, EXPERIMENTAL_NOTE, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
@@ -49,6 +50,8 @@ enum Do {
     Offer(i64, bool, bool),
     AskFirst(i64),
     StopGetting(i64),
+    /// Saves go to and from this PC without a click, or not.
+    ByItself(i64, bool),
 }
 
 pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> bool {
@@ -234,6 +237,13 @@ fn saves_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, status: &Status, pal: &
                 act = Some(Do::Answer(o.pc(), o.game(), a));
             }
         });
+    }
+    let mut on = pc.by_itself;
+    if switch_row(ui, BY_ITSELF, &by_itself_note(&pc.name), &mut on, pal) {
+        act = Some(Do::ByItself(pc.id, on));
+    }
+    if let Some(why) = st.by_itself_trouble(pc) {
+        rows::warning(ui, pal, &why);
     }
     if pc.takes {
         let says = format!("Saves that {} sends are got without asking.", pc.name);
@@ -439,6 +449,7 @@ fn do_it(st: &mut AppState, p: &mut SharingPage, act: Option<Do>) -> bool {
         Some(Do::Offer(pc, get, always)) => st.answer_offer(pc, get, always),
         Some(Do::AskFirst(pc)) => st.ask_before_taking(pc),
         Some(Do::StopGetting(pc)) => st.sharing.exchanges.stop_getting(pc),
+        Some(Do::ByItself(pc, on)) => st.share_by_itself(pc, on),
     }
     false
 }

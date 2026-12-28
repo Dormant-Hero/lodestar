@@ -390,11 +390,11 @@ fn some_names(names: &[String]) -> String {
 }
 
 impl AppState {
-    fn pc_named(&self, id: i64) -> String {
+    pub(super) fn pc_named(&self, id: i64) -> String {
         self.sharing.pcs.iter().find(|p| p.id == id).map_or("the other PC".into(), |p| p.name.clone())
     }
 
-    fn asker(&self, pc: i64) -> Option<Asker> {
+    pub(super) fn asker(&self, pc: i64) -> Option<Asker> {
         let key = self.sharing.pcs.iter().find(|p| p.id == pc)?.key;
         Some(self.sharing.service.as_ref()?.asker(key))
     }
@@ -403,7 +403,7 @@ impl AppState {
         Some(self.game_info(self.library.get(id)?).game)
     }
 
-    fn name_of(&self, id: GameId) -> String {
+    pub(super) fn name_of(&self, id: GameId) -> String {
         self.library.get(id).map_or("A game".into(), |g| g.display_name().to_string())
     }
 
@@ -527,6 +527,7 @@ impl AppState {
                 // (Not asked again until something changes there. What wasn't newer needs no word.)
                 if matches!(compared.stand, Stand::Ask(_)) {
                     self.note_game(pc, (game, there), compared.mine, compared.theirs, true);
+                    self.saves_to_tell(game, None);
                 }
                 Went::NothingNewer
             }
@@ -566,6 +567,7 @@ impl AppState {
     }
 
     fn report(&mut self, pc: i64, game: GameId, went: Went) {
+        self.saves_went(pc, game, &went);
         let name = self.name_of(game);
         if let Went::Not(why) = &went {
             // (Not why: it may name a folder.)
@@ -602,6 +604,7 @@ impl AppState {
             self.sharing.exchanges.reports.entry(pc).or_default().said = Some(said);
         }
         self.games_told();
+        self.poll_by_itself();
         // (Many small steps may be done already.)
         for _ in 0..64 {
             if !self.step() {
@@ -660,10 +663,11 @@ impl AppState {
                 let sent = self.sharing.exchanges.sent.remove(&(pc.id, game));
                 if let Some((_, mine)) = sent.filter(|(d, _)| *d == digest) {
                     self.note_game(pc.id, (game, theirs), mine, state, false);
+                    self.in_step_by_that_pc(pc.id, theirs);
                 }
             }
-            // (Nothing goes by itself here yet.)
-            Asked::News { reply, .. } => drop(reply.send(Err(No::ByHand))),
+            Asked::News { games, reply } => drop(reply.send(self.heard_news(&pc, games))),
+            // (Not asked for yet.)
             Asked::Newer { reply, .. } => drop(reply.send(Err(No::ByHand))),
             Asked::Offer { games, reply } => {
                 let _ = reply.send(if off { Err(No::Off) } else { Ok(()) });
@@ -694,7 +698,7 @@ impl AppState {
         }
     }
 
-    fn ask_worker<T>(&mut self, game: GameId, what: impl FnOnce(Sender<T>) -> What) -> Receiver<T> {
+    pub(super) fn ask_worker<T>(&mut self, game: GameId, what: impl FnOnce(Sender<T>) -> What) -> Receiver<T> {
         let (reply, answer) = bounded(1);
         self.send_ask(game, what(reply));
         answer

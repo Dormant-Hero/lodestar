@@ -29,7 +29,6 @@ pub enum What {
     Still { digest: String, reply: Reply<(), No> },
     /// Which they are now, and how they look, for telling another PC. None: they look as when `seen`. (What was
     /// read of a file that didn't change since counts: whoever goes by it looks at the files themselves.)
-    #[allow(dead_code)] // (Used from the next commit on.)
     State { seen: Option<Seen>, reply: Reply<Option<(State, Seen)>, No> },
     /// Whether those of another PC could be put here at all. How many files there are now.
     Look { reply: Reply<usize, No> },

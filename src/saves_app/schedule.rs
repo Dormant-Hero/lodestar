@@ -175,6 +175,7 @@ impl AppState {
             *at = (*at).max(Instant::now() + CLOSED);
         }
         self.cards_after_play(id);
+        self.saves_to_tell(id, None);
         let c = &self.config.save_backups;
         let Some(g) = self.saves_game(id).filter(|g| c.enabled && super::can_back_up(g)) else { return };
         let key = self.config.save_backups.key(g);

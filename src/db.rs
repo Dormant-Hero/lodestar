@@ -1527,7 +1527,6 @@ mod emu_dupes;
 mod emu_roms;
 mod fold;
 mod sessions;
-#[allow(dead_code)] // (What saves that go by themselves need: used from the next commits on.)
 pub mod sharing;
 
 #[cfg(test)]
