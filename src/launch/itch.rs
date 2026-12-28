@@ -169,7 +169,6 @@ mod tests {
     /// With a stand-in for umu that notes what it is given.
     #[test]
     fn a_prefix_is_made_with_no_display() {
-        use std::os::unix::fs::PermissionsExt;
         let t = tempfile::tempdir().unwrap();
         let umu = t.path().join("umu run");
         let prefix = t.path().join("Games/Made-up Valley");
@@ -182,8 +181,7 @@ mod tests {
             let text = format!(
                 "#!/bin/sh\necho \"$*|$PROTONPATH|${{DISPLAY-none}}|${{WAYLAND_DISPLAY-none}}\" > \"$WINEPREFIX/said\"\n{last}\n"
             );
-            fs::write(&umu, text).unwrap();
-            fs::set_permissions(&umu, fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_support::write_exe(&umu, text);
         };
         fake("exit 0");
         make_prefix(&own).unwrap();

@@ -15,12 +15,21 @@ const DONE: &str = "tray checks on the private bus done";
 
 #[test]
 fn tray_on_a_private_bus() {
+    on_a_private_bus(CHILD);
+}
+
+#[test]
+fn a_tray_nobody_told_of_is_found() {
+    on_a_private_bus("tray::dbus_tests::a_tray_nobody_told_of_is_found_child");
+}
+
+fn on_a_private_bus(child: &str) {
     let Some(bus) = crate::test_support::PrivateBus::start() else {
         eprintln!("dbus-daemon not available; skipping");
         return;
     };
     let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact", CHILD, "--nocapture", "--test-threads=1"])
+        .args(["--ignored", "--exact", child, "--nocapture", "--test-threads=1"])
         .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
         .env(BUS_ENV, &bus.address)
         .output()
@@ -32,12 +41,19 @@ fn tray_on_a_private_bus() {
 
 struct Watcher {
     items: std::sync::mpsc::Sender<String>,
+    /// Answers this many items as if it weren't there yet.
+    not_yet: usize,
 }
 
 #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
 impl Watcher {
-    fn register_status_notifier_item(&self, service: String) {
+    fn register_status_notifier_item(&mut self, service: String) -> zbus::fdo::Result<()> {
+        if self.not_yet > 0 {
+            self.not_yet -= 1;
+            return Err(zbus::fdo::Error::ServiceUnknown("not yet".into()));
+        }
         let _ = self.items.send(service);
+        Ok(())
     }
     fn register_status_notifier_host(&self, _service: String) {}
     #[zbus(property)]
@@ -196,9 +212,34 @@ fn tray_on_a_private_bus_child() {
     eprintln!("{DONE}");
 }
 
+/// A watcher that appears just after the item asked for one, and before it listens for one: the item hears of
+/// none. Here one that is there all along, and answers the first two times as if it weren't.
+#[test]
+#[ignore = "run by a_tray_nobody_told_of_is_found in a process of its own"]
+fn a_tray_nobody_told_of_is_found_child() {
+    let Some(addr) = std::env::var(BUS_ENV).ok().filter(|a| !a.is_empty()) else { return };
+    assert_eq!(std::env::var("DBUS_SESSION_BUS_ADDRESS").ok().as_deref(), Some(addr.as_str()));
+    let (items, _stop) = watcher_that_waits(&addr, 2);
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let handle = start(&egui::Context::default(), tx, TrayState::default());
+    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), TrayEvent::Host(false));
+    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), TrayEvent::Host(true));
+    let service = items.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(service.starts_with("org.kde.StatusNotifierItem-"), "{service}");
+    drop(handle);
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    gone_from_the_bus(&rt, &addr, &service);
+    assert!(rx.try_recv().is_err() && items.try_recv().is_err(), "said once, and one icon");
+    eprintln!("{DONE}");
+}
+
 /// A fake StatusNotifierWatcher on the bus, on a thread that drives its own runtime: the items
 /// that register, and a flag that takes it off the bus again.
 fn fake_watcher(addr: &str) -> (std::sync::mpsc::Receiver<String>, Arc<AtomicBool>) {
+    watcher_that_waits(addr, 0)
+}
+
+fn watcher_that_waits(addr: &str, not_yet: usize) -> (std::sync::mpsc::Receiver<String>, Arc<AtomicBool>) {
     let (items_tx, items) = std::sync::mpsc::channel();
     let (ready_tx, ready) = std::sync::mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
@@ -210,7 +251,7 @@ fn fake_watcher(addr: &str) -> (std::sync::mpsc::Receiver<String>, Arc<AtomicBoo
                 .unwrap()
                 .name("org.kde.StatusNotifierWatcher")
                 .unwrap()
-                .serve_at("/StatusNotifierWatcher", Watcher { items: items_tx })
+                .serve_at("/StatusNotifierWatcher", Watcher { items: items_tx, not_yet })
                 .unwrap()
                 .build()
                 .await
