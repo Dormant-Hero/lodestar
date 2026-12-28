@@ -2734,7 +2734,8 @@ mod tests {
     }
 
     pub(super) fn settle(st: &mut AppState) {
-        let until = Instant::now() + Duration::from_secs(20);
+        // (Longer than a job waits for another Lodestar's.)
+        let until = Instant::now() + Duration::from_secs(150);
         while Instant::now() < until {
             st.poll_saves();
             if !st.saves.busy {
@@ -2742,7 +2743,19 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        panic!("the save-backups thread didn't finish");
+        panic!("the save-backups thread didn't finish; it waits in {:?}", save_threads());
+    }
+
+    /// Where this process's save-backups threads are in the kernel: state, function and system call.
+    fn save_threads() -> Vec<String> {
+        let read = |p: PathBuf| std::fs::read_to_string(p).unwrap_or_default().trim().to_string();
+        let tasks = std::fs::read_dir("/proc/self/task").into_iter().flatten().flatten().map(|t| t.path());
+        let ours = tasks.filter(|t| read(t.join("comm")).starts_with("save-backups"));
+        let state = |t: &Path| {
+            let stat = read(t.join("stat"));
+            stat.rsplit(") ").next().and_then(|s| s.chars().next()).unwrap_or('?')
+        };
+        ours.map(|t| format!("{} {} {}", state(&t), read(t.join("wchan")), read(t.join("syscall")))).collect()
     }
 
     #[test]
