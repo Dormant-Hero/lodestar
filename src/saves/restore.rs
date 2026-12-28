@@ -111,6 +111,11 @@ pub struct Request<'a> {
 /// What is in a folder that goes back whole and isn't in the backup.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rest {
+    /// That folder. Each folder right in it is a set of its own: one the game wrote to since a restore was cut off
+    /// stays as it left it, and the others go back all the same.
+    pub dir: PathBuf,
+    /// In the undo backup too, though the restore leaves them as they are.
+    pub keep: Vec<PathBuf>,
     /// Put away as [`Request::out`], also where others share the save folder.
     pub files: Vec<PathBuf>,
     /// Folders that go once nothing is left in them.
@@ -336,6 +341,16 @@ struct Journal {
     watch: Vec<PathBuf>,
     #[serde(default)]
     steam_appid: Option<u64>,
+    /// [`Rest::dir`].
+    #[serde(default)]
+    whole: Option<PathBuf>,
+}
+
+impl Journal {
+    /// Which of the sets of files that belong together `e` is in: all are one, but in a folder that goes back whole.
+    fn set<'a>(&self, e: &'a Entry) -> Option<&'a std::ffi::OsStr> {
+        e.dest.strip_prefix(self.whole.as_ref()?).ok()?.iter().next()
+    }
 }
 
 fn journal_path(dir: &Path) -> PathBuf {
@@ -372,6 +387,8 @@ pub struct Recovered {
     pub unknown: Vec<PathBuf>,
     /// The game was played since: nothing was put back, the originals were kept beside.
     pub played_since: bool,
+    /// … but only some games on a memory card were: the others' files were put back.
+    pub in_part: bool,
     /// The restore had finished; only tidying was left.
     pub was_done: bool,
     /// Not done now (why): the game, or something that may write its saves, runs.
@@ -441,6 +458,17 @@ impl Recovered {
             let mut s = format!("{g}: the last restore had finished; leftover files were tidied.");
             if !self.unknown.is_empty() {
                 s = format!("{g}: the last restore had finished, but some files changed meanwhile.");
+                s.push_str(&kept(self.unknown.len()));
+            }
+            return s;
+        }
+        if self.in_part {
+            let mut s = format!(
+                "{g}: a restore was interrupted (Lodestar closed or the power went), and games saved on the card since. \
+                 Their saves were left as they are, and the others put back as they were. The whole card from before is \
+                 in its backups, as \"Before a restore\"."
+            );
+            if !self.unknown.is_empty() {
                 s.push_str(&kept(self.unknown.len()));
             }
             return s;
@@ -606,20 +634,25 @@ fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Resul
             // one, or gone? Then none of them was written since, and the whole set goes back as it
             // was before the restore. Other files in the save folders are never judged: the restore
             // never changed them, and whatever wrote them (the game, Steam, a sync tool) stays.
-            let played = j.entries.iter().any(|e| {
+            let written = |e: &&Entry| {
                 let dest = walk::kind_of(&e.dest);
                 if dest == FsKind::Missing {
                     return false;
                 }
                 let sha = if dest == FsKind::File { sha_of(&e.dest) } else { None };
                 sha.is_none() || (sha.as_deref() != Some(e.new_sha.as_str()) && sha != e.old_sha)
-            });
-            let mut ok = true;
+            };
+            let played: HashSet<Option<&std::ffi::OsStr>> =
+                j.entries.iter().filter(written).map(|e| j.set(e)).collect();
             // (Nor is a part put back beside a folder made again.)
-            if played || r.lost.is_some() {
+            let (left, back): (Vec<&Entry>, Vec<&Entry>) =
+                j.entries.iter().partition(|e| r.lost.is_some() || played.contains(&j.set(e)));
+            let mut ok = true;
+            if !left.is_empty() {
                 // Nothing put back: the saves stay one set, as the game left them.
                 r.played_since = true;
-                for e in &j.entries {
+                r.in_part = j.whole.is_some() && r.lost.is_none();
+                for e in left {
                     match walk::kind_of(&e.aside) {
                         FsKind::Missing => {}
                         _ if walk::kind_of(&e.dest) == FsKind::Missing
@@ -627,33 +660,34 @@ fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Resul
                         {
                             r.put_back += 1
                         }
+                        // (On a memory card it would be one more file of the save. The undo backup has it.)
+                        _ if j.whole.is_some() && is_held(e) => {}
                         _ => match keep_aside(e, &roots) {
                             Some(kept) => r.unknown.push(kept),
                             None => ok = false,
                         },
                     }
                 }
-            } else {
-                for e in j.entries.iter().rev() {
-                    // A file the restore added is moved into the staging folder first. That one is gone, so its
-                    // save folder was removed since, and nothing of before the restore was in it.
-                    let staging = e.staged.parent().map(walk::kind_of);
-                    if !e.had_original && staging == Some(FsKind::Missing) {
-                        r.made_again |= walk::kind_of(&e.dest) != FsKind::Missing;
-                        continue;
-                    }
-                    if place_of(&e.dest, &roots).1 == Place::Other && walk::kind_of(&e.dest) != FsKind::Missing {
-                        r.behind_link += 1;
-                    }
-                    match undo_entry(e, &roots) {
-                        Ok(true) => r.put_back += 1,
-                        Ok(false) => {}
-                        Err(Undone::Unknown) => match keep_aside(e, &roots) {
-                            Some(kept) => r.unknown.push(kept),
-                            None => ok = false,
-                        },
-                        Err(Undone::Failed) => ok = false,
-                    }
+            }
+            for e in back.into_iter().rev() {
+                // A file the restore added is moved into the staging folder first. That one is gone, so its
+                // save folder was removed since, and nothing of before the restore was in it.
+                let staging = e.staged.parent().map(walk::kind_of);
+                if !e.had_original && staging == Some(FsKind::Missing) {
+                    r.made_again |= walk::kind_of(&e.dest) != FsKind::Missing;
+                    continue;
+                }
+                if place_of(&e.dest, &roots).1 == Place::Other && walk::kind_of(&e.dest) != FsKind::Missing {
+                    r.behind_link += 1;
+                }
+                match undo_entry(e, &roots) {
+                    Ok(true) => r.put_back += 1,
+                    Ok(false) => {}
+                    Err(Undone::Unknown) => match keep_aside(e, &roots) {
+                        Some(kept) => r.unknown.push(kept),
+                        None => ok = false,
+                    },
+                    Err(Undone::Failed) => ok = false,
                 }
             }
             ok
@@ -867,6 +901,11 @@ fn short_name(name: &str) -> String {
     format!("{}-{}", &name[..cut], &hash[..12])
 }
 
+/// The original set aside is as the undo backup has it.
+fn is_held(e: &Entry) -> bool {
+    walk::kind_of(&e.aside) == FsKind::File && e.old_sha.is_some() && sha_of(&e.aside) == e.old_sha
+}
+
 /// Tidy after a restore (finished, rolled back or recovered). Nothing is removed by folder: the
 /// staged copies (files named by number in Lodestar's own staging folders), the restored files
 /// moved back out (checked by hash), the set-aside originals only when their hash is the one the
@@ -881,8 +920,7 @@ fn tidy_after(j: &Journal) -> (bool, Vec<PathBuf>) {
         if walk::kind_of(&e.aside) == FsKind::Missing {
             continue;
         }
-        let held = walk::kind_of(&e.aside) == FsKind::File && e.old_sha.is_some() && sha_of(&e.aside) == e.old_sha;
-        if held {
+        if is_held(e) {
             let _ = std::fs::remove_file(&e.aside);
         } else {
             match keep_aside(e, &roots) {
@@ -1302,12 +1340,26 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             out.push((p, root));
         }
     }
+    let mut stay: Vec<(PathBuf, usize)> = vec![];
+    for p in req.rest.into_iter().flat_map(|r| &r.keep) {
+        let of = (0..roots.len()).filter(|i| p.starts_with(&roots[*i]));
+        if let Some(root) = of.max_by_key(|i| roots[*i].components().count())
+            && check_dest(&roots[root], p)?
+            && seen.insert(p.clone())
+        {
+            stay.push((p.clone(), root));
+        }
+    }
     (req.idle)().map_err(Error::Running)?;
 
     // 2. The saves there now that the backup has too and those to put away (what a restore can change),
     // backed up first. For another PC's saves: all there are.
     let mut now_there: std::collections::BTreeMap<usize, Vec<PathBuf>> = Default::default();
-    let there = todo.iter().filter(|t| t.exists).map(|t| (&t.dest, t.root)).chain(out.iter().map(|(p, r)| (p, *r)));
+    let there = todo
+        .iter()
+        .filter(|t| t.exists)
+        .map(|t| (&t.dest, t.root))
+        .chain(out.iter().chain(&stay).map(|(p, r)| (p, *r)));
     for (p, root) in there {
         if let Ok(rel) = p.strip_prefix(&roots[root]) {
             now_there.entry(root).or_default().push(rel.to_path_buf());
@@ -1434,7 +1486,11 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         .enumerate()
         .filter(|(i, t)| !t.exists || old_sha.get(&t.dest) != Some(&index.files[*i].sha256))
         .collect();
+    // The folders that go when nothing is in them, the inner ones last (they are tidied from the end).
+    let mut emptied: Vec<PathBuf> = req.rest.map(|r| r.folders.clone()).unwrap_or_default();
+    emptied.sort_by_key(|p| p.components().count());
     if changes.is_empty() && out.is_empty() {
+        emptied.iter().rev().for_each(|d| drop(std::fs::remove_dir(d)));
         // Nothing to undo: an undo backup made just now isn't kept.
         if let Some(u) = undo.take()
             && u.starts_with(super::store::game_dir(req.folder, &req.game))
@@ -1498,6 +1554,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             })
             .collect(),
         steam_appid: req.steam_appid,
+        whole: req.rest.map(|r| r.dir.clone()),
     };
     j.stages.sort();
     // The folders to make: missing save folders, and the folders on the way to new files.
@@ -1697,9 +1754,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         Ok(()) => {}
     }
     j.state = State::Committed;
-    // (Tidied as those the restore made, the inner ones first: only while they are empty.)
-    let mut emptied: Vec<PathBuf> = req.rest.map(|r| r.folders.clone()).unwrap_or_default();
-    emptied.sort_by_key(|p| p.components().count());
+    // (Tidied as those the restore made: only while they are empty.)
     j.created.extend(emptied);
     if let Err(err) = write_journal(req.journal_dir, &j) {
         let back = rollback(&j, j.entries.len(), req.journal_dir, run);

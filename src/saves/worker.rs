@@ -1200,7 +1200,8 @@ fn whole_card(card: &Path, index: &archive::Index) -> Result<Option<(restore::Re
     let now = foldercard::sums(card).map_err(unread)?;
     let go = foldercard::to_go(&foldercard::list(card).map_err(unread)?, &then);
     let at = |v: Vec<PathBuf>| v.into_iter().map(|p| card.join(p)).collect();
-    let rest = restore::Rest { files: at(go.files), folders: at(go.folders) };
+    let (dir, keep) = (card.to_path_buf(), foldercard::block(card));
+    let rest = restore::Rest { dir, keep, files: at(go.files), folders: at(go.folders) };
     Ok(Some((rest, foldercard::Expected::new(card, &now, &then))))
 }
 
@@ -1752,6 +1753,14 @@ fn back_up_found(
     }
     if let Some(o) = left_out(l, g, backed, why) {
         return o;
+    }
+    // A memory card that is a folder, with a restore that was cut off: some of its files are old and some new.
+    let card = l.emu.as_ref().and_then(|e| e.card_path()).filter(|c| c.is_dir());
+    if card.is_some_and(|c| restore::unfinished_in(&env.data.join("save-backups"), &c)) {
+        return Outcome::Failed(
+            "a restore of it was interrupted and has to be finished first. Lodestar does that once no game is running"
+                .into(),
+        );
     }
     let bytes: u64 = l
         .found

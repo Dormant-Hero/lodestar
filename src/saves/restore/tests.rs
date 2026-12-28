@@ -501,6 +501,7 @@ fn a_finished_restore_only_tidies() {
     let stage = f.saves.join(format!("{STAGE_PREFIX}1-1"));
     put(&stage.join("0.old"), b"old");
     let j = Journal {
+        whole: None,
         game: "Made-up Quest".into(),
         machine: machine_id(),
         backup: f.backup.clone(),
@@ -1069,6 +1070,7 @@ fn an_unfinished_restore_is_known_by_the_folder_it_puts_saves_in() {
         roots: vec!["/games/valley/drive_c/saves".into()],
         watch: vec![],
         steam_appid: None,
+        whole: None,
     };
     let is = |folder: &str| unfinished_in(t.path(), Path::new(folder));
     assert!(!is("/games/valley"));
@@ -1083,6 +1085,8 @@ fn an_unfinished_restore_is_known_by_the_folder_it_puts_saves_in() {
 #[test]
 fn the_rest_of_a_whole_folder_goes_or_nothing_does() {
     let rest = |f: &Fx| Rest {
+        dir: f.saves.clone(),
+        keep: vec![],
         files: ["extra.sav", "more/x/one", "more/two", "a.sav"].iter().map(|p| f.saves.join(p)).collect(),
         folders: ["more", "more/x", "more/none", "kept"].iter().map(|p| f.saves.join(p)).collect(),
     };
@@ -1126,5 +1130,54 @@ fn the_rest_of_a_whole_folder_goes_or_nothing_does() {
             assert_eq!(snapshot(&f.saves), before, "{p:?} {crash:?}");
             no_leftovers(&f);
         }
+    }
+}
+
+/// A memory card kept as a folder, whose restore is cut off, and one game saves on it before that is settled: its
+/// save stays as it left it, and no other is left part old and part new. Nothing is put beside a save's files.
+#[test]
+fn a_game_that_saved_since_doesnt_keep_the_others_half_restored() {
+    let points = (0..8).flat_map(|n| [Point::Aside(n), Point::Place(n)]).chain([Point::Commit]);
+    for p in points {
+        let f = fx();
+        let its = ["one/a", "one/b", "two/a", "two/b"];
+        its.iter().for_each(|file| put(&f.saves.join(file), file.as_bytes()));
+        let root = RootIn {
+            path: f.saves.clone(),
+            portable: "<home>/.local/share/madeup".into(),
+            files: its.map(PathBuf::from).into(),
+        };
+        let kind = archive::Kind::Manual;
+        let made = Plan { game: game(), kind, created: 1_500, roots: vec![root], skipped: vec![] };
+        let backup = f.home.join("card.zip");
+        archive::write(&backup, &made).unwrap();
+        for file in its.iter().chain(&["three/a", "three/b"]) {
+            put(&f.saves.join(file), format!("since {file}").as_bytes());
+        }
+        let rest = Rest {
+            dir: f.saves.clone(),
+            files: ["three/a", "three/b"].map(|p| f.saves.join(p)).into(),
+            folders: vec![f.saves.join("three")],
+            ..Default::default()
+        };
+        let before = snapshot(&f.saves);
+        let r = restore(
+            &Request { backup: &backup, rest: Some(&rest), shared: &|_| true, fits_file: &|_| true, ..req(&f, &idle) },
+            Faults { fail: None, crash: Some(p) },
+        );
+        if r.is_ok() {
+            continue;
+        }
+        put(&f.saves.join("two/b"), b"played");
+        let r = recover(&f.journal, &|_| Ok(())).unwrap();
+        assert!(r.settled && r.played_since && r.in_part && r.unknown.is_empty(), "{p:?} {r:?}");
+        assert!(r.message().contains("others put back as they were"), "{}", r.message());
+        assert_eq!(fs::read(f.saves.join("two/b")).unwrap(), b"played");
+        let others = |all: BTreeMap<PathBuf, Vec<u8>>| -> Vec<_> {
+            all.into_iter().filter(|(p, _)| !p.starts_with("two")).collect()
+        };
+        assert_eq!(others(snapshot(&f.saves)), others(before), "{p:?}");
+        assert!(!f.saves.join("two").read_dir().unwrap().flatten().any(|e| e.path().extension().is_some()));
+        no_leftovers(&f);
     }
 }

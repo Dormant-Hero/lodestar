@@ -233,6 +233,12 @@ impl Expected {
     }
 }
 
+/// The card's own first block, when it is there: with every copy of the card made before a restore, also of one that
+/// leaves it as it is.
+pub fn block(dir: &Path) -> Vec<PathBuf> {
+    Some(dir.join(SUPERBLOCK)).filter(|b| walk::kind_of(b) == Kind::File).into_iter().collect()
+}
+
 /// `files` of a card have its first block among them.
 pub fn has_block<'a>(files: impl IntoIterator<Item = &'a PathBuf>) -> bool {
     files.into_iter().any(|f| f == Path::new(SUPERBLOCK))

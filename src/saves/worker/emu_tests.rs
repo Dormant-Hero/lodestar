@@ -688,6 +688,49 @@ fn a_card_kept_as_a_folder_goes_back_whole() {
     assert_eq!(sums(&dir).unwrap(), was.0);
 }
 
+/// A backup of a card without its first block leaves the one here, and the copy made before is a whole card all the
+/// same. An empty save's folder goes also when nothing else is to do.
+#[test]
+fn the_copy_made_before_has_the_cards_first_block() {
+    let (h, card, dir) = folder_card_home();
+    let block = dir.join("_pcsx2_superblock");
+    fs::remove_file(&block).unwrap();
+    back_up_card(&h, &card);
+    let b = card_backups(&h, &card).remove(0).path;
+    write(&block, &made::superblock());
+    write(&dir.join(made::QUEST).join("save"), b"q2");
+    let undo = restore_card(&h, &card, &b).unwrap().undo.expect("a copy");
+    assert!(fs::read(&block).unwrap() == made::superblock());
+    let has = archive::verify(&undo).unwrap();
+    assert!(has.files.iter().any(|f| f.rel == "Mcd001.ps2/_pcsx2_superblock"));
+    fs::create_dir_all(dir.join("BASLUS-88888MORE/empty")).unwrap();
+    assert!(restore_card(&h, &card, &b).unwrap().same);
+    assert!(!dir.join("BASLUS-88888MORE").exists());
+}
+
+/// A restore was cut off and can't be finished yet, as a game runs: the card is part old and part new, so there is
+/// no backup of it meanwhile.
+#[test]
+fn a_card_half_restored_isnt_backed_up() {
+    let (h, card, dir) = folder_card_home();
+    back_up_card(&h, &card);
+    let b = card_backups(&h, &card).remove(0).path;
+    write(&dir.join(made::QUEST).join("save"), b"q2");
+    let journals = h.home.join("lodestar/data/save-backups");
+    restore::cut_off(&b, &h.home.join("backups"), &journals, &h.home);
+    let env = Env { data: h.home.join("lodestar/data"), ..h.env() };
+    let folder = h.home.join("other");
+    let mut made = vec![];
+    let mut now = || {
+        let (mut seen, mut unread) = (vec![], vec![]);
+        back_up_into(&card, &env, None, &folder, Kind::Manual, 1, &[], &mut made, &mut seen, &mut unread)
+    };
+    let got = now();
+    assert!(matches!(&got, Outcome::Failed(why) if why.contains("interrupted")), "{got:?}");
+    assert!(restore::recover(&journals, &|_| Ok(())).unwrap().settled);
+    assert!(matches!(now(), Outcome::Made(_)));
+}
+
 /// A card's file and a card's folder may have one name and place, and then one list of backups.
 #[test]
 fn a_card_of_one_kind_never_replaces_one_of_the_other() {
