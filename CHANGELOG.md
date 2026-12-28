@@ -23,6 +23,9 @@
 - If a folder card's backup looks only half written, for example because PCSX2 was closed while a game saved, Lodestar
   says so before you restore it.
 
+### Fixes
+- A damaged Switch game file could close Lodestar while it looked for games. It is passed over now.
+
 ## 0.18.27 — 28 December 2026
 
 ### Sharing between your PCs (experimental)
