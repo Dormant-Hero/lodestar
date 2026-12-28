@@ -16,11 +16,13 @@ pub mod card;
 pub mod cores;
 pub mod foldercard;
 pub mod guard;
+mod named;
 pub mod pcsx2;
 mod ppsspp;
 pub mod ps2card;
 pub mod retroarch;
 pub mod saver;
+mod snes9x;
 pub mod whole;
 
 use saver::Way;

@@ -43,8 +43,14 @@ impl Folder {
     }
 }
 
+/// The settings folder `sub` of an emulator that keeps it in XDG_CONFIG_HOME.
+pub fn config_folder(emu: &Emulator, home: &Path, sub: &str) -> PathBuf {
+    let b = base(emu, home);
+    xdg_folder(&b, home, sub, b.config.join(sub))
+}
+
 /// A settings file as text; None: not there, or no settings file.
-fn text(file: &Path) -> Option<String> {
+pub fn text(file: &Path) -> Option<String> {
     let m = std::fs::metadata(file).ok()?;
     let bytes = (m.is_file() && m.len() <= MAX_FILE).then(|| std::fs::read(file).ok())??;
     Some(String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_string())
