@@ -6,6 +6,7 @@
 - **PCSX2 memory cards that are kept as folders are backed up too**, and restored like card files: one game, or the whole
   card. When you restore the whole card, saves made since that backup are taken off it. They are in the copy Lodestar makes
   of the card first.
+  This is new and still needs testing with real games.
 - If a folder card's backup looks only half written, for example because PCSX2 was closed while a game saved, Lodestar
   says so before you restore it.
 
