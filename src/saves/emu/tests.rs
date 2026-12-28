@@ -518,17 +518,22 @@ fn only_the_settings_asked_for_are_read() {
 #[test]
 fn a_save_set_has_only_what_is_named_after_the_game() {
     let dir = || PathBuf::from("/s");
-    for (names, id) in [("{id}*", ""), ("{id}*", "AB"), ("{id}", "*"), ("{id}", "../../a"), ("*", "TEST12345")] {
+    let never = [("{id}*", ""), ("{id}*", "AB"), ("{id}", "*"), ("{id}", "../../a"), ("*", "TEST12345")];
+    for (names, id) in never.into_iter().chain([("**/{id}", "TEST12345")]) {
         assert_eq!(SaveSet::new(dir(), names, id, "MadeUp"), None, "{names} {id}");
     }
     let set = |names| SaveSet::new(dir(), names, "TEST12345", "MadeUp").unwrap();
     let has = |names, f: &str| set(names).has(Path::new(f));
     assert!(has("{id}*", "/s/TEST12345DATA/x/y") && has("{id}*", "/s/TEST12345/x"));
-    for f in ["/s/TEST1234/x", "/s/OTHER/TEST12345/x", "/s", "/TEST12345/x", "/s/TEST12345/../OTHER/x"] {
+    for f in ["/s/TEST12345", "/s/TEST1234/x", "/s/OTHER/TEST12345/x", "/s", "/TEST12345/x", "/s/TEST12345/../OTHER/x"]
+    {
         assert!(!has("{id}*", f), "{f}");
     }
     assert!(has("*/{id}", "/s/user/TEST12345/x") && !has("*/{id}", "/s/user/OTHER/x"));
-    assert!(has("??-{id}-*.gci", "/s/01-TEST12345-a.gci") && !has("??-{id}-*.gci", "/s/01-OTHER-a.gci"));
+    let of = |f: &str| set("*/{id}*").folder_of(Path::new(f));
+    let folder = Some(PathBuf::from("/s/user/TEST12345DATA"));
+    assert!(of("/s/user/TEST12345DATA/x/y") == folder && of("/s/user/TEST12345DATA") == folder);
+    assert_eq!(of("/s/user"), None);
 }
 
 #[test]
@@ -536,13 +541,32 @@ fn a_folder_of_the_games_own_is_taken_whole() {
     let mut h = madeup_home();
     let its = ["DATA00/PARAM.SFO", "DATA00/setup.ini", "SYS/a.iso"].map(|f| format!("MadeUp/SAVES/TEST12345{f}"));
     assert_eq!((h.found(), h.unplaced()), (its.to_vec(), None));
-    // A key is never in a backup, nor a link followed.
-    write(&h.home.join("MadeUp/SAVES/TEST12345SYS/prod.keys"), b"key");
-    std::os::unix::fs::symlink(h.home.join("roms"), h.home.join("MadeUp/SAVES/TEST12345LINK")).unwrap();
-    assert_eq!((h.found(), h.locate().found.refused), (its.to_vec(), 1));
-    // Left out by the player.
-    h.off = vec![h.home.join("MadeUp/SAVES/TEST12345DATA00")];
-    assert_eq!(h.found(), its[2..]);
+    // One with a key in it isn't backed up at all, nor one that is a link. The others are.
+    let saves = h.home.join("MadeUp/SAVES");
+    let key = write(&saves.join("TEST12345SYS/deep/prod.keys"), b"key");
+    let link = saves.join("TEST12345LINK");
+    std::os::unix::fs::symlink(h.home.join("roms"), &link).unwrap();
+    write(&saves.join("TEST12345.txt"), b"beside them");
+    let l = h.locate().found;
+    assert_eq!(h.found(), its[..2]);
+    let refused = NotWhole::Refused("prod.keys".into(), guard::Refused::Private);
+    let not = |at: &Path, why| walk::Unread { at: at.into(), why: Some(why) };
+    let link_too = not(&link, NotWhole::NotPlain("TEST12345LINK".into()));
+    assert_eq!(l.left(), [link_too, not(&saves.join("TEST12345SYS"), refused)]);
+    assert_eq!(l.whole.iter().map(|w| w.dir.clone()).collect::<Vec<_>>(), [saves.join("TEST12345DATA00")]);
+    // Left out by the player: one of them, and a file in one.
+    h.off = vec![saves.join("TEST12345DATA00"), key, link];
+    assert_eq!((h.found(), h.locate().found.left()), (its[2..].to_vec(), vec![]));
+    h.off.clear();
+    fs::remove_dir_all(saves.join("TEST12345SYS/deep")).unwrap();
+    // Too large together, though none is by itself.
+    for dir in ["DATA00", "SYS"] {
+        let f = fs::File::create(saves.join(format!("TEST12345{dir}/big"))).unwrap();
+        f.set_len(whole::LARGEST / 2).unwrap();
+    }
+    let l = h.locate().found;
+    assert!(l.roots.is_empty() && l.whole.is_empty());
+    assert!(l.left().contains(&not(&saves, NotWhole::TooLarge)), "{:?}", l.left());
     // Its number isn't known, or the saves are somewhere else.
     h.reg.emulators[0].args = "--saves=/elsewhere".into();
     assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Arguments)));

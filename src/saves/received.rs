@@ -44,6 +44,8 @@ pub enum No {
     WholeGame,
     /// It saves on a memory card, beside other games.
     OnCard,
+    /// The way its emulator keeps saves (a whole folder for each) isn't shared yet.
+    NotYet,
     /// A program is among them.
     Program,
     /// The game, or something that writes its saves, runs.
@@ -91,6 +93,10 @@ pub fn gather(g: &GameInfo, env: &Env, m: Option<&Manifest>, backed: &[CloudSour
     let l = find::locate(g, env, m);
     if find::left_out(&l, g, backed).is_some() {
         return Err(No::Cloud);
+    }
+    // (Also when none are here yet: what comes would go there.)
+    if l.emu.as_ref().is_some_and(|s| !s.sets.is_empty()) {
+        return Err(No::NotYet);
     }
     if l.found.too_many || !l.found.unread.is_empty() {
         return Err(No::Unread);

@@ -5,7 +5,7 @@
 //! A save that holds the game itself (some cores write the whole changed disk or cartridge) is
 //! still a save: a file is a game's by where it is and its ending, never by what is in it.
 
-use super::{EmuGame, SaveSet, Saves, card, foldercard, ps2card};
+use super::{EmuGame, SaveSet, Saves, card, foldercard, ps2card, whole};
 use crate::emulation::{bios, detect::Emulator, registry::Registry, roms as rom_list, roots};
 use crate::model::Game;
 use crate::saves::archive::{FileRec, RootRec};
@@ -21,9 +21,6 @@ pub const LARGEST: u64 = 16 * 1024 * 1024;
 /// … but a Nintendo 64 `.srm`: ParaLLEl N64's holds the whole disk of a 64DD game (70,924,480
 /// bytes in all).
 pub const LARGEST_N64: u64 = 72 * 1024 * 1024;
-
-/// … nor one in a folder of a game's own ([`SaveSet`]): the largest known are some hundred MB.
-pub const LARGEST_IN_SET: u64 = 512 * 1024 * 1024;
 
 /// Why a file may not be in a backup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,13 +60,32 @@ const PRIVATE: &[&str] = &[
 /// … by their ending. A settings file may hold a RetroAchievements login.
 const PRIVATE_ENDINGS: &[&str] = &["keys", "rap", "rif", "edat", "cfg", "ini", "toml", "opt", "token"];
 
-/// … of a file on a memory card that is a folder, or in a folder of the game's own saves. (A game wrote it, so a
-/// settings file's ending says nothing.)
-const PRIVATE_NAMED_BY_GAME: &[&str] = &["keys", "rap", "rif", "edat", "token"];
+/// … of a file on a memory card that is a folder. (A game wrote it, so a settings file's ending says nothing.)
+const PRIVATE_ON_CARD: &[&str] = &["keys", "rap", "rif", "edat", "token"];
 
-fn is_private(name: &str, by_game: bool) -> bool {
-    let endings = if by_game { PRIVATE_NAMED_BY_GAME } else { PRIVATE_ENDINGS };
-    PRIVATE.contains(&name) || name.rsplit_once('.').is_some_and(|(_, e)| endings.contains(&e))
+/// … of a file in a folder of the game's own saves, where only keys and licences count: there it names its files as
+/// it likes.
+const PRIVATE_IN_SET: &[&str] = &["keys", "rap", "rif", "edat"];
+
+/// Names of [`PRIVATE`] a game may well give a file of its own.
+const NO_KEY_IN_SET: &[&str] = &["keys.txt", "act.dat"];
+
+/// Whose the file is, for what its name says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Where {
+    Loose,
+    OnCard,
+    InSet,
+}
+
+fn is_private(name: &str, at: Where) -> bool {
+    let endings = match at {
+        Where::Loose => PRIVATE_ENDINGS,
+        Where::OnCard => PRIVATE_ON_CARD,
+        Where::InSet => PRIVATE_IN_SET,
+    };
+    let named = PRIVATE.contains(&name) && !(at == Where::InSet && NO_KEY_IN_SET.contains(&name));
+    named || name.rsplit_once('.').is_some_and(|(_, e)| endings.contains(&e))
 }
 
 /// The endings of the files emulators start, but those saves have too: a copy of a ROM that isn't
@@ -186,7 +202,8 @@ impl Guard {
         let srm = || lower_name(file).is_some_and(|n| n.ends_with(".srm"));
         match self.card {
             Some(_) => ps2card::LARGEST,
-            None if self.in_set(file) => LARGEST_IN_SET,
+            // (All of them together have a limit.)
+            None if self.in_set(file) => whole::LARGEST,
             None if self.n64 && srm() => LARGEST_N64,
             None => LARGEST,
         }
@@ -206,10 +223,16 @@ impl Guard {
         let Some(roms) = &self.roms else { return Some(Refused::Unchecked) };
         let Some(name) = lower_name(file) else { return Some(Refused::NotPlain) };
         let (on_card, in_set) = (self.on_card(file), self.in_set(file));
-        if is_private(&name, on_card || in_set) {
+        let at = match (on_card, in_set) {
+            (true, _) => Where::OnCard,
+            (_, true) => Where::InSet,
+            _ => Where::Loose,
+        };
+        if is_private(&name, at) {
             return Some(Refused::Private);
         }
-        if bios::table().any(|b| !b.file.is_empty() && b.base_name().eq_ignore_ascii_case(&name)) {
+        // (In a folder of its own, what is in it tells: below.)
+        if !in_set && bios::table().any(|b| !b.file.is_empty() && b.base_name().eq_ignore_ascii_case(&name)) {
             return Some(Refused::Bios);
         }
         let real = file.parent().and_then(|d| std::fs::canonicalize(d).ok());
@@ -249,11 +272,18 @@ impl Guard {
 impl Guard {
     /// Every file of a backup may go where it says, in `roots`; else the first that may not.
     pub fn allows_restore(&self, roots: &[RootRec], files: &[FileRec]) -> Result<(), Error> {
+        let mut in_sets = 0u64;
         for f in files {
             let to = roots.get(f.root).map(|r| Path::new(&r.path).join(&f.rel)).unwrap_or_default();
             let largest = self.largest(&to);
             let another_size = self.card.is_some() && !self.on_card(&to) && !ps2card::is_size(f.size);
             if f.size > largest || another_size || self.refuses(&to).is_some() {
+                return Err(Error::NotAllowed(to));
+            }
+            if self.in_set(&to) {
+                in_sets = in_sets.saturating_add(f.size);
+            }
+            if in_sets > whole::LARGEST {
                 return Err(Error::NotAllowed(to));
             }
         }

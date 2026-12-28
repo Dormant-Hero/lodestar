@@ -77,7 +77,7 @@ impl Backup {
     pub fn lacks(&self) -> &'static str {
         match (self.settings, self.partial) {
             (true, _) => " · only its settings",
-            (_, true) => " · a folder couldn't be read",
+            (_, true) => " · a folder couldn't be backed up",
             _ => "",
         }
     }

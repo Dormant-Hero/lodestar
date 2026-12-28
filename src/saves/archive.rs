@@ -33,8 +33,10 @@ pub fn readme(name: &str) -> String {
          Restore. Lodestar backs up the saves you have now first, and checks every file before it replaces one.\n"
     )
 }
-/// The index's format. A newer one is listed but never restored by this version.
-pub const FORMAT: u32 = 1;
+/// The index's format. A newer one is listed but never restored by this version. 2: with folders that are only put
+/// back whole ([`Index::whole`]), which a Lodestar that knows no such folders would put back file by file. All other
+/// backups are still written as 1.
+pub const FORMAT: u32 = 2;
 /// The largest index read (a backup of 50 000 files is a few MB).
 const MAX_INDEX_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -175,6 +177,28 @@ pub struct Index {
     /// The copy kept when saves of another PC came (`received`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub other_pc: Option<OtherPc>,
+    /// Folders that are one game's save each and go back whole.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub whole: Vec<WholeRec>,
+}
+
+/// One of [`Index::whole`]: every file of the backup in it is all there was in it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WholeRec {
+    /// The save folder it is in ([`Index::roots`]), and its place there.
+    pub root: usize,
+    pub rel: String,
+    /// The folders in it with nothing in them, by their places in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub empty: Vec<String>,
+}
+
+/// The same, before the backup is written.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Whole {
+    pub dir: PathBuf,
+    /// By their places in it.
+    pub empty: Vec<PathBuf>,
 }
 
 /// The saves that were here when those of another PC were put in their place.
@@ -209,6 +233,8 @@ pub struct About {
     pub there: bool,
     /// [`Index::other_pc`].
     pub other_pc: Option<OtherPc>,
+    /// [`Index::whole`].
+    pub whole: Vec<Whole>,
     /// It goes to another PC: of the folders' paths here only their last names are told.
     pub for_other_pc: bool,
 }
@@ -237,7 +263,13 @@ impl Index {
             v.sort();
             v
         };
-        roots(self) == roots(other) && set(self) == set(other)
+        let whole = |i: &Index| {
+            let root = |w: &WholeRec| i.roots.get(w.root).map(|r| r.path.clone()).unwrap_or_default();
+            let mut v: Vec<_> = i.whole.iter().map(|w| (root(w), w.rel.clone(), w.empty.clone())).collect();
+            v.sort();
+            v
+        };
+        roots(self) == roots(other) && set(self) == set(other) && whole(self) == whole(other)
     }
 
     /// The destination of a file: its root joined with its (checked) relative path.
@@ -395,7 +427,7 @@ fn write_in<W: Write + Seek>(
 fn write_zip<W: Write + Seek>(w: W, plan: &Plan, about: &About) -> Result<Index, Error> {
     let mut zip = zip::ZipWriter::new(w);
     let mut index = Index {
-        format: FORMAT,
+        format: if about.whole.is_empty() { 1 } else { FORMAT },
         game: plan.game.clone(),
         created: plan.created,
         kind: plan.kind,
@@ -410,6 +442,7 @@ fn write_zip<W: Write + Seek>(w: W, plan: &Plan, about: &About) -> Result<Index,
         store_name: about.store_name.clone(),
         partial: about.partial,
         other_pc: about.other_pc.clone(),
+        whole: whole_in(plan, &about.whole).ok_or_else(|| Error::Write(std::io::Error::other("a folder's name")))?,
     };
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     zip.start_file(README_NAME, opts).map_err(zerr)?;
@@ -444,6 +477,18 @@ fn write_zip<W: Write + Seek>(w: W, plan: &Plan, about: &About) -> Result<Index,
     let mut w = zip.finish().map_err(zerr)?;
     w.flush().map_err(Error::Write)?;
     Ok(index)
+}
+
+/// `whole` by their places in the plan's folders. None: one is in none of them, or has a name that can't be stored.
+fn whole_in(plan: &Plan, whole: &[Whole]) -> Option<Vec<WholeRec>> {
+    let text = |p: &Path| p.to_str().filter(|s| plain_rel(s).is_some()).map(str::to_string);
+    let of = |w: &Whole| {
+        let within = plan.roots.iter().enumerate().filter_map(|(i, r)| Some((i, w.dir.strip_prefix(&r.path).ok()?)));
+        let (root, rel) = within.min_by_key(|(_, rel)| rel.components().count())?;
+        let empty = w.empty.iter().map(|e| text(e)).collect::<Option<Vec<_>>>()?;
+        Some(WholeRec { root, rel: text(rel)?, empty })
+    };
+    whole.iter().map(of).collect()
 }
 
 /// Open a save file for reading only, never through a link.

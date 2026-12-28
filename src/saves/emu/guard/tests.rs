@@ -206,3 +206,40 @@ fn a_backup_that_would_write_over_a_game_or_key_is_refused() {
         assert_eq!(r, Err(Error::NotAllowed(t.path().join(dir).join(&f.rel))));
     }
 }
+
+/// In a folder of its own a game names its files as it likes: only keys and licences are told by their names there.
+#[test]
+fn in_a_folder_of_the_games_own_only_keys_are_refused_by_name() {
+    let t = tempfile::tempdir().unwrap();
+    let e = game(t.path());
+    let saves = t.path().join("saves");
+    let set = SaveSet::new(saves.clone(), "{id}*", "TEST12345", "MadeUp").unwrap();
+    let g = Guard::of(&e, &Saves { sets: vec![set], ..Default::default() });
+    let names =
+        ["save.bin", "a.iso", "disc.elf", "game.ini", "video.cfg", "x.token", "act.dat", "keys.txt", "scph5501.bin"];
+    for f in names {
+        assert_eq!(g.refuses(&write(&saves.join("TEST12345A").join(f), b"x")), None, "{f}");
+        assert!(g.refuses(&write(&saves.join("OTHER").join(f), b"x")).is_some(), "{f}, a loose file");
+    }
+    for f in ["prod.keys", "title.keys", "a.rap", "b.EDAT", "c.rif", "idps"] {
+        assert_eq!(g.refuses(&saves.join("TEST12345A/deep").join(f)), Some(Refused::Private), "{f}");
+    }
+    // By where it is, and what is in it.
+    let own = t.path().join("roms/saturn/TEST12345");
+    let set = SaveSet::new(t.path().join("roms/saturn"), "{id}", "TEST12345", "MadeUp").unwrap();
+    let near = Guard::of(&e, &Saves { sets: vec![set], ..Default::default() });
+    fs::create_dir_all(&own).unwrap();
+    fs::hard_link(t.path().join("roms/saturn/Quest.cue"), own.join("a")).unwrap();
+    assert_eq!(near.refuses(&own.join("a")), Some(Refused::GameFile));
+    std::os::unix::fs::symlink(&own, saves.join("TEST12345A/link")).unwrap();
+    assert_eq!(g.refuses(&saves.join("TEST12345A/link")), Some(Refused::NotPlain));
+    // As large as a save of any kind may be, all of them together.
+    let root = RootRec { path: saves.to_string_lossy().into_owned(), ..Default::default() };
+    let file = |rel: &str, size| FileRec { rel: rel.into(), size, ..Default::default() };
+    let half = whole::LARGEST / 2;
+    assert!(
+        g.allows_restore(std::slice::from_ref(&root), &[file("TEST12345A/a", half), file("TEST12345B/b", half)])
+            .is_ok()
+    );
+    assert!(g.allows_restore(&[root], &[file("TEST12345A/a", half), file("TEST12345B/b", half + 1)]).is_err());
+}

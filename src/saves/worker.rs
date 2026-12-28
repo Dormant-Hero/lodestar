@@ -11,6 +11,7 @@ use super::learn::look as learn;
 use super::manifest::{self, Checked, Manifest, Meta};
 use super::restore::{self, Recovered, Restored};
 use super::store::{self, Backup, Limits, Tidy};
+use super::walk::Unread;
 use crate::model::GameId;
 use crate::saves::CloudSource;
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -353,8 +354,8 @@ pub struct View {
     pub unplaced: Option<super::emu::Unplaced>,
     /// … and how many files were left out: too large, or not saves.
     pub refused: usize,
-    /// Its folders that can't be read: what is in them isn't backed up.
-    pub unread: Vec<PathBuf>,
+    /// Its folders that can't be read, or be backed up whole: what is in them isn't backed up.
+    pub unread: Vec<Unread>,
     /// … and what else to know of its saves.
     pub emulated: Vec<String>,
     /// What the folders the player added are, and which those were (None: there is none).
@@ -417,7 +418,7 @@ pub enum Done {
         /// The games whose emulator was still open then: it may hold a newer save in memory.
         open: Vec<GameId>,
         /// The folders of a game's saves that couldn't be read: what is in them isn't backed up.
-        unread: Vec<(GameId, Vec<PathBuf>)>,
+        unread: Vec<(GameId, Vec<Unread>)>,
         tidy: Tidy,
         away: Option<Away>,
     },
@@ -1465,7 +1466,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         left_out: files == 0 && left && !gone,
         unplaced: l.emu.and_then(|s| s.unplaced),
         refused: l.found.refused,
-        unread: l.found.unread,
+        unread: l.found.left(),
         emulated,
     }
 }
@@ -1686,12 +1687,12 @@ fn back_up_into(
     backed: &[CloudSource],
     made: &mut Vec<PathBuf>,
     seen: &mut Vec<(String, Seen)>,
-    unread: &mut Vec<(GameId, Vec<PathBuf>)>,
+    unread: &mut Vec<(GameId, Vec<Unread>)>,
 ) -> Outcome {
     let l = find::locate(g, env, m);
     unread.retain(|(id, _)| *id != g.id);
     if !l.found.unread.is_empty() && find::left_out(&l, g, backed).is_none() {
-        unread.push((g.id, l.found.unread.clone()));
+        unread.push((g.id, l.found.left()));
     }
     if !g.on_change {
         return back_up_found(g, env, &l, folder, kind, now, backed, made, None);
@@ -1798,6 +1799,10 @@ fn back_up_found(
         let refused: usize = plan.roots.iter_mut().map(|r| e.keep_allowed(&saves, &r.path, &mut r.files)).sum();
         if refused > 0 {
             log::info!("save backups: {}: {refused} file(s) left out: not saves", g.game.name);
+            // (When it was looked at, nothing in them was refused.)
+            if !l.found.whole.is_empty() {
+                return Outcome::Changing(CHANGED_FOLDER.into());
+            }
         }
         plan.roots.retain(|r| !r.files.is_empty());
     }
@@ -1849,6 +1854,7 @@ fn back_up_found(
         store_name: g.store_name(),
         added: added_roots(g, l),
         partial: !l.found.unread.is_empty(),
+        whole: l.found.whole.clone(),
         there: env.chosen,
         ..Default::default()
     };
@@ -1867,10 +1873,12 @@ fn back_up_found(
                 let _ = std::fs::remove_file(&path);
                 return Outcome::Same;
             }
-            // (A memory card that is a folder: its files belong together, and each was read by itself.)
-            if l.emu.as_ref().is_some_and(super::emu::Saves::is_card) && !as_found(g, env, &idx) {
+            // (A memory card that is a folder, or a save that is one: its files belong together, and each was read by itself.)
+            let card = l.emu.as_ref().is_some_and(super::emu::Saves::is_card);
+            if (card || !l.found.whole.is_empty()) && !as_found(g, env, &l.found.unread, &idx) {
                 let _ = std::fs::remove_file(&path);
-                return Outcome::Changing("the memory card changed while it was copied".into());
+                let what = if card { "the memory card changed while it was copied" } else { CHANGED_FOLDER };
+                return Outcome::Changing(what.into());
             }
             let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             made.push(path);
@@ -1892,10 +1900,13 @@ fn back_up_found(
     }
 }
 
-/// What is found of the game's saves now is what the backup `idx` has.
-fn as_found(g: &GameInfo, env: &Env, idx: &archive::Index) -> bool {
+/// Why no backup was made of a folder that is one save.
+const CHANGED_FOLDER: &str = "its save folder changed while it was copied";
+
+/// What is found of the game's saves now is what the backup `idx` has (`unread`: folders left out of it).
+fn as_found(g: &GameInfo, env: &Env, unread: &[PathBuf], idx: &archive::Index) -> bool {
     let l = find::locate(g, env, None);
-    l.found.unread.is_empty() && !changed_since(&l.found, idx, &[], g.ignores_case(false), &Hashes::default())
+    l.found.unread == unread && !changed_since(&l.found, idx, &[], g.ignores_case(false), &Hashes::default())
 }
 
 /// What may be writing a game's saves: [`process_in`] looks for it.
@@ -2797,8 +2808,9 @@ mod tests {
             let (mut made, mut seen, mut unread) = Default::default();
             let r = back_up_into(&g, &env, None, &folder, Kind::Manual, now, &[], &mut made, &mut seen, &mut unread);
             assert!(if now == 5_000 { matches!(r, Outcome::Made(_)) } else { r == Outcome::Same }, "{r:?}");
-            assert_eq!(unread, [(g.id, vec![deep.clone()])]);
-            assert_eq!(look(&g, &env, None, &folder, false).unread, std::slice::from_ref(&deep));
+            let left = [Unread { at: deep.clone(), why: None }];
+            assert_eq!(unread, [(g.id, left.to_vec())]);
+            assert_eq!(look(&g, &env, None, &folder, false).unread, left);
             assert_eq!(list().iter().map(|b| (b.files, b.partial)).collect::<Vec<_>>(), [(1, true)]);
         }
         mode(0o755);

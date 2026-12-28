@@ -2,12 +2,13 @@
 //! settings that hold logins, so only known kinds of save file are ever picked up, and every one
 //! passes a last check ([`guard`]) before it goes into a backup or comes out of one.
 
+use super::archive::Whole;
 use super::walk::{self, Found, Kind, Pattern};
 use crate::emulation::detect::InstallKind;
 use crate::emulation::registry::{self, Registry};
 use crate::emulation::{platforms, roms};
 use crate::model::{ActionKind, EmuRef, Game, GameAction};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,8 +21,10 @@ mod ppsspp;
 pub mod ps2card;
 pub mod retroarch;
 pub mod saver;
+pub mod whole;
 
 use saver::Way;
+use whole::NotWhole;
 
 /// An emulated game, as the backup thread needs it (taken on the UI thread, nothing read).
 #[derive(Clone, Debug)]
@@ -133,8 +136,8 @@ pub struct SaveFile {
     pub core: &'static str,
 }
 
-/// Saves whose files a game names itself, told by where they are: a folder for each game, or for each of its saves,
-/// named after its number. All that is in it is the game's.
+/// Saves whose files a game names itself, told by where they are: folders of the game's own, one or more, named after
+/// its number. Each goes into a backup, and back, whole ([`whole`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SaveSet {
     /// Below the folder a backup names, which other games' saves are in too.
@@ -144,11 +147,11 @@ pub struct SaveSet {
 }
 
 impl SaveSet {
-    /// The folders or files `names` below `dir` (links in it followed: [`real`]), with the game's number for `{id}`:
+    /// The folders `names` below `dir` (links in it followed: [`real`]), with the game's number for `{id}`:
     /// "{id}*", "*/{id}". None when that isn't a whole number no other game has: `names` would be every game's.
     pub fn new(dir: PathBuf, names: &str, id: &str, core: &'static str) -> Option<SaveSet> {
         let whole = id.len() >= 4 && id.chars().all(|c| c.is_ascii_alphanumeric());
-        (whole && names.contains("{id}"))
+        (whole && names.contains("{id}") && !names.contains("**"))
             .then(|| SaveSet { pattern: Pattern::new(dir, &names.replace("{id}", id), false), core })
     }
 
@@ -156,19 +159,49 @@ impl SaveSet {
         &self.pattern.base
     }
 
-    /// `file` (there or not) is one of them.
-    pub fn has(&self, file: &Path) -> bool {
+    /// The game's folder `path` (there or not) is in, or is.
+    pub fn folder_of(&self, path: &Path) -> Option<PathBuf> {
         // (`..` would lead out of it.)
-        let plain = file.components().all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
-        plain && self.pattern.takes(file)
+        let plain = path.components().all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
+        let depth = self.dir().components().count() + self.pattern.rest.len();
+        (plain && self.pattern.takes(path)).then(|| path.components().take(depth).collect())
     }
 
-    /// Those that are there, by their places in [`SaveSet::dir`], and what went wrong (`skip`: never looked at).
-    fn find(&self, skip: Vec<PathBuf>) -> (Vec<PathBuf>, Found) {
-        let mut there = Found { skip, ..Default::default() };
-        walk::walk(&self.pattern, &[], &mut there);
-        let files = there.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f)));
-        (files.filter_map(|f| Some(f.strip_prefix(self.dir()).ok()?.to_path_buf())).collect(), there)
+    /// `file` (there or not) is in one of them.
+    pub fn has(&self, file: &Path) -> bool {
+        self.folder_of(file).is_some_and(|d| d != file)
+    }
+
+    /// Those that are there, and what may be one but can't be looked into.
+    fn folders(&self) -> (Vec<PathBuf>, Vec<(PathBuf, NotWhole)>) {
+        let (mut at, mut not) = (vec![self.dir().clone()], vec![]);
+        let last = self.pattern.rest.len().saturating_sub(1);
+        for (n, part) in self.pattern.rest.iter().enumerate() {
+            let mut next = vec![];
+            for d in at {
+                let names = match std::fs::read_dir(&d).and_then(|r| r.collect::<std::io::Result<Vec<_>>>()) {
+                    Ok(all) => all.into_iter().map(|e| e.file_name()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(_) => {
+                        not.push((d, NotWhole::Unread));
+                        continue;
+                    }
+                };
+                for name in names.filter(|n| walk::glob_match(part, &n.to_string_lossy(), false)) {
+                    let p = d.join(&name);
+                    match walk::kind_of(&p) {
+                        Kind::Dir => next.push(p),
+                        Kind::Other if n == last => {
+                            not.push((p, NotWhole::NotPlain(name.to_string_lossy().into_owned())))
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            at = next;
+        }
+        at.sort();
+        (at, not)
     }
 }
 
@@ -413,13 +446,7 @@ impl EmuGame {
                 one(dir, file, out);
             }
         }
-        for set in &saves.sets {
-            let (files, mut there) = set.find(out.skip.iter().chain(off).cloned().collect());
-            files.iter().for_each(|f| one(set.dir(), f, out));
-            out.too_many |= there.too_many;
-            out.unread.append(&mut there.unread);
-            out.skipped.append(&mut there.skipped);
-        }
+        find_sets(&saves.sets, &guard, off, out);
         for p in &saves.own {
             let mut there =
                 Found { skip: out.skip.iter().filter(|s| !off.contains(s)).cloned().collect(), ..Default::default() };
@@ -434,6 +461,41 @@ impl EmuGame {
             }
         }
     }
+}
+
+/// The folders `sets` name, each whole or not at all.
+fn find_sets(sets: &[SaveSet], guard: &guard::Guard, off: &[PathBuf], out: &mut Found) {
+    let skip: Vec<PathBuf> = out.skip.iter().chain(off).cloned().collect();
+    let mut all: BTreeMap<PathBuf, (&PathBuf, whole::Listed)> = BTreeMap::new();
+    let mut not: Vec<(PathBuf, NotWhole)> = vec![];
+    for set in sets {
+        let (folders, cant) = set.folders();
+        not.extend(cant);
+        for dir in folders {
+            match whole::allowed(&dir, &skip, guard) {
+                Ok(l) => drop(all.insert(dir, (set.dir(), l))),
+                Err(why) => not.push((dir, why)),
+            }
+        }
+    }
+    let left_out = |p: &Path| skip.iter().any(|s| p.starts_with(s));
+    all.retain(|dir, (_, l)| !l.files.is_empty() && !left_out(dir));
+    let (bytes, files) = all.values().fold((0u64, 0), |(b, f), (_, l)| (b.saturating_add(l.bytes), f + l.files.len()));
+    let too = (bytes > whole::LARGEST).then_some(NotWhole::TooLarge);
+    if let Some(why) = too.or_else(|| (files > walk::MAX_FILES).then_some(NotWhole::TooMany)) {
+        not.extend(all.values().next().map(|(at, _)| (at.to_path_buf(), why)));
+        all.clear();
+    }
+    for (dir, (root, l)) in all {
+        let rel = dir.strip_prefix(root).unwrap_or(&dir);
+        out.roots.entry(root.clone()).or_default().extend(l.files.iter().map(|f| rel.join(f)));
+        out.whole.push(Whole { empty: l.empty, dir });
+    }
+    not.retain(|(p, _)| !left_out(p));
+    not.sort_by(|a, b| a.0.cmp(&b.0));
+    not.dedup();
+    out.unread.extend(not.iter().map(|(p, _)| p.clone()));
+    out.not_whole.extend(not);
 }
 
 /// The files of a memory card kept as a folder: all of them, or none when one can't be read or may not be in a

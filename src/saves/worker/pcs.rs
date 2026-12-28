@@ -312,6 +312,10 @@ impl OnePc<'_> {
         if index.files.is_empty() {
             return Err(bad("there are no saves in it".into()));
         }
+        // (None is sent. One that came all the same would go back file by file here.)
+        if !index.whole.is_empty() {
+            return Err(bad("they are whole save folders, which can't be shared between PCs yet".into()));
+        }
         if let Some(f) = index.files.iter().find(|f| !received::plain_name(&f.rel)) {
             return Err(bad(format!("{:?} isn't a plain file name", f.rel)));
         }

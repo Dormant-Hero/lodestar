@@ -879,3 +879,42 @@ fn a_restore_names_the_emulator_the_saves_were_made_with() {
     let why = saves.place(Path::new("/gone"), &files, &["PCSX2".into()]).unwrap_err();
     assert!(why.contains("made with PCSX2.") && why.contains("starts with MadeUp now"), "{why}");
 }
+
+/// Made while the game writes, a backup would have some old and some new files.
+#[test]
+fn a_folder_that_changes_while_it_is_copied_makes_no_backup() {
+    let h = madeup_home();
+    let (dir, mut n) = (h.home.join("MadeUp/SAVES/TEST12345DATA00"), 0);
+    BEFORE_WRITING.set(Some(Box::new(move || {
+        n += 1;
+        write(&dir.join(format!("new{n}")), b"x");
+    })));
+    let got = back_up_now(&h, Kind::Manual);
+    BEFORE_WRITING.set(None);
+    assert_eq!(got, Outcome::Failed("its save folder changed while it was copied".into()));
+    assert!(store::list_game(&h.home.join("backups"), &h.info().game, &Default::default()).is_empty());
+}
+
+/// An earlier Lodestar knows no such folders and would put the files back one by one. It leaves a backup of a newer
+/// format alone, so these have one, and no others do.
+#[test]
+fn an_earlier_lodestar_leaves_whole_folders_alone() {
+    let (h, one) = (madeup_home(), quest());
+    back_up_now(&h, Kind::Manual);
+    back_up_now(&one, Kind::Manual);
+    let index = |h: &Home| archive::read_index(&newest(h).path).unwrap();
+    assert_eq!((index(&h).format, index(&one).format), (2, 1));
+    let rels = index(&h).whole.into_iter().map(|w| w.rel).collect::<Vec<_>>();
+    assert_eq!(rels, ["TEST12345DATA00", "TEST12345SYS"]);
+    assert!(!newest(&h).newer);
+}
+
+/// Not sent to another PC, nor taken from one, also when there is no save here yet.
+#[test]
+fn whole_folders_arent_shared_with_other_pcs_yet() {
+    use crate::saves::received::{No, gather};
+    let h = madeup_home();
+    assert_eq!(gather(&h.info(), &h.env(), None, &[], 1).err(), Some(No::NotYet));
+    fs::remove_dir_all(h.home.join("MadeUp")).unwrap();
+    assert_eq!(gather(&h.info(), &h.env(), None, &[], 1).err(), Some(No::NotYet));
+}
