@@ -3,7 +3,7 @@
 
 use super::ps2card::{self, Card, Save};
 use super::saver::Saver;
-use super::{duckstation, foldercard, pcsx2};
+use super::{dolphin, duckstation, foldercard, pcsx2};
 use crate::emulation::detect::Emulator;
 use crate::emulation::registry::Registry;
 use crate::model::{EmuRef, Game, GameId, Source};
@@ -57,7 +57,7 @@ impl Format {
     }
 }
 
-static MAKERS: &[Maker] = &[pcsx2::CARDS, duckstation::CARDS];
+static MAKERS: &[Maker] = &[pcsx2::CARDS, duckstation::CARDS, dolphin::CARDS];
 
 /// The emulator with this id, when it has cards.
 pub fn maker(id: &str) -> Option<&'static Maker> {

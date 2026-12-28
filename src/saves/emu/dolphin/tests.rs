@@ -113,7 +113,7 @@ fn what_cant_be_told_is_said() {
     h.reg.emulators[0].args = "-C Dolphin.Core.EnableCheats=True".into();
     assert_eq!((h.found().len(), h.unplaced()), (2, None));
     set(&h, SETTINGS, "[Core]\nSlotA = 1\n");
-    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Shared("Dolphin".into()))));
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Card("Dolphin".into()))));
     set(&h, SETTINGS, "[Core]\nGCIFolderAPath = /gone/away/USA\n");
     assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Away("Dolphin".into()))));
     set(&h, SETTINGS, "");
@@ -139,6 +139,55 @@ fn another_games_save_is_never_written_over() {
     {
         assert!(!saves.holds(&dir.join(f)), "{f}");
     }
+}
+
+/// The cards in one file that are here, by name and place.
+fn cards(h: &Home) -> Vec<(String, String)> {
+    let all = super::super::card::cards(&h.reg).into_iter().map(|(c, _)| {
+        assert!(matches!(&c.on, On::Saves(Some(v)) if v.len() == 1), "{c:?}");
+        (c.name, c.path.strip_prefix(&h.home).unwrap_or(&c.path).to_string_lossy().into_owned())
+    });
+    all.collect()
+}
+
+#[test]
+fn a_card_in_one_file_is_an_item_of_its_own() {
+    let h = quest("GTSE01", native);
+    let one = super::super::gccard::tests::card(&[("GTSE01", "data", 1)]);
+    let at = |name: &str| format!("{CARDS}/{name}");
+    for f in ["MemoryCardA.USA.raw", "MemoryCardA.EUR.raw", "MemoryCardA.JAP.251.raw", "MemoryCardB.USA.raw"] {
+        write(&h.home.join(at(f)), &one);
+    }
+    // (Others' files.)
+    for f in ["MemoryCardA.raw", "MemoryCardA.USA.raw.bak", "MemoryCardA.USA.old.raw", "MemoryCardA.XYZ.raw"] {
+        write(&h.home.join(at(f)), &one);
+    }
+    assert_eq!(cards(&h), [], "Dolphin doesn't use them as it is set up");
+    set(&h, SETTINGS, "[Core]\nSlotA = 1\n");
+    let usual = |region: &str, file: &str| (format!("Dolphin memory card A ({region})"), at(file));
+    let all = [
+        usual("EUR", "MemoryCardA.EUR.raw"),
+        usual("JAP, 251 blocks", "MemoryCardA.JAP.251.raw"),
+        usual("USA", "MemoryCardA.USA.raw"),
+    ];
+    assert_eq!(cards(&h), all);
+    assert_eq!(h.unplaced(), Some(Unplaced::Card("Dolphin".into())));
+    // A path of the player's, whatever region it says, and one of a game's own.
+    set(&h, SETTINGS, "[Core]\nSlotA = 1\nMemcardAPath = \"~/Saves/all.EUR.raw\"\n");
+    write(&h.home.join("Saves/all.USA.raw"), &one);
+    write(&h.home.join("Saves/racer.EUR.raw"), &one);
+    let own = ".local/share/dolphin-emu/GameSettings/GOTP52.ini";
+    set(&h, own, "[Core]\nMemcardAPath = ~/Saves/racer.raw\n");
+    let mine = [
+        ("Dolphin memory card A (USA)".to_string(), "Saves/all.USA.raw".to_string()),
+        ("Dolphin memory card (racer.EUR)".into(), "Saves/racer.EUR.raw".into()),
+    ];
+    assert_eq!(cards(&h), mine);
+    // Only for that game.
+    set(&h, SETTINGS, "[Core]\nMemcardAPath = ~/Saves/all.raw\n");
+    set(&h, own, "[Core]\nSlotA = 1\n");
+    assert_eq!(cards(&h), mine[..1]);
+    assert_eq!(h.unplaced(), None, "this one has files of its own");
 }
 
 #[test]

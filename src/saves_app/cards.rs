@@ -289,6 +289,10 @@ fn sold_in(serial: &str) -> Option<&'static str> {
         [b'S', _, b'U', _, b'-', ..] => Some("USA"),
         [b'S', _, b'E', _, b'-', ..] => Some("Europe"),
         [b'S', _, b'P', _, b'-', ..] => Some("Japan"),
+        // (GameCube.)
+        [_, _, _, b'E', _, _] => Some("USA"),
+        [_, _, _, b'P', _, _] => Some("Europe"),
+        [_, _, _, b'J', _, _] => Some("Japan"),
         _ => None,
     }
 }

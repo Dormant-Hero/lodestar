@@ -17,6 +17,7 @@ pub mod cores;
 mod dolphin;
 mod duckstation;
 pub mod foldercard;
+mod gccard;
 pub mod guard;
 mod melonds;
 mod mgba;

@@ -1,10 +1,15 @@
 //! Where Dolphin keeps GameCube games' saves (its `EXI_DeviceMemoryCard.cpp`, `GCMemcardDirectory.cpp`,
 //! `MainSettings.cpp` and `GameConfigLoader.cpp`, read December 2026): usually a file for each save, in a folder for
 //! all games of a region (`GC/USA/Card A/01-GAME-name.gci`). Dolphin goes by the game's code in the file, whatever it
-//! is called. A slot may have a memory card in one file instead, which is shared.
+//! is called. A slot may have a memory card in one file instead, one for each region (`GC/MemoryCardA.USA.raw`), which
+//! its games share: those are items of their own ([`super::card`]).
 
-use super::saver::{Saver, Way};
+use super::card::{CardFile, Maker, On};
+use super::gccard;
+use super::ps2card::Card;
+use super::saver::{Saver, Way, settings};
 use super::{By, Saves, Told, Unplaced, real};
+use crate::emulation::detect::Emulator;
 use crate::emulation::roots;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -14,6 +19,109 @@ const NAME: &str = "Dolphin on its own";
 
 /// (KDE's file manager is called `dolphin`.)
 pub const SAVER: Saver = Saver { id: "dolphin", name: NAME, program: "dolphin-emu", place };
+
+pub const CARDS: Maker = Maker {
+    saver: SAVER,
+    name: "Dolphin",
+    platform: "nintendo_gamecube",
+    database: "Nintendo - GameCube",
+    format: gccard::FORMAT,
+    one_game: false,
+    cards_of,
+};
+
+/// More games' settings, or files in a folder for cards, than this aren't looked at.
+const MAX_LISTED: usize = 2000;
+
+/// The memory cards in one file that are here, for the slots that have such a card, in general or for a game.
+fn cards_of(emu: &Emulator, home: &Path) -> Vec<CardFile> {
+    let (Some(user), Some(config)) = (roots::user_dir(emu, home), roots::config_dir(emu, home)) else { return vec![] };
+    let user = user.path;
+    let listed = |dir: &Path| {
+        let all = std::fs::read_dir(dir).into_iter().flatten().flatten().take(MAX_LISTED);
+        let mut v: Vec<PathBuf> = all.map(|e| e.path()).collect();
+        v.sort();
+        v
+    };
+    let own = listed(&user.join("GameSettings"));
+    let mut out: Vec<CardFile> = vec![];
+    for slot in ["A", "B"] {
+        let keys = [format!("Slot{slot}"), format!("Memcard{slot}Path")];
+        let of =
+            |file: &Path, section: &str| settings(file, [(section, keys[0].as_str()), (section, keys[1].as_str())]);
+        let [kind, path] = of(&config.path.join("Dolphin.ini"), "Core");
+        let general = (kind, path.map(unquoted).filter(|p| !p.is_empty()));
+        // (Each path once, the general one first.)
+        let mut paths: Vec<Option<String>> = vec![];
+        if general.0.as_deref() == Some(CARD_FILE) {
+            paths.push(general.1.clone());
+        }
+        for file in own.iter().filter(|p| p.extension().is_some_and(|e| e == "ini")) {
+            let ([k1, p1], [k2, p2]) = (of(file, "Core"), of(file, "Main.Core"));
+            let path = p1.or(p2).map(unquoted).filter(|p| !p.is_empty()).or_else(|| general.1.clone());
+            if k1.or(k2).or_else(|| general.0.clone()).as_deref() == Some(CARD_FILE) && !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+        for path in paths {
+            let usual = path.as_ref() == general.1.as_ref();
+            let path = path.map_or_else(|| user.join(format!("GC/MemoryCard{slot}.raw")), PathBuf::from);
+            let Some(dir) = path.parent().filter(|_| path.is_absolute()) else { continue };
+            for (file, region, blocks) in listed(dir).into_iter().filter_map(|f| {
+                let (region, blocks) = of_region(&f, &path)?;
+                Some((real(&f), region, blocks))
+            }) {
+                // (A backup names its file in plain text.)
+                if file.to_str().is_none() || out.iter().any(|c| c.path == file) {
+                    continue;
+                }
+                let name = match (usual, blocks) {
+                    (true, None) => format!("Dolphin memory card {slot} ({region})"),
+                    (true, Some(n)) => format!("Dolphin memory card {slot} ({region}, {n} blocks)"),
+                    _ => format!("Dolphin memory card ({})", file.file_stem().unwrap_or_default().to_string_lossy()),
+                };
+                if let Some(on) = look(&file) {
+                    out.push(CardFile { path: file, name, on });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `file` is the card for a region that Dolphin makes of the path `set`: which, and how many blocks it has when that is
+/// said in its name ("Cards/all.USA.raw", "Cards/all.USA.251.raw").
+fn of_region(file: &Path, set: &Path) -> Option<(&'static str, Option<u32>)> {
+    let regions = ["USA", "JAP", "EUR"];
+    let stem = set.file_stem()?.to_str()?;
+    // (A region in the path is taken off; which one doesn't matter.)
+    let cut = regions.iter().chain(&["DEV"]).find_map(|r| stem.strip_suffix(r)?.strip_suffix('.'));
+    let rest = file.file_stem()?.to_str()?.strip_prefix(cut.unwrap_or(stem))?.strip_prefix('.')?;
+    if file.extension() != set.extension() {
+        return None;
+    }
+    let (region, blocks) = rest.split_once('.').map_or((rest, None), |(r, n)| (r, Some(n)));
+    let region = regions.into_iter().find(|r| *r == region)?;
+    match blocks {
+        None => Some((region, None)),
+        Some(n) => Some((region, Some(n.parse().ok()?))),
+    }
+}
+
+/// What is at `path`; None: something else than a card.
+fn look(path: &Path) -> Option<On> {
+    match gccard::read_file(path) {
+        Ok(Card::Saves(v)) => Some(On::Saves(v)),
+        Ok(Card::Blank) => Some(On::Nothing),
+        Ok(Card::Not) => None,
+        Err(_) => Some(On::Saves(None)),
+    }
+}
+
+/// (Dolphin takes quotes off.)
+fn unquoted(v: String) -> String {
+    v.trim_matches('"').to_string()
+}
 
 /// What may be in a slot (`EXIDeviceType`).
 const CARD_FILE: &str = "1";
@@ -62,7 +170,8 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
     if way.typed().is_some_and(|w| w.iter().any(|w| w.starts_with("-s") || w.starts_with("--s"))) {
         out.notes.push(LOADS_STATE);
     }
-    if shared { Err(Unplaced::Shared(way.emu.name.clone())) } else { Ok(()) }
+    // (With files of its own in the other slot, those are the game's.)
+    if shared && out.told.is_empty() { Err(Unplaced::Card(CARDS.name.into())) } else { Ok(()) }
 }
 
 /// Said before a restore.
@@ -83,8 +192,8 @@ fn set_for(way: &Way, user: &Path, config: &Path, id: &str, slot: &str) -> Resul
             *o = o.take().or(v);
         }
     }
-    // (An empty one is as if it weren't set; Dolphin takes quotes off.)
-    Ok(out.map(|v| v.map(|v| v.trim_matches('"').to_string()).filter(|v| !v.is_empty())))
+    // (An empty one is as if it weren't set.)
+    Ok(out.map(|v| v.map(unquoted).filter(|v| !v.is_empty())))
 }
 
 /// The folder of a slot: `usual` with the region for `{}`, or the player's own.
