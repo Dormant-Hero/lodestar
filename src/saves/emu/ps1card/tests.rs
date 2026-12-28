@@ -34,8 +34,28 @@ fn the_saves_on_a_card_are_told() {
     // (A name may fill its place.)
     let two = ["BASLUS-12345QUEST", "BESLES-54321RACER-01"];
     assert_eq!(of(&card(&two)), Some(two.map(String::from).to_vec()));
-    // Not a card: another size, or not formatted.
-    assert_eq!(of(&card(&two)[1..]), None);
-    assert_eq!(of(&vec![0xff; SIZE as usize]), None);
+    // Not formatted yet; no card: another size, or something else.
+    assert_eq!(of(&vec![0xff; SIZE as usize]), Some(vec![]));
+    assert_eq!((read(&vec![0xff; SIZE as usize]), read(&vec![0; SIZE as usize])), (Card::Blank, Card::Not));
+    assert_eq!((of(&card(&two)[1..]), of(&vec![0; SIZE as usize])), (None, None));
     assert_eq!(saves(&t.path().join("gone.mcd")), None);
+}
+
+#[test]
+fn a_save_that_was_written_again_is_another_version() {
+    let mut b = card(&["BASLUS-12345QUEST", "BESLES-54321RACER"]);
+    // The first goes on in block 5, and from there to nowhere.
+    b[FRAME + 8..FRAME + 10].copy_from_slice(&4u16.to_le_bytes());
+    let of = |b: &[u8]| {
+        let Card::Saves(Some(v)) = read(b) else { panic!() };
+        v
+    };
+    let then = of(&b);
+    assert_eq!(then[0].files[0].1, 2 * BLOCK as u32);
+    b[5 * BLOCK] ^= 1;
+    let now = ps2card::compare(&then, &of(&b));
+    assert_eq!((now.changed.len(), now.changed[0].folder.as_str(), now.new.len()), (1, "BASLUS-12345QUEST", 0));
+    // Around in a ring: it ends.
+    b[5 * FRAME + 8..5 * FRAME + 10].copy_from_slice(&0u16.to_le_bytes());
+    assert_eq!(of(&b)[0].files[0].1, (BLOCKS * BLOCK) as u32);
 }

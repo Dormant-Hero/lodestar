@@ -81,7 +81,7 @@ fn the_players_choice_of_cards_counts() {
     assert_eq!(of("PerGameTitle"), (title.clone(), None));
     assert_eq!(of("PerGame"), (vec![at("SLUS-12345_1.mcd")], None));
     assert_eq!(of("PerGameFileTitle"), (vec![at("Quest_1.mcd")], None));
-    assert_eq!(of("Shared"), (vec![], Some(Unplaced::Shared("DuckStation".into()))));
+    assert_eq!(of("Shared"), (vec![], Some(Unplaced::Card("DuckStation".into()))));
     assert_eq!(of("None"), (vec![], None));
     assert_eq!(of("NonPersistent"), (vec![], None));
     // This game's own settings, and slot 2.
@@ -103,7 +103,7 @@ fn what_cant_be_told_is_said() {
     // Its saves are only among another game's.
     let dir = h.home.join(OWN).join("memcards");
     write(&dir.join("Quest II (USA)_1.mcd"), &card(&["BASLUS-54321QUEST2", "BASLUS-12345QUEST"]));
-    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Shared("DuckStation".into()))));
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Card("DuckStation".into()))));
     fill(&h, &format!("{OWN}/memcards"));
     assert_eq!((h.found().len(), h.unplaced()), (1, None));
     let notes = |h: &Home| h.emu().saves(&[]).restore_notes().len();
@@ -132,6 +132,63 @@ fn another_games_card_is_never_written_over() {
     for f in ["Racer (Europe)_1.mcd", "Quest II (USA)_1.mcd", "shared_card_1.mcd", "Other_1.mcd", "Quest (USA)_2.mcd"] {
         assert!(!saves.holds(&dir.join(f)), "{f}");
     }
+}
+
+/// The shared cards here: name, file's place, and whether something is on it.
+fn shared(h: &Home) -> Vec<(String, String, bool)> {
+    let all = super::super::card::cards(&h.reg).into_iter().map(|(c, m)| {
+        assert_eq!(m.name, "DuckStation");
+        let at = c.path.strip_prefix(&h.home).unwrap_or(&c.path).to_string_lossy().into_owned();
+        (c.name, at, matches!(c.on, On::Saves(Some(v)) if !v.is_empty()))
+    });
+    all.collect()
+}
+
+fn row(name: &str, at: &str, on: bool) -> (String, String, bool) {
+    (format!("DuckStation {name}"), at.into(), on)
+}
+
+#[test]
+fn cards_that_games_share_are_items_of_their_own() {
+    let h = quest("psx/Quest.chd", native);
+    assert_eq!(shared(&h), []);
+    let at = |name: &str| format!("{OWN}/memcards/{name}");
+    fill(&h, &format!("{OWN}/memcards"));
+    let mixed = row("memory card (Quest II (USA)_1)", &at("Quest II (USA)_1.mcd"), true);
+    let one = row("shared memory card 1", &at("shared_card_1.mcd"), true);
+    assert_eq!(shared(&h), [one.clone(), mixed.clone()]);
+    // One that is chosen is listed before anything is on it; a game may have another.
+    let settings = format!("{OWN}/settings.ini");
+    set(&h, &settings, "[MemoryCards]\nCard2Type = Shared\nCard1Path = both.mcd\n");
+    let two = row("shared memory card 2", &at("shared_card_2.mcd"), false);
+    assert_eq!(shared(&h), [two.clone(), mixed.clone()]);
+    write(&h.home.join(at("both.mcd")), &card(&["BESLES-54321RACER"]));
+    let game = "[MemoryCards]\nCard1Type = Shared\nCard1Path = ~/Saves/racer.mcd\n";
+    set(&h, &format!("{OWN}/gamesettings/SLES-54321.ini"), game);
+    let both = row("shared memory card 1", &at("both.mcd"), true);
+    assert_eq!(shared(&h), [both, two, row("memory card (racer)", "Saves/racer.mcd", false), mixed]);
+}
+
+#[test]
+fn a_shared_card_is_backed_up_whole() {
+    use super::super::{EmuGame, card::item};
+    let h = quest("psx/Quest.chd", native);
+    fill(&h, &format!("{OWN}/memcards"));
+    let (c, m) = super::super::card::cards(&h.reg).remove(0);
+    let e = EmuGame { game: std::sync::Arc::new(item(&c, m, &h.home)), ..h.emu() };
+    let saves = e.saves(&[]);
+    assert_eq!((saves.cores(), saves.called.clone()), (vec!["DuckStation".to_string()], vec!["duckstation"]));
+    let mut found = crate::saves::walk::Found::default();
+    e.find(&saves, &[], &mut found);
+    let dir = c.path.parent().unwrap().to_path_buf();
+    assert_eq!(found.roots, [(dir.clone(), [PathBuf::from("shared_card_1.mcd")].into())].into());
+    // Back only onto the card with that name, and onto nothing that is no card.
+    let to = |name: &str| saves.place(&h.home.join("else"), &[name.into()], &["DuckStation".into()]);
+    assert!(to("shared_card_1.mcd").is_ok_and(|d| d == dir) && to("shared_card_2.mcd").is_err());
+    let guard = super::super::guard::Guard::of(&e, &saves);
+    assert_eq!(guard.refuses(&c.path), None);
+    write(&c.path, b"something else");
+    assert!(guard.refuses(&c.path).is_some());
 }
 
 #[test]

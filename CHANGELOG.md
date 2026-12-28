@@ -26,6 +26,7 @@
   RetroArch were already.)
 - **GameCube games played in Dolphin** are backed up and restored too, each with its own save files.
 - **So are PlayStation games played in DuckStation**, when each game has a memory card of its own, as DuckStation sets it up.
+- **Memory cards that several games share in DuckStation** are backed up as one, like PCSX2's, and restored whole.
 
 ### Fixes
 - A damaged Switch game file could close Lodestar while it looked for games. It is passed over now.
