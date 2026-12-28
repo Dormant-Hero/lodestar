@@ -197,6 +197,40 @@ fn a_pc_that_is_off_and_has_newer_saves_is_named() {
     assert_eq!(starts(&mut t.lap, QUEST), 2);
 }
 
+/// It told of newer saves, and the switch or its save backups are off there now: that is said, not that it is away.
+#[test]
+fn a_pc_that_doesnt_share_by_itself_any_more_isnt_called_away() {
+    type Off = fn(&mut AppState);
+    let by_hand: Off = |st| st.share_by_itself(pc(st).id, false);
+    let backups: Off = |st| st.config.save_backups.enabled = false;
+    let by_hand_said = "\"Share saves by itself\" is off on Desktop. You can still get them on the game's page.";
+    let backups_said = "Save backups are off on Desktop. Turn them on there to get them.";
+    for (off, said) in [(by_hand, by_hand_said), (backups, backups_said)] {
+        let mut t = two();
+        let quest = id(&t.lap, QUEST);
+        on_desk(&t, "one");
+        t.played(QUEST);
+        assert!(t.until(|t| news(&t.lap) == [quest]));
+        off(&mut t.desk);
+        // Heard with the answer now, and known from before.
+        for known in [false, true] {
+            if known {
+                save(&t.lap, "racer", "slot.sav", "one");
+                let racer = id(&t.lap, "Racer");
+                t.lap.saves_after_play(racer);
+                assert!(t.until(|t| t.lap.by_itself_trouble(&pc(&t.lap)).is_some()));
+            }
+            play(&mut t.lap, QUEST);
+            let (title, answers) = wait_for_question(&mut t);
+            assert_eq!(title, "Desktop has newer saves of Made-up Quest");
+            assert_eq!(answers, ["Play anyway", "Not now"]);
+            assert_eq!(t.lap.before_play_question().unwrap().lines, [said]);
+            t.lap.answer_before_play(&Answer::Cancel);
+        }
+        assert_eq!(starts(&mut t.lap, QUEST), 0);
+    }
+}
+
 /// Saved there a moment ago: that is said, as what can be got now may be only a part.
 #[test]
 fn a_game_that_is_still_saving_there_is_told_of() {
