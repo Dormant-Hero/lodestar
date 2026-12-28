@@ -1046,3 +1046,26 @@ fn a_save_told_by_part_of_its_name_comes_back_once_it_is_gone() {
     assert_eq!(read(&files.join("QUEST-1A2B3C4D.eep")), "save");
     assert_eq!(gather(&h.info(), &h.env(), None, &[], 1).err(), Some(No::NotYet));
 }
+
+/// A folder the player left out of such a save stays out, also where they added the save folder themselves: it is in no
+/// backup, and one made before that doesn't bring it back.
+#[test]
+fn a_folder_left_out_of_a_whole_one_isnt_put_back() {
+    let mut h = madeup_home();
+    let saves = h.home.join("MadeUp/SAVES");
+    let (own, out) = (saves.join("TEST12345DATA00/PARAM.SFO"), saves.join("TEST12345DATA00/out/a"));
+    write(&out, b"save");
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h);
+    assert_eq!(b.files, 4);
+    h.off = vec![saves.join("TEST12345DATA00/out"), saves.join("TEST12345SYS")];
+    for added in [vec![], vec![saves.clone()], vec![saves.join("TEST12345DATA00")]] {
+        h.own = added;
+        for f in [&own, &out, &saves.join("TEST12345SYS/a.iso")] {
+            write(f, b"since");
+        }
+        restore_now(&h, b.path.clone()).unwrap();
+        let now = [&own, &out, &saves.join("TEST12345SYS/a.iso")].map(|f| read(f));
+        assert_eq!(now, ["save", "since", "since"], "added: {:?}", h.own);
+    }
+}
