@@ -122,6 +122,7 @@ fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
         idle,
         now: 2_000,
         out: &[],
+        rest: None,
         other_pc: None,
     }
 }
@@ -1075,4 +1076,55 @@ fn an_unfinished_restore_is_known_by_the_folder_it_puts_saves_in() {
     assert!(is("/games/valley") && !is("/games/val") && !is("/games/other"));
     std::fs::write(journal_path(t.path()), "cut o").unwrap();
     assert!(is("/games/other"), "nobody knows whose it is");
+}
+
+/// A folder that goes back whole, in one that others share: what else is in it goes with the restore, and its
+/// folders once they are empty. Cut off or failing anywhere, all of it is there again.
+#[test]
+fn the_rest_of_a_whole_folder_goes_or_nothing_does() {
+    let rest = |f: &Fx| Rest {
+        files: ["extra.sav", "more/x/one", "more/two", "a.sav"].iter().map(|p| f.saves.join(p)).collect(),
+        folders: ["more", "more/x", "more/none", "kept"].iter().map(|p| f.saves.join(p)).collect(),
+    };
+    let setup = || {
+        let f = fx();
+        put(&f.saves.join("more/x/one"), b"1");
+        put(&f.saves.join("more/two"), b"2");
+        put(&f.saves.join("kept/other"), b"not named");
+        fs::create_dir_all(f.saves.join("more/none")).unwrap();
+        f
+    };
+    let f = setup();
+    let rest_of = rest(&f);
+    let whole = |f: &Fx, rest: &Rest, faults| {
+        restore(&Request { rest: Some(rest), shared: &|_| true, fits_file: &|_| true, ..req(f, &idle) }, faults)
+    };
+    let r = whole(&f, &rest_of, Faults::default()).unwrap();
+    assert_eq!(r.put_away, 3, "a file the backup has is restored, not put away");
+    assert_eq!(fs::read(f.saves.join("a.sav")).unwrap(), b"NEW slot A");
+    assert!(!f.saves.join("more").exists() && !f.saves.join("extra.sav").exists());
+    assert!(f.saves.join("kept/other").exists());
+    no_leftovers(&f);
+    let undo = undo_backups(&f).remove(0);
+    assert!(["extra.sav", "more/x/one", "more/two"].iter().all(|n| undo.files.iter().any(|x| x.rel == *n)));
+    // Four files change and three go.
+    let points = (0..7).flat_map(|n| [Point::Aside(n), Point::Place(n)]).chain([Point::Commit]);
+    for p in points {
+        for crash in [false, true] {
+            let f = setup();
+            let before = snapshot(&f.saves);
+            let (fail, crash) = if crash { (None, Some(p)) } else { (Some(p), None) };
+            let got = whole(&f, &rest(&f), Faults { fail, crash });
+            // (A file that is new isn't put aside first.)
+            if got.is_ok() {
+                assert!(matches!(p, Point::Aside(_)), "{p:?}");
+                continue;
+            }
+            if crash.is_some() {
+                assert!(recover(&f.journal, &|_| Ok(())).unwrap().settled, "{p:?}");
+            }
+            assert_eq!(snapshot(&f.saves), before, "{p:?} {crash:?}");
+            no_leftovers(&f);
+        }
+    }
 }

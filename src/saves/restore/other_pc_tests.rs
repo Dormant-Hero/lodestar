@@ -111,6 +111,7 @@ impl Fx {
             idle: &|| Ok(()),
             now: 2_000,
             out,
+            rest: None,
             other_pc: Some(pc),
         };
         restore(&req, f)

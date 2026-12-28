@@ -488,17 +488,31 @@ fn programs(reg: &Registry, def: &str) -> Vec<PathBuf> {
     paths.collect()
 }
 
-/// [`Saves::place`] for a memory card's backup from elsewhere: only onto the card with the same file name.
+/// [`Saves::place`] for a memory card's backup: only onto the card with the same file name, and never one kept
+/// as a file over one kept as a folder, or the other way round.
 fn place_card(card: &SaveFile, files: &[PathBuf], then: &[String]) -> Result<PathBuf, String> {
-    let same = matches!(files, [one] if *one == card.file) && matches!(then, [c] if c == card.core);
-    let other = || "This memory card's file has another name than the one in the backup.".to_string();
-    same.then(|| card.dir.clone()).ok_or_else(other)
+    let kind = card::Kept::of(&card.file, files).filter(|_| matches!(then, [c] if c == card.core));
+    let kind = kind.ok_or("This memory card's file has another name than the one in the backup.")?;
+    match card::Kept::here(&card.dir.join(&card.file)) {
+        Some(here) if here != kind => Err(kind.not_over(&card.file.to_string_lossy())),
+        _ => Ok(card.dir.clone()),
+    }
 }
 
 impl Saves {
     /// They are a memory card.
     pub fn is_card(&self) -> bool {
         self.card.is_some()
+    }
+
+    /// The card's file or folder.
+    pub fn card_path(&self) -> Option<PathBuf> {
+        self.card.as_ref().map(|c| c.dir.join(&c.file))
+    }
+
+    /// `file` is on the card, a folder.
+    fn on_card(&self, file: &Path) -> bool {
+        self.card_path().is_some_and(|c| file.strip_prefix(c).is_ok_and(foldercard::belongs))
     }
 
     fn all_files(&self) -> impl Iterator<Item = &SaveFile> {
@@ -508,6 +522,7 @@ impl Saves {
     /// `file` (there or not) is one of the game's save files.
     pub fn holds(&self, file: &Path) -> bool {
         self.all_files().any(|f| f.dir.join(&f.file) == file)
+            || self.on_card(file)
             || self.own.iter().any(|o| o == file || self.owns(o, file))
     }
 
@@ -528,12 +543,12 @@ impl Saves {
     /// on this computer) while that is still the game's, else the one folder a core that reads them
     /// keeps them in now. Err: why it can't be told.
     pub fn place(&self, here: &Path, files: &[PathBuf], then: &[String]) -> Result<PathBuf, String> {
+        if let Some(card) = &self.card {
+            return place_card(card, files, then);
+        }
         let here = real(here);
         if !files.is_empty() && files.iter().all(|f| self.holds(&here.join(f))) {
             return Ok(here);
-        }
-        if let Some(card) = &self.card {
-            return place_card(card, files, then);
         }
         // (In a folder named like one of several cores, they are that core's.)
         let named = then.iter().find(|t| here.file_name().is_some_and(|n| n == t.as_str()));

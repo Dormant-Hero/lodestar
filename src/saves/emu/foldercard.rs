@@ -4,8 +4,9 @@
 //! can't hold (`_pcsx2_meta`).
 
 use super::ps2card::Save;
+use crate::saves::archive::{self, FileRec, Index};
 use crate::saves::walk::{self, Kind};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Error, ErrorKind, Result};
 use std::path::{Component, Path, PathBuf};
 
@@ -87,6 +88,27 @@ fn list_in(dir: &Path, rel: &Path, depth: usize, out: &mut Listed) -> Result<()>
     Ok(())
 }
 
+/// Every file of a card with the checksum of what is in it.
+pub type Sums = BTreeMap<PathBuf, String>;
+
+/// Those of the card `dir`; none when it isn't there.
+pub fn sums(dir: &Path) -> Result<Sums> {
+    let sum = |rel: PathBuf| {
+        let sum = archive::sha_file(&dir.join(&rel)).ok_or_else(|| Error::other("a file can't be read"))?;
+        Ok((rel, sum))
+    };
+    list(dir)?.files.into_iter().map(sum).collect()
+}
+
+/// Those in the backup `index` of the card `dir`. None: it is of something else.
+pub fn in_backup(dir: &Path, index: &Index) -> Option<Sums> {
+    let on_it = |f: &FileRec| {
+        let rel = archive::plain_rel(&f.rel)?.strip_prefix(dir.file_name()?).ok()?.to_path_buf();
+        belongs(&rel).then(|| (rel, f.sha256.clone()))
+    };
+    index.files.iter().map(on_it).collect::<Option<Sums>>().filter(|all| !all.is_empty())
+}
+
 /// The saves among `files` of a card, each a place there, a size, and what tells a version of it from another.
 pub fn saves<'a>(files: impl Iterator<Item = (&'a Path, u64, &'a str)>) -> Vec<Save> {
     let mut all: BTreeMap<String, Vec<_>> = BTreeMap::new();
@@ -114,6 +136,38 @@ pub fn written(dir: &Path) -> Option<std::time::SystemTime> {
     let all = list(dir).ok()?;
     let at = |rel: &PathBuf| dir.join(rel).symlink_metadata().ok()?.modified().ok();
     all.files.iter().chain(&all.folders).filter_map(at).max()
+}
+
+/// What is on a card before a restore and what comes: until that is done, nothing else may be there.
+#[derive(Debug)]
+pub struct Expected {
+    dir: PathBuf,
+    sums: HashMap<PathBuf, Vec<String>>,
+}
+
+impl Expected {
+    pub fn new(dir: &Path, now: &Sums, then: &Sums) -> Expected {
+        let mut sums: HashMap<PathBuf, Vec<String>> = HashMap::new();
+        for (rel, sum) in now.iter().chain(then) {
+            sums.entry(rel.clone()).or_default().push(sum.clone());
+        }
+        Expected { dir: dir.to_path_buf(), sums }
+    }
+
+    /// Each file there is one of them. (Some may be on their way.)
+    pub fn holds(&self) -> bool {
+        let is = |(rel, sum): (&PathBuf, &String)| self.sums.get(rel).is_some_and(|of| of.contains(sum));
+        sums(&self.dir).is_ok_and(|now| now.iter().all(is))
+    }
+}
+
+/// What goes when the card that has `here` becomes one with the files `then`: the files of saves that aren't among
+/// them, and the folders with nothing in them after that. (An empty one would be a broken save.) Not the card's
+/// first block.
+pub fn to_go(here: &Listed, then: &Sums) -> Listed {
+    let files = here.files.iter().filter(|f| save_of(f).is_some() && !then.contains_key(*f));
+    let needed = |d: &&PathBuf| then.keys().any(|f| f.starts_with(d));
+    Listed { files: files.cloned().collect(), folders: here.folders.iter().filter(|d| !needed(d)).cloned().collect() }
 }
 
 #[cfg(test)]

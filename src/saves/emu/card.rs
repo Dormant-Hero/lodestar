@@ -5,7 +5,7 @@ use super::pcsx2::{self, CardFile};
 use super::{foldercard, ps2card};
 use crate::model::{EmuRef, Game, GameId, Source};
 use std::hash::{Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// How a card's id starts. (An emulated game's starts with its ROM folder's id.)
@@ -51,6 +51,39 @@ pub fn place(key: &str) -> Option<String> {
 pub fn file(g: &Game) -> Option<&Path> {
     let is = g.source == Source::Emulator && g.source_id.starts_with(PREFIX);
     g.emu.as_ref().filter(|_| is).map(|e| e.rom.as_path())
+}
+
+/// How PCSX2 keeps a card. Both kinds have the same names and places.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept {
+    File,
+    Folder,
+}
+
+impl Kept {
+    /// The one at `path`. None: nothing is there.
+    pub fn here(path: &Path) -> Option<Kept> {
+        path.symlink_metadata().ok().map(|m| if m.is_dir() { Kept::Folder } else { Kept::File })
+    }
+
+    /// The one the backup with these `files` is of. None: it isn't of a card called `name`.
+    pub fn of(name: &Path, files: &[PathBuf]) -> Option<Kept> {
+        let on_it = |f: &PathBuf| f.strip_prefix(name).is_ok_and(foldercard::belongs);
+        match files {
+            [one] if one == name => Some(Kept::File),
+            [_, ..] if files.iter().all(on_it) => Some(Kept::Folder),
+            _ => None,
+        }
+    }
+
+    /// Why the backup of a card `name` kept this way can't go onto the one here, kept the other way.
+    pub fn not_over(self, name: &str) -> String {
+        let (then, now) = if self == Kept::Folder { ("a folder", "a file") } else { ("a file", "a folder") };
+        format!(
+            "This backup is of a card that PCSX2 kept as {then}, and the card here is {now}. To restore it, first move \
+             or rename {name} in PCSX2's folder for memory cards."
+        )
+    }
 }
 
 /// There is something on the card to back up: not when it is empty, or was wiped. None: it can't be read.

@@ -155,7 +155,7 @@ fn read(file: &Path) -> Result<Vec<u8>, String> {
     if out.len() as u64 == len { Ok(out) } else { Err(CHANGED.into()) }
 }
 
-const CHANGED: &str = "The card was written to just now. Close PCSX2 and try again.";
+pub(super) const CHANGED: &str = "The card was written to just now. Close PCSX2 and try again.";
 
 fn sha(bytes: &[u8]) -> String {
     use sha2::Digest;
@@ -311,6 +311,7 @@ fn put_back(ctx: &Ctx, ask: &Ask, running: &Mutex<HashSet<GameId>>) -> Result<re
         idle: &idle,
         now: now(),
         out: &[],
+        rest: None,
         other_pc: None,
     };
     let r = restore::restore(&req, restore::Faults::default()).map_err(|e| {

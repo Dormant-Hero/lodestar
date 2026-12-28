@@ -4,6 +4,7 @@
 
 use super::archive::{self, Kind};
 use super::changes::{AllSeen, Seen};
+use super::emu::foldercard;
 use super::find::known::{self, Judged, Lists};
 use super::find::{self, Env, GameInfo};
 use super::learn::look as learn;
@@ -1090,6 +1091,13 @@ impl Restoring<'_> {
                 roots.push(root);
             }
         }
+        // A memory card that is a folder becomes the backup's.
+        let card = places.emu.as_ref().and_then(|e| e.card_path());
+        let (rest, expected) = match card.as_deref().map_or(Ok(None), |c| whole_card(c, index)) {
+            Ok(v) => v.unzip(),
+            Err(why) => return (Err(why), false),
+        };
+        roots.extend(card);
         let mut watch = Watch::of(&roots, dirs.clone(), game.steam_appid, &env.home);
         watch.named = places.emu.as_ref().and_then(|e| Watch::named(e, &env.home));
         let idle = || -> Result<(), String> {
@@ -1098,7 +1106,9 @@ impl Restoring<'_> {
             if running.lock().contains(&game.id) {
                 return Err(format!("Close {} first: saves are never restored while the game runs.", game.game.name));
             }
-            busy_check(running, &watch)
+            busy_check(running, &watch)?;
+            let as_seen = expected.as_ref().is_none_or(foldercard::Expected::holds);
+            if as_seen { Ok(()) } else { Err(one_game::CHANGED.into()) }
         };
         // The backup is read again and checked by the restore: it must still be the same one.
         let guard = game.emu.as_ref().map(super::emu::guard::Guard::of);
@@ -1145,6 +1155,7 @@ impl Restoring<'_> {
             idle: &idle,
             now: now(),
             out: &out,
+            rest: rest.as_ref(),
             other_pc: pc.as_ref().map(|pc| restore::OtherPc {
                 whole: pc.whole.clone(),
                 still: &still,
@@ -1169,6 +1180,20 @@ impl Restoring<'_> {
         }
         (result, start_first)
     }
+}
+
+/// What else goes when the memory card `card`, a folder, becomes the one in the backup `index`, and what may be
+/// there until then. None: one of them is a file. (`emu::Saves::place` sees that both are.)
+fn whole_card(card: &Path, index: &archive::Index) -> Result<Option<(restore::Rest, foldercard::Expected)>, String> {
+    let Some(then) = foldercard::in_backup(card, index).filter(|_| !card.is_file()) else { return Ok(None) };
+    let unread = |_| {
+        "Something on the memory card here can't be read, so it can't be replaced. Nothing was changed.".to_string()
+    };
+    let now = foldercard::sums(card).map_err(unread)?;
+    let go = foldercard::to_go(&foldercard::list(card).map_err(unread)?, &then);
+    let at = |v: Vec<PathBuf>| v.into_iter().map(|p| card.join(p)).collect();
+    let rest = restore::Rest { files: at(go.files), folders: at(go.folders) };
+    Ok(Some((rest, foldercard::Expected::new(card, &now, &then))))
 }
 
 /// Which of the folders found are the player's own, for the backup to say so.

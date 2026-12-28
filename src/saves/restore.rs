@@ -20,7 +20,8 @@
 //!    is renamed in without replacing anything (`RENAME_NOREPLACE`). A rename is atomic: at any
 //!    moment each file is wholly the old one or wholly the restored one. On any failure
 //!    everything done is put back in reverse. Files the backup doesn't have are never touched, but
-//!    for those named to be put away ([`Request::out`]): renamed aside the same way, nothing in their place.
+//!    for those named to be put away ([`Request::out`], [`Request::rest`]): renamed aside the same way, nothing in
+//!    their place.
 //! 5. **Commit.** Only once every file is in place are the set-aside originals removed (each
 //!    only when its hash is the one the undo backup holds), then the staging folders (only when
 //!    empty), and the journal.
@@ -101,8 +102,19 @@ pub struct Request<'a> {
     /// Save files here the backup doesn't have that are put away with the restore, so that two sets don't mix.
     /// Only those in the backup's save folders, never in one others share; the undo backup has them.
     pub out: &'a [PathBuf],
+    /// A folder goes back whole (a memory card kept as one): what else is in it.
+    pub rest: Option<&'a Rest>,
     /// The backup is one of another PC's saves.
     pub other_pc: Option<OtherPc<'a>>,
+}
+
+/// What is in a folder that goes back whole and isn't in the backup.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rest {
+    /// Put away as [`Request::out`], also where others share the save folder.
+    pub files: Vec<PathBuf>,
+    /// Folders that go once nothing is left in them.
+    pub folders: Vec<PathBuf>,
 }
 
 /// What a restore of another PC's saves does besides.
@@ -309,7 +321,7 @@ struct Journal {
     state: State,
     /// Staging folders (all Lodestar's own).
     stages: Vec<PathBuf>,
-    /// Folders the restore made, in the order made.
+    /// Folders the restore made, in the order made, and those it empties: they go when nothing is in them.
     created: Vec<PathBuf>,
     entries: Vec<Entry>,
     /// The game's own folders and Steam app id, for the running check.
@@ -1150,6 +1162,7 @@ pub fn cut_off(backup: &Path, folder: &Path, journal_dir: &Path, allowed: &Path)
         idle: &|| Ok(()),
         now: 2_000,
         out: &[],
+        rest: None,
         other_pc: None,
     };
     assert!(restore(&req, Faults { fail: None, crash: Some(Point::Commit) }).is_err());
@@ -1277,8 +1290,9 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
     }
     // Those to put away: (the file, its save folder).
     let mut out: Vec<(PathBuf, usize)> = vec![];
-    for p in req.out {
-        let of = (0..roots.len()).filter(|i| !shared[*i] && p.starts_with(&roots[*i]));
+    let rest = req.rest.into_iter().flat_map(|r| &r.files);
+    for (p, whole) in req.out.iter().map(|p| (p, false)).chain(rest.map(|p| (p, true))) {
+        let of = (0..roots.len()).filter(|i| (whole || !shared[*i]) && p.starts_with(&roots[*i]));
         let Some(root) = of.max_by_key(|i| roots[*i].components().count()) else { continue };
         let p = resolve_ci(p, req.windows)?;
         if never.iter().any(|n| p.starts_with(n)) {
@@ -1683,6 +1697,10 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         Ok(()) => {}
     }
     j.state = State::Committed;
+    // (Tidied as those the restore made, the inner ones first: only while they are empty.)
+    let mut emptied: Vec<PathBuf> = req.rest.map(|r| r.folders.clone()).unwrap_or_default();
+    emptied.sort_by_key(|p| p.components().count());
+    j.created.extend(emptied);
     if let Err(err) = write_journal(req.journal_dir, &j) {
         let back = rollback(&j, j.entries.len(), req.journal_dir, run);
         return Err(swap_error(err, back, run));
