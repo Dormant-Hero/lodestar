@@ -119,6 +119,8 @@ pub(super) fn answer(
     running: &Mutex<HashSet<GameId>>,
     send: &dyn Fn(Done),
 ) {
+    // (Before it: also one cut off in the middle counts.)
+    ctx.note_by_hand(&ask.card.game, now());
     let result = put_back(ctx, ask, running);
     // The limits never take this backup, nor the undo.
     let undo = result.as_ref().ok().and_then(|r| r.undo.clone());
@@ -307,6 +309,8 @@ fn put_back(ctx: &Ctx, ask: &Ask, running: &Mutex<HashSet<GameId>>) -> Result<re
         never: ctx.never(),
         idle: &idle,
         now: now(),
+        out: &[],
+        other_pc: None,
     };
     let r = restore::restore(&req, restore::Faults::default()).map_err(|e| {
         if first.get().is_some_and(|then| *then != which()) {

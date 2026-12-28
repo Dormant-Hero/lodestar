@@ -191,7 +191,7 @@ impl ControllerUi {
                 "Made by a newer Lodestar".to_string()
             } else {
                 let what = b.lacks();
-                format!("{} · {} · {}{what}", b.kind.label(), files_label(b.files), size_label(b.size))
+                format!("{} · {} · {}{what}", b.label(), files_label(b.files), size_label(b.size))
             };
             v.push(Item::value(store::when_label(b.created), value, Act::BackupContents(b.path.clone())));
         }

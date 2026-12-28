@@ -121,6 +121,8 @@ fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
         never: vec![f.folder.clone(), f.journal.clone()],
         idle,
         now: 2_000,
+        out: &[],
+        other_pc: None,
     }
 }
 
@@ -207,6 +209,31 @@ fn a_game_started_during_staging_stops_the_restore() {
     assert!(matches!(restore(&req(&f, &second_fails), Faults::default()), Err(Error::Running(_))));
     assert_eq!(snapshot(&f.saves), before);
     no_leftovers(&f);
+}
+
+/// Started at any moment while the files are swapped: all are the old ones again.
+#[test]
+fn a_game_started_during_the_swap_stops_the_restore() {
+    let mut stopped = 0;
+    for nth in 3.. {
+        let f = fx();
+        let before = snapshot(&f.saves);
+        let calls = std::cell::Cell::new(0);
+        let fails = || {
+            calls.set(calls.get() + 1);
+            if calls.get() == nth { Err("It started.".to_string()) } else { Ok(()) }
+        };
+        let r = restore(&req(&f, &fails), Faults::default());
+        if calls.get() < nth {
+            assert!(r.is_ok(), "{r:?}");
+            break;
+        }
+        assert_eq!(r, Err(Error::Running("It started.".into())));
+        assert_eq!(snapshot(&f.saves), before, "{nth}");
+        no_leftovers(&f);
+        stopped += 1;
+    }
+    assert!(stopped > 1);
 }
 
 /// Every failure point: the saves are byte for byte what they were, nothing is left behind.

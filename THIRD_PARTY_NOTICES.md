@@ -132,11 +132,11 @@ not affiliated with or endorsed by any of them.
 
 ## Rust libraries built into Lodestar
 
-281 libraries, grouped by licence. Where a library offers a choice ("A OR B"), any of the
+292 libraries, grouped by licence. Where a library offers a choice ("A OR B"), any of the
 offered licences may be used; Lodestar takes the permissive ones (for self_cell: Apache-2.0,
 not GPL-2.0).
 
-### MIT OR Apache-2.0 (162)
+### MIT OR Apache-2.0 (169)
 
 - **accesskit** 0.25.2 — Copyright (c) The AccessKit contributors — https://github.com/AccessKit/accesskit
 - **ahash** 0.8.12 — Copyright (c) 2018 Tom Kaitchuck — https://github.com/tkaitchuck/ahash
@@ -193,11 +193,13 @@ not GPL-2.0).
 - **fearless_simd** 0.4.1 — Copyright (c) 2018 Raph Levien — https://github.com/linebender/fearless_simd
 - **fixedbitset** 0.5.9 — Copyright (c) 2015-2017 — https://github.com/petgraph/fixedbitset
 - **flate2** 1.1.11 — Copyright (c) 2014-2026 Alex Crichton — https://github.com/rust-lang/flate2-rs
+- **flume** 0.12.0 — Copyright (c) Joshua Barretto — https://github.com/zesterer/flume
 - **fnv** 1.0.7 — Copyright (c) 2017 Contributors — https://github.com/servo/rust-fnv
 - **font-types** 0.12.7 — Copyright 2019 Fontations Developers; Copyright (c) 2019 Fontations Developers — https://github.com/googlefonts/fontations
 - **futures-core** 0.3.34 — Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors — https://github.com/rust-lang/futures-rs
 - **futures-io** 0.3.34 — Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors — https://github.com/rust-lang/futures-rs
 - **futures-lite** 2.6.1 — Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors — https://github.com/smol-rs/futures-lite
+- **futures-sink** 0.3.34 — Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors — https://github.com/rust-lang/futures-rs
 - **futures-task** 0.3.34 — Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors — https://github.com/rust-lang/futures-rs
 - **futures-util** 0.3.34 — Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors — https://github.com/rust-lang/futures-rs
 - **getrandom** 0.2.17 — Copyright (c) 2018-2024 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers — https://github.com/rust-random/getrandom
@@ -211,6 +213,8 @@ not GPL-2.0).
 - **hashbrown** 0.17.1 — Copyright (c) 2016 Amanieu d'Antras — https://github.com/rust-lang/hashbrown
 - **hashlink** 0.12.2 — Copyright (c) the hashlink developers — https://github.com/djc/hashlink
 - **hex** 0.4.3 — Copyright (c) 2013-2014 The Rust Project Developers.; Copyright (c) 2015-2020 The rust-hex Developers — https://github.com/KokaKiwi/rust-hex
+- **hkdf** 0.12.4 — Copyright (c) 2015-2018 Vlad Filippov; Copyright (c) 2018-2021 RustCrypto Developers — https://github.com/RustCrypto/KDFs/
+- **hmac** 0.12.1 — Copyright (c) 2017 Artyom Pavlov — https://github.com/RustCrypto/MACs
 - **http** 1.5.0 — Copyright 2017 http-rs authors; Copyright (c) 2017 http-rs authors — https://github.com/hyperium/http
 - **httparse** 1.10.1 — Copyright (c) 2015-2025 Sean McArthur — https://github.com/seanmonstar/httparse
 - **image** 0.25.10 — Copyright (c) The image-rs Developers — https://github.com/image-rs/image
@@ -227,6 +231,7 @@ not GPL-2.0).
 - **lock_api** 0.5.0 — Copyright (c) 2016 The Rust Project Developers — https://github.com/Amanieu/parking_lot
 - **log** 0.4.35 — Copyright (c) 2014 The Rust Project Developers — https://github.com/rust-lang/log
 - **md-5** 0.10.6 — Copyright (c) 2006-2009 Graydon Hoare; Copyright (c) 2009-2013 Mozilla Foundation; Copyright (c) 2016 Artyom Pavlov — https://github.com/RustCrypto/hashes
+- **mdns-sd** 0.23.1 — Copyright (c) 2021-2022, Han Xu, keepsimple@gmail.com — https://github.com/keepsimple1/mdns-sd
 - **memmap2** 0.9.12 — Copyright (c) 2020 Yevhenii Reizner; Copyright (c) 2015 Dan Burkert — https://github.com/RazrFalcon/memmap2-rs
 - **nohash-hasher** 0.2.0 — Copyright 2018 Parity Technologies (UK) Ltd. — https://github.com/paritytech/nohash-hasher
 - **num-traits** 0.2.19 — Copyright (c) 2014 The Rust Project Developers — https://github.com/rust-num/num-traits
@@ -250,6 +255,7 @@ not GPL-2.0).
 - **qoi** 0.4.1 — Copyright (c) 2022 Ivan Smirnov — https://github.com/aldanor/qoi-rust
 - **quick-error** 2.0.1 — Copyright (c) 2015 The quick-error Developers — http://github.com/tailhook/quick-error
 - **quote** 1.0.47 — Copyright (c) David Tolnay — https://github.com/dtolnay/quote
+- **rand_core** 0.6.4 — Copyrights in the Rand project are retained by their contributors. No; copyright assignment is required to contribute to the Rand project.; Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers — https://github.com/rust-random/rand
 - **read-fonts** 0.41.0 — Copyright 2019 Fontations Developers; Copyright (c) 2019 Fontations Developers — https://github.com/googlefonts/fontations
 - **regex** 1.13.2 — Copyright (c) 2014 The Rust Project Developers — https://github.com/rust-lang/regex
 - **regex-automata** 0.4.19 — Copyright (c) 2014 The Rust Project Developers — https://github.com/rust-lang/regex
@@ -272,6 +278,7 @@ not GPL-2.0).
 - **smallvec** 1.16.6 — Copyright (c) 2018 The Servo Project Developers — https://github.com/smallvec/smallvec
 - **smol_str** 0.2.2 — Copyright (c) Aleksey Kladov — https://github.com/rust-analyzer/smol_str
 - **socket2** 0.6.5 — Copyright (c) 2014 Alex Crichton — https://github.com/rust-lang/socket2
+- **spake2** 0.4.0 — Copyright (c) 2017-2023 Brian Warner — https://github.com/RustCrypto/PAKEs/tree/master/spake2
 - **static_assertions** 1.1.0 — Copyright (c) 2017 Nikolai Vazquez — https://github.com/nvzqz/static-assertions-rs
 - **svgtypes** 0.16.2 — Copyright (c) 2018 Yevhenii Reizner — https://github.com/linebender/svgtypes
 - **syn** 3.0.10 — Copyright (c) David Tolnay — https://github.com/dtolnay/syn
@@ -301,7 +308,7 @@ not GPL-2.0).
 - **yaml-rust2** 0.13.2 — Copyright (c) Yuheng Chen, Ethiraric, David Aguilar — https://github.com/Ethiraric/yaml-rust2
 - **zeroize** 1.9.2 — Copyright (c) 2018-2026 The RustCrypto Project Developers — https://github.com/RustCrypto/utils
 
-### MIT (55)
+### MIT (57)
 
 - **bytes** 1.12.2 — Copyright (c) 2018 Carl Lerche — https://github.com/tokio-rs/bytes
 - **calloop** 0.13.0 — Copyright (c) 2018 Victor Berger — https://github.com/Smithay/calloop
@@ -332,6 +339,8 @@ not GPL-2.0).
 - **smithay-client-toolkit** 0.19.2 — Copyright (c) 2018 Victor Berger — https://github.com/smithay/client-toolkit
 - **smithay-client-toolkit** 0.20.0 — Copyright (c) 2018 Victor Berger — https://github.com/smithay/client-toolkit
 - **smithay-clipboard** 0.7.3 — Copyright (c) 2018 Lucas Timmins & Victor Berger — https://github.com/smithay/smithay-clipboard
+- **socket-pktinfo** 0.4.3 — Copyright (c) 2025 Pixsper — https://github.com/pixsper/socket-pktinfo
+- **spin** 0.9.9 — Copyright (c) 2014 Mathijs van de Nes — https://github.com/mvdnes/spin-rs.git
 - **strict-num** 0.1.1 — Copyright (c) 2022 Yevhenii Reizner — https://github.com/RazrFalcon/strict-num
 - **tokio** 1.54.1 — Copyright (c) Tokio Contributors — https://github.com/tokio-rs/tokio
 - **tracing** 0.1.44 — Copyright (c) 2019 Tokio Contributors — https://github.com/tokio-rs/tracing
@@ -413,18 +422,19 @@ not GPL-2.0).
 - **jiff-core** 1.0.1 — Copyright (c) 2015 Andrew Gallant — https://github.com/BurntSushi/jiff
 - **memchr** 2.8.3 — Copyright (c) 2015 Andrew Gallant — https://github.com/BurntSushi/memchr
 
+### BSD-3-Clause (4)
+
+- **curve25519-dalek** 4.1.4 — Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.; Copyright (c) 2016-2021 Henry de Valence. All rights reserved.; Copyright (c) 2012 The Go Authors. All rights reserved. — https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek
+- **subtle** 2.6.1 — Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved.; Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved. — https://github.com/dalek-cryptography/subtle
+- **tiny-skia** 0.12.0 — Copyright (c) 2011 Google Inc. All rights reserved.; Copyright (c) 2020 Yevhenii Reizner All rights reserved. — https://github.com/linebender/tiny-skia
+- **tiny-skia-path** 0.12.0 — Copyright (c) 2011 Google Inc. All rights reserved.; Copyright (c) 2020 Yevhenii Reizner All rights reserved. — https://github.com/linebender/tiny-skia/tree/master/path
+
 ### MIT OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception (4)
 
 - **linux-raw-sys** 0.12.1 — Copyrights in the `linux-raw-sys` project are retained by their contributors. — https://github.com/sunfishcode/linux-raw-sys
 - **linux-raw-sys** 0.4.15 — Copyrights in the `linux-raw-sys` project are retained by their contributors. — https://github.com/sunfishcode/linux-raw-sys
 - **rustix** 0.38.44 — Copyrights in the `rustix` project are retained by their contributors. — https://github.com/bytecodealliance/rustix
 - **rustix** 1.1.6 — Copyrights in the `rustix` project are retained by their contributors. — https://github.com/bytecodealliance/rustix
-
-### BSD-3-Clause (3)
-
-- **subtle** 2.6.1 — Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved.; Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved. — https://github.com/dalek-cryptography/subtle
-- **tiny-skia** 0.12.0 — Copyright (c) 2011 Google Inc. All rights reserved.; Copyright (c) 2020 Yevhenii Reizner All rights reserved. — https://github.com/linebender/tiny-skia
-- **tiny-skia-path** 0.12.0 — Copyright (c) 2011 Google Inc. All rights reserved.; Copyright (c) 2020 Yevhenii Reizner All rights reserved. — https://github.com/linebender/tiny-skia/tree/master/path
 
 ### (MIT OR Apache-2.0) AND Unicode-3.0 (2)
 
@@ -485,21 +495,26 @@ not GPL-2.0).
 
 - **rustls** 0.23.46 — Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>; Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com> — https://github.com/rustls/rustls
 
+### MIT OR BSD-3-Clause (1)
+
+- **if-addrs** 0.15.0 — Copyright 2018 MaidSafe.net limited.; Copyright 2020 messense — https://github.com/messense/if-addrs
+
 ### Unlicense (1)
 
 - **ksni** 0.3.7 — Copyright (c) iovxw — https://github.com/iovxw/ksni
 
 ## Rust libraries used only while building
 
-35 build tools and code generators. They run on the build machine and are not part of the
+38 build tools and code generators. They run on the build machine and are not part of the
 program; listed for completeness.
 
-### MIT OR Apache-2.0 (24)
+### MIT OR Apache-2.0 (27)
 
 - **async-recursion** 1.2.0 — Copyright (c) Robert Usher — https://github.com/dcchut/async-recursion
 - **async-trait** 0.1.92 — Copyright (c) David Tolnay — https://github.com/dtolnay/async-trait
 - **autocfg** 1.5.1 — Copyright (c) 2018 Josh Stone — https://github.com/cuviper/autocfg
 - **cc** 1.11.3 — Copyright (c) 2014 Alex Crichton — https://github.com/rust-lang/cc-rs
+- **curve25519-dalek-derive** 0.1.1 — Copyright (c) the curve25519-dalek-derive developers — https://github.com/dalek-cryptography/curve25519-dalek
 - **document-features** 0.2.12 — Copyright (c) 2020 Olivier Goffart <ogoffart@sixtyfps.io> — https://github.com/slint-ui/document-features
 - **enumflags2_derive** 0.7.12 — Copyright (c) 2017 Maik Klein — https://github.com/meithecatte/enumflags2
 - **find-msvc-tools** 0.1.15 — Copyright (c) 2014 Alex Crichton — https://github.com/rust-lang/cc-rs
@@ -509,7 +524,9 @@ program; listed for completeness.
 - **pastey** 0.2.3 — Copyright (c) Aditya Kumar, David Tolnay — https://github.com/as1100k/pastey
 - **pkg-config** 0.3.34 — Copyright (c) 2014 Alex Crichton — https://github.com/rust-lang/pkg-config-rs
 - **proc-macro-crate** 3.5.0 — Copyright (c) Bastian Köcher — https://github.com/bkchr/proc-macro-crate
+- **rustc_version** 0.4.1 — Copyright (c) 2016 The Rust Project Developers — https://github.com/djc/rustc-version-rs
 - **rustversion** 1.0.23 — Copyright (c) David Tolnay — https://github.com/dtolnay/rustversion
+- **semver** 1.0.28 — Copyright (c) David Tolnay — https://github.com/dtolnay/semver
 - **serde_derive** 1.0.229 — Copyright (c) Erick Tryzelaar, David Tolnay — https://github.com/serde-rs/serde
 - **serde_repr** 0.1.21 — Copyright (c) David Tolnay — https://github.com/dtolnay/serde-repr
 - **shlex** 2.0.1 — Copyright 2015 Nicholas Allegra (comex).; Copyright (c) 2015 Nicholas Allegra (comex). — https://github.com/comex/rust-shlex
@@ -2352,63 +2369,65 @@ s:color_quant@1.1.0 s:colorchoice@1.0.5 o:combine@4.6.9 o:concurrent-queue@2.5.0
 o:cookie@0.18.2 o:cookie_store@0.22.1 o:core-foundation@0.9.4 o:core-foundation-sys@0.8.7
 o:core-graphics@0.23.2 o:core-graphics-types@0.1.3 s:core_detect@1.0.0 s:cpufeatures@0.2.17 s:crc32fast@1.5.5
 s:crossbeam-channel@0.5.17 s:crossbeam-queue@0.3.14 s:crossbeam-utils@0.8.23 o:crunchy@0.2.4
-s:crypto-common@0.1.7 s:cursor-icon@1.2.0 s:data-url@0.3.2 o:deranged@0.5.9 s:digest@0.10.7 s:dirs@7.0.0
-s:dirs-sys@0.5.0 o:dispatch@0.2.0 o:dispatch2@0.3.1 o:displaydoc@0.2.7 s:dlib@0.5.3 b:document-features@0.2.12
-s:downcast-rs@1.2.1 s:dpi@0.1.2 s:ecolor@0.37.0 s:eframe@0.37.0 s:egui@0.37.0 o:egui-wgpu@0.37.0
-s:egui-winit@0.37.0 s:egui_glow@0.37.0 s:either@1.19.0 s:emath@0.37.0 s:encoding_rs@0.8.44 s:endi@1.1.1
-s:enumflags2@0.7.12 b:enumflags2_derive@0.7.12 s:env_filter@2.1.0 s:env_logger@0.11.12 s:epaint@0.37.0
-s:epaint_default_fonts@0.37.0 s:equivalent@1.0.3 s:errno@0.3.15 o:error-code@3.4.0 s:euclid@0.22.14
-s:event-listener@5.4.2 s:event-listener-strategy@0.5.4 s:extended@0.1.0 s:fallible-iterator@0.3.0
-s:fallible-streaming-iterator@0.1.9 s:fastrand@2.5.0 o:fax@0.2.7 s:fdeflate@0.3.7 s:fearless_simd@0.4.1
-b:find-msvc-tools@0.1.15 s:fixedbitset@0.5.9 s:flate2@1.1.11 s:float-cmp@0.9.0 s:fnv@1.0.7 s:foldhash@0.1.5
-s:foldhash@0.2.0 s:font-types@0.12.7 o:foreign-types@0.5.0 o:foreign-types-macros@0.2.4
-o:foreign-types-shared@0.3.1 o:form_urlencoded@1.2.3 s:futures-core@0.3.34 s:futures-io@0.3.34
-s:futures-lite@2.6.1 b:futures-macro@0.3.34 s:futures-task@0.3.34 s:futures-util@0.3.34 s:generic-array@0.14.7
-s:gethostname@1.1.0 s:getrandom@0.2.17 s:getrandom@0.3.4 s:getrandom@0.4.3 s:gif@0.14.2 s:gilrs@0.11.2
-s:gilrs-core@0.6.8 b:gl_generator@0.14.0 o:glifo@0.3.0 s:glow@0.17.0 s:glutin@0.32.3 s:glutin-winit@0.5.0
-s:glutin_egl_sys@0.7.1 s:glutin_glx_sys@0.6.1 o:glutin_wgl_sys@0.6.1 s:guillotiere@0.7.0 o:half@2.7.1
-s:harfrust@0.12.0 s:hashbrown@0.15.5 s:hashbrown@0.17.1 s:hashlink@0.12.2 o:hermit-abi@0.5.3 s:hex@0.4.3
-s:http@1.5.0 s:httparse@1.10.1 o:icu_collections@2.4.0 o:icu_locale_core@2.4.0 o:icu_normalizer@2.4.0
-o:icu_normalizer_data@2.4.0 o:icu_properties@2.4.0 o:icu_properties_data@2.4.0 o:icu_provider@2.4.0
-o:idna@1.1.0 o:idna_adapter@1.2.2 s:image@0.25.10 s:image-webp@0.2.4 s:imagesize@0.15.0 s:indexmap@2.14.2
-s:inotify@0.11.5 s:inotify-sys@0.1.8 s:is_terminal_polyfill@1.70.2 s:itertools@0.15.0 s:itoa@1.0.19
-s:jiff@1.0.1 s:jiff-core@1.0.1 o:jiff-static@1.0.1 o:jni@0.22.4 o:jni-macros@0.22.4 o:jni-sys@0.3.1
-o:jni-sys@0.4.1 o:jni-sys-macros@0.4.1 o:jobserver@0.1.35 o:js-sys@0.3.107 b:khronos_api@3.1.0 s:ksni@0.3.7
-s:kurbo@0.13.1 s:lazy_static@1.5.1 s:libc@0.2.191 s:libloading@0.8.9 o:libm@0.2.16 o:libredox@0.1.25
-s:libsqlite3-sys@0.40.0 s:libudev-sys@0.1.4 s:linebender_resource_handle@0.1.1 s:linux-raw-sys@0.12.1
-s:linux-raw-sys@0.4.15 o:litemap@0.8.3 b:litrs@1.0.1 s:lock_api@0.4.14 s:lock_api@0.5.0 s:log@0.4.35
-s:lzma-rust2@0.26.1 s:md-5@0.10.6 s:memchr@2.8.3 s:memmap2@0.9.12 o:memoffset@0.9.1 s:miniz_oxide@0.8.9
-s:miniz_oxide@0.9.1 s:mio@1.2.5 s:moxcms@0.8.1 b:multiversion_no_op@1.0.0 o:naga@30.0.2 o:naga-types@30.0.2
-o:ndk@0.9.0 o:ndk-context@0.1.1 o:ndk-sys@0.6.0+11769913 s:nix@0.31.4 s:nohash-hasher@0.2.0 s:nom@8.0.0
-o:num-conv@0.2.2 s:num-traits@0.2.19 o:num_enum@0.7.6 o:num_enum_derive@0.7.6 o:objc-sys@0.3.5 o:objc2@0.5.3
-o:objc2@0.6.5 o:objc2-app-kit@0.2.2 o:objc2-app-kit@0.3.2 o:objc2-cloud-kit@0.2.2 o:objc2-contacts@0.2.2
-o:objc2-core-data@0.2.2 o:objc2-core-foundation@0.3.2 o:objc2-core-graphics@0.3.2 o:objc2-core-image@0.2.2
-o:objc2-core-location@0.2.2 o:objc2-encode@4.1.0 o:objc2-foundation@0.2.2 o:objc2-foundation@0.3.2
-o:objc2-io-kit@0.3.2 o:objc2-io-surface@0.3.2 o:objc2-link-presentation@0.2.2 o:objc2-metal@0.2.2
-o:objc2-quartz-core@0.2.2 o:objc2-symbols@0.2.2 o:objc2-ui-kit@0.2.2 o:objc2-ui-kit@0.3.2
-o:objc2-uniform-type-identifiers@0.2.2 o:objc2-uniform-type-identifiers@0.3.2 o:objc2-user-notifications@0.2.2
-s:once_cell@1.21.4 o:once_cell_polyfill@1.70.2 s:option-ext@0.2.0 o:orbclient@0.3.55 s:ordered-stream@0.2.0
-s:os_pipe@1.2.3 s:parking@2.2.1 s:parking_lot@0.12.5 s:parking_lot@0.13.0 s:parking_lot_core@0.10.0
-s:parking_lot_core@0.9.12 b:pastey@0.2.3 s:peniko@0.6.1 s:percent-encoding@2.3.2 s:petgraph@0.8.3
-s:pico-args@0.5.0 o:pin-project@1.2.0 o:pin-project-internal@1.2.0 s:pin-project-lite@0.2.18
-b:pkg-config@0.3.34 o:plain@0.2.3 s:png@0.18.1 s:polling@3.11.0 s:pollster@1.0.3 s:polycool@0.4.0
-o:portable-atomic@1.15.0 o:portable-atomic-util@0.2.8 o:potential_utf@0.1.6 o:powerfmt@0.2.1
-b:proc-macro-crate@3.5.0 s:proc-macro2@1.0.107 s:profiling@1.0.18 s:pxfm@0.1.30 s:qoi@0.4.1 s:quick-error@2.0.1
-b:quick-xml@0.41.0 s:quote@1.0.47 o:r-efi@5.3.0 o:r-efi@6.0.0 s:raw-window-handle@0.6.2 s:read-fonts@0.41.0
-o:redox_syscall@0.4.1 o:redox_syscall@0.5.18 o:redox_syscall@0.9.5 o:redox_users@0.5.3 s:regex@1.13.2
-s:regex-automata@0.4.19 s:regex-syntax@0.8.12 o:renderdoc-sys@1.1.0 s:resvg@0.50.0 s:rfd@0.18.0 s:rgb@0.8.53
-s:ring@0.17.14 s:roxmltree@0.21.2 o:rsqlite-vfs@0.2.0 s:rusqlite@0.43.0 o:rustc-hash@1.1.0 o:rustc-hash@2.1.3
-o:rustc_version@0.4.1 s:rustix@0.38.44 s:rustix@1.1.6 s:rustls@0.23.46 s:rustls-pki-types@1.16.0
-s:rustls-webpki@0.103.17 b:rustversion@1.0.23 o:same-file@1.0.6 s:scoped-tls@1.0.1 s:scopeguard@1.2.0
-s:self_cell@1.3.0 o:semver@1.0.28 o:send_wrapper@0.6.0 s:serde@1.0.229 s:serde_core@1.0.229
-b:serde_derive@1.0.229 s:serde_json@1.0.154 b:serde_repr@0.1.21 s:serde_spanned@1.1.3 s:sevenz-rust2@0.28.0
-s:sha2@0.10.9 b:shlex@2.0.1 s:signal-hook-registry@1.4.8 s:simd-adler32@0.3.10 o:simd_cesu8@1.2.0
-s:simdutf8@0.1.5 s:simplecss@0.2.2 s:siphasher@1.0.4 s:skrifa@0.44.0 s:slab@0.4.12 o:slotmap@1.1.1
-s:smallvec@1.16.6 s:smithay-client-toolkit@0.19.2 s:smithay-client-toolkit@0.20.0 s:smithay-clipboard@0.7.3
-s:smol_str@0.2.2 s:socket2@0.6.5 o:sqlite-wasm-rs@0.6.3 o:stable_deref_trait@1.2.1 s:static_assertions@1.1.0
-s:strict-num@0.1.1 s:subtle@2.6.1 s:svgtypes@0.16.2 s:symphonia@0.5.5 s:symphonia-bundle-flac@0.5.5
-s:symphonia-bundle-mp3@0.5.5 s:symphonia-codec-adpcm@0.5.5 s:symphonia-codec-pcm@0.5.5
-s:symphonia-codec-vorbis@0.5.5 s:symphonia-core@0.5.5 s:symphonia-format-ogg@0.5.5
+s:crypto-common@0.1.7 s:cursor-icon@1.2.0 s:curve25519-dalek@4.1.4 b:curve25519-dalek-derive@0.1.1
+s:data-url@0.3.2 o:deranged@0.5.9 s:digest@0.10.7 s:dirs@7.0.0 s:dirs-sys@0.5.0 o:dispatch@0.2.0
+o:dispatch2@0.3.1 o:displaydoc@0.2.7 s:dlib@0.5.3 b:document-features@0.2.12 s:downcast-rs@1.2.1 s:dpi@0.1.2
+s:ecolor@0.37.0 s:eframe@0.37.0 s:egui@0.37.0 o:egui-wgpu@0.37.0 s:egui-winit@0.37.0 s:egui_glow@0.37.0
+s:either@1.19.0 s:emath@0.37.0 s:encoding_rs@0.8.44 s:endi@1.1.1 s:enumflags2@0.7.12 b:enumflags2_derive@0.7.12
+s:env_filter@2.1.0 s:env_logger@0.11.12 s:epaint@0.37.0 s:epaint_default_fonts@0.37.0 s:equivalent@1.0.3
+s:errno@0.3.15 o:error-code@3.4.0 s:euclid@0.22.14 s:event-listener@5.4.2 s:event-listener-strategy@0.5.4
+s:extended@0.1.0 s:fallible-iterator@0.3.0 s:fallible-streaming-iterator@0.1.9 s:fastrand@2.5.0 o:fax@0.2.7
+s:fdeflate@0.3.7 s:fearless_simd@0.4.1 o:fiat-crypto@0.2.9 b:find-msvc-tools@0.1.15 s:fixedbitset@0.5.9
+s:flate2@1.1.11 s:float-cmp@0.9.0 s:flume@0.12.0 s:fnv@1.0.7 s:foldhash@0.1.5 s:foldhash@0.2.0
+s:font-types@0.12.7 o:foreign-types@0.5.0 o:foreign-types-macros@0.2.4 o:foreign-types-shared@0.3.1
+o:form_urlencoded@1.2.3 s:futures-core@0.3.34 s:futures-io@0.3.34 s:futures-lite@2.6.1 b:futures-macro@0.3.34
+s:futures-sink@0.3.34 s:futures-task@0.3.34 s:futures-util@0.3.34 s:generic-array@0.14.7 s:gethostname@1.1.0
+s:getrandom@0.2.17 s:getrandom@0.3.4 s:getrandom@0.4.3 s:gif@0.14.2 s:gilrs@0.11.2 s:gilrs-core@0.6.8
+b:gl_generator@0.14.0 o:glifo@0.3.0 s:glow@0.17.0 s:glutin@0.32.3 s:glutin-winit@0.5.0 s:glutin_egl_sys@0.7.1
+s:glutin_glx_sys@0.6.1 o:glutin_wgl_sys@0.6.1 s:guillotiere@0.7.0 o:half@2.7.1 s:harfrust@0.12.0
+s:hashbrown@0.15.5 s:hashbrown@0.17.1 s:hashlink@0.12.2 o:hermit-abi@0.5.3 s:hex@0.4.3 s:hkdf@0.12.4
+s:hmac@0.12.1 s:http@1.5.0 s:httparse@1.10.1 o:icu_collections@2.4.0 o:icu_locale_core@2.4.0
+o:icu_normalizer@2.4.0 o:icu_normalizer_data@2.4.0 o:icu_properties@2.4.0 o:icu_properties_data@2.4.0
+o:icu_provider@2.4.0 o:idna@1.1.0 o:idna_adapter@1.2.2 s:if-addrs@0.15.0 s:image@0.25.10 s:image-webp@0.2.4
+s:imagesize@0.15.0 s:indexmap@2.14.2 s:inotify@0.11.5 s:inotify-sys@0.1.8 s:is_terminal_polyfill@1.70.2
+s:itertools@0.15.0 s:itoa@1.0.19 s:jiff@1.0.1 s:jiff-core@1.0.1 o:jiff-static@1.0.1 o:jni@0.22.4
+o:jni-macros@0.22.4 o:jni-sys@0.3.1 o:jni-sys@0.4.1 o:jni-sys-macros@0.4.1 o:jobserver@0.1.35 o:js-sys@0.3.107
+b:khronos_api@3.1.0 s:ksni@0.3.7 s:kurbo@0.13.1 s:lazy_static@1.5.1 s:libc@0.2.191 s:libloading@0.8.9
+o:libm@0.2.16 o:libredox@0.1.25 s:libsqlite3-sys@0.40.0 s:libudev-sys@0.1.4 s:linebender_resource_handle@0.1.1
+s:linux-raw-sys@0.12.1 s:linux-raw-sys@0.4.15 o:litemap@0.8.3 b:litrs@1.0.1 s:lock_api@0.4.14 s:lock_api@0.5.0
+s:log@0.4.35 s:lzma-rust2@0.26.1 s:md-5@0.10.6 s:mdns-sd@0.23.1 s:memchr@2.8.3 s:memmap2@0.9.12
+o:memoffset@0.9.1 s:miniz_oxide@0.8.9 s:miniz_oxide@0.9.1 s:mio@1.2.5 s:moxcms@0.8.1 b:multiversion_no_op@1.0.0
+o:naga@30.0.2 o:naga-types@30.0.2 o:ndk@0.9.0 o:ndk-context@0.1.1 o:ndk-sys@0.6.0+11769913 s:nix@0.31.4
+s:nohash-hasher@0.2.0 s:nom@8.0.0 o:num-conv@0.2.2 s:num-traits@0.2.19 o:num_enum@0.7.6 o:num_enum_derive@0.7.6
+o:objc-sys@0.3.5 o:objc2@0.5.3 o:objc2@0.6.5 o:objc2-app-kit@0.2.2 o:objc2-app-kit@0.3.2
+o:objc2-cloud-kit@0.2.2 o:objc2-contacts@0.2.2 o:objc2-core-data@0.2.2 o:objc2-core-foundation@0.3.2
+o:objc2-core-graphics@0.3.2 o:objc2-core-image@0.2.2 o:objc2-core-location@0.2.2 o:objc2-encode@4.1.0
+o:objc2-foundation@0.2.2 o:objc2-foundation@0.3.2 o:objc2-io-kit@0.3.2 o:objc2-io-surface@0.3.2
+o:objc2-link-presentation@0.2.2 o:objc2-metal@0.2.2 o:objc2-quartz-core@0.2.2 o:objc2-symbols@0.2.2
+o:objc2-ui-kit@0.2.2 o:objc2-ui-kit@0.3.2 o:objc2-uniform-type-identifiers@0.2.2
+o:objc2-uniform-type-identifiers@0.3.2 o:objc2-user-notifications@0.2.2 s:once_cell@1.21.4
+o:once_cell_polyfill@1.70.2 s:option-ext@0.2.0 o:orbclient@0.3.55 s:ordered-stream@0.2.0 s:os_pipe@1.2.3
+s:parking@2.2.1 s:parking_lot@0.12.5 s:parking_lot@0.13.0 s:parking_lot_core@0.10.0 s:parking_lot_core@0.9.12
+b:pastey@0.2.3 s:peniko@0.6.1 s:percent-encoding@2.3.2 s:petgraph@0.8.3 s:pico-args@0.5.0 o:pin-project@1.2.0
+o:pin-project-internal@1.2.0 s:pin-project-lite@0.2.18 b:pkg-config@0.3.34 o:plain@0.2.3 s:png@0.18.1
+s:polling@3.11.0 s:pollster@1.0.3 s:polycool@0.4.0 o:portable-atomic@1.15.0 o:portable-atomic-util@0.2.8
+o:potential_utf@0.1.6 o:powerfmt@0.2.1 b:proc-macro-crate@3.5.0 s:proc-macro2@1.0.107 s:profiling@1.0.18
+s:pxfm@0.1.30 s:qoi@0.4.1 s:quick-error@2.0.1 b:quick-xml@0.41.0 s:quote@1.0.47 o:r-efi@5.3.0 o:r-efi@6.0.0
+s:rand_core@0.6.4 s:raw-window-handle@0.6.2 s:read-fonts@0.41.0 o:redox_syscall@0.4.1 o:redox_syscall@0.5.18
+o:redox_syscall@0.9.5 o:redox_users@0.5.3 s:regex@1.13.2 s:regex-automata@0.4.19 s:regex-syntax@0.8.12
+o:renderdoc-sys@1.1.0 s:resvg@0.50.0 s:rfd@0.18.0 s:rgb@0.8.53 s:ring@0.17.14 s:roxmltree@0.21.2
+o:rsqlite-vfs@0.2.0 s:rusqlite@0.43.0 o:rustc-hash@1.1.0 o:rustc-hash@2.1.3 b:rustc_version@0.4.1
+s:rustix@0.38.44 s:rustix@1.1.6 s:rustls@0.23.46 s:rustls-pki-types@1.16.0 s:rustls-webpki@0.103.17
+b:rustversion@1.0.23 o:same-file@1.0.6 s:scoped-tls@1.0.1 s:scopeguard@1.2.0 s:self_cell@1.3.0 b:semver@1.0.28
+o:send_wrapper@0.6.0 s:serde@1.0.229 s:serde_core@1.0.229 b:serde_derive@1.0.229 s:serde_json@1.0.154
+b:serde_repr@0.1.21 s:serde_spanned@1.1.3 s:sevenz-rust2@0.28.0 s:sha2@0.10.9 b:shlex@2.0.1
+s:signal-hook-registry@1.4.8 s:simd-adler32@0.3.10 o:simd_cesu8@1.2.0 s:simdutf8@0.1.5 s:simplecss@0.2.2
+s:siphasher@1.0.4 s:skrifa@0.44.0 s:slab@0.4.12 o:slotmap@1.1.1 s:smallvec@1.16.6
+s:smithay-client-toolkit@0.19.2 s:smithay-client-toolkit@0.20.0 s:smithay-clipboard@0.7.3 s:smol_str@0.2.2
+s:socket-pktinfo@0.4.3 s:socket2@0.6.5 s:spake2@0.4.0 s:spin@0.9.9 o:sqlite-wasm-rs@0.6.3
+o:stable_deref_trait@1.2.1 s:static_assertions@1.1.0 s:strict-num@0.1.1 s:subtle@2.6.1 s:svgtypes@0.16.2
+s:symphonia@0.5.5 s:symphonia-bundle-flac@0.5.5 s:symphonia-bundle-mp3@0.5.5 s:symphonia-codec-adpcm@0.5.5
+s:symphonia-codec-pcm@0.5.5 s:symphonia-codec-vorbis@0.5.5 s:symphonia-core@0.5.5 s:symphonia-format-ogg@0.5.5
 s:symphonia-format-riff@0.5.5 s:symphonia-metadata@0.5.5 s:symphonia-utils-xiph@0.5.5 b:syn@2.0.119
 s:syn@3.0.10 o:synstructure@0.14.0 o:tempfile@3.27.0 s:thiserror@1.0.69 s:thiserror@2.0.21
 b:thiserror-impl@1.0.69 b:thiserror-impl@2.0.21 o:tiff@0.11.3 o:time@0.3.55 o:time-core@0.1.9

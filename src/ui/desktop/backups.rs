@@ -944,7 +944,7 @@ fn backup_row(ui: &mut Ui, b: &Backup, shown: bool, restore: bool, blocked: bool
                     format!("{} · made by a newer Lodestar: update Lodestar to restore it", size_label(b.size))
                 } else {
                     let what = b.lacks();
-                    format!("{} · {} · {}{what}", b.kind.label(), files_label(b.files), size_label(b.size))
+                    format!("{} · {} · {}{what}", b.label(), files_label(b.files), size_label(b.size))
                 };
                 ui.label(RichText::new(sub).size(12.0).color(pal.dim));
             });

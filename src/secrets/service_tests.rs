@@ -1557,6 +1557,19 @@ fn another_keyring_answering_without_the_keys_is_not_blamed() {
     assert!(st.keyring_missing_banner().unwrap().starts_with("Your desktop's keyring (KeePassXC) didn't give back"));
 }
 
+/// Lodestar's own key for sharing between PCs can't be typed by anyone, so no notice asks for it
+/// (the page for sharing says it is missing), alone or among others.
+#[test]
+fn a_missing_sharing_key_is_never_asked_for() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(tmp.path());
+    let missing = |all: &[&str]| Some(Missing { names: names(all), why: MissingWhy::WithoutThem });
+    st.secrets.missing = missing(&[SHARING_KEY]);
+    assert_eq!((st.keyring_missing_text(), st.keyring_missing_banner()), (None, None));
+    st.secrets.missing = missing(&[SHARING_KEY, "romm-token"]);
+    assert!(!st.keyring_missing_text().unwrap().contains("sharing"));
+}
+
 /// A keyring Lodestar has no name for answers without keys saved in a named one: the notice
 /// names the one they were saved in and says what Lodestar saw, without saying they were saved in
 /// the one running now (nor that it is another program: that isn't known).

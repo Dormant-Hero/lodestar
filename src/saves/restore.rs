@@ -10,7 +10,8 @@
 //!    restore can change) are backed up ("Before a restore"), and that backup is read back and
 //!    checked, before anything is touched. A restore that changes nothing keeps no undo backup,
 //!    and one the same as an earlier "Before a restore" backup isn't kept twice; the limits never
-//!    remove these (see `store::enforce`).
+//!    remove these (see `store::enforce`). For the saves of another PC ([`OtherPc`]) everything the game
+//!    has here is backed up, and it is still what was compared, or nothing is changed.
 //! 3. **Stage and verify.** Every file is written into a staging folder inside its save folder
 //!    (so on the same drive), flushed to disk, then read back and checked.
 //! 4. **Swap.** A journal saying what will happen is written to disk first. Then, file by file,
@@ -18,7 +19,8 @@
 //!    the undo backup holds (else it goes straight back and the restore stops), and the staged one
 //!    is renamed in without replacing anything (`RENAME_NOREPLACE`). A rename is atomic: at any
 //!    moment each file is wholly the old one or wholly the restored one. On any failure
-//!    everything done is put back in reverse. Files the backup doesn't have are never touched.
+//!    everything done is put back in reverse. Files the backup doesn't have are never touched, but
+//!    for those named to be put away ([`Request::out`]): renamed aside the same way, nothing in their place.
 //! 5. **Commit.** Only once every file is in place are the set-aside originals removed (each
 //!    only when its hash is the one the undo backup holds), then the staging folders (only when
 //!    empty), and the journal.
@@ -96,6 +98,22 @@ pub struct Request<'a> {
     /// It is a Windows game ([`super::find::GameInfo::ignores_case`]).
     pub windows: bool,
     pub now: i64,
+    /// Save files here the backup doesn't have that are put away with the restore, so that two sets don't mix.
+    /// Only those in the backup's save folders, never in one others share; the undo backup has them.
+    pub out: &'a [PathBuf],
+    /// The backup is one of another PC's saves.
+    pub other_pc: Option<OtherPc<'a>>,
+}
+
+/// What a restore of another PC's saves does besides.
+pub struct OtherPc<'a> {
+    /// All of the game's saves here: the undo backup has them all, or nothing is changed.
+    pub whole: Vec<archive::RootIn>,
+    /// Err(why) when the saves here (as the undo backup has them; None: there are none) aren't those
+    /// that were compared.
+    pub still: &'a dyn Fn(Option<&Index>) -> Result<(), String>,
+    /// The player was asked first ([`archive::OtherPc::asked`]).
+    pub asked: bool,
 }
 
 /// A backup's save folders as they are now, and those of them a restore leaves alone.
@@ -127,6 +145,8 @@ pub struct Restored {
     pub undo: Option<PathBuf>,
     /// Files in the save folders that the backup doesn't have (left as they are).
     pub left_alone: usize,
+    /// Those of them that were put away ([`Request::out`]).
+    pub put_away: usize,
     /// Files that changed while restoring, kept beside their place as `.before-restore`.
     pub kept: Vec<PathBuf>,
     /// The save folders that are elsewhere now than when they were backed up: (then, now).
@@ -135,6 +155,9 @@ pub struct Restored {
     pub left: Vec<(PathBuf, super::aim::Why)>,
     /// Where the game has saves in another folder too (filled in by the worker).
     pub two: Vec<super::aim::Two>,
+    /// How many files that another PC's saves had added are there still, back to what was there before those came
+    /// (filled in by the worker).
+    pub from_other_pc: usize,
     /// What else to know of an emulated game's saves (filled in by the worker).
     pub emulated: Vec<String>,
 }
@@ -268,6 +291,7 @@ struct Entry {
     dest: PathBuf,
     staged: PathBuf,
     aside: PathBuf,
+    /// Empty: nothing comes in its place, it is put away.
     new_sha: String,
     /// The hash the undo backup holds for the file that was there.
     #[serde(default)]
@@ -1125,6 +1149,8 @@ pub fn cut_off(backup: &Path, folder: &Path, journal_dir: &Path, allowed: &Path)
         never: vec![],
         idle: &|| Ok(()),
         now: 2_000,
+        out: &[],
+        other_pc: None,
     };
     assert!(restore(&req, Faults { fail: None, crash: Some(Point::Commit) }).is_err());
     assert!(unfinished(journal_dir, &HashSet::new()));
@@ -1151,6 +1177,9 @@ struct Run {
     made: Option<PathBuf>,
     kept: std::cell::Cell<usize>,
 }
+
+/// While files are swapped, whether the game was started is looked at again this often.
+const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 0 } else { 300 });
 
 fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, Error> {
     // An interrupted restore is settled first, by `recover` with its own check (the worker does
@@ -1187,7 +1216,11 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         return Err(Error::Unplaced(why.line(&p.display().to_string())));
     }
     let moved = moved_roots(&index, &then);
-    let index = without_link_twins(index);
+    let mut index = without_link_twins(index);
+    if req.other_pc.is_some() {
+        // (Never a program.)
+        index.files.iter_mut().for_each(|f| f.mode &= 0o666);
+    }
     let canon = |v: &[PathBuf]| -> Vec<PathBuf> {
         v.iter().map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())).collect()
     };
@@ -1242,17 +1275,32 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         let exists = check_dest(&roots[f.root], &dest)?;
         todo.push(Todo { dest, root: f.root, exists });
     }
+    // Those to put away: (the file, its save folder).
+    let mut out: Vec<(PathBuf, usize)> = vec![];
+    for p in req.out {
+        let of = (0..roots.len()).filter(|i| !shared[*i] && p.starts_with(&roots[*i]));
+        let Some(root) = of.max_by_key(|i| roots[*i].components().count()) else { continue };
+        let p = resolve_ci(p, req.windows)?;
+        if never.iter().any(|n| p.starts_with(n)) {
+            return Err(Error::NotAllowed(p));
+        }
+        if check_dest(&roots[root], &p)? && seen.insert(p.clone()) {
+            out.push((p, root));
+        }
+    }
     (req.idle)().map_err(Error::Running)?;
 
-    // 2. The saves there now that the backup has too (what a restore can change), backed up first.
+    // 2. The saves there now that the backup has too and those to put away (what a restore can change),
+    // backed up first. For another PC's saves: all there are.
     let mut now_there: std::collections::BTreeMap<usize, Vec<PathBuf>> = Default::default();
-    for t in todo.iter().filter(|t| t.exists) {
-        if let Ok(rel) = t.dest.strip_prefix(&roots[t.root]) {
-            now_there.entry(t.root).or_default().push(rel.to_path_buf());
+    let there = todo.iter().filter(|t| t.exists).map(|t| (&t.dest, t.root)).chain(out.iter().map(|(p, r)| (p, *r)));
+    for (p, root) in there {
+        if let Ok(rel) = p.strip_prefix(&roots[root]) {
+            now_there.entry(root).or_default().push(rel.to_path_buf());
         }
     }
     // Kept with the game's own backups (a backup from when it had another id included).
-    let plan = archive::Plan {
+    let mut plan = archive::Plan {
         game: req.game.clone(),
         kind: Kind::BeforeRestore,
         created: req.now,
@@ -1266,35 +1314,72 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             .collect(),
         skipped: vec![],
     };
-    let current_bytes: u64 =
-        todo.iter().filter(|t| t.exists).filter_map(|t| std::fs::symlink_metadata(&t.dest).ok().map(|m| m.len())).sum();
+    if let Some(pc) = &req.other_pc {
+        let held: std::collections::HashSet<PathBuf> =
+            plan.roots.iter().flat_map(|r| r.files.iter().map(|f| r.path.join(f))).collect();
+        for r in &pc.whole {
+            let more: Vec<PathBuf> = r.files.iter().filter(|f| !held.contains(&r.path.join(f))).cloned().collect();
+            match plan.roots.iter_mut().find(|x| x.path == r.path) {
+                _ if more.is_empty() => {}
+                Some(x) => x.files.extend(more),
+                None => {
+                    plan.roots.push(archive::RootIn { path: r.path.clone(), portable: r.portable.clone(), files: more })
+                }
+            }
+        }
+    }
+    let current_bytes: u64 = plan
+        .roots
+        .iter()
+        .flat_map(|r| r.files.iter().map(|f| r.path.join(f)))
+        .filter_map(|p| std::fs::symlink_metadata(p).ok().map(|m| m.len()))
+        .sum();
     // What is there now, by destination → hash (from the undo backup's index).
     let mut undo = None;
     let mut old_sha = std::collections::HashMap::new();
-    if !now_there.is_empty() {
+    if !plan.roots.is_empty() {
         let free = free_space(req.folder).unwrap_or(u64::MAX);
         if free < current_bytes + STAGE_MARGIN {
             return Err(Error::Space(req.folder.to_path_buf(), current_bytes + STAGE_MARGIN, free));
         }
         let dir = super::store::game_dir(req.folder, &req.game);
         let path = super::store::new_path(&dir, req.now);
+        let there = req.there || req.backup.starts_with(req.folder);
         let about = archive::About {
             console: index.console.clone(),
             cores: index.cores.clone(),
             store_name: req.store_name.clone(),
-            there: req.there || req.backup.starts_with(req.folder),
+            there,
+            other_pc: req.other_pc.as_ref().map(|pc| archive::OtherPc {
+                asked: pc.asked,
+                came: todo.iter().filter(|t| !t.exists).map(|t| t.dest.to_string_lossy().into_owned()).collect(),
+            }),
             ..Default::default()
         };
+        #[cfg(test)]
+        super::worker::before_writing();
+        // (Reading what is here took a while. Where the folder's drive goes, an empty one may stay.)
+        let data = req.journal_dir.parent().unwrap_or(req.journal_dir);
+        if there && super::away::is_away(data, req.folder) {
+            return Err(Error::Undo("the backup folder isn't there".into()));
+        }
         let made = archive::write_about(&path, &plan, &about).map_err(|e| Error::Undo(e.to_string()))?;
+        if made.files.len() != plan.roots.iter().map(|r| r.files.len()).sum::<usize>() && req.other_pc.is_some() {
+            let _ = std::fs::remove_file(&path);
+            return Err(Error::Undo("a save file here has a name that can't be backed up".into()));
+        }
         for f in &made.files {
             if let Some(d) = made.dest(f) {
                 old_sha.insert(d, f.sha256.clone());
             }
         }
         // The same saves as an earlier "Before a restore" backup: that one is the undo.
-        // Only one read back whole and checked now replaces the copy just made.
+        // Only one read back whole and checked now replaces the copy just made; never one that the limits may
+        // remove, nor for another PC's saves (it says what came).
         let earlier = super::store::list_game(req.folder, &req.game, &req.split).into_iter().find(|b| {
             b.kind == Kind::BeforeRestore
+                && req.other_pc.is_none()
+                && !b.may_go
                 && b.path != path
                 && archive::read_index(&b.path).is_ok_and(|i| i.same_saves(&made))
                 && archive::verify(&b.path).is_ok_and(|i| i.same_saves(&made))
@@ -1310,6 +1395,13 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             }
         }
     }
+    if let Some(pc) = &req.other_pc {
+        let made = match &undo {
+            Some(p) => Some(archive::read_index(p).map_err(|e| Error::Undo(e.to_string()))?),
+            None => None,
+        };
+        (pc.still)(made.as_ref()).map_err(Error::Running)?;
+    }
     let left_alone = {
         let mut there = walk::Found::default();
         // Not in a shared folder: everything else there is other programs'.
@@ -1318,7 +1410,8 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
                 walk::walk(&walk::Pattern { base: root.clone(), rest: vec![], ci: false }, &[], &mut there);
             }
         }
-        let dests: std::collections::HashSet<&PathBuf> = todo.iter().map(|t| &t.dest).collect();
+        let dests: std::collections::HashSet<&PathBuf> =
+            todo.iter().map(|t| &t.dest).chain(out.iter().map(|(p, _)| p)).collect();
         there.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f))).filter(|d| !dests.contains(d)).count()
     };
     // Files already the same are left as they are.
@@ -1327,7 +1420,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         .enumerate()
         .filter(|(i, t)| !t.exists || old_sha.get(&t.dest) != Some(&index.files[*i].sha256))
         .collect();
-    if changes.is_empty() {
+    if changes.is_empty() && out.is_empty() {
         // Nothing to undo: an undo backup made just now isn't kept.
         if let Some(u) = undo.take()
             && u.starts_with(super::store::game_dir(req.folder, &req.game))
@@ -1336,12 +1429,29 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             let _ = std::fs::remove_file(&u);
         }
         let (undo, kept, emulated) = (None, vec![], vec![]);
-        return Ok(Restored { written: 0, same: true, undo, left_alone, kept, moved, left, two: vec![], emulated });
+        let (two, put_away) = (vec![], 0);
+        let from_other_pc = 0;
+        return Ok(Restored {
+            written: 0,
+            same: true,
+            undo,
+            left_alone,
+            put_away,
+            kept,
+            moved,
+            left,
+            two,
+            from_other_pc,
+            emulated,
+        });
     }
     // Room for the staged files on each drive.
     let mut need: std::collections::HashMap<usize, u64> = Default::default();
     for (i, t) in &changes {
         *need.entry(t.root).or_default() += index.files[*i].size;
+    }
+    for (_, root) in &out {
+        need.entry(*root).or_default();
     }
     for (root, bytes) in &need {
         let free = free_space(&roots[*root]).unwrap_or(u64::MAX);
@@ -1458,6 +1568,17 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             had_original: t.exists,
         });
     }
+    for (n, (dest, root)) in out.iter().enumerate().map(|(n, o)| (changes.len() + n, o)) {
+        let stage = roots[*root].join(&token);
+        j.entries.push(Entry {
+            dest: dest.clone(),
+            staged: stage.join(format!("{n}")),
+            aside: stage.join(format!("{n}.old")),
+            new_sha: String::new(),
+            old_sha: old_sha.get(dest).cloned(),
+            had_original: true,
+        });
+    }
     for s in &j.stages {
         archive::sync_dir(Some(s));
     }
@@ -1477,7 +1598,25 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             return Err(Error::Swap(e.to_string(), back));
         }
     }
+    // Many or large files take a while. Started meanwhile, the game would read some old and some new ones.
+    let mut looked = std::time::Instant::now();
+    let mut started = |done: usize, run: &Run| {
+        if looked.elapsed() < LOOK_AGAIN {
+            return Ok(());
+        }
+        let said = (req.idle)();
+        looked = std::time::Instant::now();
+        said.map_err(|why| {
+            let back = rollback(&j, done, req.journal_dir, run);
+            if back && run.kept.get() == 0 {
+                Error::Running(why)
+            } else {
+                swap_error(std::io::Error::other(why), back, run)
+            }
+        })
+    };
     for (n, e) in j.entries.iter().enumerate() {
+        started(n, run)?;
         let step = (|| -> Result<(), Result<std::io::Error, Stop>> {
             if e.had_original {
                 faults.at(Point::Aside(n))?;
@@ -1505,6 +1644,9 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
                 }
             }
             faults.at(Point::Place(n))?;
+            if e.new_sha.is_empty() {
+                return Ok(());
+            }
             if let Err(err) = rename_noreplace(&e.staged, &e.dest) {
                 // Put this one back at once (never over something new).
                 if e.had_original && rename_noreplace(&e.aside, &e.dest).is_err() && keep_aside(e, &roots).is_some() {
@@ -1523,6 +1665,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             }
         }
     }
+    started(j.entries.len(), run)?;
     let mut dirs: Vec<&Path> = j.entries.iter().filter_map(|e| e.dest.parent()).collect();
     dirs.sort();
     dirs.dedup();
@@ -1551,14 +1694,16 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         archive::sync_dir(Some(req.journal_dir));
     }
     Ok(Restored {
-        written: j.entries.len(),
+        written: changes.len(),
         same: false,
         undo,
         left_alone,
+        put_away: out.len(),
         kept,
         moved,
         left,
         two: vec![],
+        from_other_pc: 0,
         emulated: vec![],
     })
 }
@@ -1637,3 +1782,6 @@ mod tests;
 
 #[cfg(test)]
 mod edge_tests;
+
+#[cfg(test)]
+mod other_pc_tests;

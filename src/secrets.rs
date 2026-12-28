@@ -51,7 +51,7 @@ pub struct Known {
 }
 
 macro_rules! known {
-    ($name:literal, $label:literal, $section:ident . $field:ident) => {
+    ($name:expr, $label:literal, $section:ident . $field:ident) => {
         Known {
             name: $name,
             label: $label,
@@ -72,7 +72,12 @@ pub const KNOWN: &[Known] = &[
     known!("romm-token", "RomM API token", romm.token),
     known!("romm-username", "RomM username", romm.username),
     known!("romm-password", "RomM password", romm.password),
+    known!(SHARING_KEY, "key for sharing between your PCs", sharing.identity_key),
 ];
+
+/// This Lodestar's own key for sharing (`sharing::identity`). Lodestar makes it itself, so nobody
+/// can type it again: the page for sharing says so when it is missing, not the notices about keys.
+pub const SHARING_KEY: &str = "sharing-key";
 
 const ADDON_PREFIX: &str = "addon/";
 
@@ -458,6 +463,8 @@ pub fn names(infos: &[crate::addons::AddonInfo]) -> Vec<String> {
 /// What Settings and the log say about the settings files `lost` tells of, with the keys they
 /// named (`keys`, as they are to be said) to type again.
 pub fn lost_words(lost: &KeysLost, keys: &[String]) -> String {
+    // (Nobody typed that one: see `SHARING_KEY`.)
+    let keys: Vec<&str> = keys.iter().map(String::as_str).filter(|k| *k != SHARING_KEY).collect();
     let mut said = vec![];
     if lost.no_copy {
         said.push(
@@ -474,7 +481,7 @@ pub fn lost_words(lost: &KeysLost, keys: &[String]) -> String {
     if lost.old_copy_removed {
         said.push("An old copy of your settings mentioned keys, so Lodestar removed it".into());
     }
-    match keys {
+    match &keys[..] {
         [] => {}
         [one] => said.push(format!("Type it again: {one}")),
         [init @ .., last] => said.push(format!("Type these again: {} and {last}", init.join(", "))),

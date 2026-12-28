@@ -8,8 +8,10 @@
 //! after it (`always_kept`: the game may have been started in a new, empty Wine prefix since), the
 //! one it was last restored from (`worker`), any
 //! "before a restore" backup (it may hold the only copy of saves the player had; a restore never
-//! keeps two the same, and only the player removes them), and anything that isn't a readable
-//! Lodestar backup of the game in its own folder (an unreadable zip is never taken for an old one).
+//! keeps two the same, and only the player removes them; but those from when another of the player's
+//! PCs' saves came unasked go once they are old and newer ones are there: `old_from_other_pcs`), and
+//! anything that isn't a readable Lodestar backup of the game in its own folder (an unreadable zip is
+//! never taken for an old one).
 
 use super::archive::{self, GameRef, Index, Kind};
 use super::manifest::Manifest;
@@ -48,6 +50,11 @@ pub struct Backup {
     pub save_roots: Vec<(PathBuf, u64)>,
     /// Its files that are settings or logs by their names alone.
     pub by_name: Vec<ByName>,
+    /// The copy of the saves here from when another PC's came ([`archive::OtherPc`]).
+    pub other_pc: bool,
+    /// … without asking the player ([`archive::OtherPc`]): kept long, but not
+    /// for good.
+    pub may_go: bool,
 }
 
 /// A file told to be settings or a log by its name alone.
@@ -61,6 +68,11 @@ pub struct ByName {
 }
 
 impl Backup {
+    /// Why it was made, for a list of backups.
+    pub fn label(&self) -> &'static str {
+        if self.other_pc { "Before saves from another PC" } else { self.kind.label() }
+    }
+
     /// What is missing in it, for a list of backups (nothing for most).
     pub fn lacks(&self) -> &'static str {
         match (self.settings, self.partial) {
@@ -111,6 +123,8 @@ impl Backup {
             console: idx.console.clone(),
             settings,
             partial: idx.partial,
+            other_pc: idx.other_pc.is_some(),
+            may_go: idx.kind == Kind::BeforeRestore && idx.other_pc.as_ref().is_some_and(|o| !o.asked),
             roots: held(&|_| true),
             save_roots: held(&|f| !settings && !no_save(f)),
             by_name: (idx.files.iter().filter(|f| no_save(f)))
@@ -783,6 +797,31 @@ impl Tidy {
     }
 }
 
+/// How many of the copies made when another PC's saves came ([`Backup::may_go`]) stay in any case, and how long.
+const FROM_PCS_KEPT: usize = 5;
+const FROM_PCS_DAYS: i64 = 30;
+
+/// Those of a game's backups (`list`, newest first) that aren't needed any more: many newer ones are there, they
+/// are old, and each week's newest stays (a run of bad saves can't push out the last good ones) as long as they all
+/// together are within `most`, the player's own limit.
+fn old_from_other_pcs(list: &[Backup], now: i64, most: Option<u64>) -> Vec<Backup> {
+    let week = |b: &Backup| b.created.div_euclid(7 * 86_400);
+    let ours: Vec<&Backup> = list.iter().filter(|b| b.may_go).collect();
+    let goes = |(i, b): &(usize, &&Backup)| {
+        let old = now.saturating_sub(b.created) > FROM_PCS_DAYS * 86_400;
+        let so_far: u64 = ours[..=*i].iter().map(|b| b.size).sum();
+        let spare = ours[..*i].iter().any(|x| week(x) == week(b)) || most.is_some_and(|m| so_far > m);
+        *i >= FROM_PCS_KEPT && old && spare
+    };
+    ours.iter().enumerate().filter(goes).map(|(_, b)| (*b).clone()).collect()
+}
+
+/// What counts against the size limits. Not the copies from when another PC's saves came: they go by their own rule,
+/// and would push out the player's backups.
+fn counted(list: &[Backup]) -> u64 {
+    list.iter().filter(|b| !b.may_go).map(|b| b.size).sum()
+}
+
 /// Bring the folder within the limits (see the module notes). `just_made` is never removed, nor one
 /// that waits to be restored ([`Limits::wanted`]). `m`: the list, for what of a backup is saves.
 pub fn enforce(folder: &Path, m: Option<&Manifest>, limits: &Limits, just_made: &[PathBuf], now: i64) -> Tidy {
@@ -823,6 +862,13 @@ pub fn enforce(folder: &Path, m: Option<&Manifest>, limits: &Limits, just_made: 
         }
     };
     for list in &mut games {
+        // Those from when another PC's saves came: one after every play there would pile up.
+        for b in old_from_other_pcs(list, now, limits.per_game.or(limits.total)) {
+            let stays = just_made.contains(&b.path) || limits.wanted.contains(&b.path) || kept.contains(&b.path);
+            if !stays && remove(&b, &mut tidy) {
+                list.retain(|x| x.path != b.path);
+            }
+        }
         // How long they are kept (regular ones; "before a restore" ones always stay).
         let regular: Vec<&Backup> = list.iter().filter(|b| b.kind != Kind::BeforeRestore).collect();
         let mut stays = vec![false; regular.len()];
@@ -848,8 +894,8 @@ pub fn enforce(folder: &Path, m: Option<&Manifest>, limits: &Limits, just_made: 
         // The size per game: oldest first (those without a folder before the complete ones, which go only
         // when they are too big by themselves).
         if let Some(max) = limits.per_game {
-            while list.iter().map(|b| b.size).sum::<u64>() > max {
-                let whole: u64 = list.iter().filter(|b| !b.partial).map(|b| b.size).sum();
+            while counted(list) > max {
+                let whole: u64 = list.iter().filter(|b| !b.partial && !b.may_go).map(|b| b.size).sum();
                 let free = || list.iter().rev().filter(|b| !protected(b));
                 let old = free().find(|b| b.partial).or_else(|| free().next().filter(|_| whole > max));
                 let Some(old) = old.cloned() else { break };
@@ -858,7 +904,7 @@ pub fn enforce(folder: &Path, m: Option<&Manifest>, limits: &Limits, just_made: 
                 }
                 list.retain(|x| x.path != old.path);
             }
-            let left: u64 = list.iter().map(|b| b.size).sum();
+            let left = counted(list);
             if left > max
                 && let Some(b) = list.first()
             {
@@ -869,11 +915,11 @@ pub fn enforce(folder: &Path, m: Option<&Manifest>, limits: &Limits, just_made: 
     // The total: the oldest of all games first.
     if let Some(max) = limits.total {
         loop {
-            let total: u64 = games.iter().flatten().map(|b| b.size).sum();
+            let total: u64 = games.iter().map(|l| counted(l)).sum();
             if total <= max {
                 break;
             }
-            let whole: u64 = games.iter().flatten().filter(|b| !b.partial).map(|b| b.size).sum();
+            let whole: u64 = games.iter().flatten().filter(|b| !b.partial && !b.may_go).map(|b| b.size).sum();
             let free = |b: &&Backup| !protected(b) && (b.partial || whole > max);
             let oldest = games
                 .iter()

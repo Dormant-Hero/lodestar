@@ -773,6 +773,7 @@ pub fn restore_notes(r: &crate::saves::restore::Restored, home: &Path) -> String
     t.extend(two_line(&r.two, true, home));
     t.extend(kept_note(r));
     t.extend(left_folders_note(r, home));
+    t.extend(from_other_pc_note(r));
     t.extend(left_alone_note(r));
     t.join(" ")
 }
@@ -780,7 +781,12 @@ pub fn restore_notes(r: &crate::saves::restore::Restored, home: &Path) -> String
 /// Of [`restore_notes`], what isn't as the player would expect.
 fn notes_told(r: &crate::saves::restore::Restored, home: &Path) -> String {
     let two = two_line(&r.two, true, home);
-    two.into_iter().chain(kept_note(r)).chain(left_folders_note(r, home)).collect::<Vec<_>>().join(" ")
+    two.into_iter()
+        .chain(kept_note(r))
+        .chain(left_folders_note(r, home))
+        .chain(from_other_pc_note(r))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The files that changed while it ran, when there are any.
@@ -792,6 +798,12 @@ fn kept_note(r: &crate::saves::restore::Restored) -> Option<String> {
              \".before-restore\"."
         )
     })
+}
+
+/// What another PC's saves had added that is there still, when there is any.
+fn from_other_pc_note(r: &crate::saves::restore::Restored) -> Option<String> {
+    let n = r.from_other_pc;
+    (n > 0).then(|| format!("{n} file(s) that came with the saves from the other PC are still there."))
 }
 
 /// The save folders of the backup that weren't put back, when there are any.
@@ -952,14 +964,14 @@ impl AppState {
         }
     }
 
-    fn game_info(&self, g: &Game) -> GameInfo {
+    pub(crate) fn game_info(&self, g: &Game) -> GameInfo {
         let on_change = self.game_when(g) == crate::saves::rules::When::OnChange;
         GameInfo { on_change, ..GameInfo::of(g, &self.config.save_backups) }
     }
 
     /// [`game_info`](Self::game_info), with the backups it made while it had another id
     /// ([`adopted_backups`](Self::adopted_backups)): for looking at one game, and restoring.
-    fn game_info_adopting(&self, g: &Game) -> GameInfo {
+    pub(crate) fn game_info_adopting(&self, g: &Game) -> GameInfo {
         self.game_info_in(&self.owned_keys(), g)
     }
 
@@ -2502,7 +2514,7 @@ impl AppState {
     }
 
     /// The limits removed something, or a game is over them: said (`quiet`: only in Settings).
-    fn saves_tidied(&mut self, mut tidy: crate::saves::store::Tidy, quiet: bool) {
+    pub(crate) fn saves_tidied(&mut self, mut tidy: crate::saves::store::Tidy, quiet: bool) {
         // A game over its limit with what is always kept is so after every play: said once.
         let told = &mut self.saves.told_over_game;
         tidy.over_game.retain(|(name, _)| !told.contains(name));
@@ -2795,6 +2807,8 @@ mod tests {
             roots: vec![],
             save_roots: vec![],
             by_name: vec![],
+            other_pc: false,
+            may_go: false,
         };
         let v = [
             b("newer.zip", Kind::Manual, true),
@@ -2883,6 +2897,8 @@ mod tests {
             roots: vec![],
             save_roots: vec![],
             by_name: vec![],
+            other_pc: false,
+            may_go: false,
         };
         st.saves.totals = Some(crate::saves::worker::Totals {
             // The copy a restore keeps doesn't say the console; the others in its folder do.

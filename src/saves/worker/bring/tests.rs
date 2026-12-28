@@ -228,3 +228,14 @@ fn work_that_cant_be_done_is_answered_all_the_same() {
     assert_eq!(caught(|| 3), Some(3));
     assert_eq!(caught(|| -> i32 { panic!("made up") }), None);
 }
+
+/// They may be older than what another of the player's PCs has: sharing asks then, as after any restore.
+#[test]
+fn a_copy_counts_as_a_backup_put_back() {
+    let h = Home::new();
+    h.itch_save("a.sav", "one");
+    let key = h.ways().games[1].game.key();
+    assert!(!h.ctx().by_hand().contains_key(&key));
+    assert_eq!(h.copy(), Ok(1));
+    assert!(h.ctx().by_hand().contains_key(&key));
+}

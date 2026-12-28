@@ -676,6 +676,8 @@ pub struct Located {
     /// list names only the folder: its saves are somewhere the list doesn't know (or there are none
     /// yet). Never with a folder of the player's.
     pub only_settings: bool,
+    /// The files found that the list calls settings, not saves.
+    pub settings: std::collections::BTreeSet<PathBuf>,
     /// Nothing but the player's own folders has saves of it: no file found another way may be one, and
     /// none is in a folder the list has as a save folder.
     pub own_alone: bool,
@@ -928,6 +930,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
         numbered.find(g, entry, m, p, env, &mut out.found);
         out.numbered = numbered;
     }
+    out.settings = settings.iter().filter(|(_, (_, only))| *only).map(|(p, _)| p.clone()).collect();
     // Only empty placeholders, with or without settings: the files a game comes with (Rayman 2
     // ships `Data/SaveGame/dummy.txt` and its `ubi.ini`), not saves.
     out.own_alone = true;

@@ -287,6 +287,8 @@ fn an_earlier_backup_of_about_the_same_size_is_not_named() {
         roots: vec![(root.into(), bytes)],
         save_roots: vec![(root.into(), bytes)],
         by_name: vec![],
+        other_pc: false,
+        may_go: false,
     };
     let of = |v: &[crate::saves::store::Backup]| fuller(v, &v[0]).map(|b| b.path.clone());
     assert_eq!(of(&[b("new", 9, 100, "/a"), b("old", 1, 300, "/a")]), None);

@@ -1,0 +1,441 @@
+//! Settings → Share between PCs: the switch (off until the player turns it on), the paired PCs,
+//! pairing one with a six-digit code, and under Advanced this PC's name and address and the
+//! networks it shares on. The work and the words are in `sharing_app.rs`.
+
+use super::*;
+use crate::db::sharing::PairedPc;
+use crate::sharing::pair::{Side, clean_name};
+use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
+use crate::sharing_app::saves::{Answered, Which, exchange_line, exchange_misses};
+use crate::sharing_app::{
+    BLOCKED, COPY, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
+};
+use crate::ui::desktop::emulation_ui::{ChipTone, card, empty_row, row, row_separator, tone};
+use crate::ui::desktop::shared_saves::question;
+use std::net::{IpAddr, SocketAddr};
+
+/// The page's own state while Settings is open.
+#[derive(Default)]
+pub(crate) struct SharingPage {
+    /// The PC picked from the list of those that show a code.
+    picked: Option<IpAddr>,
+    /// An address typed instead, and whether its field is open.
+    address: String,
+    by_address: bool,
+    code: String,
+    /// What was wrong with what was typed.
+    wrong: Option<String>,
+    /// Remove was clicked for this PC once: it asks.
+    removing: Option<i64>,
+    /// This PC's name while it is typed.
+    name: Option<String>,
+}
+
+/// What a click asked for, done after the page is drawn.
+enum Do {
+    Pair(Side),
+    StopPairing,
+    TypeCode,
+    Remove(PairedPc),
+    NewKey,
+    ShareHere(crate::sharing::home::Network),
+    StopSharingOn(crate::db::sharing::SharedNetwork),
+    TurnOnBackups,
+    /// Get the saves of all games from this PC, or offer it all of this one's.
+    GetSaves(i64),
+    SendSaves(i64),
+    Answer(i64, crate::model::GameId, Answered),
+    /// To a PC that wants to send its saves: get them, and always.
+    Offer(i64, bool, bool),
+    AskFirst(i64),
+    StopGetting(i64),
+}
+
+pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> bool {
+    let all_open = d.all_open;
+    let p = &mut d.sharing;
+    let mut act = None;
+    rows::page_heading(ui, "Share between your PCs", pal);
+    let mut switched = false;
+    let status = st.sharing.status();
+    card(ui, pal, |ui| {
+        switched = switch_row(
+            ui,
+            "Share with my other PCs",
+            "Play on one PC, continue on another. Only on your home network.",
+            &mut st.config.sharing.enabled,
+            pal,
+        );
+        if st.config.sharing.enabled && !switched {
+            row_separator(ui, pal);
+            act = where_it_runs(ui, st, status.as_ref(), pal);
+        }
+    });
+    if switched {
+        *p = SharingPage::default();
+        st.sharing_switched();
+        return true;
+    }
+    let Some(status) = status.filter(|_| st.config.sharing.enabled) else {
+        do_it(st, p, act);
+        return false;
+    };
+    ui.add_space(14.0);
+    rows::page_heading(ui, "Your PCs", pal);
+    card(ui, pal, |ui| {
+        for pc in &st.sharing.pcs {
+            act = pc_row(ui, p, pc, &status, pal).or(act.take());
+            act = saves_with(ui, st, pc, &status, pal).or(act.take());
+            row_separator(ui, pal);
+        }
+        if st.sharing.pcs.is_empty() && status.pairing.is_none() {
+            empty_row(ui, "No PC is paired yet.", false, pal);
+            row_separator(ui, pal);
+        }
+        match &status.pairing {
+            Some(pairing) => act = pairing_box(ui, p, pairing, pal).or(act.take()),
+            None => {
+                let on = matches!(status.place, Place::On(..));
+                let says = "Do this on both PCs: one shows a code, you type it on the other.";
+                row(ui, pal, "Pair a PC", &[(says.to_string(), pal.dim)], |ui| {
+                    // (Laid out from the right.)
+                    if ui.add_enabled(on, egui::Button::new("Type a code")).clicked() {
+                        act = Some(Do::Pair(Side::Types));
+                    }
+                    if ui.add_enabled(on, egui::Button::new("Show a code")).clicked() {
+                        act = Some(Do::Pair(Side::Shows));
+                    }
+                });
+            }
+        }
+    });
+    act = trouble(ui, st, &status, pal).or(act);
+    ui.add_space(10.0);
+    egui::CollapsingHeader::new(RichText::new("Advanced").strong().color(pal.text))
+        .id_salt("ls_sharing_advanced")
+        .default_open(all_open)
+        .show(ui, |ui| act = advanced(ui, st, p, &status, pal).or(act.take()));
+    do_it(st, p, act)
+}
+
+/// The line about the network, with the button that helps when it is paused.
+fn where_it_runs(ui: &mut Ui, st: &AppState, status: Option<&Status>, pal: &Pal) -> Option<Do> {
+    let (line, warn) = place_line(st);
+    let color = if warn { tone(ChipTone::Warn, pal) } else { pal.dim };
+    let mut act = None;
+    let title = if warn { "Not sharing now" } else { "Sharing" };
+    row(ui, pal, title, &[(line, color)], |ui| {
+        if st.sharing.key == KeyState::Missing {
+            if ui.button("Make a new key").on_hover_text(NEW_KEY_NOTE).clicked() {
+                act = Some(Do::NewKey);
+            }
+        } else if let Some(Place::Elsewhere(n)) = status.map(|s| &s.place)
+            && ui.button(share_here(st)).clicked()
+        {
+            act = Some(Do::ShareHere(n.clone()));
+        }
+    });
+    act
+}
+
+fn pc_row(ui: &mut Ui, p: &mut SharingPage, pc: &PairedPc, status: &Status, pal: &Pal) -> Option<Do> {
+    let (line, warn) = pc_line(pc, Some(status));
+    let connected = status.pcs.get(&pc.key).is_some_and(|c| c.connected);
+    let color = match (warn, connected) {
+        (true, _) => tone(ChipTone::Warn, pal),
+        (_, true) => tone(ChipTone::Good, pal),
+        _ => pal.dim,
+    };
+    let mut act = None;
+    let asking = p.removing == Some(pc.id);
+    let says =
+        if asking { ("Remove it? To connect again, pair the two again.".into(), pal.text) } else { (line, color) };
+    row(ui, pal, &pc.name, &[says], |ui| {
+        if !asking {
+            if ui.button("Remove").clicked() {
+                p.removing = Some(pc.id);
+            }
+            return;
+        }
+        if ui.button("Cancel").clicked() {
+            p.removing = None;
+        }
+        if ui.button("Remove").clicked() {
+            p.removing = None;
+            act = Some(Do::Remove(pc.clone()));
+        }
+    });
+    act
+}
+
+/// Getting and sending saves: the buttons, how it goes, and what is asked.
+fn saves_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, status: &Status, pal: &Pal) -> Option<Do> {
+    let mut act = None;
+    if st.sharing_needs_backups() {
+        let says = "Sharing saves needs save backups: whatever is replaced is backed up first.";
+        row(ui, pal, "Saves", &[(says.to_string(), pal.dim)], |ui| {
+            if ui.button("Turn on save backups").clicked() {
+                act = Some(Do::TurnOnBackups);
+            }
+        });
+        return act;
+    }
+    let ex = &st.sharing.exchanges;
+    let ready = status.pcs.get(&pc.key).is_some_and(|p| p.connected) && !ex.busy(pc.id);
+    let line = exchange_line(st, pc);
+    let hint = format!("Continue where you left off on {}. Newer saves only.", pc.name);
+    let says = if line.is_none() { vec![(hint, pal.dim)] } else { vec![] };
+    row(ui, pal, "Saves", &says, |ui| {
+        if ex.busy(pc.id) {
+            if ui.button("Stop").clicked() {
+                act = Some(Do::StopGetting(pc.id));
+            }
+            return;
+        }
+        // (Laid out from the right.)
+        let send = ui.add_enabled(ready, egui::Button::new("Send saves"));
+        if send.on_hover_text(format!("Offer this PC's saves to {}. It asks there first.", pc.name)).clicked() {
+            act = Some(Do::SendSaves(pc.id));
+        }
+        let get = ui.add_enabled(ready, egui::Button::new("Get saves"));
+        if get.on_hover_text(format!("Get the newer saves of all games from {}", pc.name)).clicked() {
+            act = Some(Do::GetSaves(pc.id));
+        }
+    });
+    // (Under the row, where a long one wraps: the row's own line is cut.)
+    match line {
+        Some((line, true)) => rows::warning(ui, pal, &line),
+        Some((line, false)) => rows::note(ui, pal, &line),
+        None => {}
+    }
+    for (game, why) in exchange_misses(st, pc.id) {
+        rows::note(ui, pal, &format!("{game}: {why}"));
+    }
+    if ex.offered.iter().any(|o| o.0 == pc.id) {
+        row(ui, pal, &format!("{} wants to send its saves", pc.name), &[], |ui| {
+            if ui.button("Not now").clicked() {
+                act = Some(Do::Offer(pc.id, false, false));
+            }
+            if ui.button(format!("Always from {}", pc.name)).clicked() {
+                act = Some(Do::Offer(pc.id, true, true));
+            }
+            if ui.button("Get them").clicked() {
+                act = Some(Do::Offer(pc.id, true, false));
+            }
+        });
+        rows::note(ui, pal, "They are only used where they are newer. What is here is backed up first.");
+    }
+    for o in ex.open.iter().filter(|o| o.pc() == pc.id) {
+        ui.push_id(("ls_shared_saves", o.pc(), o.game()), |ui| {
+            if let Some(a) = question(ui, &st.open_shown(o), pal) {
+                act = Some(Do::Answer(o.pc(), o.game(), a));
+            }
+        });
+    }
+    if pc.takes {
+        let says = format!("Saves that {} sends are got without asking.", pc.name);
+        row(ui, pal, "Always get them", &[(says, pal.dim)], |ui| {
+            if ui.button("Ask first").clicked() {
+                act = Some(Do::AskFirst(pc.id));
+            }
+        });
+    }
+    act
+}
+
+/// The open pairing window: the code, or the PCs that show one and a field for it.
+fn pairing_box(ui: &mut Ui, p: &mut SharingPage, pairing: &Pairing, pal: &Pal) -> Option<Do> {
+    let mut act = None;
+    let open = !matches!(pairing.step, Step::Over | Step::Done(_));
+    egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 8.0;
+        let title = if pairing.side == Side::Shows { "Pair a PC: code of this PC" } else { "Pair a PC: type a code" };
+        ui.label(RichText::new(title).size(14.0).color(pal.text));
+        if let Some(digits) = &pairing.digits {
+            let shown = format!("{} {}", &digits[..3], &digits[3..]);
+            ui.label(RichText::new(shown).size(34.0).strong().color(pal.text));
+        }
+        if open && pairing.side == Side::Types {
+            act = typing(ui, p, pairing, pal);
+        }
+        let (line, warn) = match &p.wrong {
+            Some(w) => (w.clone(), true),
+            None => pairing_line(pairing),
+        };
+        let color = if warn { tone(ChipTone::Warn, pal) } else { pal.dim };
+        ui.add(egui::Label::new(RichText::new(line).size(12.5).color(color)).wrap());
+        ui.horizontal(|ui| {
+            if open {
+                if ui.button("Cancel").clicked() {
+                    act = Some(Do::StopPairing);
+                }
+                let left = pairing.until.saturating_duration_since(std::time::Instant::now()).as_secs();
+                let left = format!("{}:{:02} left", left / 60, left % 60);
+                ui.label(RichText::new(left).size(12.5).color(pal.dim));
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                return;
+            }
+            if ui.button(if pairing.step == Step::Over { "Close" } else { "OK" }).clicked() {
+                act = Some(Do::StopPairing);
+            }
+            if pairing.step == Step::Over && ui.button("Start again").clicked() {
+                act = Some(Do::Pair(pairing.side));
+            }
+        });
+    });
+    act
+}
+
+fn typing(ui: &mut Ui, p: &mut SharingPage, pairing: &Pairing, pal: &Pal) -> Option<Do> {
+    if !p.by_address {
+        // The only one there is meant, until the player picks another.
+        if !pairing.others.iter().any(|o| Some(o.ip) == p.picked) {
+            p.picked = pairing.others.first().map(|o| o.ip);
+        }
+        for o in &pairing.others {
+            let label = RichText::new(format!("{} ({})", o.name, o.ip)).color(pal.text);
+            if ui.radio(p.picked == Some(o.ip), label).clicked() {
+                p.picked = Some(o.ip);
+            }
+        }
+    }
+    let label = if p.by_address { "Pick from the list instead" } else { "Can't find it? Type its address" };
+    if ui.link(RichText::new(label).size(12.5)).clicked() {
+        p.by_address = !p.by_address;
+        p.wrong = None;
+    }
+    if p.by_address {
+        let field = egui::TextEdit::singleline(&mut p.address).hint_text("192.168.1.20").desired_width(180.0);
+        ui.add(field).on_hover_text("The other PC shows it under Advanced on this same page.");
+    }
+    let mut go = false;
+    ui.horizontal(|ui| {
+        let field = egui::TextEdit::singleline(&mut p.code)
+            .hint_text("123 456")
+            .char_limit(9)
+            .font(egui::FontId::proportional(20.0))
+            .desired_width(110.0);
+        let r = ui.add(field);
+        go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let ready = pairing.step != Step::Trying && (p.by_address || p.picked.is_some()) && !p.code.trim().is_empty();
+        go |= ui.add_enabled(ready, egui::Button::new("Pair")).clicked();
+        go &= ready;
+    });
+    go.then_some(Do::TypeCode)
+}
+
+/// What keeps the PCs apart, and what helps.
+fn trouble(ui: &mut Ui, st: &mut AppState, status: &Status, pal: &Pal) -> Option<Do> {
+    let mut act = None;
+    if status.copy {
+        ui.add_space(6.0);
+        rows::warning(ui, pal, COPY);
+        ui.horizontal(|ui| {
+            ui.add_space(14.0);
+            if ui.button("Make a new key").on_hover_text(NEW_KEY_NOTE).clicked() {
+                act = Some(Do::NewKey);
+            }
+        });
+    }
+    if !blocked(&st.sharing.pcs, status) {
+        return act;
+    }
+    ui.add_space(6.0);
+    rows::warning(ui, pal, BLOCKED);
+    if let Some(command) = st.firewall_command() {
+        rows::note(ui, pal, "To allow it on this PC, run this in a terminal here:");
+        ui.horizontal(|ui| {
+            ui.add_space(14.0);
+            if ui.small_button("Copy").clicked() {
+                ui.ctx().copy_text(command.clone());
+            }
+            ui.add(egui::Label::new(RichText::new(&command).monospace().size(12.0).color(pal.text)).wrap());
+        });
+    }
+    act
+}
+
+fn advanced(ui: &mut Ui, st: &mut AppState, p: &mut SharingPage, status: &Status, pal: &Pal) -> Option<Do> {
+    let mut act = None;
+    let shown = st.sharing_name();
+    let mut named = false;
+    card(ui, pal, |ui| {
+        row(ui, pal, "This PC's name", &[("What your other PCs call it.".to_string(), pal.dim)], |ui| {
+            let name = p.name.get_or_insert_with(|| shown.clone());
+            let r = ui.add(egui::TextEdit::singleline(name).char_limit(40).desired_width(180.0));
+            if r.lost_focus() {
+                st.config.sharing.name =
+                    clean_name(name).filter(|n| *n != shown || !st.config.sharing.name.is_empty()).unwrap_or_default();
+                named = true;
+            }
+        });
+        if let Place::On(_, at) = &status.place {
+            row_separator(ui, pal);
+            // (With the port only when it isn't the usual one.)
+            let usual = at.port() == PORT;
+            let address = if usual { at.ip().to_string() } else { at.to_string() };
+            row(
+                ui,
+                pal,
+                "This PC's address",
+                &[("To type on the other PC when it can't find this one.".to_string(), pal.dim)],
+                |ui| {
+                    ui.label(RichText::new(address).color(pal.text));
+                },
+            );
+        }
+        for n in &st.sharing.networks {
+            row_separator(ui, pal);
+            row(ui, pal, &n.name, &[("Lodestar shares on this network.".to_string(), pal.dim)], |ui| {
+                if ui.button("Stop sharing here").clicked() {
+                    act = Some(Do::StopSharingOn(n.clone()));
+                }
+            });
+        }
+    });
+    if named {
+        p.name = None;
+        st.sharing_name_changed();
+        st.save_config();
+    }
+    act
+}
+
+/// True: a setting changed.
+fn do_it(st: &mut AppState, p: &mut SharingPage, act: Option<Do>) -> bool {
+    match act {
+        None => return false,
+        Some(Do::Pair(side)) => {
+            (p.code, p.wrong, p.picked) = (String::new(), None, None);
+            st.pair_a_pc(side);
+        }
+        Some(Do::StopPairing) => {
+            (p.code, p.wrong, p.by_address) = (String::new(), None, false);
+            st.stop_pairing();
+        }
+        Some(Do::TypeCode) => {
+            let at = match p.picked {
+                _ if p.by_address => st.pairing_address(&p.address),
+                Some(ip) => Ok(SocketAddr::new(ip, PORT)),
+                None => return false,
+            };
+            p.wrong = at.and_then(|at| st.type_pairing_code(at, &p.code)).err();
+            if p.wrong.is_none() {
+                p.code.clear();
+            }
+        }
+        Some(Do::Remove(pc)) => st.remove_paired_pc(&pc),
+        Some(Do::NewKey) => st.replace_sharing_key(),
+        Some(Do::ShareHere(n)) => st.share_on(&n),
+        Some(Do::StopSharingOn(n)) => st.stop_sharing_on(&n),
+        Some(Do::TurnOnBackups) => st.turn_on_save_backups(),
+        Some(Do::GetSaves(pc)) => st.get_saves(pc, Which::All),
+        Some(Do::SendSaves(pc)) => st.send_saves(pc, None),
+        Some(Do::Answer(pc, game, a)) => st.answer_saves(pc, game, &a),
+        Some(Do::Offer(pc, get, always)) => st.answer_offer(pc, get, always),
+        Some(Do::AskFirst(pc)) => st.ask_before_taking(pc),
+        Some(Do::StopGetting(pc)) => st.sharing.exchanges.stop_getting(pc),
+    }
+    false
+}

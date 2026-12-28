@@ -172,6 +172,20 @@ pub struct Index {
     /// A folder of its saves couldn't be read, so what is in it isn't here.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub partial: bool,
+    /// The copy kept when saves of another PC came (`received`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_pc: Option<OtherPc>,
+}
+
+/// The saves that were here when those of another PC were put in their place.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OtherPc {
+    /// The player was asked first: both had changed, or something looked odd. Such a copy is never
+    /// removed by the limits.
+    pub asked: bool,
+    /// The files that came and weren't here before: going back to this copy puts them away again.
+    pub came: Vec<String>,
 }
 
 /// What a backup says of its game besides its id and name, all empty when not known.
@@ -193,6 +207,10 @@ pub struct About {
     pub added: Vec<(PathBuf, Added)>,
     /// The backup folder has to be there: it isn't made (its drive may have gone just now).
     pub there: bool,
+    /// [`Index::other_pc`].
+    pub other_pc: Option<OtherPc>,
+    /// It goes to another PC: of the folders' paths here only their last names are told.
+    pub for_other_pc: bool,
 }
 
 impl Index {
@@ -292,6 +310,7 @@ fn zerr(e: zip::result::ZipError) -> Error {
 }
 
 /// A save folder to back up and its files (relative to it).
+#[derive(Clone, Debug)]
 pub struct RootIn {
     pub path: PathBuf,
     pub portable: String,
@@ -390,13 +409,15 @@ fn write_zip<W: Write + Seek>(w: W, plan: &Plan, about: &About) -> Result<Index,
         settings: about.settings,
         store_name: about.store_name.clone(),
         partial: about.partial,
+        other_pc: about.other_pc.clone(),
     };
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     zip.start_file(README_NAME, opts).map_err(zerr)?;
     zip.write_all(readme(&plan.game.name).as_bytes()).map_err(Error::Write)?;
     for (ri, root) in plan.roots.iter().enumerate() {
         let added = about.added.iter().find(|(p, _)| *p == root.path).map(|(_, a)| *a).unwrap_or_default();
-        let path = root.path.to_string_lossy().into_owned();
+        let told = root.path.file_name().filter(|_| about.for_other_pc).map(Path::new).unwrap_or(&root.path);
+        let path = told.to_string_lossy().into_owned();
         index.roots.push(RootRec { path, portable: root.portable.clone(), added });
         if root.path.to_str().is_none() {
             index.skipped.push(format!("{} (a folder name Lodestar can't store)", root.path.display()));
@@ -604,10 +625,72 @@ pub fn read_index(path: &Path) -> std::io::Result<Index> {
     Reader::open(path)?.index()
 }
 
+/// The most a zip of another PC may hold, unpacked.
+pub const RECEIVED_BYTES: u64 = 16 << 30;
+/// … and the most save folders.
+const RECEIVED_ROOTS: usize = 1000;
+
+/// How many files a zip says it holds, from its end alone: a list of millions isn't read at all. None: it isn't a zip
+/// as [`write`] makes them, with its list right before its end (else another list further up may be the one read).
+fn zip_entries(path: &Path) -> std::io::Result<Option<u64>> {
+    use std::io::{Seek, SeekFrom};
+    let mut f = std::fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    // The end (22 bytes, no comment), before it in a large zip the way to a longer one (20 bytes).
+    let mut end = vec![0u8; len.min(42) as usize];
+    f.seek(SeekFrom::Start(len - end.len() as u64))?;
+    f.read_exact(&mut end)?;
+    let Some(at) = end.len().checked_sub(22).filter(|at| end[*at..].starts_with(b"PK\x05\x06")) else {
+        return Ok(None);
+    };
+    let number = |b: &[u8]| b.iter().rev().fold(0u64, |n, b| n << 8 | u64::from(*b));
+    // How many, how long the list is, where it begins.
+    let short = [(10, 12), (12, 16), (16, 20)].map(|(from, to)| number(&end[at + from..at + to]));
+    if at < 20 || !end.starts_with(b"PK\x06\x07") {
+        return Ok((short[1] + short[2] == len - 22).then_some(short[0]));
+    }
+    let long_at = number(&end[8..16]);
+    let mut rec = [0u8; 56];
+    f.seek(SeekFrom::Start(long_at))?;
+    f.read_exact(&mut rec)?;
+    let long = [32, 40, 48].map(|n| number(&rec[n..n + 8]));
+    // (What fits stands in the short one too, else its largest number.)
+    let agree = short.iter().zip(long).zip([0xffff, 0xffff_ffff, 0xffff_ffff]).all(|((s, l), m)| *s == l || *s == m);
+    let whole = rec.starts_with(b"PK\x06\x06") && long[1].checked_add(long[2]) == Some(long_at);
+    Ok((whole && agree).then_some(long[0]))
+}
+
+/// [`verify`] for a zip another PC made: nothing in it may keep this one busy for long.
+pub fn verify_received(path: &Path) -> std::io::Result<Index> {
+    let refuse = |why: &str| Err(std::io::Error::other(why.to_string()));
+    // (The index and a note for people are in it too.)
+    let most = super::walk::MAX_FILES;
+    if !zip_entries(path)?.is_some_and(|n| n <= most as u64 + 8) {
+        return refuse("it holds too many files, or isn't a backup");
+    }
+    let mut r = Reader::open(path)?;
+    let index = r.index()?;
+    if index.files.len() > most || index.roots.len() > RECEIVED_ROOTS {
+        return refuse("it holds too many files");
+    }
+    let mut names = std::collections::HashSet::new();
+    if !index.files.iter().all(|f| names.insert((f.root, &f.rel))) {
+        return refuse("it names a file twice");
+    }
+    if index.files.iter().try_fold(0u64, |n, f| n.checked_add(f.size)).is_none_or(|n| n > RECEIVED_BYTES) {
+        return refuse("it is too large");
+    }
+    check_files(&mut r, index)
+}
+
 /// Read every file of a backup and check it against the index (nothing is written).
 pub fn verify(path: &Path) -> std::io::Result<Index> {
     let mut r = Reader::open(path)?;
     let index = r.index()?;
+    check_files(&mut r, index)
+}
+
+fn check_files(r: &mut Reader, index: Index) -> std::io::Result<Index> {
     for f in &index.files {
         if plain_rel(&f.rel).is_none() || f.root >= index.roots.len() {
             return Err(std::io::Error::other(format!("{} isn't a plain path", f.rel)));
@@ -662,6 +745,45 @@ pub(crate) mod tests {
         // The game's files are as they were.
         assert_eq!(fs::read(root.join("a.sav")).unwrap(), before);
         assert!(idx.same_saves(&verify(&dest).unwrap()));
+    }
+
+    /// What another PC's zip says of itself is looked at before its list is read.
+    #[test]
+    fn a_zip_with_two_lists_or_too_many_files_isnt_opened() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("saves");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.sav"), b"slot one").unwrap();
+        let dest = t.path().join("a.zip");
+        let idx = write(&dest, &plan_of(&root, &["a.sav"])).unwrap();
+        assert_eq!(verify_received(&dest).unwrap(), idx);
+        let good = fs::read(&dest).unwrap();
+        // Another end behind it, with a small count and a list that isn't there.
+        let mut two = good.clone();
+        two.extend(b"PK\x05\x06\0\0\0\0\x01\0\x01\0\x2e\0\0\0\0\0\0\0\0\0");
+        // A count that is too large.
+        let mut many = good.clone();
+        let n = many.len();
+        many[n - 12..n - 10].copy_from_slice(&60_000u16.to_le_bytes());
+        for bad in [two, many, good[..n - 5].to_vec(), b"PK".to_vec(), vec![]] {
+            fs::write(&dest, bad).unwrap();
+            assert!(verify_received(&dest).is_err());
+        }
+    }
+
+    /// The longer kind of end, as a zip with very many files has.
+    #[test]
+    fn a_large_zip_says_how_many_files_it_holds() {
+        use std::io::Write;
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("many.zip");
+        let mut z = zip::ZipWriter::new(fs::File::create(&p).unwrap());
+        for n in 0..66_000 {
+            z.start_file(n.to_string(), zip::write::SimpleFileOptions::default()).unwrap();
+        }
+        z.finish().unwrap().flush().unwrap();
+        assert_eq!(zip_entries(&p).unwrap(), Some(66_000));
+        assert!(verify_received(&p).unwrap_err().to_string().contains("too many files"));
     }
 
     /// A person opening the zip finds a note on what it holds, and the saves in files/; the note

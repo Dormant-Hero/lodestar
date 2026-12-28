@@ -227,6 +227,11 @@ impl AppState {
         }
     }
 
+    /// The stored keys were read (all that the store gave back).
+    pub(crate) fn keys_read(&self) -> bool {
+        self.secrets.loaded
+    }
+
     /// Hand every secret the settings hold to the keeper (it stores what changed).
     pub(crate) fn store_secrets(&mut self) {
         let Some(k) = &self.secrets.keeper else { return };
@@ -399,7 +404,8 @@ impl AppState {
     fn keys_not_given_back(&self) -> Option<(Vec<String>, MissingWhy)> {
         let missing = self.secrets.missing.as_ref()?;
         let now = secrets::in_config(&self.config);
-        let names: Vec<String> = missing.names.iter().filter(|n| !now.contains_key(*n)).cloned().collect();
+        let names: Vec<String> =
+            missing.names.iter().filter(|n| !now.contains_key(*n) && *n != secrets::SHARING_KEY).cloned().collect();
         (!names.is_empty()).then_some((names, missing.why))
     }
 
@@ -584,7 +590,8 @@ impl AppState {
     fn keys_still_lost(&self) -> secrets::KeysLost {
         let lost = &self.config.keys_lost;
         let now = secrets::in_config(&self.config);
-        let names: BTreeSet<String> = lost.names.iter().filter(|n| !now.contains_key(*n)).cloned().collect();
+        let names: BTreeSet<String> =
+            lost.names.iter().filter(|n| !now.contains_key(*n) && *n != secrets::SHARING_KEY).cloned().collect();
         if !lost.names.is_empty() && names.is_empty() {
             return secrets::KeysLost::default();
         }

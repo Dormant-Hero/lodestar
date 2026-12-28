@@ -111,6 +111,9 @@ impl ControllerUi {
             if let Some(own) = st.backed_up_games().into_iter().find(|e| e.id == Some(id)) {
                 v.push(Item::action("Its own backups", Act::BackupsGame(own.key)));
             }
+            if st.sharing.status().is_some() && !st.sharing.pcs.is_empty() {
+                v.push(Item::info("Your other PCs", crate::sharing_app::saves::CARDS));
+            }
             return v;
         }
         let blocked = st.restore_waits(id);
@@ -184,11 +187,12 @@ impl ControllerUi {
                     continue;
                 }
                 let what = b.lacks();
-                let value = format!("{} · {}{what}", size_label(b.size), b.kind.label());
+                let value = format!("{} · {}{what}", size_label(b.size), b.label());
                 // What it holds, and Restore this backup (asked first).
                 v.push(Item::value(label, value, Act::BackupContents(b.path.clone())));
             }
         }
+        super::sharing::game_items(st, id, &mut v);
         own_choices(st, id, "This game", &mut v);
         if let Some(c) = view.cloud.or(view.cloud_partly) {
             v.push(Item::info(cloud_name(c), cloud_note(c, view.cloud_heroic)));

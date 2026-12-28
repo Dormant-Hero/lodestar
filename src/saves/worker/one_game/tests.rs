@@ -136,6 +136,7 @@ fn one_game_goes_back_and_the_others_stay() {
     let beside = write(&s.file.with_file_name("Mcd002.ps2"), &card_of(7, 7));
     let r = s.restore(s.ask()).unwrap();
     assert!(!r.same && r.moved.is_empty() && r.left.is_empty() && r.left_alone == 0, "{r:?}");
+    assert!(s.ctx().by_hand().contains_key(&s.card.game.key()));
     let after = fs::read(&s.file).unwrap();
     assert!(same_saves(&after, &card_of(1, 1), QUEST) && !same_saves(&after, &now, QUEST));
     assert!(same_saves(&after, &now, RACER) && same_saves(&after, &now, SYSTEM));
@@ -232,13 +233,16 @@ fn not_when_a_game_starts_meanwhile() {
 fn the_old_card_back_in_place_is_no_restore() {
     let s = setup(&card_of(5, 9));
     let file = s.file.clone();
-    at_looks(move |n| {
-        if n == 5 {
-            assert!(fs::read(&file).unwrap() != card_of(5, 9), "the new one is there");
+    let wrote = std::rc::Rc::new(std::cell::Cell::new(false));
+    let did = wrote.clone();
+    at_looks(move |_| {
+        if !did.get() && fs::read(&file).unwrap() != card_of(5, 9) {
             fs::write(&file, card_of(5, 9)).unwrap();
+            did.set(true);
         }
     });
     let why = s.restore(s.ask()).unwrap_err();
+    assert!(wrote.get(), "the new one was there");
     assert!(why.contains("written to just now"), "{why}");
     assert!(s.ctx().last_restored().is_empty() && s.left() == 0);
 }

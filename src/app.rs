@@ -289,6 +289,8 @@ pub struct AppState {
     pub screens: crate::screens_app::ScreensState,
     /// Save backups (saves_app.rs).
     pub saves: crate::saves_app::SavesState,
+    /// Sharing between the player's own PCs (sharing_app.rs).
+    pub sharing: crate::sharing_app::SharingState,
     /// OptiScaler per game (optiscaler_app.rs).
     pub optiscaler: crate::optiscaler_app::OptiState,
     /// Windows games from itch, before they start with Proton for the first time (itch_app/ask.rs).
@@ -432,6 +434,7 @@ impl AppState {
             shell: Default::default(),
             screens: Default::default(),
             saves: Default::default(),
+            sharing: Default::default(),
             optiscaler: Default::default(),
             itch: Default::default(),
             romm: Default::default(),
@@ -523,6 +526,9 @@ impl AppState {
             Some(a) if !a.name.trim().is_empty() => format!("{} ({})", game.display_name(), a.name.trim()),
             _ => game.display_name().to_string(),
         };
+        if play && !self.saves_launch_gate(id) {
+            return;
+        }
         // OptiScaler's files changed since they were put in place: ask before starting
         // (screenshot runs too: it starts nothing).
         if play && !self.opti_launch_gate(id) {
@@ -988,6 +994,7 @@ impl AppState {
         self.poll_updates();
         self.poll_secrets();
         self.poll_saves();
+        self.poll_sharing();
         self.poll_optiscaler();
         self.poll_logs();
         while let Ok(msg) = self.bg_rx.try_recv() {

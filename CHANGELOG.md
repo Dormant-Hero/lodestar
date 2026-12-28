@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Sharing between your PCs
+- **Play on one PC and continue on another: two PCs running Lodestar on your home network can share a game's saves.**
+  It is off until you switch it on in Settings → Share between PCs, on both. Nothing goes over the internet and no account
+  is needed.
+- **Pair two PCs once, with a six-digit code.** One shows it, you type it on the other. From then on they find each other
+  at home, and what they send is encrypted. A laptop on another network doesn't share there unless you say so.
+- **"Get saves" and "Send saves"**, for all games or on one game's page. Only newer saves are taken. When you played on both
+  PCs, Lodestar shows both sides and asks which to use. Sent saves wait for your yes on the other PC, unless you choose
+  "Always" there.
+- **What is replaced is backed up first**, and you can go back to it on the Save backups page. Nothing is replaced while the
+  game runs, and a connection that breaks off changes nothing. It needs save backups switched on.
+- The two PCs don't have to be set up alike: a game can be in another launcher there, or a Flatpak on one and not on the
+  other. A game's Windows and Linux versions keep their saves apart.
+- Not shared yet: the games themselves, saves by themselves after you play, and saves on PlayStation 2 memory cards. Games
+  whose store keeps the saves in its cloud, online games, settings and files that may hold a login are never sent.
+
 ### Save backups
 - **PlayStation 2 saves are backed up: whole PCSX2 memory cards.** A card holds many games' saves in one file, so it has
   a place of its own under "Memory cards" on the Save backups page, with the games on it. It is backed up once after you

@@ -8,6 +8,7 @@ use super::super::backups::{BackupClick, Read, backup_list};
 use super::super::emulation_ui::{ChipTone, experimental_tag, tone};
 use super::super::settings::Tab;
 use super::super::settings::saves::pick_combo;
+use super::super::shared_saves::{self, WithPc};
 use super::super::{Action, Pal};
 use super::achievements::Look;
 use crate::app::AppState;
@@ -53,6 +54,8 @@ pub(crate) struct Saves {
     /// The game's own choices, and what all games have.
     own: (Option<When>, Option<Keep>),
     all: (When, Keep),
+    /// The player's other PCs, to get its saves from and send them to.
+    pcs: Vec<WithPc>,
 }
 
 /// "See all backups" is open for this game.
@@ -116,6 +119,7 @@ impl Saves {
             choosing: st.choosing_another_folder(),
             own: (own.when(), own.keep()),
             all: (c.when(), c.keep_rule()),
+            pcs: shared_saves::of_game(st, id),
         })
     }
 }
@@ -317,7 +321,11 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
         };
         ui.add(egui::Label::new(RichText::new(text).size(look.text_pt - 1.0).color(colour)).wrap());
     }
+    if matches!(s.status, SaveStatus::OnCard(_)) {
+        shared_saves::on_card(ui, &s.pcs, look.text_pt - 1.0, pal);
+    }
     if !matches!(s.status, SaveStatus::NoRom | SaveStatus::Streamed | SaveStatus::Off | SaveStatus::OnCard(_)) {
+        acts.extend(shared_saves::rows(ui, id, &s.pcs, look.text_pt, pal));
         this_game(ui, s, pal, look, &mut acts);
     }
     if all && !s.backups.is_empty() {

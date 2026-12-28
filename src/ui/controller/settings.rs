@@ -174,6 +174,8 @@ impl ControllerUi {
                 v.push(Item::action("Launchers", Act::LaunchersMenu));
                 v.push(Item::value("Categories", Self::categories_summary(st), Act::CategoriesMenu));
                 Self::saves_settings_items(st, &mut v);
+                v.push(Item::heading("Your other PCs"));
+                v.push(Self::sharing_settings_item(st));
             }
             1 => {
                 v.push(Item::value("Theme", st.controller_theme.file.theme.name.clone(), Act::ThemeMenu));

@@ -428,6 +428,7 @@ impl ControllerUi {
                 self.refresh_save_backups(st);
             }
             Act::BackUpCategorySaves => self.back_up_category_saves(st),
+            Act::Sharing(a) => self.sharing_act(st, a, now),
             Act::BackupsPageMenu => self.open_backups_page(st, now),
             Act::BackupsGame(key) => self.open_backups_game(st, key, now),
             Act::BackupContents(path) => self.open_backup_contents(st, path, now),

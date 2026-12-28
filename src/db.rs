@@ -216,6 +216,7 @@ impl Db {
         )?;
         // 0.19: play history (`history.rs`).
         conn.execute_batch(sessions::CREATE)?;
+        conn.execute_batch(sharing::CREATE)?;
         Ok(Db { conn })
     }
 
@@ -1525,6 +1526,7 @@ mod emu_dupes;
 mod emu_roms;
 mod fold;
 mod sessions;
+pub mod sharing;
 
 #[cfg(test)]
 mod tests;

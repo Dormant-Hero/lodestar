@@ -454,3 +454,118 @@ fn a_save_that_is_the_whole_disk_is_said() {
         assert_eq!(v.emulated.iter().any(|n| n.contains("copy of the whole game disk")), said, "{rom} {core} {bytes}");
     }
 }
+
+/// The same game on two PCs: RetroArch from a file on one, the Flatpak on the other, which keeps its saves in
+/// another place.
+#[test]
+fn saves_go_from_one_retroarch_to_another_kind_of_it() {
+    use super::pcs::{Ask, Came, What};
+    use crate::saves::received::note::Stand;
+    let ask = |h: &Home, what: What| job(h, Job::ForPc(Box::new(Ask { game: h.info(), what })));
+    let (desk, mut lap) = (quest(), quest());
+    fs::remove_file(lap.ra.join("saves/mGBA/Quest.srm")).unwrap();
+    lap.reg.emulators[0].kind =
+        crate::emulation::detect::InstallKind::Flatpak { app_id: "org.libretro.RetroArch".into() };
+    let app = lap.home.join(".var/app/org.libretro.RetroArch/config/retroarch");
+    fs::create_dir_all(app.parent().unwrap()).unwrap();
+    fs::rename(&lap.ra, &app).unwrap();
+    for c in &mut lap.reg.emulators[0].cores {
+        *c = app.join("cores").join(c.file_name().unwrap());
+    }
+    lap.ra = app;
+    for h in [&desk, &lap] {
+        for f in ["saves/mGBA/Quest.srm", "saves/mGBA/Other.srm"] {
+            if let Ok(f) = fs::File::options().write(true).open(h.ra.join(f)) {
+                f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+            }
+        }
+    }
+    let (reply, made) = crossbeam_channel::bounded(1);
+    ask(&desk, What::Make { dir: desk.home.join("to"), known: None, reply });
+    let made = made.try_recv().unwrap().unwrap().unwrap();
+    let came = Came { zip: made.zip, state: made.state, held: made.held, note: None };
+    let (reply, compared) = crossbeam_channel::bounded(1);
+    ask(&lap, What::Compare { came: came.clone(), reply });
+    let c = compared.try_recv().unwrap().unwrap();
+    assert_eq!((c.stand, c.go), (Stand::Newer, vec![]));
+    let (reply, taken) = crossbeam_channel::bounded(1);
+    let ready: super::pcs::Ready = Arc::new(|| Ok(()));
+    ask(&lap, What::Take { came: came.clone(), shown: c.shown, asked: false, ready, reply });
+    assert_eq!(taken.try_recv().unwrap().unwrap().restored.written, 1);
+    assert_eq!(read(&lap.ra.join("saves/mGBA/Quest.srm")), "save");
+    // Another core there may not read it: nothing is put anywhere.
+    fs::remove_file(lap.ra.join("saves/mGBA/Quest.srm")).unwrap();
+    lap.game.edits.emulator_profile = Some("vbam".into());
+    let (reply, compared) = crossbeam_channel::bounded(1);
+    ask(&lap, What::Compare { came, reply });
+    assert!(compared.try_recv().unwrap().is_err());
+    assert!(!lap.ra.join("saves/VBA-M").exists() && !lap.ra.join("saves/mGBA/Quest.srm").exists());
+}
+
+/// PCSX2 with a memory card in a made-up home: the item that is backed up, and the card's file.
+fn card_home() -> (Home, GameInfo, PathBuf) {
+    use crate::saves::emu::{card, pcsx2, ps2card};
+    let mut h = home("sony_playstation2", "ps2/Quest.iso", &[]);
+    let kind = crate::emulation::detect::InstallKind::Binary { path: h.home.join("bin/pcsx2-qt") };
+    h.reg.emulators = vec![pcsx2::tests::pcsx2(kind, "")];
+    let file = write(&h.home.join(".config/PCSX2/memcards/Mcd001.ps2"), &a_card(1));
+    let found = pcsx2::CardFile { path: file.clone(), name: "PCSX2 memory card 1".into(), on: pcsx2::On::Saves(None) };
+    assert!(ps2card::read_file(&file).is_ok());
+    let mut info = GameInfo::of(&card::item(&found, &h.home), &Default::default());
+    // (The library's games: the card isn't one of them.)
+    info.emu = Some(crate::saves::emu::EmuGame { game: Arc::new(card::item(&found, &h.home)), ..h.emu() });
+    (h, info, file)
+}
+
+fn a_card(day: u8) -> Vec<u8> {
+    crate::saves::emu::ps2card::tests::card(8, true, &[("BASLUS-12345QUEST", &[("save", 10, day)])])
+}
+
+/// PCSX2 started at any moment while a card is put back, also with the new one in its place already: the old card
+/// is there again, whole.
+#[test]
+fn an_emulator_started_during_the_swap_gets_the_old_card() {
+    let (h, card, file) = card_home();
+    job(&h, Job::Backup { games: vec![card.clone()], kind: Kind::Manual, by_hand: true });
+    let b = store::list_game(&h.home.join("backups"), &card.game, &Default::default()).remove(0).path;
+    let exe = h.home.join("bin/pcsx2-qt");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::copy("/bin/sleep", &exe).unwrap();
+    crate::test_support::chmod_exe(&exe);
+    fs::write(&file, a_card(2)).unwrap();
+    let open = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mut stopped = 0;
+    for nth in 1.. {
+        let (mut n, exe, started) = (0, exe.clone(), open.clone());
+        WHEN_LOOKED.set(Some(Box::new(move || {
+            n += 1;
+            if n == nth {
+                *started.borrow_mut() = Some(std::process::Command::new(&exe).arg("60").spawn().unwrap());
+            }
+        })));
+        let got = job(&h, Job::Restore { game: card.clone(), backup: b.clone(), agreed: vec![] });
+        WHEN_LOOKED.set(None);
+        let r = got.into_iter().find_map(|d| if let Done::Restored { result, .. } = d { Some(result) } else { None });
+        let r = r.expect("a result");
+        let Some(mut pcsx2) = open.borrow_mut().take() else {
+            r.unwrap();
+            break;
+        };
+        pcsx2.kill().unwrap();
+        pcsx2.wait().unwrap();
+        assert!(r.unwrap_err().contains("Close it first"), "{nth}");
+        assert!(fs::read(&file).unwrap() == a_card(2), "{nth}");
+        stopped += 1;
+    }
+    // Before the copy, before the swap, during it, and after the card's turn.
+    assert_eq!(stopped, 4);
+    assert!(fs::read(&file).unwrap() == a_card(1));
+}
+
+/// A game played in PCSX2 has no saves of its own to send, and that is said.
+#[test]
+fn a_game_that_saves_on_a_card_says_so_to_another_pc() {
+    use crate::saves::received::{No, gather};
+    let (h, ..) = card_home();
+    assert_eq!(gather(&h.info(), &h.env(), None, &[], 1).err(), Some(No::OnCard));
+}

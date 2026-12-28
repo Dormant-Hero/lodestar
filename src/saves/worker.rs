@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub mod one_game;
+pub mod pcs;
 
 /// After a game closes, its saves are read this long after (the game or Steam may still be
 /// writing them).
@@ -29,6 +30,8 @@ pub const KEEP_FREE: u64 = 1024 * 1024 * 1024;
 
 /// The file, beside the restore's own notes, that says which backup each game was last restored from.
 const RESTORED: &str = "last-restored.json";
+/// When a backup of each game was last put back by the player ([`Ctx::by_hand`]).
+const BY_HAND: &str = "restored-by-hand.json";
 
 /// The settings one job runs with.
 #[derive(Clone, Debug)]
@@ -88,6 +91,37 @@ impl Ctx {
         let bytes = serde_json::to_vec_pretty(&all).unwrap_or_default();
         if let Err(e) = crate::fsutil::write_atomic(&self.journal_dir().join(RESTORED), &bytes) {
             log::warn!("which backup was restored couldn't be noted: {e}");
+        }
+    }
+    /// By game: when the player last put a backup of it back. Its saves may be older ones since, which another of
+    /// their PCs has to know.
+    fn by_hand(&self) -> BTreeMap<String, i64> {
+        std::fs::read(self.journal_dir().join(BY_HAND))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+    /// When a backup of `game` was. A list that is there but can't be read counts as a time of its own: then the
+    /// other PC asks once.
+    fn put_back_at(&self, game: &archive::GameRef) -> Option<i64> {
+        let all: BTreeMap<String, i64> = match std::fs::read(self.journal_dir().join(BY_HAND)) {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(all) => all,
+                Err(_) => return Some(-1),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(_) => return Some(-1),
+        };
+        all.get(&game.key()).copied()
+    }
+    fn note_by_hand(&self, game: &archive::GameRef, now: i64) {
+        let mut all = self.by_hand();
+        // (Another time than the last, also when the clock was set back.)
+        let last = all.get(&game.key()).copied();
+        all.insert(game.key(), if last == Some(now) { now + 1 } else { now });
+        let bytes = serde_json::to_vec_pretty(&all).unwrap_or_default();
+        if let Err(e) = crate::fsutil::write_atomic(&self.journal_dir().join(BY_HAND), &bytes) {
+            log::warn!("that a backup was put back couldn't be noted: {e}");
         }
     }
     fn never(&self) -> Vec<PathBuf> {
@@ -181,6 +215,8 @@ pub enum Job {
     ItchCopy { ways: bring::Ways, launch: crate::model::LaunchSpec },
     /// It starts again: whether the folders noticed have changed since.
     LearnStart { game: super::archive::GameRef, now: i64 },
+    /// A game's saves go to another of the player's PCs, or come from one.
+    ForPc(Box<pcs::Ask>),
 }
 
 impl Job {
@@ -194,6 +230,7 @@ impl Job {
             | Job::Numbers { games }
             | Job::Offers { games, .. } => games,
             Job::Restore { game, .. } | Job::Look { game } | Job::Newer { game, .. } => std::slice::from_mut(game),
+            Job::ForPc(ask) => std::slice::from_mut(&mut ask.game),
             Job::OneGame(ask) => std::slice::from_mut(&mut ask.card),
             Job::Totals { .. }
             | Job::Contents { .. }
@@ -671,6 +708,7 @@ fn do_job(
     }
     match job {
         Job::Numbers { .. } => {}
+        Job::ForPc(ask) => pcs::answer(ctx, *ask, list, running),
         Job::ItchLook { ways, fetch } => {
             let found = bring::caught(|| {
                 if fetch && the_list(ctx, list).is_none() {
@@ -995,97 +1033,142 @@ fn put_back(
         game.own.extend(added.iter().cloned());
         aim = super::aim::aim(game, env, m, &index);
     }
-    let super::aim::Aim { roots: now_at, left, two, places, .. } = aim;
-    let located = find::locate(game, env, m);
-    let mut allowed = vec![env.home.clone()];
-    allowed.extend(located.prefix.clone());
-    allowed.extend(game.install_dir.clone());
-    // A Lutris game's .exe folder, wherever it is.
-    let folders = find::game_folders(&located, env);
-    allowed.extend(folders.iter().cloned());
-    allowed.extend(env.steam_libraries.iter().cloned());
-    allowed.extend(game.own.iter().filter_map(|p| p.parent().map(Path::to_path_buf)));
-    // Its emulator's save folders, wherever they are (each file is checked).
-    allowed.extend(places.emu.iter().flat_map(|e| e.dirs().cloned()));
-    let mut dirs: Vec<PathBuf> = located.prefix.iter().cloned().collect();
-    let folders_exact = folders.clone();
-    dirs.extend(folders);
-    // Its emulator would write the save it has in memory over the restored one.
-    dirs.extend(places.emu.iter().flat_map(|e| e.programs.iter().cloned()));
-    // The save folders are watched too (a program with a file open there). In a folder
-    // others share (`~/.config`), only the game's files there.
-    let mut roots: Vec<PathBuf> = vec![];
-    let kept = |n: &usize| !left.iter().any(|l| l.root == *n && l.files.is_none());
-    for (n, r) in now_at.iter().flatten().enumerate().filter(|(n, _)| kept(n)) {
-        let root = PathBuf::from(&r.path);
-        if places.shared_root(&root) {
-            roots.extend(index.files.iter().filter(|f| f.root == n).map(|f| root.join(&f.rel)));
-        } else {
-            roots.push(root);
-        }
-    }
-    let mut watch = Watch::of(&roots, dirs.clone(), game.steam_appid, &env.home);
-    watch.named = places.emu.as_ref().and_then(|e| Watch::named(e, &env.home));
-    let idle = || -> Result<(), String> {
-        if running.lock().contains(&game.id) {
-            return Err(format!("Close {} first: saves are never restored while the game runs.", game.game.name));
-        }
-        busy_check(running, &watch)
-    };
-    // The backup is read again and checked by the restore: it must still be the same one.
-    let guard = game.emu.as_ref().map(super::emu::guard::Guard::of);
-    let place = |i: &archive::Index| {
-        if i.roots != index.roots || i.files != index.files {
-            return Err(restore::Error::Unreadable("it changed while it was read".into()));
-        }
-        let roots = now_at.clone()?;
-        // An emulated game: never over a ROM, BIOS file or key, whatever the backup says.
-        if let Some(guard) = &guard {
-            guard.allows_restore(&roots, &i.files)?;
-        }
-        Ok(restore::Placed { roots, left: left.clone() })
-    };
-    let fits = |root: &Path| places.hold(root);
-    let shared = |root: &Path| places.shared_root(root);
-    let fits_file = |file: &Path| places.holds_file(file);
-    let req = restore::Request {
-        backup,
-        game: game.game.clone(),
-        split: game.split.clone(),
-        store_name: game.store_name(),
-        also: game.adopted.iter().map(archive::GameRef::key).collect(),
-        place: &place,
-        fits: &fits,
-        shared: &shared,
-        fits_file: &fits_file,
-        watch_dirs: dirs,
-        steam_appid: game.steam_appid,
-        windows: game.ignores_case(located.prefix.is_some()),
-        folder: &ctx.folder,
-        there: false,
-        journal_dir: &ctx.journal_dir(),
-        allowed,
-        exact: folders_exact,
-        never: ctx.never(),
-        idle: &idle,
-        now: now(),
-    };
-    let result = restore::restore(&req, restore::Faults::default());
-    let start_first = matches!(result, Err(restore::Error::StartFirst(_)));
-    let mut result = result.map_err(|e| match e {
-        restore::Error::NotAllowed(p) => {
-            let never = places.shared_root(&p) || env.never.iter().any(|n| p.starts_with(n));
-            super::aim::not_its(&p, never).to_string()
-        }
-        e => e.to_string(),
-    });
-    if let Ok(r) = &mut result {
-        r.two = two;
-        r.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
-        r.emulated.extend(now_at.ok().and_then(|at| shared_note(game, index.clone(), at, &left)));
-    }
+    // (Before it: also one cut off in the middle counts.)
+    ctx.note_by_hand(&game.game, now());
+    let (result, start_first) = Restoring { ctx, game, env, backup, index: &index, pc: None }.now(m, running, aim);
     let added = if result.is_ok() { added } else { vec![] };
     PutBack { result, added, start_first }
+}
+
+/// A backup on its way to where the game has its saves here.
+struct Restoring<'a> {
+    ctx: &'a Ctx,
+    game: &'a GameInfo,
+    env: &'a Env,
+    backup: &'a Path,
+    index: &'a archive::Index,
+    /// They are another PC's saves.
+    pc: Option<pcs::Taking<'a>>,
+}
+
+impl Restoring<'_> {
+    /// Restore it to where `aim` has its save folders now. With an error: whether the game has to be
+    /// started once first.
+    fn now(
+        &self,
+        m: Option<&Manifest>,
+        running: &Mutex<HashSet<GameId>>,
+        aim: super::aim::Aim,
+    ) -> (Result<restore::Restored, String>, bool) {
+        let Restoring { ctx, game, env, backup, index, ref pc } = *self;
+        let super::aim::Aim { roots: now_at, left, two, places, .. } = aim;
+        let located = find::locate(game, env, m);
+        let mut allowed = vec![env.home.clone()];
+        allowed.extend(located.prefix.clone());
+        allowed.extend(game.install_dir.clone());
+        // A Lutris game's .exe folder, wherever it is.
+        let folders = find::game_folders(&located, env);
+        allowed.extend(folders.iter().cloned());
+        allowed.extend(env.steam_libraries.iter().cloned());
+        allowed.extend(game.own.iter().filter_map(|p| p.parent().map(Path::to_path_buf)));
+        // Its emulator's save folders, wherever they are (each file is checked).
+        allowed.extend(places.emu.iter().flat_map(|e| e.dirs().cloned()));
+        let mut dirs: Vec<PathBuf> = located.prefix.iter().cloned().collect();
+        let folders_exact = folders.clone();
+        dirs.extend(folders);
+        // Its emulator would write the save it has in memory over the restored one.
+        dirs.extend(places.emu.iter().flat_map(|e| e.programs.iter().cloned()));
+        // The save folders are watched too (a program with a file open there). In a folder
+        // others share (`~/.config`), only the game's files there.
+        let mut roots: Vec<PathBuf> = vec![];
+        let kept = |n: &usize| !left.iter().any(|l| l.root == *n && l.files.is_none());
+        for (n, r) in now_at.iter().flatten().enumerate().filter(|(n, _)| kept(n)) {
+            let root = PathBuf::from(&r.path);
+            if places.shared_root(&root) {
+                roots.extend(index.files.iter().filter(|f| f.root == n).map(|f| root.join(&f.rel)));
+            } else {
+                roots.push(root);
+            }
+        }
+        let mut watch = Watch::of(&roots, dirs.clone(), game.steam_appid, &env.home);
+        watch.named = places.emu.as_ref().and_then(|e| Watch::named(e, &env.home));
+        let idle = || -> Result<(), String> {
+            #[cfg(test)]
+            WHEN_LOOKED.with_borrow_mut(|f| f.as_mut().map(|f| f()));
+            if running.lock().contains(&game.id) {
+                return Err(format!("Close {} first: saves are never restored while the game runs.", game.game.name));
+            }
+            busy_check(running, &watch)
+        };
+        // The backup is read again and checked by the restore: it must still be the same one.
+        let guard = game.emu.as_ref().map(super::emu::guard::Guard::of);
+        let place = |i: &archive::Index| {
+            if i.roots != index.roots || i.files != index.files {
+                return Err(restore::Error::Unreadable("it changed while it was read".into()));
+            }
+            let roots = now_at.clone()?;
+            // An emulated game: never over a ROM, BIOS file or key, whatever the backup says.
+            if let Some(guard) = &guard {
+                guard.allows_restore(&roots, &i.files)?;
+            }
+            Ok(restore::Placed { roots, left: left.clone() })
+        };
+        // Back to how it was before another PC's saves came: the files those added go.
+        let ours = index.kind == Kind::BeforeRestore && backup.starts_with(&ctx.folder);
+        let came = || index.other_pc.iter().filter(|_| ours).flat_map(|o| &o.came).map(PathBuf::from);
+        let mut out: Vec<PathBuf> = came().filter(|p| places.hold(p) || places.holds_file(p)).collect();
+        let still = |made: Option<&archive::Index>| pc.as_ref().map_or(Ok(()), |pc| pc.still(made));
+        out.extend(pc.iter().flat_map(|pc| pc.away.iter().cloned()));
+        let fits = |root: &Path| places.hold(root);
+        let shared = |root: &Path| places.shared_root(root);
+        let fits_file = |file: &Path| places.holds_file(file);
+        let req = restore::Request {
+            backup,
+            game: game.game.clone(),
+            // (Another PC's names its game by that PC's numbers: which game it is, is known by now.)
+            split: if pc.is_some() { Default::default() } else { game.split.clone() },
+            store_name: game.store_name(),
+            also: pc.iter().map(|_| index.game.key()).chain(game.adopted.iter().map(archive::GameRef::key)).collect(),
+            place: &place,
+            fits: &fits,
+            shared: &shared,
+            fits_file: &fits_file,
+            watch_dirs: dirs,
+            steam_appid: game.steam_appid,
+            windows: game.ignores_case(located.prefix.is_some()),
+            folder: &ctx.folder,
+            there: pc.is_some() && env.chosen,
+            journal_dir: &ctx.journal_dir(),
+            allowed,
+            exact: folders_exact,
+            never: ctx.never(),
+            idle: &idle,
+            now: now(),
+            out: &out,
+            other_pc: pc.as_ref().map(|pc| restore::OtherPc {
+                whole: pc.whole.clone(),
+                still: &still,
+                asked: pc.asked,
+            }),
+        };
+        let result = restore::restore(&req, restore::Faults::default());
+        let start_first = matches!(result, Err(restore::Error::StartFirst(_)));
+        let mut result = result.map_err(|e| match e {
+            restore::Error::NotAllowed(p) => {
+                let never = places.shared_root(&p) || env.never.iter().any(|n| p.starts_with(n));
+                super::aim::not_its(&p, never).to_string()
+            }
+            e => e.to_string(),
+        });
+        if let Ok(r) = &mut result {
+            r.two = two;
+            // (Those in a folder that had no saves here, or that others share, aren't taken out.)
+            r.from_other_pc = came().filter(|p| std::fs::symlink_metadata(p).is_ok()).count();
+            r.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
+            r.emulated.extend(now_at.ok().and_then(|at| shared_note(game, index.clone(), at, &left)));
+        }
+        (result, start_first)
+    }
 }
 
 /// Which of the folders found are the player's own, for the backup to say so.
@@ -1142,6 +1225,7 @@ fn refuse(job: Job, send: &dyn Fn(Done)) {
             send(Done::BackedUp { kind, results, open, unread, tidy: Tidy::default(), away: None });
         }
         Job::Restore { game, .. } => send(not_restored(&game, format!("Nothing was changed: {LOCKED}."))),
+        Job::ForPc(ask) => pcs::busy(*ask),
         Job::OneGame(ask) => send(not_restored(&ask.card, format!("Nothing was changed: {LOCKED}."))),
         Job::ItchLook { ways, .. } => {
             let found = bring::ItchSaves { unsettled: true, ..Default::default() };
@@ -1477,6 +1561,13 @@ fn changed_since(
 thread_local! {
     /// What a test does right before a backup is written.
     static BEFORE_WRITING: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
+    /// … and right before a restore looks whether the game runs.
+    static WHEN_LOOKED: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn before_writing() {
+    BEFORE_WRITING.with_borrow_mut(|f| f.as_mut().map(|f| f()));
 }
 
 /// [`back_up_into`], for tests.
@@ -1645,9 +1736,6 @@ fn back_up_found(
             super::size_label(bytes)
         ));
     }
-    let folders = find::game_folders(l, env);
-    let app = find::sandbox::of(g, env, l.prefix.as_deref());
-    let base = |root: &Path| find::base_of(l.install.as_deref(), &folders, root);
     let listed = store::list_game(folder, &g.game, &g.split);
     // Never older than the game's newest backup (a clock set back): the newest stays the one
     // made last, so the backups-kept limit never takes it.
@@ -1656,16 +1744,7 @@ fn back_up_found(
         game: g.game.clone(),
         kind,
         created,
-        roots: l
-            .found
-            .roots
-            .iter()
-            .map(|(root, files)| archive::RootIn {
-                path: root.clone(),
-                portable: find::portable_in(app, root, l.prefix.as_deref(), base(root).as_deref(), env),
-                files: files.iter().cloned().collect(),
-            })
-            .collect(),
+        roots: super::received::roots_in(g, env, l),
         skipped: l.found.skipped.iter().map(|p| format!("{} (a link)", p.display())).collect(),
     };
     // An emulated game: never a ROM, BIOS file or key, whatever found it.
@@ -1725,9 +1804,10 @@ fn back_up_found(
         added: added_roots(g, l),
         partial: !l.found.unread.is_empty(),
         there: env.chosen,
+        ..Default::default()
     };
     #[cfg(test)]
-    BEFORE_WRITING.with_borrow_mut(|f| f.as_mut().map(|f| f()));
+    before_writing();
     // (Reading the saves took a while. Where its drive goes, an empty folder may stay.)
     if env.chosen && super::away::is_away(&env.data, folder) {
         return Outcome::Failed("the backup folder isn't there".into());
