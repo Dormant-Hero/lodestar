@@ -9,7 +9,8 @@
 //! one it was last restored from (`worker`), any
 //! "before a restore" backup (it may hold the only copy of saves the player had; a restore never
 //! keeps two the same, and only the player removes them; but those from when another of the player's
-//! PCs' saves came unasked go once they are old and newer ones are there: `old_from_other_pcs`), and
+//! PCs' saves came unasked go once they are old and newer ones are there: `old_from_other_pcs`; sooner when a
+//! game's take a lot of space: `spare_from_other_pcs`), and
 //! anything that isn't a readable Lodestar backup of the game in its own folder (an unreadable zip is
 //! never taken for an old one).
 
@@ -24,6 +25,8 @@ pub struct Backup {
     pub path: PathBuf,
     pub game: GameRef,
     pub created: i64,
+    /// What the clock said then (`Index::clock`), mostly the same.
+    pub clock: i64,
     pub kind: Kind,
     /// The zip's size on disk.
     pub size: u64,
@@ -113,6 +116,7 @@ impl Backup {
             path,
             game: idx.game.clone(),
             created: idx.created,
+            clock: idx.clock.unwrap_or(idx.created),
             kind: idx.kind,
             size,
             files: idx.files.len(),
@@ -713,6 +717,12 @@ pub struct Limits {
     pub wanted: std::collections::HashSet<PathBuf>,
     /// The save folders the player added, of every game.
     pub own: Vec<PathBuf>,
+    /// What one game's copies from when another PC's saves came may take before they go sooner ([`FROM_PCS_MOST`]).
+    /// None: none goes for its size.
+    pub from_pcs: Option<u64>,
+    /// Games (by key) whose saves are being restored, or are coming from another PC: none of those copies goes for
+    /// its size meanwhile.
+    pub busy: std::collections::HashSet<String>,
 }
 
 impl Limits {
@@ -725,6 +735,7 @@ impl Limits {
             per_game: mb(c.game_limit_mb),
             total: mb(c.total_limit_mb),
             own: c.own.values().flatten().cloned().collect(),
+            from_pcs: Some(FROM_PCS_MOST),
             ..Default::default()
         }
     }
@@ -754,6 +765,9 @@ impl Limits {
 pub struct Tidy {
     /// Backups removed (game name, when it was made, its size).
     pub removed: Vec<(String, i64, u64)>,
+    /// The same of the copies from when another PC's saves came that went for their size. Not said each time, as it
+    /// may be after every play there: Settings tells the rule.
+    pub thinned: Vec<(String, i64, u64)>,
     /// Games still over their limit after removing all they could (name, bytes).
     pub over_game: Vec<(String, u64)>,
     /// Bytes in total still over the total limit.
@@ -805,15 +819,31 @@ const FROM_PCS_DAYS: i64 = 30;
 /// are old, and each week's newest stays (a run of bad saves can't push out the last good ones) as long as they all
 /// together are within `most`, the player's own limit.
 fn old_from_other_pcs(list: &[Backup], now: i64, most: Option<u64>) -> Vec<Backup> {
-    let week = |b: &Backup| b.created.div_euclid(7 * 86_400);
+    let week = |b: &Backup| b.clock.div_euclid(7 * 86_400);
     let ours: Vec<&Backup> = list.iter().filter(|b| b.may_go).collect();
     let goes = |(i, b): &(usize, &&Backup)| {
-        let old = now.saturating_sub(b.created) > FROM_PCS_DAYS * 86_400;
+        let old = now.saturating_sub(b.clock) > FROM_PCS_DAYS * 86_400;
         let so_far: u64 = ours[..=*i].iter().map(|b| b.size).sum();
         let spare = ours[..*i].iter().any(|x| week(x) == week(b)) || most.is_some_and(|m| so_far > m);
         *i >= FROM_PCS_KEPT && old && spare
     };
     ours.iter().enumerate().filter(goes).map(|(_, b)| (*b).clone()).collect()
+}
+
+/// Over this, a game's copies from when another PC's saves came go before they are old.
+pub const FROM_PCS_MOST: u64 = 5 * 1024 * 1024 * 1024;
+
+/// Those of a game's backups (`list`, newest first) that may go when such copies take too much space, oldest first:
+/// all but the last ones and each week's newest (also its newest without a folder that couldn't be read). By their
+/// order alone, whatever the clock says now.
+fn spare_from_other_pcs(list: &[Backup]) -> Vec<Backup> {
+    let week = |b: &Backup| b.clock.div_euclid(7 * 86_400);
+    let ours: Vec<&Backup> = list.iter().filter(|b| b.may_go).collect();
+    let newest = |i: usize, whole: bool| {
+        !ours[..i].iter().any(|x| week(x) == week(ours[i]) && !(whole && x.partial)) && !(whole && ours[i].partial)
+    };
+    let goes = |i: &usize| *i >= FROM_PCS_KEPT && !newest(*i, false) && !newest(*i, true);
+    (0..ours.len()).rev().filter(goes).map(|i| ours[i].clone()).collect()
 }
 
 /// What counts against the size limits. Not the copies from when another PC's saves came: they go by their own rule,
@@ -861,13 +891,30 @@ pub fn enforce(folder: &Path, m: Option<&Manifest>, limits: &Limits, just_made: 
             }
         }
     };
+    let stays = |b: &Backup| just_made.contains(&b.path) || limits.wanted.contains(&b.path) || kept.contains(&b.path);
     for list in &mut games {
         // Those from when another PC's saves came: one after every play there would pile up.
         for b in old_from_other_pcs(list, now, limits.per_game.or(limits.total)) {
-            let stays = just_made.contains(&b.path) || limits.wanted.contains(&b.path) || kept.contains(&b.path);
-            if !stays && remove(&b, &mut tidy) {
+            if !stays(&b) && remove(&b, &mut tidy) {
                 list.retain(|x| x.path != b.path);
             }
+        }
+        // Sooner when they take a lot, and then no more than has to go.
+        let most = limits.from_pcs.filter(|_| !list.iter().any(|b| limits.busy.contains(&b.game.key())));
+        for b in most.map(|_| spare_from_other_pcs(list)).unwrap_or_default() {
+            let all: u64 = list.iter().filter(|b| b.may_go).map(|b| b.size).sum();
+            if most.is_none_or(|most| all <= most) {
+                break;
+            }
+            if stays(&b) {
+                continue;
+            }
+            // (One that can't be removed: no newer one goes in its place.)
+            if !remove(&b, &mut tidy) {
+                break;
+            }
+            tidy.thinned.extend(tidy.removed.pop());
+            list.retain(|x| x.path != b.path);
         }
         // How long they are kept (regular ones; "before a restore" ones always stay).
         let regular: Vec<&Backup> = list.iter().filter(|b| b.kind != Kind::BeforeRestore).collect();
@@ -1557,6 +1604,138 @@ mod tests {
             10_000,
         );
         assert!(made.exists() && later.exists() && !earlier.exists(), "{t:?}");
+    }
+
+    const DAY: i64 = 86_400;
+
+    /// A copy from when another PC's saves came (`asked`: the player chose them; None: before a restore by hand).
+    fn copy(f: &Folder, when: i64, asked: Option<bool>) -> PathBuf {
+        let p = make(f, "a", when, Kind::BeforeRestore, 900);
+        let mut plan = plan_of(&f.saves, &["s.sav"]);
+        (plan.game.source_id, plan.game.name) = ("a".into(), "Game a".into());
+        (plan.kind, plan.created) = (Kind::BeforeRestore, when);
+        let other_pc = asked.map(|asked| archive::OtherPc { asked, came: vec![] });
+        fs::remove_file(&p).unwrap();
+        archive::write_about(&p, &plan, &archive::About { other_pc, ..Default::default() }).unwrap();
+        p
+    }
+
+    fn sizes(of: &[PathBuf]) -> u64 {
+        of.iter().map(|p| fs::metadata(p).unwrap().len()).sum()
+    }
+
+    fn at_most(bytes: u64) -> Limits {
+        Limits { from_pcs: Some(bytes), ..Default::default() }
+    }
+
+    #[test]
+    fn copies_from_other_pcs_go_sooner_only_when_they_take_too_much() {
+        let f = folder();
+        // (Days 700 to 706 are one week. All are younger than 30 days.)
+        let all: Vec<PathBuf> = (0..8).map(|n| copy(&f, 700 * DAY + n, Some(false))).collect();
+        let now = 701 * DAY;
+        let whole = sizes(&all);
+        assert_eq!(enforce(&f.folder, None, &Limits::default(), &[], now), Tidy::default(), "no such limit");
+        assert_eq!(enforce(&f.folder, None, &at_most(whole), &[], now), Tidy::default(), "just within");
+        // Just over: one goes, the oldest, and it isn't said each time.
+        let t = enforce(&f.folder, None, &at_most(whole - 1), &[], now);
+        assert_eq!((t.thinned.len(), t.thinned[0].1, t.removed.len(), t.summary()), (1, 700 * DAY, 0, None));
+        assert_eq!(there(&all), [false, true, true, true, true, true, true, true]);
+        // However little they may take, the last five stay.
+        enforce(&f.folder, None, &at_most(1), &[], now);
+        assert_eq!(there(&all), [false, false, false, true, true, true, true, true]);
+        assert_eq!(enforce(&f.folder, None, &at_most(1), &[], now), Tidy::default(), "still over, and nothing more");
+    }
+
+    #[test]
+    fn each_weeks_newest_copy_from_another_pc_stays_whatever_they_take() {
+        let f = folder();
+        let weeks: Vec<PathBuf> =
+            (0..3).flat_map(|w| [0, 1].map(|n| (693 + w * 7) * DAY + n)).map(|t| copy(&f, t, Some(false))).collect();
+        let last: Vec<PathBuf> = (0..5).map(|n| copy(&f, 714 * DAY + n, Some(false))).collect();
+        enforce(&f.folder, None, &at_most(1), &[], 715 * DAY);
+        assert_eq!(there(&weeks), [false, true, false, true, false, true]);
+        assert!(last.iter().all(|p| p.exists()));
+    }
+
+    #[test]
+    fn only_copies_made_without_a_question_go_for_their_size() {
+        let f = folder();
+        let old = copy(&f, 700 * DAY, Some(false));
+        let asked = copy(&f, 700 * DAY + 1, Some(true));
+        let by_hand = copy(&f, 700 * DAY + 2, None);
+        let own = make(&f, "a", 700 * DAY + 3, Kind::Manual, 900);
+        let mut last: Vec<PathBuf> = vec![];
+        for n in 0..5 {
+            copy(&f, 700 * DAY + 10 + 2 * n, Some(true));
+            last.push(copy(&f, 700 * DAY + 11 + 2 * n, Some(false)));
+        }
+        // The others don't count: these six are within the limit by themselves.
+        let six = sizes(&last) + sizes(std::slice::from_ref(&old));
+        assert_eq!(enforce(&f.folder, None, &at_most(six), &[], 701 * DAY), Tidy::default());
+        let t = enforce(&f.folder, None, &at_most(1), &[], 701 * DAY);
+        assert_eq!((t.thinned.len(), old.exists()), (1, false));
+        assert!([asked, by_hand, own].iter().chain(&last).all(|p| p.exists()));
+        assert_eq!(list_all(&f.folder, &Split::default())[0].len(), 13);
+    }
+
+    /// The clock was set back: which are the last ones goes by their own times, and what was just made stays.
+    #[test]
+    fn copies_from_other_pcs_go_by_their_order_with_the_clock_set_back() {
+        let f = folder();
+        let all: Vec<PathBuf> = (0..7).map(|n| copy(&f, 700 * DAY + n, Some(false))).collect();
+        let made = copy(&f, 600 * DAY, Some(false));
+        let same_week = copy(&f, 600 * DAY + 1, Some(false));
+        enforce(&f.folder, None, &at_most(1), std::slice::from_ref(&made), 600 * DAY);
+        assert_eq!(there(&all), [false, false, true, true, true, true, true]);
+        assert!(made.exists() && same_week.exists());
+    }
+
+    /// The clock was far ahead once: all copies since are dated after that one, and yet each is of its own week.
+    #[test]
+    fn copies_dated_after_a_wrong_clock_keep_their_weeks() {
+        let f = folder();
+        let ahead = 40_000 * DAY;
+        let made: Vec<PathBuf> = (0..10).map(|n| copy(&f, ahead + n, Some(false))).collect();
+        let read = &list_all(&f.folder, &Split::default())[0];
+        let today = crate::model::now_unix();
+        assert!(read.iter().all(|b| b.created >= ahead && (today - 600..=today).contains(&b.clock)));
+        // One each week, the oldest last.
+        let weekly = |n: usize, b: &Backup| Backup { clock: (900 - 7 * n as i64) * DAY, ..b.clone() };
+        let list: Vec<Backup> = read.iter().enumerate().map(|(n, b)| weekly(n, b)).collect();
+        assert_eq!(spare_from_other_pcs(&list), []);
+        assert_eq!(old_from_other_pcs(&list, 901 * DAY, None), []);
+        // All of one week: the last five stay, and only the clock says which are old.
+        let same = |days: i64| list.iter().map(|b| Backup { clock: days * DAY, ..b.clone() }).collect::<Vec<_>>();
+        let of = |v: Vec<Backup>| v.into_iter().map(|b| b.path).collect::<Vec<_>>();
+        assert_eq!(of(spare_from_other_pcs(&same(900))), made[..5]);
+        assert_eq!(of(old_from_other_pcs(&same(900), 901 * DAY, None)).len(), 0);
+        assert_eq!(of(old_from_other_pcs(&same(900), 931 * DAY, None)).len(), 5);
+    }
+
+    #[test]
+    fn no_copy_goes_for_its_size_while_the_games_saves_change_or_it_is_wanted() {
+        let f = folder();
+        let all: Vec<PathBuf> = (0..7).map(|n| copy(&f, 700 * DAY + n, Some(false))).collect();
+        let busy = Limits { busy: ["steam-a".to_string()].into(), ..at_most(1) };
+        assert_eq!(enforce(&f.folder, None, &busy, &[], 701 * DAY), Tidy::default());
+        let other = Limits { busy: ["steam-b".to_string()].into(), wanted: [all[0].clone()].into(), ..at_most(1) };
+        enforce(&f.folder, None, &other, &[], 701 * DAY);
+        assert_eq!(there(&all), [true, false, true, true, true, true, true]);
+    }
+
+    #[test]
+    fn a_copy_that_cant_be_removed_costs_no_other_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = folder();
+        let all: Vec<PathBuf> = (0..8).map(|n| copy(&f, 700 * DAY + n, Some(false))).collect();
+        let dir = all[0].parent().unwrap();
+        let mode = |m: u32| fs::set_permissions(dir, fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        let t = enforce(&f.folder, None, &at_most(1), &[], 701 * DAY);
+        mode(0o755);
+        assert!(t == Tidy::default() && all.iter().all(|p| p.exists()), "{t:?}");
+        assert_eq!(enforce(&f.folder, None, &at_most(1), &[], 701 * DAY).thinned.len(), 3);
     }
 
     #[test]

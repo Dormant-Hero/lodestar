@@ -47,7 +47,7 @@ fn app(dir: &Path, games: &[(&str, &str)], prefix: &str) -> AppState {
     st
 }
 
-fn key(st: &AppState) -> crate::sharing::identity::PublicKey {
+pub(crate) fn key(st: &AppState) -> crate::sharing::identity::PublicKey {
     st.db.sharing_key().unwrap().unwrap()
 }
 
@@ -73,7 +73,7 @@ impl Two {
         two
     }
 
-    fn connect(&mut self) {
+    pub fn connect(&mut self) {
         let on = |st: &AppState| {
             let s = st.sharing.status();
             s.is_some_and(|s| s.pcs.values().any(|p| p.connected)) && st.sharing.pcs.iter().all(|p| p.seen.is_some())
@@ -83,7 +83,17 @@ impl Two {
         std::thread::sleep(Duration::from_millis(300));
     }
 
-    fn until(&mut self, done: impl Fn(&Two) -> bool) -> bool {
+    /// The two, whoever else is paired.
+    pub fn connect_first(&mut self) {
+        let on = |st: &AppState| {
+            let s = st.sharing.status();
+            s.is_some_and(|s| s.pcs.get(&st.sharing.pcs[0].key).is_some_and(|p| p.connected))
+        };
+        assert!(self.until(|t| on(&t.desk) && on(&t.lap)));
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    pub fn until(&mut self, done: impl Fn(&Two) -> bool) -> bool {
         let t = Instant::now();
         while t.elapsed() < GIVE_UP {
             for st in [&mut self.desk, &mut self.lap] {
@@ -129,7 +139,7 @@ pub(crate) fn read(st: &AppState, game: &str, name: &str) -> Option<String> {
     fs::read_to_string(st.paths.home.join(".local/share").join(game).join(name)).ok()
 }
 
-fn pc(st: &AppState) -> PairedPc {
+pub(crate) fn pc(st: &AppState) -> PairedPc {
     st.sharing.pcs[0].clone()
 }
 
@@ -137,7 +147,7 @@ pub(crate) fn id(st: &AppState, name: &str) -> GameId {
     st.library.games.iter().find(|g| g.name == name).unwrap().id
 }
 
-fn went(st: &AppState) -> Vec<(String, Went)> {
+pub(crate) fn went(st: &AppState) -> Vec<(String, Went)> {
     let r = &st.sharing.exchanges.reports[&pc(st).id];
     r.went.iter().map(|w| (w.1.clone(), w.2.clone())).collect()
 }
@@ -171,7 +181,10 @@ fn a_games_saves_are_got_and_go_back_after_playing_there() {
     assert_eq!((on_their_way(&t.desk), on_their_way(&t.lap)), (0, 0));
     // Again: nothing to do.
     t.lap.get_saves(from, which);
+    let quests = Some(id(&t.lap, game));
+    assert!(t.until(|t| t.lap.sharing.exchanges.under_way == quests));
     t.settle();
+    assert_eq!(t.lap.sharing.exchanges.under_way, None);
     assert_eq!(went(&t.lap), quest(game, Went::InStep));
     t.lap.get_saves(from, Which::All);
     t.settle();
@@ -185,6 +198,11 @@ fn a_games_saves_are_got_and_go_back_after_playing_there() {
     assert_eq!(read(&t.desk, "quest", "slot.sav").as_deref(), Some("two"));
     let kept = t.desk.backups_of(id(&t.desk, game));
     assert_eq!((kept.len(), kept[0].kind, kept[0].may_go), (1, crate::saves::archive::Kind::BeforeRestore, true));
+    let mut totals = crate::saves::worker::Totals { all: vec![kept.clone()], ..Default::default() };
+    assert_eq!(totals.of_other_pcs(), (1, kept[0].size));
+    assert!(copies_line(&totals).unwrap().contains("1 copy from before"));
+    totals.all[0][0].may_go = false;
+    assert_eq!(copies_line(&totals), None);
     // The other game both have has no saves there: said when it is asked for alone.
     assert_eq!(went(&t.desk)[1], ("Racer".into(), Went::NothingNewer));
     assert_eq!(went(&t.desk).len(), 2);

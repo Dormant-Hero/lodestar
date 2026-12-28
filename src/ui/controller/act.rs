@@ -399,6 +399,10 @@ impl ControllerUi {
             Act::AskOptiOff(id) => self.ask_opti_off(id, now),
             Act::OptiOff(id) => self.opti_off(st, id),
             Act::OptiAnswer(a) => self.opti_answer(st, a),
+            Act::BeforePlay(a) => {
+                self.menus.retain(|m| !matches!(m.kind, MenuKind::BeforePlay(..)));
+                st.answer_before_play(&a);
+            }
             Act::ItchAnswer(a) => {
                 self.menus.retain(|m| !matches!(m.kind, MenuKind::ItchAsk(..)));
                 st.itch_answer(a);

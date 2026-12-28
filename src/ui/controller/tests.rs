@@ -1853,6 +1853,7 @@ fn a_backup(path: &str, created: i64, newer: bool) -> crate::saves::store::Backu
         path: path.into(),
         game: Default::default(),
         created,
+        clock: created,
         kind: crate::saves::archive::Kind::AfterPlay,
         size: 12 * 1024 * 1024,
         files: 3,

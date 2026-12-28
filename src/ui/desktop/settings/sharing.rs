@@ -6,6 +6,7 @@ use super::*;
 use crate::db::sharing::PairedPc;
 use crate::sharing::pair::{Side, clean_name};
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
+use crate::sharing_app::by_itself::{BY_ITSELF, KEEP, asks_first, by_itself_note, takes_note};
 use crate::sharing_app::saves::{Answered, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
     BLOCKED, COPY, EXPERIMENTAL_NOTE, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
@@ -48,7 +49,13 @@ enum Do {
     /// To a PC that wants to send its saves: get them, and always.
     Offer(i64, bool, bool),
     AskFirst(i64),
+    AlwaysGet(i64),
     StopGetting(i64),
+    /// Saves go to and from this PC without a click, or not.
+    ByItself(i64, bool),
+    /// To its new saves: get them, and always.
+    NewSaves(PairedPc, bool, bool),
+    KeepRunning,
 }
 
 pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> bool {
@@ -89,6 +96,14 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         for pc in &st.sharing.pcs {
             act = pc_row(ui, p, pc, &status, pal).or(act.take());
             act = saves_with(ui, st, pc, &status, pal).or(act.take());
+            row_separator(ui, pal);
+        }
+        if let Some(note) = st.could_keep_running() {
+            row(ui, pal, KEEP, &[(note.to_string(), pal.dim)], |ui| {
+                if ui.button("Keep it running").clicked() {
+                    act = Some(Do::KeepRunning);
+                }
+            });
             row_separator(ui, pal);
         }
         if st.sharing.pcs.is_empty() && status.pairing.is_none() {
@@ -228,6 +243,19 @@ fn saves_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, status: &Status, pal: &
         });
         rows::note(ui, pal, "They are only used where they are newer. What is here is backed up first.");
     }
+    if let Some((_, says)) = st.new_saves_of(pc).filter(|_| !ex.busy(pc.id)) {
+        row(ui, pal, &says, &[], |ui| {
+            if ui.button("Not now").clicked() {
+                act = Some(Do::NewSaves(pc.clone(), false, false));
+            }
+            if ui.button(format!("Always from {}", pc.name)).clicked() {
+                act = Some(Do::NewSaves(pc.clone(), true, true));
+            }
+            if ui.button("Get them").clicked() {
+                act = Some(Do::NewSaves(pc.clone(), true, false));
+            }
+        });
+    }
     for o in ex.open.iter().filter(|o| o.pc() == pc.id) {
         ui.push_id(("ls_shared_saves", o.pc(), o.game()), |ui| {
             if let Some(a) = question(ui, &st.open_shown(o), pal) {
@@ -235,11 +263,23 @@ fn saves_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, status: &Status, pal: &
             }
         });
     }
+    let mut on = pc.by_itself;
+    if switch_row(ui, BY_ITSELF, &by_itself_note(&pc.name), &mut on, pal) {
+        act = Some(Do::ByItself(pc.id, on));
+    }
+    if let Some(why) = st.by_itself_trouble(pc) {
+        rows::warning(ui, pal, &why);
+    }
     if pc.takes {
-        let says = format!("Saves that {} sends are got without asking.", pc.name);
-        row(ui, pal, "Always get them", &[(says, pal.dim)], |ui| {
+        row(ui, pal, "Always get them", &[(takes_note(pc), pal.dim)], |ui| {
             if ui.button("Ask first").clicked() {
                 act = Some(Do::AskFirst(pc.id));
+            }
+        });
+    } else if pc.by_itself {
+        row(ui, pal, "Ask first", &[(asks_first(&pc.name), pal.dim)], |ui| {
+            if ui.button("Always get them").clicked() {
+                act = Some(Do::AlwaysGet(pc.id));
             }
         });
     }
@@ -438,7 +478,11 @@ fn do_it(st: &mut AppState, p: &mut SharingPage, act: Option<Do>) -> bool {
         Some(Do::Answer(pc, game, a)) => st.answer_saves(pc, game, &a),
         Some(Do::Offer(pc, get, always)) => st.answer_offer(pc, get, always),
         Some(Do::AskFirst(pc)) => st.ask_before_taking(pc),
-        Some(Do::StopGetting(pc)) => st.sharing.exchanges.stop_getting(pc),
+        Some(Do::AlwaysGet(pc)) => st.take_from(pc, true),
+        Some(Do::StopGetting(pc)) => st.stop_getting_saves(pc),
+        Some(Do::ByItself(pc, on)) => st.share_by_itself(pc, on),
+        Some(Do::NewSaves(pc, get, always)) => st.answer_new_saves(&pc, get, always),
+        Some(Do::KeepRunning) => st.keep_running(),
     }
     false
 }

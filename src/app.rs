@@ -495,7 +495,7 @@ impl AppState {
     }
 
     /// `start_game` with the game's command replaced by `spec` (Play in a window).
-    fn start_game_as(&mut self, id: GameId, action: Option<usize>, spec: Option<LaunchSpec>) {
+    pub(crate) fn start_game_as(&mut self, id: GameId, action: Option<usize>, spec: Option<LaunchSpec>) {
         let Some(mut game) = self.library.get(id).cloned() else { return };
         // Play ▾ → Play with ▸ <emulator>: this Play uses that emulator and profile.
         let play_with = self.switch.play_with.clone().filter(|(g, _, _)| *g == id && action.is_none());
@@ -509,6 +509,7 @@ impl AppState {
                 self.switch.play_choice.as_ref().filter(|(g, _)| *g == id).map(|(_, c)| c),
             );
         }
+        let given = spec.clone();
         if let Some(spec) = spec {
             // The given command, not the one the emulation registry would build.
             game.launch = Some(spec);
@@ -529,22 +530,33 @@ impl AppState {
         if play && !self.saves_launch_gate(id) {
             return;
         }
+        // What is asked below was answered: the start only waited for its saves.
+        let passed = self.sharing.before_play.passed(id);
         // OptiScaler's files changed since they were put in place: ask before starting
         // (screenshot runs too: it starts nothing).
-        if play && !self.opti_launch_gate(id) {
+        if play && !passed && !self.opti_launch_gate(id) {
             return;
         }
         // A Windows game from itch, for the first time with Proton: its saves so far are the itch app's.
-        if play && action.is_none() && game.play_action().is_none() && !self.itch_launch_gate(id) {
+        let itch = play && !passed && action.is_none() && game.play_action().is_none();
+        if itch && !self.itch_launch_gate(id) {
             return;
         }
         if self.no_launch {
+            // (The question is asked all the same: nothing starts.)
+            if play && !passed && !self.newer_saves_gate(id, action, given) {
+                return;
+            }
             log::warn!("screenshot run: not launching {what}");
             self.notify(format!("Launch skipped (screenshot run): {what}"));
             return;
         }
         // Another game Lodestar launched still runs: ask / close it first / allow several.
-        if !self.one_game_gate(id, action) {
+        if !passed && !self.one_game_gate(id, action) {
+            return;
+        }
+        // Another PC of the player's may have newer saves of it.
+        if play && !passed && !self.newer_saves_gate(id, action, given) {
             return;
         }
         self.switch.windowed = None;

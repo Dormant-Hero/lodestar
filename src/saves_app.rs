@@ -854,6 +854,9 @@ impl AppState {
         let queued = s.batch.iter().flat_map(|b| b.queue.iter().map(|(_, _, p)| p));
         let asked = s.newer.iter().map(|(_, p, _)| p);
         limits.wanted = s.restoring_from.iter().chain(queued).chain(asked).cloned().collect();
+        let restored = s.restoring.into_iter().chain(s.batch.iter().flat_map(|b| b.queue.iter().map(|q| q.0)));
+        let changing = restored.chain(self.sharing.exchanges.under_way).filter_map(|id| self.library.get(id));
+        limits.busy = changing.flat_map(|g| c.linked(&c.key(g))).collect();
         // What the backup thread found and isn't in the settings yet stays.
         limits.split = c.split();
         limits.split.extend(self.saves.limits.lock().split.clone());
@@ -2346,7 +2349,7 @@ impl AppState {
                 // (Known to be away, it is looked for more often: `look_for_folder`.)
                 let went = away.is_some() && self.saves.totals.as_ref().is_some_and(|t| t.away.is_none());
                 let changed = went
-                    || !tidy.removed.is_empty()
+                    || !(tidy.removed.is_empty() && tidy.thinned.is_empty())
                     || results.iter().any(|r| matches!(r.2, Outcome::Made(_) | Outcome::Settings(_)));
                 self.saves_tidied(tidy, true);
                 if changed {
@@ -2456,7 +2459,7 @@ impl AppState {
                     self.look_again(*id);
                 }
                 // Backups were removed: the page's may be among them, or hold what is here now.
-                if !tidy.removed.is_empty() {
+                if !(tidy.removed.is_empty() && tidy.thinned.is_empty()) {
                     let shown = [&self.saves.page_view, &self.saves.view].map(|v| v.as_ref().map(|(id, _)| *id));
                     let other = |id: &GameId| !results.iter().any(|(r, ..)| r == id);
                     if let Some(id) = shown.into_iter().flatten().find(other) {
@@ -2812,6 +2815,7 @@ mod tests {
             path: path.into(),
             game: Default::default(),
             created: 0,
+            clock: 0,
             kind,
             size: 0,
             files: 0,
@@ -2902,6 +2906,7 @@ mod tests {
                 name: "Made-up Blocks".into(),
             },
             created,
+            clock: created,
             kind,
             size: 0,
             files: 1,

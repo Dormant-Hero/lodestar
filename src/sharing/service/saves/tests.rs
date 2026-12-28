@@ -167,6 +167,28 @@ fn a_long_list_of_games_comes_in_pieces_and_a_slow_answer_is_waited_for() {
     assert_eq!(games.recv_timeout(Duration::from_secs(8)).unwrap(), Err(Not::No(No::Failed)));
 }
 
+/// Which saves are there, without the saves: told by the PC that has them, or asked for.
+#[test]
+fn a_pc_tells_of_new_saves_and_says_which_it_has() {
+    let t = two();
+    let games = vec![(7, "ab".repeat(32)), (8, "cd".repeat(32))];
+    for said in [Ok(()), Err(No::ByHand)] {
+        let told = t.asker.news(games.clone());
+        let Asked::News { games: heard, reply } = t.question() else { panic!("another question") };
+        assert_eq!(heard, games);
+        reply.send(said).unwrap();
+        assert_eq!(told.recv_timeout(Duration::from_secs(8)).unwrap(), said.map_err(Not::No));
+    }
+    let state = State { digest: "d".into(), files: 1, bytes: 5, ..Default::default() };
+    for said in [Ok(Some(state)), Ok(None), Err(No::JustChanged)] {
+        let newer = t.asker.newer(7, Some("known".into()));
+        let Asked::Newer { game: 7, known: Some(k), reply } = t.question() else { panic!("another question") };
+        assert_eq!(k, "known");
+        reply.send(said.clone()).unwrap();
+        assert_eq!(newer.recv_timeout(Duration::from_secs(8)).unwrap(), said.map_err(Not::No));
+    }
+}
+
 /// Only what `Request` has can be asked for: none of the save backups' own jobs, by whatever name.
 #[test]
 fn what_only_this_pc_may_do_cant_be_asked_for() {
