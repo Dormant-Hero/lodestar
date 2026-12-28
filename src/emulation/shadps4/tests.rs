@@ -313,12 +313,10 @@ fn the_marker_is_found_across_read_blocks() {
 
 /// A stand-in for an AppImage runtime: `--appimage-mount` prints `mount` and waits to be stopped.
 fn fake_runtime(dir: &Path, mount: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let p = dir.join("runtime");
     let script =
         format!("#!/bin/sh\n[ \"$1\" = --appimage-mount ] || exit 3\necho '{}'\nexec sleep 30\n", mount.display());
-    write_file(&p, script.as_bytes());
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_support::write_exe(&p, script);
     p
 }
 
@@ -340,11 +338,9 @@ fn a_mounted_appimage_shows_which_program_it_holds() {
 
 #[test]
 fn a_runtime_that_says_nothing_is_stopped() {
-    use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join("runtime");
-    write_file(&p, b"#!/bin/sh\nexec sleep 30\n");
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_support::write_exe(&p, "#!/bin/sh\nexec sleep 30\n");
     let t = std::time::Instant::now();
     assert_eq!(holds_launcher(&p, Duration::from_millis(200)), None);
     assert!(t.elapsed() < Duration::from_secs(5));
