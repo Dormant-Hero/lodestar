@@ -1,0 +1,120 @@
+//! A PlayStation 2 memory card that PCSX2 keeps as a folder: a folder for each save right in it, and one file of
+//! the card's own, its first block. PCSX2 finds the saves by looking, so nothing else says which there are. Beside
+//! a save's files it keeps notes of its own there: their order and dates (`_pcsx2_index`), and what a file's name
+//! can't hold (`_pcsx2_meta`).
+
+use super::ps2card::Save;
+use crate::saves::walk::{self, Kind};
+use std::collections::BTreeMap;
+use std::io::{Error, ErrorKind, Result};
+use std::path::{Component, Path, PathBuf};
+
+/// The card's first block. Without a whole one a game sees a card that isn't formatted, whatever saves are there.
+const SUPERBLOCK: &str = "_pcsx2_superblock";
+/// PCSX2's note of a folder's files.
+const NOTE: &str = "_pcsx2_index";
+/// How its own names start. A folder right in the card with one is no save (`_pcsx2_deleted_…`: one that was
+/// deleted, which it never looks at again).
+const ITS_OWN: &str = "_pcsx2_";
+/// Folders in folders, and files: more than any card has.
+const MAX_DEPTH: usize = 8;
+const MAX_FILES: usize = 20_000;
+
+/// What a card has in it, by their places there: only what belongs to it ([`belongs`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Listed {
+    pub files: Vec<PathBuf>,
+    pub folders: Vec<PathBuf>,
+}
+
+/// The save's folder that `rel`, a place in the card, is in.
+fn save_of(rel: &Path) -> Option<&str> {
+    let mut parts = rel.components();
+    let (Some(Component::Normal(first)), Some(_)) = (parts.next(), parts.next()) else { return None };
+    first.to_str().filter(|f| !f.starts_with(ITS_OWN))
+}
+
+/// `rel` is the place of a file of the card's: its first block, or one in a save's folder. What else lies there
+/// PCSX2 doesn't look at either.
+pub fn belongs(rel: &Path) -> bool {
+    rel == Path::new(SUPERBLOCK) || save_of(rel).is_some()
+}
+
+/// The folder `dir` is such a card, also one whose first block was lost.
+pub fn is_card(dir: &Path) -> bool {
+    let saves = || std::fs::read_dir(dir).into_iter().flatten().flatten().take(MAX_FILES);
+    walk::kind_of(&dir.join(SUPERBLOCK)) == Kind::File
+        || saves().any(|e| {
+            !e.file_name().to_string_lossy().starts_with(ITS_OWN) && walk::kind_of(&e.path().join(NOTE)) == Kind::File
+        })
+}
+
+/// All of the card `dir`; nothing when it isn't there. Err: something of it can't be read, or can't be in a backup
+/// (a link, a name that isn't text). A card is taken whole or not at all.
+pub fn list(dir: &Path) -> Result<Listed> {
+    let mut out = Listed::default();
+    match walk::kind_of(dir) {
+        Kind::Dir => list_in(dir, Path::new(""), 0, &mut out)?,
+        Kind::Missing if dir.symlink_metadata().is_err_and(|e| e.kind() == ErrorKind::NotFound) => {}
+        _ => return Err(Error::other("not a folder")),
+    }
+    out.files.sort();
+    out.folders.sort();
+    Ok(out)
+}
+
+fn list_in(dir: &Path, rel: &Path, depth: usize, out: &mut Listed) -> Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        let (name, at) = (e.file_name(), rel.join(e.file_name()));
+        // (Right in the card: what PCSX2 doesn't look at.)
+        let other = depth == 0 && name != SUPERBLOCK && name.to_string_lossy().starts_with(ITS_OWN);
+        if other || depth == 0 && name != SUPERBLOCK && !e.path().is_dir() {
+            continue;
+        }
+        if name.to_str().is_none() || depth > MAX_DEPTH || out.files.len() + out.folders.len() > MAX_FILES {
+            return Err(Error::other("more than a memory card has"));
+        }
+        match walk::kind_of(&e.path()) {
+            Kind::File => out.files.push(at),
+            Kind::Dir if name != SUPERBLOCK => {
+                list_in(&e.path(), &at, depth + 1, out)?;
+                out.folders.push(at);
+            }
+            _ => return Err(Error::other("neither a file nor a folder")),
+        }
+    }
+    Ok(())
+}
+
+/// The saves among `files` of a card, each a place there, a size, and what tells a version of it from another.
+pub fn saves<'a>(files: impl Iterator<Item = (&'a Path, u64, &'a str)>) -> Vec<Save> {
+    let mut all: BTreeMap<String, Vec<_>> = BTreeMap::new();
+    for (rel, size, sum) in files {
+        let Some(folder) = save_of(rel) else { continue };
+        let name = rel.strip_prefix(folder).unwrap_or(rel).to_string_lossy().into_owned();
+        let version = sum.get(..16).and_then(|s| u64::from_str_radix(s, 16).ok()).unwrap_or_default().to_be_bytes();
+        all.entry(folder.to_string()).or_default().push((name, size.min(u32::MAX.into()) as u32, version));
+    }
+    let save = |(folder, mut files): (String, Vec<_>)| {
+        files.sort();
+        Save { folder, files }
+    };
+    all.into_iter().map(save).collect()
+}
+
+/// Which saves are on the card `dir`. What is in them isn't read, so they can't be compared.
+pub fn names(dir: &Path) -> Result<Vec<Save>> {
+    let all = list(dir)?;
+    Ok(saves(all.files.iter().map(|f| (f.as_path(), 0, ""))))
+}
+
+/// When something on the card `dir` was last written, or deleted.
+pub fn written(dir: &Path) -> Option<std::time::SystemTime> {
+    let all = list(dir).ok()?;
+    let at = |rel: &PathBuf| dir.join(rel).symlink_metadata().ok()?.modified().ok();
+    all.files.iter().chain(&all.folders).filter_map(at).max()
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

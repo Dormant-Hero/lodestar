@@ -5,7 +5,7 @@
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-const MAGIC: &[u8] = b"Sony PS2 Memory Card Format ";
+pub(super) const MAGIC: &[u8] = b"Sony PS2 Memory Card Format ";
 const PAGE: usize = 512;
 /// … and with the check data emulators keep after each page.
 const RAW_PAGE: usize = 528;
@@ -29,8 +29,8 @@ const FOLDER: u16 = 0x0020;
 pub struct Save {
     /// Its folder ("BASLUS-12345SAVE").
     pub folder: String,
-    /// Each file's name, size and date.
-    files: Vec<(String, u32, [u8; 8])>,
+    /// Each file's name, size, and what tells one version of it from another: its date.
+    pub(super) files: Vec<(String, u32, [u8; 8])>,
 }
 
 /// The number of the game a folder on a card is of ("SLUS-12345"). None: it is named another way.

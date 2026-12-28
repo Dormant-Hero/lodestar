@@ -1821,6 +1821,11 @@ fn back_up_found(
                 let _ = std::fs::remove_file(&path);
                 return Outcome::Same;
             }
+            // (A memory card that is a folder: its files belong together, and each was read by itself.)
+            if l.emu.as_ref().is_some_and(super::emu::Saves::is_card) && !as_found(g, env, &idx) {
+                let _ = std::fs::remove_file(&path);
+                return Outcome::Changing("the memory card changed while it was copied".into());
+            }
             let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             made.push(path);
             if l.only_settings { Outcome::Settings(size) } else { Outcome::Made(size) }
@@ -1839,6 +1844,12 @@ fn back_up_found(
             Outcome::Failed(e.to_string())
         }
     }
+}
+
+/// What is found of the game's saves now is what the backup `idx` has.
+fn as_found(g: &GameInfo, env: &Env, idx: &archive::Index) -> bool {
+    let l = find::locate(g, env, None);
+    l.found.unread.is_empty() && !changed_since(&l.found, idx, &[], g.ignores_case(false), &Hashes::default())
 }
 
 /// What may be writing a game's saves: [`process_in`] looks for it.

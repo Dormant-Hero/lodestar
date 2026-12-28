@@ -1,7 +1,7 @@
 //! Memory cards that many games save on, as `AppState` handles them. Made-up cards and games in a test home;
 //! no emulator is started.
 
-use super::cards::{Now, OnCard, Pick, WHAT, count_line, folders_line, is_card_id, names_of, not_here};
+use super::cards::{Now, OnCard, Pick, WHAT, count_line, is_card_id, names_of, not_here};
 use super::restore_tests::{World, put, world};
 use super::tests::settle;
 use super::*;
@@ -9,6 +9,7 @@ use crate::emulation::detect::InstallKind;
 use crate::emulation::registry::Registry;
 use crate::model::EmuRef;
 use crate::saves::emu::card;
+use crate::saves::emu::foldercard::tests::card as folder_card;
 use crate::saves::emu::pcsx2::tests::pcsx2;
 use crate::saves::emu::ps2card::tests::{File, card as made_card};
 use crate::saves::rules::When;
@@ -343,10 +344,32 @@ fn a_game_page_says_which_card_has_its_saves() {
     assert_eq!(v.iter().map(|c| c.id).collect::<Vec<_>>(), [cards(&w)[0]], "it has no number: any may have them");
     // A card kept as a folder.
     std::fs::remove_file(w.home.join(CARDS).join("Mcd001.ps2")).unwrap();
-    put(&w.home.join(CARDS).join("Mcd001.ps2/_pcsx2_superblock"), b"x");
-    put(&w.home.join(CARDS).join("Mcd001.ps2/BASLUS-12345QUEST/save"), b"x");
+    folder_card(&w.home.join(CARDS).join("Mcd001.ps2"), "q1", "r1");
     looked(&mut w);
-    assert!(line(&mut w, 1).contains("keeps as a folder"));
+    assert!(line(&mut w, 1).starts_with("Its saves are on PCSX2 memory card 1, shared with 1 other game."));
+}
+
+#[test]
+fn a_card_kept_as_a_folder_is_backed_up_when_a_game_on_it_was_played() {
+    let mut w = setup(&[]);
+    let dir = w.home.join(CARDS).join("Mcd001.ps2");
+    folder_card(&dir, "q1", "r1");
+    looked(&mut w);
+    let id = cards(&w)[0];
+    assert_eq!(w.st.card_games(id, true).unwrap(), "Quest, Racer");
+    play(&mut w, 1);
+    assert_eq!(kinds(&mut w, id), [Kind::AfterPlay]);
+    // Only a save's own file changed, so the card's folder looks as it did.
+    put(&dir.join("BASLUS-12345QUEST/save"), b"q2");
+    play(&mut w, 1);
+    assert_eq!(kinds(&mut w, id).len(), 2);
+    play(&mut w, 1);
+    assert_eq!(kinds(&mut w, id).len(), 2, "nothing changed");
+    // Wiped: its backups stay the newest.
+    std::fs::remove_dir_all(dir.join("BASLUS-12345QUEST")).unwrap();
+    std::fs::remove_dir_all(dir.join("BESLES-54321RACER")).unwrap();
+    play(&mut w, 1);
+    assert_eq!(kinds(&mut w, id).len(), 2);
 }
 
 /// The same card in another install of PCSX2: its backups are found by the player's pick, and only a card with
@@ -410,9 +433,6 @@ fn games_and_cards_are_counted_apart() {
     listed(&mut w);
     assert_eq!(line(&w), "1 memory card");
     assert_eq!(count_line(2, 1), "2 games and 1 memory card");
-    let one = folders_line(&["A"]);
-    assert!(one.contains("keeps it as a folder"), "{one}");
-    assert!(folders_line(&["A", "B"]).contains("A, B. PCSX2 keeps them as folders"));
     let failed = Outcome::Failed("disk".into());
     let all = [(1, "Quest".to_string(), failed.clone()), (id, "PCSX2 memory card 1".to_string(), failed.clone())];
     let said = summary(&[&failed, &failed], 0, 0, 2, &last_all(&all, |_| false));

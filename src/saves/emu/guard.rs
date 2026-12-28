@@ -5,7 +5,7 @@
 //! A save that holds the game itself (some cores write the whole changed disk or cartridge) is
 //! still a save: a file is a game's by where it is and its ending, never by what is in it.
 
-use super::{EmuGame, card, ps2card};
+use super::{EmuGame, card, foldercard, ps2card};
 use crate::emulation::{bios, detect::Emulator, registry::Registry, roms as rom_list, roots};
 use crate::model::Game;
 use crate::saves::archive::{FileRec, RootRec};
@@ -60,8 +60,12 @@ const PRIVATE: &[&str] = &[
 /// … by their ending. A settings file may hold a RetroAchievements login.
 const PRIVATE_ENDINGS: &[&str] = &["keys", "rap", "rif", "edat", "cfg", "ini", "toml", "opt", "token"];
 
-fn is_private(name: &str) -> bool {
-    PRIVATE.contains(&name) || name.rsplit_once('.').is_some_and(|(_, e)| PRIVATE_ENDINGS.contains(&e))
+/// … of a file on a memory card that is a folder. (A game wrote it, so a settings file's ending says nothing.)
+const PRIVATE_ON_CARD: &[&str] = &["keys", "rap", "rif", "edat", "token"];
+
+fn is_private(name: &str, on_card: bool) -> bool {
+    let endings = if on_card { PRIVATE_ON_CARD } else { PRIVATE_ENDINGS };
+    PRIVATE.contains(&name) || name.rsplit_once('.').is_some_and(|(_, e)| endings.contains(&e))
 }
 
 /// The endings of the files emulators start, but those saves have too: a copy of a ROM that isn't
@@ -154,7 +158,7 @@ pub struct Guard {
     bios: Vec<PathBuf>,
     /// The game is a Nintendo 64 one.
     n64: bool,
-    /// It is a memory card: this file and nothing else.
+    /// It is a memory card: this file and nothing else, or what is on it when it is a folder.
     card: Option<PathBuf>,
 }
 
@@ -179,11 +183,17 @@ impl Guard {
         }
     }
 
+    /// `file` is one of the files of a memory card that is a folder.
+    fn on_card(&self, file: &Path) -> bool {
+        self.card.as_ref().is_some_and(|c| file.strip_prefix(c).is_ok_and(foldercard::belongs))
+    }
+
     /// Why `file` may not be backed up, or written by a restore (it needn't be there then).
     pub fn refuses(&self, file: &Path) -> Option<Refused> {
         let Some(roms) = &self.roms else { return Some(Refused::Unchecked) };
         let Some(name) = lower_name(file) else { return Some(Refused::NotPlain) };
-        if is_private(&name) {
+        let on_card = self.on_card(file);
+        if is_private(&name, on_card) {
             return Some(Refused::Private);
         }
         if bios::table().any(|b| !b.file.is_empty() && b.base_name().eq_ignore_ascii_case(&name)) {
@@ -198,7 +208,7 @@ impl Guard {
         let another = |card: &PathBuf| {
             card != file && !(card.file_name() == file.file_name() && real.as_deref() == card.parent())
         };
-        if self.card.as_ref().is_some_and(another) {
+        if !on_card && self.card.as_ref().is_some_and(another) {
             return Some(Refused::NotTheCard);
         }
         // (A card's ending may be a disc image's too: what it is shows below.)
@@ -215,7 +225,7 @@ impl Guard {
         if m.len() > self.largest(&name) {
             return Some(Refused::TooLarge);
         }
-        if self.card.is_some() {
+        if self.card.is_some() && !on_card {
             return (!card::may_be(file)).then_some(Refused::NotTheCard);
         }
         bios::identify_file(file).map(|_| Refused::Bios)
@@ -228,7 +238,7 @@ impl Guard {
         for f in files {
             let to = roots.get(f.root).map(|r| Path::new(&r.path).join(&f.rel)).unwrap_or_default();
             let largest = self.largest(&lower_name(&to).unwrap_or_default());
-            let another_size = self.card.is_some() && !ps2card::is_size(f.size);
+            let another_size = self.card.is_some() && !self.on_card(&to) && !ps2card::is_size(f.size);
             if f.size > largest || another_size || self.refuses(&to).is_some() {
                 return Err(Error::NotAllowed(to));
             }

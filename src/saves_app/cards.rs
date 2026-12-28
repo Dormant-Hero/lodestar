@@ -23,7 +23,7 @@ pub struct Card {
     pub games: Vec<String>,
     /// … their numbers.
     serials: HashSet<String>,
-    /// When its file was last written (Unix seconds).
+    /// When it was last written (Unix seconds).
     written: Option<i64>,
 }
 
@@ -31,10 +31,6 @@ impl Card {
     /// There is something on it to back up. (One it was wiped on since isn't: its backups stay the newest.)
     fn to_back_up(&self) -> bool {
         matches!(&self.on, On::Saves(v) if ps2card::has_games(v))
-    }
-
-    fn is_folder(&self) -> bool {
-        matches!(self.on, On::Folder(_))
     }
 }
 
@@ -154,21 +150,14 @@ pub fn is_card_id(id: GameId) -> bool {
 const NOT_MANY: &str = "Memory cards aren't restored here, as each holds many games' saves: pick one on the Save \
                         backups page to restore it.";
 /// Said over the cards on the Save backups page.
-pub const ABOUT: &str = "Each card holds many games' saves in one file, so it is backed up whole. From a backup you can \
-                         restore one game, or the whole card.";
+pub const ABOUT: &str = "Each card holds many games' saves, so it is backed up whole. From a backup you can restore one \
+                         game, or the whole card.";
 /// Said of a card with no game's saves on it.
 pub const NOTHING: &str = "No game has saves on it now.";
 
 /// Which games are on a card ([`AppState::card_games`]).
 pub fn on_line(games: &str) -> String {
     if games.starts_with("Lodestar") { format!("{games}.") } else { format!("Has saves of: {games}.") }
-}
-
-/// Said of the cards (`names`) that are kept as folders.
-pub fn folders_line(names: &[&str]) -> String {
-    let it = if names.len() == 1 { "it as a folder" } else { "them as folders" };
-    let names = names.join(", ");
-    format!("Not backed up: {names}. PCSX2 keeps {it}, and Lodestar can't back up that kind of card yet.")
 }
 
 /// "3 games and 1 memory card": what the Save backups page has backups of.
@@ -222,8 +211,6 @@ pub enum OnCard {
     These(Vec<CardRef>),
     /// On one of these, as far as Lodestar can tell (none: nothing was saved on one yet).
     Some(Vec<CardRef>),
-    /// On a card that is kept as a folder.
-    Folder,
 }
 
 /// A card, as a game's page names it.
@@ -243,7 +230,6 @@ impl OnCard {
     pub fn cards(&self) -> &[CardRef] {
         match self {
             OnCard::These(v) | OnCard::Some(v) => v,
-            OnCard::Folder => &[],
         }
     }
 
@@ -253,11 +239,6 @@ impl OnCard {
             None => "not backed up yet".to_string(),
         };
         match self {
-            OnCard::Folder => {
-                "Its saves are on a memory card that PCSX2 keeps as a folder. Lodestar can't back those up \
-                               yet."
-                    .into()
-            }
             OnCard::Some(v) if v.is_empty() => {
                 "Games in PCSX2 save on its memory cards. Lodestar found no saves on one yet.".into()
             }
@@ -355,11 +336,10 @@ fn look(reg: &Registry, titles: &Titles) -> Vec<Card> {
     let found = |c: CardFile| {
         let folders: Vec<&str> = match &c.on {
             On::Saves(v) => v.iter().flatten().map(|s| s.folder.as_str()).collect(),
-            On::Folder(v) => v.iter().map(String::as_str).collect(),
             On::Nothing => vec![],
         };
         let serials = folders.iter().filter_map(|f| ps2card::serial(f)).map(crate::emulation::romdb::norm_serial);
-        let written = std::fs::metadata(&c.path).and_then(|m| m.modified()).ok();
+        let written = card::written(&c.path);
         let written = written.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
         Card {
             written,
@@ -521,7 +501,7 @@ impl AppState {
 
     /// The memory cards here, with or without something on them.
     pub(super) fn card_items(&self) -> impl Iterator<Item = &Game> {
-        self.saves.cards.all.iter().filter(|c| !c.is_folder()).map(|c| &c.game)
+        self.saves.cards.all.iter().map(|c| &c.game)
     }
 
     /// Those with something to back up.
@@ -542,11 +522,6 @@ impl AppState {
         // (Those that aren't here last.)
         cards.sort_by_cached_key(|c| (c.id.is_none(), c.name.to_lowercase()));
         (games, cards)
-    }
-
-    /// The names of the cards that are kept as folders, which aren't backed up.
-    pub fn folder_cards(&self) -> Vec<&str> {
-        self.saves.cards.all.iter().filter(|c| c.is_folder()).map(|c| c.game.name.as_str()).collect()
     }
 
     /// The memory cards with something on them and no backup yet.
@@ -704,10 +679,6 @@ impl AppState {
             return Some(OnCard::These(these));
         }
         let some: Vec<CardRef> = all.iter().filter(|c| c.to_back_up()).map(of).collect();
-        let folder = all.iter().filter(|c| c.is_folder());
-        if folder.clone().any(|c| has(&c)) || some.is_empty() && folder.count() > 0 {
-            return Some(OnCard::Folder);
-        }
         Some(OnCard::Some(some))
     }
 

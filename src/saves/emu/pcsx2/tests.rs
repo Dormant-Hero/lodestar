@@ -84,12 +84,13 @@ fn the_cards_its_settings_name() {
 #[test]
 fn a_card_kept_as_a_folder() {
     let (_t, reg, dir) = setup();
-    write(&dir.join("memcards/Mcd001.ps2/_pcsx2_superblock"), b"x");
-    write(&dir.join("memcards/Mcd001.ps2/BASLUS-12345QUEST/save"), b"x");
+    super::super::foldercard::tests::card(&dir.join("memcards/Mcd001.ps2"), "q1", "r1");
     std::fs::create_dir_all(dir.join("memcards/Folder.ps2")).unwrap();
     let c = cards(&reg);
-    assert_eq!(c.len(), 2, "the card and card 2, which is not there; a folder without that file is no card: {c:?}");
-    assert_eq!(c[0].on, On::Folder(vec!["BASLUS-12345QUEST".into()]));
+    assert_eq!(c.len(), 2, "the card and card 2, which is not there; a folder with nothing of a card is none: {c:?}");
+    let On::Saves(Some(on)) = &c[0].on else { panic!("{c:?}") };
+    let on: Vec<&str> = on.iter().map(|s| s.folder.as_str()).collect();
+    assert_eq!(on, ["BADATA-SYSTEM", "BASLUS-12345QUEST", "BESLES-54321RACER"]);
 }
 
 #[test]

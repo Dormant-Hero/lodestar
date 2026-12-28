@@ -51,8 +51,7 @@ impl ControllerUi {
             v.push(Item::info(format!("Last \"Back up all\" · {}", store::when_label(l.when)), last_all_lines(l)));
         }
         let listed = s.totals.as_ref().is_some_and(|t| t.away.is_none());
-        let folders = st.folder_cards();
-        if listed && (!cards.is_empty() || !folders.is_empty()) {
+        if listed && !cards.is_empty() {
             v.push(Item::heading("Memory cards"));
             for c in &cards {
                 let last = match c.backups.len() {
@@ -62,9 +61,6 @@ impl ControllerUi {
                 let on = c.id.and_then(|id| st.card_games(id, true)).map(|on| card_text::on_line(&on));
                 let help = [on.as_deref(), Some(card_text::ABOUT)].into_iter().flatten().collect::<Vec<_>>().join(" ");
                 v.push(Item::value(&c.name, last, Act::BackupsGame(c.key.clone())).with_help(help));
-            }
-            if !folders.is_empty() {
-                v.push(Item::info("Cards kept as folders", card_text::folders_line(&folders)));
             }
         }
         match s.totals.as_ref() {

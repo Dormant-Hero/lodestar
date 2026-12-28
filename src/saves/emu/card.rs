@@ -2,10 +2,11 @@
 //! games: once, however many of them were played.
 
 use super::pcsx2::{self, CardFile};
-use super::ps2card;
+use super::{foldercard, ps2card};
 use crate::model::{EmuRef, Game, GameId, Source};
 use std::hash::{Hash, Hasher};
 use std::path::Path;
+use std::time::SystemTime;
 
 /// How a card's id starts. (An emulated game's starts with its ROM folder's id.)
 const PREFIX: &str = "card:";
@@ -46,7 +47,7 @@ pub fn place(key: &str) -> Option<String> {
     Some(at.strip_prefix("<home>").map_or_else(|| at.to_string(), |rest| format!("~{rest}")))
 }
 
-/// The card's file.
+/// The card's file, or its folder ([`foldercard`]).
 pub fn file(g: &Game) -> Option<&Path> {
     let is = g.source == Source::Emulator && g.source_id.starts_with(PREFIX);
     g.emu.as_ref().filter(|_| is).map(|e| e.rom.as_path())
@@ -54,13 +55,21 @@ pub fn file(g: &Game) -> Option<&Path> {
 
 /// There is something on the card to back up: not when it is empty, or was wiped. None: it can't be read.
 pub fn has_games(file: &Path) -> Option<bool> {
+    if file.is_dir() {
+        return Some(ps2card::has_games(&Some(foldercard::names(file).ok()?)));
+    }
     match ps2card::read_file(file).ok()? {
         ps2card::Card::Saves(v) => Some(ps2card::has_games(&v)),
         ps2card::Card::Blank | ps2card::Card::Not => Some(false),
     }
 }
 
-/// What is there may be replaced by a card, or backed up as one.
+/// When something on it was last written.
+pub fn written(file: &Path) -> Option<SystemTime> {
+    if file.is_dir() { foldercard::written(file) } else { file.metadata().ok()?.modified().ok() }
+}
+
+/// What is there may be replaced by a card's file, or backed up as one.
 pub fn may_be(file: &Path) -> bool {
     matches!(ps2card::read_file(file), Ok(ps2card::Card::Saves(_) | ps2card::Card::Blank))
 }

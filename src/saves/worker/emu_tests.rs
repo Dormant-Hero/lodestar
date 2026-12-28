@@ -569,3 +569,81 @@ fn a_game_that_saves_on_a_card_says_so_to_another_pc() {
     let (h, ..) = card_home();
     assert_eq!(gather(&h.info(), &h.env(), None, &[], 1).err(), Some(No::OnCard));
 }
+
+/// Quest and Racer on a card kept as a folder, in place of [`card_home`]'s.
+fn folder_card_home() -> (Home, GameInfo, PathBuf) {
+    let (h, info, dir) = card_home();
+    fs::remove_file(&dir).unwrap();
+    crate::saves::emu::foldercard::tests::card(&dir, "q1", "r1");
+    (h, info, dir)
+}
+
+fn back_up_card(h: &Home, card: &GameInfo) -> Outcome {
+    let got = job(h, Job::Backup { games: vec![card.clone()], kind: Kind::Manual, by_hand: true });
+    let of = |d| if let Done::BackedUp { mut results, .. } = d { Some(results.remove(0).2) } else { None };
+    got.into_iter().find_map(of).expect("a result")
+}
+
+fn card_backups(h: &Home, card: &GameInfo) -> Vec<store::Backup> {
+    store::list_game(&h.home.join("backups"), &card.game, &Default::default())
+}
+
+#[test]
+fn a_card_kept_as_a_folder_is_backed_up_whole_or_not_at_all() {
+    let (h, card, dir) = folder_card_home();
+    write(&dir.join("_pcsx2_deleted_BASLUS-1OLD/save"), b"gone");
+    write(&dir.join("notes.txt"), b"x");
+    assert!(matches!(back_up_card(&h, &card), Outcome::Made(_)));
+    let b = card_backups(&h, &card).remove(0).path;
+    let index = archive::verify(&b).unwrap();
+    let rels: Vec<&str> = index.files.iter().map(|f| f.rel.as_str()).collect();
+    assert_eq!(
+        rels,
+        [
+            "Mcd001.ps2/BADATA-SYSTEM/BXDATA-SYSTEM",
+            "Mcd001.ps2/BADATA-SYSTEM/_pcsx2_index",
+            "Mcd001.ps2/BASLUS-12345QUEST/_pcsx2_index",
+            "Mcd001.ps2/BASLUS-12345QUEST/icon.sys",
+            "Mcd001.ps2/BASLUS-12345QUEST/save",
+            "Mcd001.ps2/BESLES-54321RACER/_pcsx2_index",
+            "Mcd001.ps2/BESLES-54321RACER/save",
+            "Mcd001.ps2/_pcsx2_superblock",
+        ]
+    );
+    assert_eq!(index.roots.len(), 1);
+    assert_eq!(back_up_card(&h, &card), Outcome::Same);
+    // A link in it: nothing of the card, rather than a part.
+    write(&dir.join("BASLUS-12345QUEST/save"), b"q2");
+    std::os::unix::fs::symlink("/dev/null", dir.join("BASLUS-12345QUEST/link")).unwrap();
+    assert!(!matches!(back_up_card(&h, &card), Outcome::Made(_)));
+    assert_eq!(card_backups(&h, &card).len(), 1);
+    fs::remove_file(dir.join("BASLUS-12345QUEST/link")).unwrap();
+    assert!(matches!(back_up_card(&h, &card), Outcome::Made(_)));
+}
+
+/// Its files are read one after the other: one written meanwhile would make a card that never was.
+#[test]
+fn a_folder_card_written_to_while_it_is_copied_makes_no_backup() {
+    let (h, card, dir) = folder_card_home();
+    // `times`: how often a game saves right when a copy is made. (It is tried twice.)
+    let saves = |times: u8| {
+        let (new, mut n) = (dir.join("BASLUS-77777NEW"), 0);
+        BEFORE_WRITING.set(Some(Box::new(move || {
+            n += 1;
+            if n <= times {
+                write(&new.join(format!("save{n}")), b"x");
+            }
+        })));
+        let got = back_up_card(&h, &card);
+        BEFORE_WRITING.set(None);
+        got
+    };
+    assert_eq!(saves(2), Outcome::Failed("the memory card changed while it was copied".into()));
+    assert!(card_backups(&h, &card).is_empty());
+    fs::remove_file(dir.join("BASLUS-77777NEW/save1")).unwrap();
+    let got = saves(1);
+    assert!(matches!(got, Outcome::Made(_)), "{got:?}");
+    let index = archive::verify(&card_backups(&h, &card).remove(0).path).unwrap();
+    let new = index.files.iter().filter(|f| f.rel.starts_with("Mcd001.ps2/BASLUS-77777NEW/save"));
+    assert_eq!(new.count(), 2, "the second look has them all");
+}
