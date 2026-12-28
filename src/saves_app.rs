@@ -2319,10 +2319,11 @@ impl AppState {
                     Ok(r) => {
                         let mut t = restored_line(&name, settings);
                         if r.undo.is_some() {
-                            t.push_str(
+                            let added = if r.whole { "" } else { " (files this restore added stay)" };
+                            t.push_str(&format!(
                                 " The saves you had are kept as a \"Before a restore\" backup: restore it to put them \
-                                 back (files this restore added stay).",
-                            );
+                                 back{added}."
+                            ));
                         }
                         let notes = restore_notes(r, &self.paths.home);
                         if !notes.is_empty() {

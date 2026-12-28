@@ -172,6 +172,8 @@ pub struct Restored {
     pub left_alone: usize,
     /// Those of them that were put away ([`Request::out`]).
     pub put_away: usize,
+    /// Folders were put back whole ([`Request::rest`]): so does the undo backup, and nothing this added stays then.
+    pub whole: bool,
     /// Files that changed while restoring, kept beside their place as `.before-restore`.
     pub kept: Vec<PathBuf>,
     /// The save folders that are elsewhere now than when they were backed up: (then, now).
@@ -1551,6 +1553,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             undo,
             left_alone,
             put_away,
+            whole: false,
             kept,
             moved,
             left,
@@ -1820,6 +1823,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         undo,
         left_alone,
         put_away: out.len(),
+        whole: req.rest.is_some(),
         kept,
         moved,
         left,
