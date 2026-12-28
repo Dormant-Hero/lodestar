@@ -3,17 +3,21 @@
 //! a save's files it keeps notes of its own there: their order and dates (`_pcsx2_index`), and what a file's name
 //! can't hold (`_pcsx2_meta`).
 
-use super::ps2card::Save;
+use super::ps2card::{self, Save};
 use crate::saves::archive::{self, FileRec, Index};
 use crate::saves::walk::{self, Kind};
-use std::collections::{BTreeMap, HashMap};
-use std::io::{Error, ErrorKind, Result};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{Error, ErrorKind, Read, Result};
 use std::path::{Component, Path, PathBuf};
+use yaml_rust2::parser::{Event, EventReceiver, Parser};
 
 /// The card's first block. Without a whole one a game sees a card that isn't formatted, whatever saves are there.
 const SUPERBLOCK: &str = "_pcsx2_superblock";
+const SUPERBLOCK_LEN: usize = 8192;
 /// PCSX2's note of a folder's files.
 const NOTE: &str = "_pcsx2_index";
+/// … never this large.
+const MAX_NOTE: u64 = 1024 * 1024;
 /// How its own names start. A folder right in the card with one is no save (`_pcsx2_deleted_…`: one that was
 /// deleted, which it never looks at again).
 const ITS_OWN: &str = "_pcsx2_";
@@ -136,6 +140,98 @@ pub fn written(dir: &Path) -> Option<std::time::SystemTime> {
     let all = list(dir).ok()?;
     let at = |rel: &PathBuf| dir.join(rel).symlink_metadata().ok()?.modified().ok();
     all.files.iter().chain(&all.folders).filter_map(at).max()
+}
+
+/// What of a card was being written when that broke off, as far as it shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Damage {
+    /// Games see a card that isn't formatted.
+    pub card: bool,
+    /// The saves' folders where it shows.
+    pub saves: HashSet<String>,
+}
+
+/// … of the card with these `files`. `read`: what is in one of them.
+pub fn damage(files: &[PathBuf], mut read: impl FnMut(&Path) -> Option<Vec<u8>>) -> Damage {
+    let block = files.iter().any(|f| f == Path::new(SUPERBLOCK)).then(|| read(Path::new(SUPERBLOCK))).flatten();
+    let mut out = Damage { card: !block.is_some_and(|b| is_formatted(&b)), ..Default::default() };
+    let have: HashSet<&Path> = files.iter().flat_map(|f| f.ancestors()).collect();
+    for index in files.iter().filter(|f| f.file_name().is_some_and(|n| n == NOTE)) {
+        let (Some(save), Some(dir)) = (save_of(index), index.parent()) else { continue };
+        let there = |name: &String| {
+            have.contains(dir.join(name).as_path()) || have.contains(dir.join(file_name(name)).as_path())
+        };
+        let whole = read(index).and_then(|b| named_in(&b)).is_some_and(|names| names.iter().all(there));
+        if !whole {
+            out.saves.insert(save.to_string());
+        }
+    }
+    out
+}
+
+/// [`damage`] of the card `dir` here.
+pub fn damage_here(dir: &Path) -> Result<Damage> {
+    let read = |rel: &Path| {
+        let mut out = vec![];
+        let f = archive::open_nofollow(&dir.join(rel)).ok()?;
+        f.take(MAX_NOTE).read_to_end(&mut out).ok()?;
+        Some(out)
+    };
+    Ok(damage(&list(dir)?.files, read))
+}
+
+fn is_formatted(superblock: &[u8]) -> bool {
+    superblock.len() >= SUPERBLOCK_LEN && superblock.starts_with(ps2card::MAGIC)
+}
+
+/// What a file on the card is called in the folder.
+fn file_name(name: &str) -> String {
+    let mut out: String = name.chars().map(|c| if r#"\%:|"<>/"#.contains(c) { '_' } else { c }).collect();
+    let kept = out.trim_end_matches([' ', '.']).len();
+    let cut = out.len() - kept;
+    out.truncate(kept);
+    out + &"_".repeat(cut)
+}
+
+/// The files the index `b` names. None: it isn't whole.
+fn named_in(b: &[u8]) -> Option<Vec<String>> {
+    #[derive(Default)]
+    struct Names {
+        depth: usize,
+        /// A name was read, and what is said of it comes next.
+        after: bool,
+        out: Vec<String>,
+        map: bool,
+    }
+    impl EventReceiver for Names {
+        fn on_event(&mut self, ev: Event) {
+            let value = self.depth == 1 && self.after;
+            match ev {
+                Event::MappingStart(..) | Event::SequenceStart(..) => {
+                    self.map |= self.depth == 0 && matches!(ev, Event::MappingStart(..));
+                    self.depth += 1;
+                }
+                Event::MappingEnd | Event::SequenceEnd => {
+                    self.depth = self.depth.saturating_sub(1);
+                    if self.depth == 1 {
+                        self.after = false;
+                    }
+                }
+                Event::Scalar(..) | Event::Alias(_) if value => self.after = false,
+                Event::Scalar(name, ..) if self.depth == 1 => {
+                    self.after = true;
+                    // (`$ROOT`: the folder itself.)
+                    if name != "$ROOT" {
+                        self.out.push(name);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut names = Names::default();
+    Parser::new_from_str(std::str::from_utf8(b).ok()?).load(&mut names, false).ok()?;
+    names.map.then_some(names.out)
 }
 
 /// What is on a card before a restore and what comes: until that is done, nothing else may be there.

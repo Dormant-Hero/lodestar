@@ -1,5 +1,4 @@
 use super::*;
-use crate::saves::emu::ps2card;
 use crate::saves::emu::tests::write;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -136,4 +135,49 @@ fn when_it_was_written() {
     set(&dir.join(QUEST).join("save"), 2000);
     assert_eq!(written(&dir), Some(at(2000)));
     assert_eq!(written(&dir.join("gone")), None);
+}
+
+#[test]
+fn what_is_half_written_shows() {
+    let (_t, dir) = setup();
+    let now = || damage_here(&dir).unwrap();
+    assert_eq!(now(), Damage::default());
+    let of = |saves: &[&str]| Damage { card: false, saves: saves.iter().map(|s| s.to_string()).collect() };
+    // A file its folder's list names isn't there; the list is cut off, empty, or something else.
+    fs::remove_file(dir.join(QUEST).join("save")).unwrap();
+    assert_eq!(now(), of(&[QUEST]));
+    write(&dir.join(QUEST).join("save"), b"q1");
+    for bad in ["", "$ROOT: {timeCr", "- a\n- b\n", "\u{1}"] {
+        write(&dir.join(RACER).join(NOTE), bad.as_bytes());
+        assert_eq!(now(), of(&[RACER]), "{bad:?}");
+    }
+    write(&dir.join(RACER).join(NOTE), b"\xff\xfe");
+    assert_eq!(now(), of(&[RACER]));
+    // Without one PCSX2 goes by the files themselves.
+    fs::remove_file(dir.join(RACER).join(NOTE)).unwrap();
+    assert_eq!(now(), Damage::default());
+    for bad in [&superblock()[..512], b"", &[0xff; SUPERBLOCK_LEN]] {
+        write(&dir.join(SUPERBLOCK), bad);
+        assert_eq!(now(), Damage { card: true, ..Default::default() });
+    }
+    fs::remove_file(dir.join(SUPERBLOCK)).unwrap();
+    assert!(now().card);
+}
+
+/// Names a folder can't have are written another way there, and a list may be written in one line.
+#[test]
+fn a_whole_list_is_never_taken_for_a_damaged_one() {
+    let (_t, dir) = setup();
+    let lists = [
+        "{$ROOT: {timeCreated: 1,timeModified: 2},save: {order: 1}}".to_string(),
+        "'$ROOT':\n  timeCreated: 1\n'a:b?. ':\n  order: 1\nsave: {order: 2}\nsub: {order: 3}\n".to_string(),
+        "\"a%b\": {order: 1}\nsave: 3\n".to_string(),
+    ];
+    write(&dir.join(RACER).join("a_b?__"), b"x");
+    write(&dir.join(RACER).join("a_b"), b"x");
+    write(&dir.join(RACER).join("sub/x"), b"x");
+    for l in lists {
+        write(&dir.join(RACER).join(NOTE), l.as_bytes());
+        assert_eq!(damage_here(&dir).unwrap(), Damage::default(), "{l}");
+    }
 }
