@@ -9,7 +9,7 @@ use crate::saves::walk::{self, Kind};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Error, ErrorKind, Read, Result};
 use std::path::{Component, Path, PathBuf};
-use yaml_rust2::parser::{Event, EventReceiver, Parser};
+use yaml_rust2::parser::{Event, Parser};
 
 /// The card's first block. Without a whole one a game sees a card that isn't formatted, whatever saves are there.
 const SUPERBLOCK: &str = "_pcsx2_superblock";
@@ -161,16 +161,11 @@ pub struct Damage {
 
 /// … of the card with these `files`. `read`: what is in one of them.
 pub fn damage(files: &[PathBuf], mut read: impl FnMut(&Path) -> Option<Vec<u8>>) -> Damage {
-    let block = files.iter().any(|f| f == Path::new(SUPERBLOCK)).then(|| read(Path::new(SUPERBLOCK))).flatten();
+    let block = has_block(files).then(|| read(Path::new(SUPERBLOCK))).flatten();
     let mut out = Damage { card: !block.is_some_and(|b| is_formatted(&b)), ..Default::default() };
-    let have: HashSet<&Path> = files.iter().flat_map(|f| f.ancestors()).collect();
-    for index in files.iter().filter(|f| f.file_name().is_some_and(|n| n == NOTE)) {
-        let (Some(save), Some(dir)) = (save_of(index), index.parent()) else { continue };
-        let there = |name: &String| {
-            have.contains(dir.join(name).as_path()) || have.contains(dir.join(file_name(name)).as_path())
-        };
-        let whole = read(index).and_then(|b| named_in(&b)).is_some_and(|names| names.iter().all(there));
-        if !whole {
+    for note in files.iter().filter(|f| f.file_name().is_some_and(|n| n == NOTE)) {
+        let Some(save) = save_of(note) else { continue };
+        if !read(note).is_some_and(|b| is_whole(&b)) {
             out.saves.insert(save.to_string());
         }
     }
@@ -192,54 +187,27 @@ fn is_formatted(superblock: &[u8]) -> bool {
     superblock.len() >= SUPERBLOCK_LEN && superblock.starts_with(ps2card::MAGIC)
 }
 
-/// What a file on the card is called in the folder.
-fn file_name(name: &str) -> String {
-    let mut out: String = name.chars().map(|c| if r#"\%:|"<>/"#.contains(c) { '_' } else { c }).collect();
-    let kept = out.trim_end_matches([' ', '.']).len();
-    let cut = out.len() - kept;
-    out.truncate(kept);
-    out + &"_".repeat(cut)
-}
-
-/// The files the index `b` names. None: it isn't whole.
-fn named_in(b: &[u8]) -> Option<Vec<String>> {
-    #[derive(Default)]
-    struct Names {
-        depth: usize,
-        /// A name was read, and what is said of it comes next.
-        after: bool,
-        out: Vec<String>,
-        map: bool,
+/// The note `b` was written to its end. Which files it names says nothing: PCSX2 goes by the files, and up to 2.4 a
+/// deleted one kept its line. (Those versions also filled the names up with zeros.)
+fn is_whole(b: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(b) else { return false };
+    let mut text = text.replace('\0', "");
+    // (Some versions wrote `%ROOT` for `$ROOT`, where YAML has a directive.)
+    if text.starts_with('%') {
+        text.replace_range(..1, "$");
     }
-    impl EventReceiver for Names {
-        fn on_event(&mut self, ev: Event) {
-            let value = self.depth == 1 && self.after;
-            match ev {
-                Event::MappingStart(..) | Event::SequenceStart(..) => {
-                    self.map |= self.depth == 0 && matches!(ev, Event::MappingStart(..));
-                    self.depth += 1;
-                }
-                Event::MappingEnd | Event::SequenceEnd => {
-                    self.depth = self.depth.saturating_sub(1);
-                    if self.depth == 1 {
-                        self.after = false;
-                    }
-                }
-                Event::Scalar(..) | Event::Alias(_) if value => self.after = false,
-                Event::Scalar(name, ..) if self.depth == 1 => {
-                    self.after = true;
-                    // (`$ROOT`: the folder itself.)
-                    if name != "$ROOT" {
-                        self.out.push(name);
-                    }
-                }
-                _ => {}
-            }
+    let mut events = Parser::new_from_str(&text);
+    let mut named = false;
+    // (One by one: `Parser::load` calls itself for each level, however many there are.)
+    loop {
+        match events.next_token() {
+            Ok((Event::StreamEnd, _)) => return named,
+            Ok((Event::MappingStart(..), _)) => named = true,
+            Ok((Event::SequenceStart(..) | Event::Scalar(..), _)) if !named => return false,
+            Ok(_) => {}
+            Err(_) => return false,
         }
     }
-    let mut names = Names::default();
-    Parser::new_from_str(std::str::from_utf8(b).ok()?).load(&mut names, false).ok()?;
-    names.map.then_some(names.out)
 }
 
 /// What is on a card before a restore and what comes: until that is done, nothing else may be there.
@@ -263,6 +231,11 @@ impl Expected {
         let is = |(rel, sum): (&PathBuf, &String)| self.sums.get(rel).is_some_and(|of| of.contains(sum));
         sums(&self.dir).is_ok_and(|now| now.iter().all(is))
     }
+}
+
+/// `files` of a card have its first block among them.
+pub fn has_block<'a>(files: impl IntoIterator<Item = &'a PathBuf>) -> bool {
+    files.into_iter().any(|f| f == Path::new(SUPERBLOCK))
 }
 
 /// What goes when the card that has `here` becomes one with the files `then`: the files of saves that aren't among

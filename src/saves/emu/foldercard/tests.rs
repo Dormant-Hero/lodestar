@@ -154,13 +154,11 @@ fn what_is_half_written_shows() {
     let now = || damage_here(&dir).unwrap();
     assert_eq!(now(), Damage::default());
     let of = |saves: &[&str]| Damage { card: false, saves: saves.iter().map(|s| s.to_string()).collect() };
-    // A file its folder's list names isn't there; the list is cut off, empty, or something else.
-    fs::remove_file(dir.join(QUEST).join("save")).unwrap();
-    assert_eq!(now(), of(&[QUEST]));
-    write(&dir.join(QUEST).join("save"), b"q1");
-    for bad in ["", "$ROOT: {timeCr", "- a\n- b\n", "\u{1}"] {
+    // The list is cut off, empty, or something else.
+    let deep = format!("$ROOT: {}", "[".repeat(300_000));
+    for bad in ["", "$ROOT: {timeCr", "- a\n- b\n", "\u{1}", "\0\0\0", &deep] {
         write(&dir.join(RACER).join(NOTE), bad.as_bytes());
-        assert_eq!(now(), of(&[RACER]), "{bad:?}");
+        assert_eq!(now(), of(&[RACER]), "{:?}", bad.get(..20).unwrap_or(bad));
     }
     write(&dir.join(RACER).join(NOTE), b"\xff\xfe");
     assert_eq!(now(), of(&[RACER]));
@@ -175,7 +173,8 @@ fn what_is_half_written_shows() {
     assert!(now().card);
 }
 
-/// Names a folder can't have are written another way there, and a list may be written in one line.
+/// A list may be written in one line, and older versions of PCSX2 filled its names up with zeros and left deleted
+/// files in it.
 #[test]
 fn a_whole_list_is_never_taken_for_a_damaged_one() {
     let (_t, dir) = setup();
@@ -183,10 +182,9 @@ fn a_whole_list_is_never_taken_for_a_damaged_one() {
         "{$ROOT: {timeCreated: 1,timeModified: 2},save: {order: 1}}".to_string(),
         "'$ROOT':\n  timeCreated: 1\n'a:b?. ':\n  order: 1\nsave: {order: 2}\nsub: {order: 3}\n".to_string(),
         "\"a%b\": {order: 1}\nsave: 3\n".to_string(),
+        format!("%ROOT:\n  timeCreated: 1\n\"save{}\":\n  order: 1\ngone:\n  order: 2\n", "\0".repeat(27)),
+        format!("$ROOT: {{timeCreated: 1}}\nsave{}: {{order: 1}}\n", "\0".repeat(27)),
     ];
-    write(&dir.join(RACER).join("a_b?__"), b"x");
-    write(&dir.join(RACER).join("a_b"), b"x");
-    write(&dir.join(RACER).join("sub/x"), b"x");
     for l in lists {
         write(&dir.join(RACER).join(NOTE), l.as_bytes());
         assert_eq!(damage_here(&dir).unwrap(), Damage::default(), "{l}");
