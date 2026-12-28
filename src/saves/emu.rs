@@ -3,8 +3,8 @@
 //! passes a last check ([`guard`]) before it goes into a backup or comes out of one.
 
 use super::walk::{self, Found, Kind, Pattern};
-use crate::emulation::detect::{Emulator, InstallKind, Profile};
-use crate::emulation::registry::{self, BuildOpts, Registry};
+use crate::emulation::detect::InstallKind;
+use crate::emulation::registry::{self, Registry};
 use crate::emulation::{platforms, roms};
 use crate::model::{ActionKind, EmuRef, Game, GameAction};
 use std::collections::{HashMap, HashSet};
@@ -18,6 +18,9 @@ pub mod guard;
 pub mod pcsx2;
 pub mod ps2card;
 pub mod retroarch;
+pub mod saver;
+
+use saver::Way;
 
 /// An emulated game, as the backup thread needs it (taken on the UI thread, nothing read).
 #[derive(Clone, Debug)]
@@ -147,14 +150,6 @@ pub struct Saves {
     pub programs: Vec<PathBuf>,
 }
 
-/// Arguments that change which settings RetroArch reads, or where it saves.
-const MOVES_SAVES: &[&str] = &["-c", "--config", "--appendconfig", "-s", "--save"];
-
-fn moves_saves(word: &str) -> bool {
-    let short = |f: &str| word.starts_with(f) && !word.starts_with("--");
-    MOVES_SAVES.contains(&word.split('=').next().unwrap_or(word)) || short("-c") || short("-s")
-}
-
 const FAMICOM_DISK: &str = "nintendo_famicom_disk";
 
 /// One side of a Famicom disk, in bytes.
@@ -171,30 +166,6 @@ fn is_famicom_disk(console: &str, file: &Path) -> bool {
 fn same_shelf(a: &str, b: &str) -> bool {
     const SHELVES: &[[&str; 2]] = &[["nintendo_gameboy", "nintendo_gameboycolor"], ["nintendo_nes", FAMICOM_DISK]];
     a == b || SHELVES.iter().any(|s| s.contains(&a) && s.contains(&b))
-}
-
-/// The core `words` start RetroArch with. None: none, or more than one.
-fn only_core(words: &[String]) -> Option<&str> {
-    let given = words.iter().enumerate().filter_map(|(i, w)| match w.as_str() {
-        "-L" | "--libretro" => Some(words.get(i + 1).map_or("", String::as_str)),
-        w => w.strip_prefix("--libretro=").or_else(|| w.strip_prefix("-L")),
-    });
-    let mut given = given.collect::<Vec<_>>();
-    given.pop().filter(|_| given.is_empty())
-}
-
-/// The game's own launch options may send its saves elsewhere: a command of its own, another home
-/// or config folder, or one of [`MOVES_SAVES`].
-fn launch_moves_saves(g: &Game) -> bool {
-    let Some(o) = &g.launch_override else { return false };
-    let own_command = o.command.as_deref().is_some_and(|c| !c.trim().is_empty());
-    let Ok(words) = crate::launch::split_command(&o.options) else { return true };
-    let after = words.iter().skip_while(|w| *w != "%command%").count();
-    // (Words before `%command%` are other programs' and variables; without it, all are the game's.)
-    let args = if after == 0 { &words[..] } else { &words[words.len() - after..] };
-    own_command
-        || words.iter().any(|w| w.starts_with("HOME=") || w.starts_with("XDG_CONFIG_HOME="))
-        || args.iter().any(|w| moves_saves(w) || w.starts_with("-L") || w.starts_with("--libretro"))
 }
 
 impl EmuGame {
@@ -328,7 +299,13 @@ impl EmuGame {
             let placed = match chosen {
                 Some((emu, profile)) => {
                     out.programs.extend(programs(reg, &emu.def));
-                    self.place(reg, &emu, &profile, e, *action, &mut out)
+                    let started = registry::started_files(reg, &emu, &profile, e);
+                    out.names.extend(started.iter().filter_map(|f| Some(f.file_stem()?.to_str()?.to_string())));
+                    let way = Way { game: g, reg, emu: &emu, profile: &profile, e, action: *action, started };
+                    match saver::of(&emu.def) {
+                        Some(s) => (s.place)(&way, &mut out),
+                        None => Err(Unplaced::Emulator(emu.name.clone())),
+                    }
                 }
                 None => Err(Unplaced::NoEmulator),
             };
@@ -341,69 +318,6 @@ impl EmuGame {
         out.programs.sort();
         out.programs.dedup();
         out
-    }
-
-    fn place(
-        &self,
-        reg: &Registry,
-        emu: &Emulator,
-        profile: &Profile,
-        e: &EmuRef,
-        action: Option<&GameAction>,
-        out: &mut Saves,
-    ) -> Result<(), Unplaced> {
-        let started = registry::started_files(reg, emu, profile, e);
-        out.names.extend(started.iter().filter_map(|f| Some(f.file_stem()?.to_str()?.to_string())));
-        if emu.def == pcsx2::ID {
-            return Err(Unplaced::Card(emu.name.clone()));
-        }
-        if emu.def != "retroarch" {
-            return Err(Unplaced::Emulator(emu.name.clone()));
-        }
-        let core = profile.core.as_deref().filter(|_| profile.program.is_none()).and_then(cores::of);
-        let Some(core) = core else { return Err(Unplaced::Core(profile.name.clone())) };
-        let typed = registry::typed_words(
-            reg,
-            emu,
-            profile,
-            &e.platform,
-            &BuildOpts { fullscreen: None, game: Some(&*self.game), action },
-        );
-        let own =
-            |words: &[String]| only_core(words).is_some_and(|c| c == "{core}" || Some(c) == profile.core.as_deref());
-        if typed.is_none_or(|words| words.iter().any(|w| moves_saves(w)) || !own(&words))
-            || launch_moves_saves(&self.game)
-        {
-            return Err(Unplaced::Arguments);
-        }
-        // Where all games share files, a `.srm` isn't this console's: only what the core writes when
-        // it is set to keep one per game.
-        let shared = core.shared.contains(&e.platform.as_str());
-        if core.files.is_empty() && !shared {
-            return Err(Unplaced::Core(profile.name.clone()));
-        }
-        let mut known = !shared;
-        for f in &started {
-            let Some(name) = f.file_stem().and_then(|n| n.to_str()) else { continue };
-            let filing = retroarch::Filing::of(emu, &reg.home, core.library, f);
-            if filing.away {
-                return Err(Unplaced::Away);
-            }
-            out.loads_state |= filing.loads_state;
-            let Some(dir) = filing.dir(core.library, f) else { continue };
-            // (A disk's `.ips` or `.ups` is where its core keeps what the player changed, there too.)
-            let disk = is_famicom_disk(&e.platform, f);
-            let patch_place = !disk && f.parent().is_some_and(|d| real(d) == dir);
-            for (sub, end) in core.files {
-                if (shared && *end == ".srm") || (patch_place && cores::PATCHES.contains(end)) {
-                    continue;
-                }
-                let file = Path::new(sub).join(format!("{name}{end}"));
-                known |= walk::kind_of(&dir.join(&file)) == Kind::File;
-                out.files.push(SaveFile { dir: dir.clone(), file, core: core.library });
-            }
-        }
-        if known { Ok(()) } else { Err(Unplaced::Shared(profile.name.clone())) }
     }
 
     /// Its save files now: those `saves` names, and in the player's own folders the files named

@@ -1,5 +1,5 @@
 use super::*;
-use crate::emulation::detect::InstallKind;
+use crate::emulation::detect::{Emulator, InstallKind};
 use crate::model::GameRom;
 use crate::saves::find::{self, Env, GameInfo, Located};
 use std::fs;
