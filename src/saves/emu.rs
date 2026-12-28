@@ -15,12 +15,14 @@ use std::sync::Arc;
 pub mod card;
 pub mod cores;
 mod dolphin;
+mod duckstation;
 pub mod foldercard;
 pub mod guard;
 mod melonds;
 mod mgba;
 pub mod pcsx2;
 mod ppsspp;
+mod ps1card;
 pub mod ps2card;
 pub mod retroarch;
 pub mod saver;
@@ -244,6 +246,8 @@ enum By {
     Name(String),
     /// GameCube saves with this code ([`dolphin::is_of`]).
     Code(String),
+    /// PlayStation memory cards for this slot with saves of these numbers only ([`duckstation::is_of`]).
+    Cards(&'static str, Vec<String>),
 }
 
 impl Told {
@@ -266,12 +270,13 @@ impl Told {
         Told { loose: true, ..self }
     }
 
-    /// `file` is the game's, or can be: one that isn't there.
+    /// `file` is the game's, or can be: one that isn't there, or a card with nothing on it.
     fn has(&self, file: &Path) -> bool {
         let Some(name) = file.file_name().and_then(|n| n.to_str()) else { return false };
         let kind = match &self.by {
             By::Name(like) => walk::glob_match(like, name, false),
             By::Code(code) => name.ends_with(".gci") && dolphin::is_of(file, code),
+            By::Cards(slot, n) => name.ends_with(&format!("_{slot}.mcd")) && duckstation::is_of(file, n) != Some(false),
         };
         kind && file.parent() == Some(&self.dir)
     }
@@ -282,7 +287,11 @@ impl Told {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
             all => all?.collect::<std::io::Result<Vec<_>>>()?,
         };
-        let mut its: Vec<PathBuf> = all.into_iter().map(|e| e.path()).filter(|f| self.has(f)).collect();
+        let is = |f: &PathBuf| match &self.by {
+            By::Name(_) | By::Code(_) => true,
+            By::Cards(_, n) => duckstation::is_of(f, n) == Some(true),
+        };
+        let mut its: Vec<PathBuf> = all.into_iter().map(|e| e.path()).filter(|f| self.has(f) && is(f)).collect();
         its.sort();
         Ok(its)
     }
