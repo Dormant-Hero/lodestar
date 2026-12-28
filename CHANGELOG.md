@@ -14,6 +14,8 @@
 - What is replaced is still backed up first. Save backups now shows how much space those copies take. When the copies for one
   game take more than 5 GB, the oldest go: its last 5 and the newest of each week always stay.
 
+## 0.18.27 — 28 December 2026
+
 ### Sharing between your PCs (experimental)
 - **Play on one PC and continue on another: two PCs running Lodestar on your home network can share a game's saves.**
   It is off until you switch it on in Settings → Share between PCs, on both. Nothing goes over the internet and no account
@@ -43,6 +45,7 @@
   aren't backed up yet.
 - **Saves of games from the itch app are found.** Windows games are looked for in the one Windows folder the app uses for all
   of them, and Linux games in the folders of the itch Flatpak.
+- Restoring saves right after RetroArch has closed no longer now and then says that it is still running.
 
 ### Games from itch.io
 - **Windows games you installed with the itch app now start with Proton, and the app stays closed.** Each game gets a
@@ -60,6 +63,10 @@
 - To use the itch app for all games, turn off "Start Windows games with Proton" in Settings → Libraries → itch.io.
 - Good to know: updates still come when you open the itch app. It doesn't count the time you play with Proton, Lodestar
   does. As with other games started with Proton, the game can see your home folder.
+
+### Desktop
+- The tray icon no longer stays away when the system tray appears at the very moment Lodestar starts, as it can when
+  you log in.
 
 ## 0.18.26 — 27 December 2026
 

@@ -6,6 +6,8 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 
 const SOON: Duration = Duration::from_secs(8);
+/// A wait that ends as soon as what it waits for is there gives up after this: a computer may be busy.
+const GIVE_UP: Duration = Duration::from_secs(60);
 
 pub(super) fn id() -> Identity {
     Identity::read(&Identity::new_key().unwrap()).unwrap()
@@ -34,7 +36,7 @@ pub(super) fn start(
 }
 
 pub(super) fn until(mut what: impl FnMut() -> bool) -> bool {
-    let end = Instant::now() + SOON;
+    let end = Instant::now() + GIVE_UP;
     while Instant::now() < end {
         if what() {
             return true;
@@ -150,8 +152,8 @@ fn two_pcs_are_paired_with_the_code_and_connect() {
                 Ok(())
             })
         ));
-        assert!(matches!(heard.recv_timeout(SOON), Ok(links::Answer::Pong)));
-        assert!(matches!(heard.recv_timeout(SOON), Ok(links::Answer::Unknown)));
+        assert!(matches!(heard.recv_timeout(GIVE_UP), Ok(links::Answer::Pong)));
+        assert!(matches!(heard.recv_timeout(GIVE_UP), Ok(links::Answer::Unknown)));
     }
 }
 

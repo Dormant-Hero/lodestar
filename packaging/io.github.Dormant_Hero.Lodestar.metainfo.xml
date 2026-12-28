@@ -80,6 +80,13 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.27" date="2026-12-28" type="stable">
+      <description>
+        <p>Two PCs on your home network can share a game's saves (experimental, off until you switch it on). PCSX2
+          memory cards are backed up, and one game can be restored from a card without touching the others. Windows
+          games from the itch app start with Proton, without opening the app.</p>
+      </description>
+    </release>
     <release version="0.18.26" date="2026-12-27" type="stable">
       <description>
         <p>A game you start while Steam is still closing is no longer lost, Steam isn't closed while it installs an

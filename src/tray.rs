@@ -238,6 +238,34 @@ impl Drop for GoneGuard {
 /// How often the tray thread checks that ksni's service still runs.
 const ALIVE_CHECK: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// The item is made this often at most when a watcher that is there doesn't take it.
+const TRIES: usize = 5;
+
+/// A watcher is on the bus, and the item (`online`) hasn't been told of it a second later.
+fn missed_watcher(online: &AtomicBool) -> bool {
+    const LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+    let there = async {
+        let conn = zbus::connection::Builder::session()?.build().await?;
+        let name = zbus::names::BusName::try_from("org.kde.StatusNotifierWatcher")?;
+        zbus::fdo::DBusProxy::new(&conn).await?.name_has_owner(name).await.map_err(zbus::Error::from)
+    };
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return false };
+    let there = rt.block_on(async { tokio::time::timeout(LIMIT, there).await });
+    // Never wait for what is left of a connection that didn't answer.
+    rt.shutdown_background();
+    if !matches!(there, Ok(Ok(true))) {
+        return false;
+    }
+    let start = std::time::Instant::now();
+    while !online.load(Ordering::SeqCst) {
+        if start.elapsed().as_secs() >= 1 {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    false
+}
+
 fn run(ctx: egui::Context, events: Sender<TrayEvent>, state: TrayState, states: Receiver<TrayState>) {
     use crossbeam_channel::RecvTimeoutError;
     use ksni::blocking::TrayMethods as _;
@@ -274,19 +302,29 @@ fn run(ctx: egui::Context, events: Sender<TrayEvent>, state: TrayState, states: 
             let wont_show = matches!(e, ksni::Error::WontShow);
             // Then wait for a watcher to appear (`watcher_online` says so). One may have appeared
             // just now: then registering succeeds at once (`watcher_offline` isn't called).
-            online.store(true, Ordering::SeqCst);
-            match item(state).assume_sni_available(true).spawn() {
-                Ok(h) => {
-                    if online.load(Ordering::SeqCst) && !wont_show {
-                        log::info!("tray icon shown");
-                        host(true);
+            let mut tries = 0;
+            loop {
+                online.store(true, Ordering::SeqCst);
+                let h = match item(state.clone()).assume_sni_available(true).spawn() {
+                    Ok(h) => h,
+                    Err(e) => {
+                        log::info!("tray: {e}");
+                        return;
                     }
-                    h
+                };
+                // One that appeared after the item asked for it and before it listened for one
+                // is never told of: the item is made again.
+                tries += 1;
+                if !online.load(Ordering::SeqCst) && tries < TRIES && missed_watcher(&online) {
+                    log::info!("a system tray appeared just now; asking it again");
+                    h.shutdown().wait();
+                    continue;
                 }
-                Err(e) => {
-                    log::info!("tray: {e}");
-                    return;
+                if online.load(Ordering::SeqCst) && !wont_show {
+                    log::info!("tray icon shown");
+                    host(true);
                 }
+                break h;
             }
         }
         Err(e) => {
