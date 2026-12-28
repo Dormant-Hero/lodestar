@@ -314,6 +314,11 @@ impl AppState {
         }
     }
 
+    /// `id`'s saves are being copied to the prefix it starts in from now on.
+    pub(crate) fn itch_copying(&self, id: GameId) -> bool {
+        self.itch.ask.as_ref().is_some_and(|a| a.id == id && a.kind == AskKind::Copying)
+    }
+
     pub(crate) fn itch_copied(&mut self, id: GameId, result: Result<usize, String>) {
         if self.itch.ask != Some(Ask { id, kind: AskKind::Copying }) {
             return;

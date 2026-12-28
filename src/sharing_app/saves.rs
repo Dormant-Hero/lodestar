@@ -906,6 +906,12 @@ impl AppState {
             remove(&came);
             return self.report(pair.pc, pair.here, Went::Not(not_line(&Not::Connected, &name)));
         };
+        // (They would go to where it had its saves so far.)
+        if self.itch_copying(pair.here) {
+            remove(&came);
+            let why = "Its saves are being copied for its first start with Proton. Try again in a moment.";
+            return self.report(pair.pc, pair.here, Went::Not(why.into()));
+        }
         let (there, digest) = (pair.there, came.state.digest.clone());
         let busy = Arc::new(AtomicBool::new(false));
         let taking = Taking { came: came.clone(), shown: shown.clone(), asked, busy: busy.clone(), last: false };

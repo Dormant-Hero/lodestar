@@ -239,6 +239,24 @@ fn a_memory_card_is_neither_told_of_nor_given() {
     assert_eq!(went(&t.lap), vec![]);
 }
 
+/// While itch's saves of a game are copied to the prefix it gets for Proton, none of another PC's go to the old one.
+#[test]
+fn nothing_is_put_in_place_while_a_games_saves_move_to_proton() {
+    use crate::itch_app::ask::{Ask, AskKind};
+    let mut t = Two::new(GAMES, GAMES);
+    save(&t.desk, "quest", "slot.sav", "one");
+    let (from, quest) = (pc(&t.lap).id, id(&t.lap, "Made-up Quest"));
+    t.lap.itch.ask = Some(Ask { id: quest, kind: AskKind::Copying });
+    t.lap.get_saves(from, Which::Game(quest));
+    t.settle();
+    assert!(matches!(&went(&t.lap)[..], [(_, Went::Not(why))] if why.contains("Proton")), "{:?}", went(&t.lap));
+    assert_eq!(read(&t.lap, "quest", "slot.sav"), None);
+    t.lap.itch.ask = None;
+    t.lap.get_saves(from, Which::Game(quest));
+    t.settle();
+    assert_eq!(read(&t.lap, "quest", "slot.sav").as_deref(), Some("one"));
+}
+
 /// Not started while its saves are being put in their place; another game is, and it is afterwards.
 #[test]
 fn a_game_isnt_started_while_its_saves_are_replaced() {
