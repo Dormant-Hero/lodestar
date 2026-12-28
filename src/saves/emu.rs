@@ -205,11 +205,59 @@ impl SaveSet {
     }
 }
 
+/// Save files right in a folder all games share that can be told to be the game's, though their whole names can't be
+/// worked out before they are there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Told {
+    dir: PathBuf,
+    core: &'static str,
+    by: By,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum By {
+    /// Files with such a name.
+    Name(String),
+}
+
+impl Told {
+    /// Those in `dir` with a name like `name`, where `*` is any text and `?` any character, dots too (`[[]` is a `[`):
+    /// "*-1A2B3C4D.eep". None when so little of it is the game's own that it may be another's: with a `*` it has eight
+    /// letters and digits in a row besides the ending.
+    #[cfg_attr(not(test), expect(dead_code, reason = "for the emulators that name saves so"))]
+    pub fn named(dir: PathBuf, name: &str, core: &'static str) -> Option<Told> {
+        let (stem, ending) = name.rsplit_once('.')?;
+        let own = stem.split(|c: char| !c.is_alphanumeric()).map(|w| w.chars().count()).max()?;
+        let least = if name.contains('*') { 8 } else { 1 };
+        let plain = !name.contains('/') && !ending.is_empty() && !walk::has_glob(ending);
+        (plain && own >= least).then(|| Told { dir, core, by: By::Name(name.to_string()) })
+    }
+
+    /// `file` (there or not) is the game's.
+    fn has(&self, file: &Path) -> bool {
+        let Some(name) = file.file_name().and_then(|n| n.to_str()) else { return false };
+        let By::Name(like) = &self.by;
+        file.parent() == Some(&self.dir) && walk::glob_match(like, name, false)
+    }
+
+    /// The game's files that are there. Err: the folder can't be read.
+    fn find(&self) -> std::io::Result<Vec<PathBuf>> {
+        let all = match std::fs::read_dir(&self.dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+            all => all?.collect::<std::io::Result<Vec<_>>>()?,
+        };
+        let mut its: Vec<PathBuf> = all.into_iter().map(|e| e.path()).filter(|f| self.has(f)).collect();
+        its.sort();
+        Ok(its)
+    }
+}
+
 /// What is known of where an emulated game saves.
 #[derive(Clone, Debug, Default)]
 pub struct Saves {
     pub files: Vec<SaveFile>,
     pub sets: Vec<SaveSet>,
+    pub told: Vec<Told>,
     /// Why Play's own way isn't among them.
     pub unplaced: Option<Unplaced>,
     /// The names its files are started under, without their endings.
@@ -447,6 +495,15 @@ impl EmuGame {
             }
         }
         find_sets(&saves.sets, &guard, off, out);
+        for t in &saves.told {
+            let Ok(files) = t.find() else {
+                out.unread.push(t.dir.clone());
+                continue;
+            };
+            for f in files.iter().filter(|f| !off.iter().any(|o| f.starts_with(o))) {
+                one(&t.dir, f.strip_prefix(&t.dir).unwrap_or(f), out);
+            }
+        }
         for p in &saves.own {
             let mut there =
                 Found { skip: out.skip.iter().filter(|s| !off.contains(s)).cloned().collect(), ..Default::default() };
@@ -562,6 +619,7 @@ impl Saves {
     pub fn holds(&self, file: &Path) -> bool {
         self.all_files().any(|f| f.dir.join(&f.file) == file)
             || self.sets.iter().any(|s| s.has(file))
+            || self.told.iter().any(|t| t.has(file))
             || self.on_card(file)
             || self.own.iter().any(|o| o == file || self.owns(o, file))
     }
@@ -574,6 +632,7 @@ impl Saves {
     /// The cores its files are of.
     pub fn cores(&self) -> Vec<String> {
         let all = self.all_files().map(|f| f.core).chain(self.sets.iter().map(|s| s.core));
+        let all = all.chain(self.told.iter().map(|t| t.core));
         let mut v: Vec<String> = all.map(str::to_string).collect();
         v.sort();
         v.dedup();
@@ -600,11 +659,13 @@ impl Saves {
         };
         let mut dirs: Vec<(&PathBuf, &str)> = self.files.iter().map(|f| (&f.dir, f.core)).collect();
         dirs.extend(self.sets.iter().map(|s| (s.dir(), s.core)));
+        dirs.extend(self.told.iter().map(|t| (&t.dir, t.core)));
         dirs.sort();
         dirs.dedup();
         let has = |dir: &PathBuf, file: &PathBuf| {
             self.files.iter().any(|f| f.dir == *dir && f.file == *file)
                 || self.sets.iter().any(|s| s.dir() == dir && s.has(&dir.join(file)))
+                || self.told.iter().any(|t| t.dir == *dir && t.has(&dir.join(file)))
         };
         dirs.retain(|(d, _)| !files.is_empty() && files.iter().all(|f| has(d, f)));
         let other = dirs.iter().find(|(_, c)| !reads(c)).map(|(_, c)| *c);
@@ -628,7 +689,8 @@ impl Saves {
 
     /// The folders its saves may be in.
     pub fn dirs(&self) -> impl Iterator<Item = &PathBuf> {
-        self.all_files().map(|f| &f.dir).chain(self.sets.iter().map(SaveSet::dir)).chain(&self.own)
+        let named = self.all_files().map(|f| &f.dir).chain(self.sets.iter().map(SaveSet::dir));
+        named.chain(self.told.iter().map(|t| &t.dir)).chain(&self.own)
     }
 
     /// `file` is the game's in `folder`, one the player added for it: named like it, and in no folder

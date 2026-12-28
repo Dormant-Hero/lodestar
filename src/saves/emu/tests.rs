@@ -505,6 +505,38 @@ pub(crate) fn madeup_home() -> Home {
     h
 }
 
+/// A game whose save's name has the game's sum in it, and a title only its emulator knows. Another game's is beside it.
+pub(crate) fn told_home() -> Home {
+    fn place(way: &saver::Way, out: &mut Saves) -> Result<(), Unplaced> {
+        let dir = real(&way.reg.home.join("MadeUp/files"));
+        out.told.push(Told::named(dir, "*-1A2B3C4D.eep", "MadeUp").unwrap());
+        Ok(())
+    }
+    let mut h = madeup_home();
+    saver::MADE_UP.set(Some(saver::Saver { place, ..made_up() }));
+    h.game.emu.as_mut().unwrap().serial = None;
+    for f in ["QUEST-1A2B3C4D.eep", "RACER-5E6F7A8B.eep", "QUEST-1A2B3C4D.cfg", "more/QUEST-1A2B3C4D.eep"] {
+        write(&h.home.join("MadeUp/files").join(f), b"save");
+    }
+    h
+}
+
+#[test]
+fn a_file_is_told_by_part_of_its_name() {
+    let named = |n: &str| Told::named("/s".into(), n, "MadeUp");
+    for n in ["*.eep", "*-1A2B.eep", "a/1A2B3C4D.eep", "1A2B3C4D", "1A2B3C4D.*", "????.eep", "*-????????.eep"] {
+        assert_eq!(named(n), None, "{n}");
+    }
+    let has = |n: &str, f: &str| named(n).unwrap().has(Path::new(f));
+    assert!(has("*-1A2B3C4D.eep", "/s/A (Title)-1A2B3C4D.eep") && !has("*-1A2B3C4D.eep", "/s/a/x-1A2B3C4D.eep"));
+    assert!(has("Q.????.sav", "/s/Q.0a1b.sav") && !has("Q.????.sav", "/s/Q.v1.0a1b.sav"));
+    assert!(has("Q [[]a].??.sav", "/s/Q [a].01.sav"));
+    let mut h = told_home();
+    assert_eq!((h.found(), h.unplaced()), (vec!["MadeUp/files/QUEST-1A2B3C4D.eep".to_string()], None));
+    h.off = vec![h.home.join("MadeUp/files/QUEST-1A2B3C4D.eep")];
+    assert_eq!(h.found(), Vec::<String>::new());
+}
+
 #[test]
 fn only_the_settings_asked_for_are_read() {
     let t = tempfile::tempdir().unwrap();

@@ -1,7 +1,7 @@
 //! Emulated games' saves backed up and restored by whole jobs, in a made-up home with RetroArch.
 
 use super::*;
-use crate::saves::emu::tests::{Home, home, madeup_home, write};
+use crate::saves::emu::tests::{Home, home, madeup_home, told_home, write};
 use std::fs;
 
 fn quest() -> Home {
@@ -1025,4 +1025,24 @@ fn no_backup_is_made_of_a_folder_a_restore_left_half_done() {
     restore::cut_off(&b, &h.home.join("backups"), &journals, &h.home);
     let its = |p: &Path| p.starts_with(saves.join("TEST12345DATA00"));
     assert!(restore::unfinished_for(&journals, its) && !restore::unfinished_for(&journals, |p| p.ends_with("other")));
+}
+
+/// The name of such a save can't be worked out: it goes back also where none is any more, and nowhere but there.
+#[test]
+fn a_save_told_by_part_of_its_name_comes_back_once_it_is_gone() {
+    use crate::saves::received::{No, gather};
+    let h = told_home();
+    let files = h.home.join("MadeUp/files");
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h).path;
+    assert_eq!(archive::read_index(&b).unwrap().format, 1);
+    fs::remove_file(files.join("QUEST-1A2B3C4D.eep")).unwrap();
+    write(&files.join("RACER-5E6F7A8B.eep"), b"played on");
+    restore_now(&h, b.clone()).unwrap();
+    assert_eq!(read(&files.join("QUEST-1A2B3C4D.eep")), "save");
+    assert_eq!(read(&files.join("RACER-5E6F7A8B.eep")), "played on");
+    fs::remove_dir_all(h.home.join("MadeUp")).unwrap();
+    restore_now(&h, b).unwrap();
+    assert_eq!(read(&files.join("QUEST-1A2B3C4D.eep")), "save");
+    assert_eq!(gather(&h.info(), &h.env(), None, &[], 1).err(), Some(No::NotYet));
 }
