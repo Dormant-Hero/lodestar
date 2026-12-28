@@ -116,9 +116,11 @@ struct With {
     news: Vec<Arrived>,
     /// By the game's number there: how often it was tried, and when it is again.
     tried: HashMap<GameId, (usize, Instant)>,
-    /// By the same: the player saw a notice, and what came while saves were being got (which may be newer ones).
+    /// By the same: the player saw a notice.
     said: HashSet<GameId>,
-    meanwhile: HashSet<GameId>,
+    /// By the same, which saves are dealt with once those are that were asked for last: the ones it had told of before
+    /// that, and the ones that came. (What it tells of later may be newer.)
+    dealt_with: HashMap<GameId, HashSet<String>>,
     /// By the game here: why its saves weren't got.
     stuck: HashMap<GameId, String>,
 }
@@ -152,6 +154,11 @@ impl ByItself {
     pub fn clear(&mut self) {
         *self = ByItself::default();
     }
+}
+
+/// It looks like a [`State::digest`].
+fn is_digest(d: &str) -> bool {
+    d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// What is to be told, of `game`.
@@ -253,7 +260,7 @@ impl AppState {
     /// The PC `pc` has the saves `digest` of its game `theirs`: news, if it isn't yet.
     pub(super) fn keep_found(&mut self, pc: i64, theirs: GameId, digest: &str) -> bool {
         let before = self.db.news(pc).unwrap_or_default();
-        if before.iter().any(|n| n.theirs == theirs && n.digest == digest) {
+        if !is_digest(digest) || before.iter().any(|n| n.theirs == theirs && n.digest == digest) {
             return false;
         }
         let news = News { theirs, digest: digest.to_string(), at: now_unix(), asked: 0 };
@@ -334,6 +341,7 @@ impl AppState {
             news: std::mem::take(&mut w.news),
             stuck: std::mem::take(&mut w.stuck),
             said: std::mem::take(&mut w.said),
+            dealt_with: std::mem::take(&mut w.dealt_with),
             all: connected.then(Instant::now),
             next: connected.then(Instant::now),
             unsorted: connected,
@@ -551,11 +559,13 @@ impl AppState {
             return Err(No::Off);
         }
         let before = self.db.news(pc.id).unwrap_or_default();
-        let busy = self.sharing.exchanges.busy(pc.id);
-        let fits = |(id, d): &(GameId, String)| *id > 0 && d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit());
-        for (theirs, digest) in games.into_iter().take(HEAR_MOST).filter(fits) {
-            if before.iter().any(|n| (n.theirs, &n.digest) == (theirs, &digest)) {
-                continue;
+        let mut room = HEAR_MOST.saturating_sub(before.len());
+        for (theirs, digest) in games.into_iter().take(HEAR_MOST).filter(|(id, d)| *id > 0 && is_digest(d)) {
+            match before.iter().find(|n| n.theirs == theirs) {
+                Some(n) if n.digest == digest => continue,
+                Some(_) => {}
+                None if room == 0 => continue,
+                None => room -= 1,
             }
             let news = News { theirs, digest, at: now_unix(), asked: 0 };
             self.db.keep_news(pc.id, &news).map_err(|e| {
@@ -565,9 +575,6 @@ impl AppState {
             let w = self.with(pc.id);
             w.tried.remove(&theirs);
             w.said.remove(&theirs);
-            if busy {
-                w.meanwhile.insert(theirs);
-            }
             // Perhaps it is new there.
             if w.pairs.as_ref().is_some_and(|p| !p.values().any(|t| *t == theirs)) {
                 w.pairs = None;
@@ -656,25 +663,20 @@ impl AppState {
         let news = self.sharing.by_itself.with.get(&pc);
         let theirs = news.and_then(|w| w.news.iter().find(|a| a.here == game)).map(|a| a.news.theirs);
         let (name, from) = (self.name_of(game), self.pc_named(pc));
+        if matches!(went, Went::Got | Went::InStep | Went::NothingNewer) {
+            self.drop_dealt_with(pc, theirs);
+        }
         match went {
-            // (What it said meanwhile may be of still newer ones: that is looked at again.)
             Went::Got => {
                 self.saves_to_tell(game, Some(pc));
                 if !click {
                     self.notify(format!("{name}: got the saves from {from}."));
                 }
             }
-            // (Unless it said something while this was going on.)
-            Went::InStep | Went::NothingNewer => {
-                let w = self.sharing.by_itself.with.get_mut(&pc);
-                if let Some(theirs) = theirs.filter(|t| w.is_some_and(|w| !w.meanwhile.remove(t))) {
-                    self.drop_news(pc, theirs);
-                }
-            }
             Went::Asked if !click => {
                 self.notify_long(format!("{name}: whose saves to use? Your answer is needed on its page."));
             }
-            Went::Asked | Went::Not(_) => {}
+            _ => {}
         }
         if let Some(w) = self.sharing.by_itself.with.get_mut(&pc) {
             w.unsorted = true;
@@ -686,6 +688,30 @@ impl AppState {
                 }
                 _ => drop(w.stuck.remove(&game)),
             }
+        }
+    }
+
+    /// The saves of the PC `pc`'s game `theirs` are asked for now.
+    pub(super) fn asked_for(&mut self, pc: i64, theirs: GameId) {
+        let Some(w) = self.sharing.by_itself.with.get_mut(&pc) else { return };
+        let told = self.db.news(pc).unwrap_or_default().into_iter().filter(|n| n.theirs == theirs);
+        w.dealt_with.insert(theirs, told.map(|n| n.digest).collect());
+    }
+
+    /// … and these came.
+    pub(super) fn came_from(&mut self, pc: i64, theirs: GameId, digest: &str) {
+        if let Some(w) = self.sharing.by_itself.with.get_mut(&pc) {
+            w.dealt_with.entry(theirs).or_default().insert(digest.to_string());
+        }
+    }
+
+    /// What it told of that game is over, unless it told of others since.
+    fn drop_dealt_with(&mut self, pc: i64, theirs: Option<GameId>) {
+        let (Some(w), Some(theirs)) = (self.sharing.by_itself.with.get(&pc), theirs) else { return };
+        let done = w.dealt_with.get(&theirs);
+        let news = self.db.news(pc).unwrap_or_default();
+        if news.iter().any(|n| n.theirs == theirs && done.is_some_and(|d| d.contains(&n.digest))) {
+            self.drop_news(pc, theirs);
         }
     }
 

@@ -163,6 +163,33 @@ fn both_played_it_asks_once_and_replaces_nothing() {
     assert!(t.until(|t| news(&t.desk) == [there]));
 }
 
+/// Played on there while the question about the saves of before is open: the answer isn't for those.
+#[test]
+fn still_newer_saves_arent_forgotten_with_an_answer_about_older_ones() {
+    let mut t = Two::new(GAMES, GAMES);
+    t.by_itself();
+    let (from, quest) = (pc(&t.lap).id, id(&t.lap, QUEST));
+    save(&t.desk, "quest", "slot.sav", "there");
+    save(&t.lap, "quest", "slot.sav", "here");
+    t.played(QUEST);
+    assert!(t.until(|t| news(&t.lap) == [quest]));
+    t.lap.get_saves(from, Which::Game(quest));
+    t.settle();
+    let digest = |t: &Two| t.lap.db.news(from).unwrap()[0].digest.clone();
+    let before = digest(&t);
+    save(&t.desk, "quest", "slot.sav", "there, further on");
+    t.played(QUEST);
+    assert!(t.until(|t| digest(t) != before));
+    t.lap.answer_saves(from, quest, &Answered::Ours);
+    t.for_a_while(Duration::from_millis(300));
+    assert_eq!(news(&t.lap), [quest]);
+    // Asked about those too: now it is over.
+    t.lap.get_saves(from, Which::Game(quest));
+    t.settle();
+    t.lap.answer_saves(from, quest, &Answered::Ours);
+    assert!(t.until(|t| news(&t.lap).is_empty()));
+}
+
 /// Switched off, as it is at first: not one new message, and nothing is kept or looked at.
 #[test]
 fn switched_off_nothing_is_sent_or_kept() {
@@ -358,6 +385,13 @@ fn odd_news_does_nothing() {
     assert_eq!(t.lap.heard_news(&from, odd), Ok(()));
     assert!(t.until(|t| t.lap.db.news(from.id).unwrap().is_empty()));
     t.settle();
+    // However much it says, there is an end to what is kept.
+    let many = |from: i64| (from..from + HEAR_MOST as i64).map(|n| (n, "cd".repeat(32))).collect::<Vec<_>>();
+    t.lap.sharing.by_itself.with.get_mut(&from.id).unwrap().pairs = None;
+    assert_eq!(t.lap.heard_news(&from, many(10_000)), Ok(()));
+    assert_eq!(t.lap.heard_news(&from, many(10_000 + HEAR_MOST as i64)), Ok(()));
+    assert_eq!(t.lap.db.news(from.id).unwrap().len(), HEAR_MOST);
+    assert!(!t.lap.keep_found(from.id, 1, "../x"));
     assert!(notices(&t.lap).is_empty() && !t.lap.sharing.exchanges.reports.contains_key(&from.id));
     assert_eq!(key(&t.desk), from.key);
 }

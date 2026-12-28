@@ -970,6 +970,7 @@ impl AppState {
             },
             Stage::Fetch(rx, progress) => match came!(rx, Stage::Fetch(rx, progress), Not::Connected) {
                 Ok(Some(got)) => {
+                    self.came_from(pair.pc, pair.there, &got.state.digest);
                     let note = self.game_note(pair.pc, pair.here, pair.there);
                     let came = Came { zip: got.zip, state: got.state, held: got.held, note };
                     let theirs = came.clone();
@@ -1050,6 +1051,7 @@ impl AppState {
         let known = note.map(|n| n.theirs.digest);
         let dir = folder(&self.paths.data_dir).join("from").join(pair.pc.to_string());
         let progress = Progress::default();
+        self.asked_for(pair.pc, pair.there);
         let rx = asker.saves(pair.there, known, dir, progress.clone());
         self.sharing.exchanges.now = Some((pair, Stage::Fetch(rx, progress)));
     }
