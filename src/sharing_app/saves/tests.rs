@@ -186,6 +186,11 @@ fn a_games_saves_are_got_and_go_back_after_playing_there() {
     assert_eq!(read(&t.desk, "quest", "slot.sav").as_deref(), Some("two"));
     let kept = t.desk.backups_of(id(&t.desk, game));
     assert_eq!((kept.len(), kept[0].kind, kept[0].may_go), (1, crate::saves::archive::Kind::BeforeRestore, true));
+    let mut totals = crate::saves::worker::Totals { all: vec![kept.clone()], ..Default::default() };
+    assert_eq!(totals.of_other_pcs(), (1, kept[0].size));
+    assert!(copies_line(&totals).unwrap().contains("1 copy from before"));
+    totals.all[0][0].may_go = false;
+    assert_eq!(copies_line(&totals), None);
     // The other game both have has no saves there: said when it is asked for alone.
     assert_eq!(went(&t.desk)[1], ("Racer".into(), Went::NothingNewer));
     assert_eq!(went(&t.desk).len(), 2);

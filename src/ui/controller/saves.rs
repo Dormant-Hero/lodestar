@@ -400,6 +400,10 @@ impl ControllerUi {
                 text.push_str(&format!(" (of {})", crate::saves::mb_label(mb)));
             }
             text.push_str(". ");
+            if let Some(line) = crate::sharing_app::saves::copies_line(t) {
+                text.push_str(&line);
+                text.push(' ');
+            }
         }
         if let Some(n) = &st.saves.notice {
             text.push_str(n);

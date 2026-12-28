@@ -175,6 +175,10 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
             empty_row(ui, &text, true, pal);
         }
     });
+    if let Some(line) = st.saves.totals.as_ref().and_then(crate::sharing_app::saves::copies_line) {
+        ui.add_space(4.0);
+        hint_text(ui, &line, pal);
+    }
     if let Some(n) = &st.saves.notice {
         ui.add_space(4.0);
         hint_text(ui, n, pal);

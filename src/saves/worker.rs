@@ -397,6 +397,14 @@ pub struct Totals {
     pub away: Option<PathBuf>,
 }
 
+impl Totals {
+    /// The copies made when saves came from another PC: how many, and their size.
+    pub fn of_other_pcs(&self) -> (usize, u64) {
+        let theirs = self.all.iter().flatten().filter(|b| b.may_go);
+        theirs.fold((0, 0), |(n, bytes), b| (n + 1, bytes + b.size))
+    }
+}
+
 /// The backup folder isn't there now, and what a backup didn't get to for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Away {

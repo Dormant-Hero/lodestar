@@ -1087,6 +1087,21 @@ pub fn exchange_line(st: &AppState, pc: &PairedPc) -> Option<(String, bool)> {
     Some((said.join(" "), asked > 0))
 }
 
+/// What the copies take that were made here when another PC's saves came. None: there are none.
+pub fn copies_line(t: &crate::saves::worker::Totals) -> Option<String> {
+    let (n, bytes) = t.of_other_pcs();
+    let copies = if n == 1 { "1 copy".to_string() } else { format!("{n} copies") };
+    let most = size_label(crate::saves::store::FROM_PCS_MOST);
+    (n > 0).then(|| {
+        format!(
+            "Of that, {} are {copies} from before saves of your other PCs came. They don't count towards the space you \
+             set. Old ones go by themselves, and sooner when those of one game take more than {most}: its last 5 and \
+             the newest of each week stay.",
+            size_label(bytes)
+        )
+    })
+}
+
 /// So many of them are named.
 const MISSES: usize = 8;
 
