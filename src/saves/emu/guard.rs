@@ -88,9 +88,16 @@ fn is_private(name: &str, at: Where) -> bool {
     named || name.rsplit_once('.').is_some_and(|(_, e)| endings.contains(&e))
 }
 
+/// How the name of a Dreamcast memory card of one game's own ends, after the game's number. (The card all games share
+/// has no number.)
+const DREAMCAST_CARD: &str = "_vmu_save_a1.bin";
+
 /// The endings of the files emulators start, but those saves have too: a copy of a ROM that isn't
 /// in the library is still no save.
 fn is_a_games(name: &str) -> bool {
+    if name.strip_suffix(DREAMCAST_CARD).is_some_and(|number| !number.is_empty()) {
+        return false;
+    }
     static ENDINGS: OnceLock<HashSet<&'static str>> = OnceLock::new();
     let endings = ENDINGS.get_or_init(|| {
         let last = |e: &'static str| e.rsplit('.').next().unwrap_or(e);

@@ -96,6 +96,24 @@ fn a_games_own_files_are_refused_whatever_they_are_named() {
     assert_eq!(g.refuses(&t.path().join("saves/Copy.sav")), None);
 }
 
+/// A Dreamcast game's own memory card ends in `.bin` as disc images do. Nothing else that does is let through.
+#[test]
+fn a_dreamcast_games_own_card_is_a_save() {
+    let t = tempfile::tempdir().unwrap();
+    let g = Guard::of(&game(t.path()), &Saves::default());
+    let saves = t.path().join("saves");
+    assert_eq!(g.refuses(&write(&saves.join("T_12345M_vmu_save_A1.bin"), b"save")), None);
+    for f in
+        ["vmu_save_A1.bin", "_vmu_save_A1.bin", "T_12345M_vmu_save_A1.bin.bin", "T_12345M_vmu_save_A1.iso", "Copy.bin"]
+    {
+        assert_eq!(g.refuses(&write(&saves.join(f), b"x")), Some(Refused::GameFile), "{f}");
+    }
+    // One of the library's games is no save whatever it is called.
+    let own = saves.join("T_54321M_vmu_save_A1.bin");
+    fs::hard_link(t.path().join("roms/saturn/Quest.cue"), &own).unwrap();
+    assert_eq!(g.refuses(&own), Some(Refused::GameFile));
+}
+
 #[test]
 fn keys_and_settings_are_refused_by_name_alone() {
     let t = tempfile::tempdir().unwrap();
