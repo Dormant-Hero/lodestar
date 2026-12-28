@@ -167,6 +167,22 @@ fn a_long_list_of_games_comes_in_pieces_and_a_slow_answer_is_waited_for() {
     assert_eq!(games.recv_timeout(Duration::from_secs(8)).unwrap(), Err(Not::No(No::Failed)));
 }
 
+/// Only what `Request` has can be asked for: none of the save backups' own jobs, by whatever name.
+#[test]
+fn what_only_this_pc_may_do_cant_be_asked_for() {
+    let t = two();
+    let game = serde_json::json!({ "game": 7, "card": 7, "ways": [], "launch": "x", "fetch": true, "backup": "x" });
+    for name in ["onegame", "OneGame", "itchlook", "ItchLook", "itchcopy", "ItchCopy", "restore", "Restore", "forpc"] {
+        let what = serde_json::json!({ name: game });
+        let said = t.asker.ask(move |link| {
+            wire::send(link, &what)?;
+            yes(answer_of(link, STILL)?)
+        });
+        assert_eq!(said.recv_timeout(Duration::from_secs(8)).unwrap(), Err(Not::Older), "{name}");
+        assert!(t.desk.next_question().is_none(), "{name}");
+    }
+}
+
 #[test]
 fn without_a_connection_the_answer_is_no() {
     let t = two();
