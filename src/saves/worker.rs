@@ -1915,6 +1915,11 @@ pub fn process_in(proc_root: &Path, w: &Watch) -> Option<String> {
         if !pid.bytes().all(|b| b.is_ascii_digit()) || pid == me {
             continue;
         }
+        // A test sees only the programs of its own session: the computer's owner may have a game open.
+        #[cfg(test)]
+        if proc_root == Path::new("/proc") && !tests::of_this_session(&pid) {
+            continue;
+        }
         let p = e.path();
         let comm = std::fs::read_to_string(p.join("comm")).unwrap_or_default().trim().to_string();
         let exe = std::fs::read_link(p.join("exe"));
@@ -2047,6 +2052,37 @@ mod tests {
         for d in ["/usr/bin/retro", "/home/x/Apps", "/home/x/.var/app/org.libretro.Retro"] {
             assert_eq!(seen(d), None, "{d}");
         }
+    }
+
+    pub(super) fn of_this_session(pid: &str) -> bool {
+        // SAFETY: getsid is a plain system call.
+        let mine = unsafe { libc::getsid(0) };
+        pid.parse().ok().and_then(crate::procfs::read_stat).is_some_and(|p| p.sid == mine)
+    }
+
+    /// A game the owner plays while the tests run is none of theirs; a stand-in of the test's own is seen.
+    #[test]
+    fn tests_see_only_their_own_programs() {
+        use std::os::unix::process::CommandExt;
+        let t = tempfile::tempdir().unwrap();
+        let w = Watch { dirs: vec![t.path().into()], ..Default::default() };
+        let seen = |apart: bool| {
+            let mut c = std::process::Command::new("sleep");
+            c.arg("60").current_dir(t.path());
+            if apart {
+                // SAFETY: setsid is async-signal-safe and touches no memory.
+                unsafe {
+                    c.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) })
+                };
+            }
+            let mut open = c.spawn().unwrap();
+            let seen = process_in(Path::new("/proc"), &w);
+            open.kill().unwrap();
+            open.wait().unwrap();
+            seen
+        };
+        assert_eq!(seen(false).as_deref(), Some("sleep"));
+        assert_eq!(seen(true), None);
     }
 
     /// One that has ended says nothing of its home folder or prefix any more, but keeps its name until its parent
