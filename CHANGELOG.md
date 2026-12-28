@@ -19,16 +19,18 @@
   whose store keeps the saves in its cloud, online games, settings and files that may hold a login are never sent.
 
 ### Save backups
-- **PlayStation 2 saves are backed up: whole PCSX2 memory cards.** A card holds many games' saves in one file, so it has
+- **PlayStation 2 saves are backed up: whole PCSX2 memory cards.** A card holds many games' saves, so it has
   a place of its own under "Memory cards" on the Save backups page, with the games on it. It is backed up once after you
   played a PlayStation 2 game in PCSX2, and with "Back up all", when something on it changed. A card can have its own
-  choice of when it is backed up and how long its backups are kept.
+  choice of when it is backed up and how long its backups are kept. Both kinds of card work: a single file, and a card
+  that PCSX2 keeps as a folder.
 - **Restore one game from a memory card, or the whole card.** Pick a game in a card's backup and only its saves go back:
   every other game on the card stays as it is, also the same game from another country. For the whole card, Lodestar
   first names the games that changed since that backup. Either way the card as it is now is backed up first. Restoring
   several games at once leaves memory cards alone.
-- A PlayStation 2 game's page says which card its saves are on. Cards that PCSX2 keeps as folders, and save states,
-  aren't backed up yet.
+- If a card's backup looks only half written, for example because PCSX2 was closed while a game saved, Lodestar says so
+  before you restore it. This works for cards kept as folders.
+- A PlayStation 2 game's page says which card its saves are on. Save states aren't backed up yet.
 - **Saves of games from the itch app are found.** Windows games are looked for in the one Windows folder the app uses for all
   of them, and Linux games in the folders of the itch Flatpak.
 
