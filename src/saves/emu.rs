@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+mod ares;
 pub mod card;
 pub mod cores;
 pub mod foldercard;

@@ -1,7 +1,7 @@
 //! What Lodestar knows of one emulator's saves. Each emulator has a file of its own beside this one, with a
 //! [`Saver`] in it and a line in [`ALL`]. One that isn't here is said not to be known yet: nothing is guessed.
 
-use super::{Saves, Unplaced, mesen, pcsx2, ppsspp, retroarch, snes9x};
+use super::{Saves, Unplaced, ares, mesen, pcsx2, ppsspp, retroarch, snes9x};
 use crate::emulation::detect::{Emulator, Profile};
 use crate::emulation::registry::{self, BuildOpts, Registry};
 use crate::model::{EmuRef, Game, GameAction};
@@ -25,7 +25,7 @@ pub struct Saver {
 /// What launch options move an emulator's folders with.
 const HOMES: &[&str] = &["HOME=", "XDG_CONFIG_HOME=", "XDG_DATA_HOME="];
 
-const ALL: &[Saver] = &[retroarch::SAVER, pcsx2::SAVER, ppsspp::SAVER, snes9x::SAVER, mesen::SAVER];
+const ALL: &[Saver] = &[retroarch::SAVER, pcsx2::SAVER, ppsspp::SAVER, snes9x::SAVER, mesen::SAVER, ares::SAVER];
 
 /// The emulator with this id.
 pub fn of(id: &str) -> Option<Saver> {

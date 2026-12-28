@@ -49,6 +49,13 @@ pub fn config_folder(emu: &Emulator, home: &Path, sub: &str) -> PathBuf {
     xdg_folder(&b, home, sub, b.config.join(sub))
 }
 
+/// The folder `sub` in XDG_DATA_HOME, as [`config_folder`]: `usual`, unless the player's own variable says another.
+pub fn data_folder(usual: PathBuf, home: &Path, sub: &str) -> PathBuf {
+    let set = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute() && p.starts_with(home));
+    // (Set only where Lodestar runs, maybe: the folder the emulator has been using counts then.)
+    set.map(|x| x.join(sub)).filter(|x| x.is_dir() || !usual.is_dir()).unwrap_or(usual)
+}
+
 /// A settings file as text; None: not there, or no settings file.
 pub fn text(file: &Path) -> Option<String> {
     let m = std::fs::metadata(file).ok()?;

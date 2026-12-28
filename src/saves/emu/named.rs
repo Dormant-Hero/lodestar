@@ -68,6 +68,15 @@ pub fn beside(way: &Way) -> Option<PathBuf> {
     }
 }
 
+/// [`data`] of one that asks the system, not HOME, where the home folder is: an AppImage's own home doesn't count.
+pub fn system_data(way: &Way, sub: &str) -> PathBuf {
+    let home = &way.reg.home;
+    match way.emu.kind {
+        InstallKind::Flatpak { .. } => roots::base(way.emu, home).data.join(sub),
+        _ => roots::saves::data_folder(home.join(".local/share").join(sub), home, sub),
+    }
+}
+
 /// The game files with one of `ends` in the zip `file`.
 pub fn zipped(file: &Path, ends: &[String]) -> Vec<zipread::Entry> {
     let all = zipread::list(file).unwrap_or_default();
