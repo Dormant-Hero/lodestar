@@ -1905,32 +1905,24 @@ pub struct Watch {
     /// Wine's default prefix (`~/.wine`), when a save folder is in it: Wine run without
     /// WINEPREFIX uses it.
     pub default_prefix: Option<PathBuf>,
-    /// An emulator by its name, whatever started it, and the home folder its settings are in.
+    /// Emulators by their names, whatever started them, and the home folder their settings are in.
     pub named: Option<Named>,
 }
 
 /// [`Watch::named`].
 #[derive(Clone, Debug)]
 pub struct Named {
-    /// How its program's name starts, in lower case.
-    pub program: &'static str,
+    /// How their programs' names start, in lower case.
+    pub programs: Vec<&'static str>,
     pub home: PathBuf,
 }
 
 impl Watch {
-    /// [`Watch::named`] for a game with these saves, when they are RetroArch's, or on one of PCSX2's cards: a
-    /// wrapper or a start script runs another file than the one Lodestar knows, and a Flatpak has no scope of
-    /// its own without systemd.
+    /// [`Watch::named`] for a game with these saves, when Lodestar knows its emulator's saves: a wrapper or a start
+    /// script runs another file than the one Lodestar knows, and a Flatpak has no scope of its own without systemd.
     fn named(saves: &super::emu::Saves, home: &Path) -> Option<Named> {
-        let known = |p: &PathBuf| p.to_string_lossy().to_lowercase().contains("retroarch");
-        let program = if saves.is_card() {
-            super::emu::pcsx2::ID
-        } else if !saves.files.is_empty() || saves.programs.iter().any(known) {
-            "retroarch"
-        } else {
-            return None;
-        };
-        Some(Named { program, home: home.to_path_buf() })
+        let programs = saves.called.clone();
+        (!programs.is_empty()).then(|| Named { programs, home: home.to_path_buf() })
     }
 
     pub fn of(roots: &[PathBuf], mut dirs: Vec<PathBuf>, steam_appid: Option<u64>, home: &Path) -> Watch {
@@ -1988,7 +1980,7 @@ pub fn process_in(proc_root: &Path, w: &Watch) -> Option<String> {
             let is = |n: &str| n.trim_start_matches('.').to_lowercase().starts_with(program);
             is(&comm) || exe.is_some_and(|n| is(&n))
         };
-        let by_name = w.named.as_ref().is_some_and(|n| called(n.program));
+        let by_name = w.named.as_ref().is_some_and(|n| n.programs.iter().any(|p| called(p)));
         let wine = w.default_prefix.is_some() && comm.starts_with("wine");
         // One that has ended keeps its name until its parent notices, but has no program any more.
         let ended = |exe: &std::io::Result<PathBuf>| {
@@ -2150,7 +2142,7 @@ mod tests {
     #[test]
     fn a_retroarch_or_wine_that_has_ended_is_not_seen() {
         let t = tempfile::tempdir().unwrap();
-        let named = Named { program: "retroarch", home: t.path().into() };
+        let named = Named { programs: vec!["retroarch"], home: t.path().into() };
         let w = Watch { named: Some(named), default_prefix: Some(t.path().into()), ..Default::default() };
         for name in ["retroarch", "wineserver"] {
             let exe = t.path().join(name);
@@ -2191,7 +2183,7 @@ mod tests {
         };
         let home = PathBuf::from("/home/x");
         let w = Watch { dirs: vec!["/nix/store/a-with-cores/bin/retroarch".into()], ..Default::default() };
-        let named = Watch { named: Some(Named { program: "retroarch", home }), ..w.clone() };
+        let named = Watch { named: Some(Named { programs: vec!["retroarch"], home }), ..w.clone() };
         for (n, comm, exe) in [
             ("wrapper", "retroarch", "/nix/store/b-bare/bin/retroarch"),
             ("wrapped", ".retroarch-wrap", "/nix/store/c/bin/.retroarch-wrapped"),
@@ -2209,7 +2201,7 @@ mod tests {
         // PCSX2, for its memory cards.
         let pcsx2 = mk("pcsx2", "AppRun", "/tmp/.mount_z/usr/bin/pcsx2-qt", "/home/x");
         assert_eq!(process_in(&pcsx2, &named), None);
-        let of = Named { program: crate::saves::emu::pcsx2::ID, home: "/home/x".into() };
+        let of = Named { programs: vec!["melonds", "pcsx2"], home: "/home/x".into() };
         assert_eq!(process_in(&pcsx2, &Watch { named: Some(of), ..w }).as_deref(), Some("AppRun"));
     }
 

@@ -81,9 +81,9 @@ pub enum Unplaced {
     Card(String),
     /// The player's own arguments or launch options may put its saves elsewhere.
     Arguments,
-    /// The save folder of RetroArch's settings isn't there. RetroArch would use its usual one, and
-    /// a save left there from before would pass for the newest.
-    Away,
+    /// The save folder of the emulator's settings isn't there: its name. RetroArch would use its usual one,
+    /// and a save left there from before would pass for the newest.
+    Away(String),
 }
 
 impl Unplaced {
@@ -107,9 +107,10 @@ impl Unplaced {
                                     it saves, so Lodestar can't tell where."
                     .into()
             }
-            Unplaced::Away => "The save folder in RetroArch's settings isn't there now. Connect its drive, or choose \
-                               the folder again in RetroArch."
-                .into(),
+            Unplaced::Away(e) => format!(
+                "The save folder in {e}'s settings isn't there now. Connect its drive, or choose the folder again in \
+                 {e}."
+            ),
         }
     }
 }
@@ -142,12 +143,14 @@ pub struct Saves {
     home: HashSet<String>,
     /// Folders (lower case) where the library has another game of its name.
     others: HashSet<String>,
-    /// RetroArch is set to load a save state when it starts.
-    pub loads_state: bool,
+    /// What to know when its saves are restored (that its emulator is set to load a save state).
+    notes: Vec<&'static str>,
     /// It is a memory card ([`card`]), this file. (Not one of `files`: those say that RetroArch writes them.)
     card: Option<SaveFile>,
     /// The programs of its emulator, every install of it: a Flatpak by its folder in `~/.var/app`.
     pub programs: Vec<PathBuf>,
+    /// How the names of these programs start ([`saver::Saver::program`]).
+    pub called: Vec<&'static str>,
 }
 
 const FAMICOM_DISK: &str = "nintendo_famicom_disk";
@@ -259,7 +262,10 @@ impl EmuGame {
         let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else { return out };
         out.card = Some(SaveFile { dir: dir.to_path_buf(), file: name.into(), core: card::CORE });
         match &self.reg {
-            Some(reg) => out.programs = programs(reg, pcsx2::ID),
+            Some(reg) => {
+                out.programs = programs(reg, pcsx2::ID);
+                out.called = vec![pcsx2::SAVER.program];
+            }
             None => out.unplaced = Some(Unplaced::NotLooked),
         }
         out
@@ -303,7 +309,10 @@ impl EmuGame {
                     out.names.extend(started.iter().filter_map(|f| Some(f.file_stem()?.to_str()?.to_string())));
                     let way = Way { game: g, reg, emu: &emu, profile: &profile, e, action: *action, started };
                     match saver::of(&emu.def) {
-                        Some(s) => (s.place)(&way, &mut out),
+                        Some(s) => {
+                            out.called.push(s.program);
+                            (s.place)(&way, &mut out)
+                        }
                         None => Err(Unplaced::Emulator(emu.name.clone())),
                     }
                 }
@@ -317,6 +326,10 @@ impl EmuGame {
         out.names.dedup();
         out.programs.sort();
         out.programs.dedup();
+        out.called.sort();
+        out.called.dedup();
+        out.notes.sort();
+        out.notes.dedup();
         out
     }
 
@@ -386,11 +399,6 @@ fn find_card(card: &SaveFile, guard: &guard::Guard, out: &mut Found) {
 /// Two cores that are one emulator, with the same save files.
 const SAME_SAVES: &[(&str, &str)] = &[("Beetle PSX", "Beetle PSX HW")];
 
-/// Said before a restore, and after one of several games'.
-const LOADS_STATE: &str = "RetroArch is set to load a save state when this game starts, which can bring back other \
-                           progress than the restored saves. To start from them, turn that off first (in RetroArch: \
-                           Settings → Saving → Load State Automatically).";
-
 /// What the installs of the emulator `def` run as.
 fn programs(reg: &Registry, def: &str) -> Vec<PathBuf> {
     let paths = reg.emulators.iter().filter(|e| e.def == def).flat_map(|e| match &e.kind {
@@ -442,7 +450,7 @@ impl Saves {
 
     /// What the player should know when a backup is restored.
     pub fn restore_notes(&self) -> Vec<String> {
-        self.loads_state.then(|| LOADS_STATE.to_string()).into_iter().collect()
+        self.notes.iter().map(|n| n.to_string()).collect()
     }
 
     /// The cores its files are of.

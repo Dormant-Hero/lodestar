@@ -29,7 +29,12 @@ fn only_core(words: &[String]) -> Option<&str> {
 }
 
 /// Its save files are named after the file the game is started from, by the core that plays it.
-pub const SAVER: Saver = Saver { id: "retroarch", place };
+pub const SAVER: Saver = Saver { id: "retroarch", program: "retroarch", place };
+
+/// Said before a restore, and after one of several games'.
+const LOADS_STATE: &str = "RetroArch is set to load a save state when this game starts, which can bring back other \
+                           progress than the restored saves. To start from them, turn that off first (in RetroArch: \
+                           Settings → Saving → Load State Automatically).";
 
 fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
     let Way { reg, emu, profile, e, .. } = way;
@@ -52,9 +57,11 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
         let Some(name) = f.file_stem().and_then(|n| n.to_str()) else { continue };
         let filing = Filing::of(emu, &reg.home, core.library, f);
         if filing.away {
-            return Err(Unplaced::Away);
+            return Err(Unplaced::Away(emu.name.clone()));
         }
-        out.loads_state |= filing.loads_state;
+        if filing.loads_state {
+            out.notes.push(LOADS_STATE);
+        }
         let Some(dir) = filing.dir(core.library, f) else { continue };
         // (A disk's `.ips` or `.ups` is where its core keeps what the player changed, there too.)
         let disk = is_famicom_disk(&e.platform, f);

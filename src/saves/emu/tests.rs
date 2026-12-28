@@ -223,7 +223,7 @@ fn a_save_folder_that_isnt_there_now_is_said() {
     h.save("mGBA/Quest.srm");
     let card = h.home.join("card/saves");
     write(&h.ra.join("retroarch.cfg"), format!("savefile_directory = \"{}\"\n", card.display()).as_bytes());
-    assert_eq!((h.unplaced(), h.found()), (Some(Unplaced::Away), vec![]));
+    assert_eq!((h.unplaced(), h.found()), (Some(Unplaced::Away("RetroArch".into())), vec![]));
     write(&card.join("mGBA/Quest.srm"), b"save");
     assert_eq!((h.unplaced(), h.found()), (None, vec!["card/saves/mGBA/Quest.srm".to_string()]));
 }

@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 pub const ID: &str = "pcsx2";
 
 /// Its games save on memory cards, which are items of their own ([`super::card`]).
-pub const SAVER: Saver = Saver { id: ID, place: |way: &Way, _: &mut Saves| Err(Unplaced::Card(way.emu.name.clone())) };
+pub const SAVER: Saver =
+    Saver { id: ID, program: "pcsx2", place: |way: &Way, _: &mut Saves| Err(Unplaced::Card(way.emu.name.clone())) };
 
 /// Its settings files are never this large.
 const MAX_FILE: u64 = 4 * 1024 * 1024;

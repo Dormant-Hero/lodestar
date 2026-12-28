@@ -12,6 +12,9 @@ use std::path::PathBuf;
 pub struct Saver {
     /// Its id in [`crate::emulation::defs`].
     pub id: &'static str,
+    /// How its program's name starts, in lower case. While one is open, whatever started it, it may write saves.
+    /// (Not the start of another program's: `dolphin` is also a file manager.)
+    pub program: &'static str,
     /// Adds what the game started this way may save. Err: why that can't be told, or not all of it.
     pub place: fn(&Way, &mut Saves) -> Result<(), Unplaced>,
 }
