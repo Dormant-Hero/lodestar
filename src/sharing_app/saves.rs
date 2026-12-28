@@ -247,6 +247,17 @@ impl Exchanges {
         self.open.iter().any(|o| matches!(o, Open::Whose { .. }) && (o.pc(), o.game()) == (pc, game))
     }
 
+    /// The game on `pc` whose saves for `game` are on their way, or wait to be.
+    pub(super) fn coming_for(&self, pc: i64, game: GameId) -> Option<GameId> {
+        let all = self.now.iter().map(|(p, _)| p).chain(self.todo.iter().map(Todo::pair));
+        all.filter(|p| (p.pc, p.here) == (pc, game)).map(|p| p.there).next()
+    }
+
+    /// The game whose saves `pc` is sending: until it has, it answers nothing else.
+    pub(super) fn sent_by(&self, pc: i64) -> Option<GameId> {
+        self.now.as_ref().filter(|(p, s)| p.pc == pc && matches!(s, Stage::Fetch(..))).map(|(p, _)| p.here)
+    }
+
     /// How much of the saves of `game` has come.
     pub(super) fn progress_of(&self, game: GameId) -> Option<(u64, u64)> {
         let (pair, _) = self.now.as_ref().filter(|(p, _)| p.here == game)?;
@@ -667,14 +678,18 @@ impl AppState {
     /// How it went with `pair`.
     fn went(&mut self, pair: &Pair, went: Went) {
         let Pair { pc, here, by, .. } = *pair;
+        // (A start that waits for them says it itself.)
+        let waits = self.sharing.before_play.waits(pc, here);
         if by == By::Click {
-            return self.report(pc, here, went);
+            self.report(pc, here, went.clone());
+            if waits {
+                self.got_before_play(pc, here, &went);
+            }
+            return;
         }
         if let Went::Not(why) = &went {
             log::info!("sharing: new saves not taken by itself ({} characters of reason)", why.len());
         }
-        // (A start that waits for them says it itself.)
-        let waits = by == By::Play && self.sharing.before_play.waits(pc, here);
         self.saves_went(pc, here, &went, waits);
         if waits {
             self.got_before_play(pc, here, &went);

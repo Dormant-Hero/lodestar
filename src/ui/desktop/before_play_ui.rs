@@ -25,8 +25,8 @@ pub(super) fn question(ctx: &egui::Context, st: &mut AppState, pal: &Pal, fam: &
             });
         });
         ui.add_space(8.0);
-        // (Nothing is recommended while it goes on by itself.)
-        let (first, rest) = if q.busy { (None, &q.answers[..]) } else { (q.answers.first(), &q.answers[1..]) };
+        let (first, rest) = q.answers.split_at(usize::from(q.recommends()));
+        let first = first.first();
         let buttons = first.map_or_else(Buttons::default, |(label, _)| Buttons::primary(label, true));
         let cancels = q.answers.iter().any(|(_, a)| *a == Answer::Cancel);
         let f = footer(ui, pal, buttons.cancel(if cancels { "Not now" } else { "Cancel" }), |ui| {

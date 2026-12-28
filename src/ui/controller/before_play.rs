@@ -27,12 +27,9 @@ impl ControllerUi {
             }
             return;
         }
+        let first = q.first();
         let mut m = Menu::new(kind, q.title, items, now).centred().wide();
-        // A button pressed twice must not go on without the saves while they come.
-        let first = if q.busy { Some(Answer::Cancel) } else { q.answers.into_iter().next().map(|(_, a)| a) };
-        if let Some(a) = first {
-            m.select_act(&Act::BeforePlay(a));
-        }
+        m.select_act(&Act::BeforePlay(first));
         self.menus.push(m);
     }
 }

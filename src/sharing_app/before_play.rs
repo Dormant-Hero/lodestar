@@ -30,7 +30,7 @@ struct Asking {
     pc: i64,
     there: GameId,
     said: Said,
-    /// It told of saves that weren't got yet.
+    /// It told of saves that weren't got yet, and that the player didn't go on without.
     heard: bool,
 }
 
@@ -40,7 +40,7 @@ enum Found {
     Newer {
         pc: i64,
         there: GameId,
-        state: State,
+        state: Option<State>,
         before: bool,
     },
     Playing {
@@ -49,6 +49,11 @@ enum Found {
         no: No,
     },
     Away {
+        pc: i64,
+        there: GameId,
+    },
+    /// They are on their way already, or wait to be.
+    Coming {
         pc: i64,
         there: GameId,
     },
@@ -63,11 +68,11 @@ enum Found {
 pub enum Stage {
     /// The other PCs' answers.
     Asking,
-    /// `before`: both had the same once.
+    /// `state`: which, if it said so just now. `before`: both had the same once.
     Newer {
         pc: i64,
         there: GameId,
-        state: State,
+        state: Option<State>,
         before: bool,
     },
     /// Its newest saves aren't written yet, or were just now.
@@ -140,8 +145,25 @@ pub struct Question {
     pub lines: Vec<String>,
     /// Nothing to decide yet.
     pub busy: bool,
-    /// The recommended one first.
+    /// The recommended one first, if one is ([`Question::recommends`]).
     pub answers: Vec<(String, Answer)>,
+}
+
+impl Question {
+    /// Not while it goes on by itself, nor whose saves to use.
+    pub fn recommends(&self) -> bool {
+        !self.busy && !matches!(self.answers.first(), Some((_, Answer::Whose(_))))
+    }
+
+    /// What a button does that is pressed once more than was meant: nothing is replaced by it that the player didn't
+    /// choose, and no wait is cut short.
+    pub fn first(&self) -> Answer {
+        match self.answers.first() {
+            Some((_, a)) if self.recommends() => a.clone(),
+            Some(_) if !self.busy => Answer::Whose(Answered::Later),
+            _ => Answer::Cancel,
+        }
+    }
 }
 
 impl BeforePlay {
@@ -200,20 +222,31 @@ impl AppState {
             start.found.push_back(Found::Open { pc: pc.id });
             return;
         }
+        if let Some(there) = self.sharing.exchanges.coming_for(pc.id, start.id) {
+            start.found.push_back(Found::Coming { pc: pc.id, there });
+            return;
+        }
         let Some(There { there, known, heard, connected }) = self.shared_with(pc, start.id) else { return };
-        let asker = self.asker(pc.id).filter(|_| connected);
-        match asker {
+        let without = self.sharing.before_play.without.get(&(pc.id, there));
+        let heard = heard.is_some_and(|digest| without != Some(&digest));
+        match self.asker(pc.id).filter(|_| connected) {
+            // (It sends another game's: it wouldn't answer in time.)
+            Some(_) if heard && self.sharing.exchanges.sent_by(pc.id).is_some() => {
+                start.found.push_back(self.told_of(start.id, pc.id, there));
+            }
             Some(asker) => {
                 let said = asker.newer(there, known);
-                start.asking.push(Asking { pc: pc.id, there, said, heard: heard.is_some() });
+                start.asking.push(Asking { pc: pc.id, there, said, heard });
             }
-            None => {
-                let without = self.sharing.before_play.without.get(&(pc.id, there));
-                if heard.is_some_and(|digest| without != Some(&digest)) {
-                    start.found.push_back(Found::Away { pc: pc.id, there });
-                }
-            }
+            None if heard => start.found.push_back(Found::Away { pc: pc.id, there }),
+            None => {}
         }
+    }
+
+    /// The PC `pc` told of newer saves, and doesn't say more now.
+    fn told_of(&self, id: GameId, pc: i64, there: GameId) -> Found {
+        let before = self.game_note(pc, id, there).is_some_and(|n| !n.apart);
+        Found::Newer { pc, there, state: None, before }
     }
 
     /// Each frame while sharing is on.
@@ -247,8 +280,13 @@ impl AppState {
                 Some(Err(Not::No(no @ (No::Running | No::JustChanged)))) => {
                     start.found.push_back(Found::Playing { pc, there, no });
                 }
-                // (It said it has some, and doesn't answer.)
-                None | Some(Err(Not::Connected)) if heard => start.found.push_back(Found::Away { pc, there }),
+                // (It said it has some, and has gone since …)
+                Some(Err(Not::Connected)) if heard => start.found.push_back(Found::Away { pc, there }),
+                None if heard && self.asker(pc).is_none() => start.found.push_back(Found::Away { pc, there }),
+                // (… or is busy.)
+                None | Some(Err(Not::No(No::Busy | No::Failed))) if heard => {
+                    start.found.push_back(self.told_of(start.id, pc, there));
+                }
                 Some(Err(_)) | None => {}
             }
         }
@@ -268,7 +306,7 @@ impl AppState {
             return None;
         }
         let before = self.game_note(pc, id, there).is_some_and(|n| !n.apart);
-        Some(Found::Newer { pc, there, state, before })
+        Some(Found::Newer { pc, there, state: Some(state), before })
     }
 
     fn late_answers(&mut self) {
@@ -292,6 +330,10 @@ impl AppState {
         let takes = |pc: i64| self.sharing.pcs.iter().any(|p| p.id == pc && p.takes);
         start.stage = match start.found.pop_front() {
             None => return self.start_now(start),
+            Some(Found::Coming { pc, there }) => {
+                self.get_before_play(start.id, pc, there);
+                Stage::Getting { pc }
+            }
             Some(Found::Newer { pc, there, .. }) if takes(pc) => {
                 self.get_before_play(start.id, pc, there);
                 Stage::Getting { pc }
@@ -340,8 +382,8 @@ impl AppState {
     pub(crate) fn answer_before_play(&mut self, answer: &Answer) {
         let Some(start) = &self.sharing.before_play.start else { return };
         let (id, stage) = (start.id, start.stage.clone());
-        // (Being put in their place: that ends in a moment, and then the game starts.)
-        if self.sharing.exchanges.taking_for(id).is_some() {
+        // (Being put in their place: that ends in a moment, and then the game starts, unless it isn't to any more.)
+        if *answer != Answer::Cancel && self.sharing.exchanges.taking_for(id).is_some() {
             return;
         }
         match (answer, stage) {
@@ -394,7 +436,12 @@ impl AppState {
         let on = |pc: &i64| self.pc_named(*pc);
         let play = |label: &str| (label.to_string(), Answer::Play);
         let not_now = || ("Not now".to_string(), Answer::Cancel);
-        let (stage, title, lines, busy, answers) = match &start.stage {
+        // (The question is gone when they are got anew, as when that PC offers them.)
+        let stage = match &start.stage {
+            Stage::Whose { pc } if self.whose_shown(*pc, game).is_none() => &Stage::Getting { pc: *pc },
+            stage => stage,
+        };
+        let (stage, title, lines, busy, answers) = match stage {
             Stage::Asking => {
                 if start.since.elapsed() < AT_ONCE {
                     return None;
@@ -406,8 +453,11 @@ impl AppState {
             Stage::Newer { pc, state, before, .. } => {
                 let pc = on(pc);
                 let newer = if *before { "newer saves" } else { "saves" };
-                let files = if state.files == 1 { "1 file".into() } else { format!("{} files", state.files) };
-                let line = format!("{files}, {}. What is here is backed up first.", size_label(state.bytes));
+                let size = state.as_ref().map_or(String::new(), |s| {
+                    let files = if s.files == 1 { "1 file".into() } else { format!("{} files", s.files) };
+                    format!("{files}, {}. ", size_label(s.bytes))
+                });
+                let line = format!("{size}What is here is backed up first.");
                 let get = ("Get them and play".to_string(), Answer::Get);
                 (1, format!("{pc} has {newer} of {name}"), vec![line], false, vec![get, play("Play without them")])
             }
@@ -426,6 +476,7 @@ impl AppState {
                 (3, format!("{pc} has newer saves of {name}"), vec![line], false, vec![play("Play anyway"), not_now()])
             }
             Stage::Getting { pc } => {
+                let other = self.sharing.exchanges.sent_by(*pc).filter(|g| *g != game);
                 let pc = on(pc);
                 if self.sharing.exchanges.taking_for(game).is_some() {
                     let line = "The game starts right after.".to_string();
@@ -435,7 +486,10 @@ impl AppState {
                         Some((n, of)) => {
                             format!("{} of {}. The game starts right after.", size_label(n), size_label(of))
                         }
-                        None => "The game starts right after.".into(),
+                        None => match other {
+                            Some(g) => format!("Those of {} come first.", self.name_of(g)),
+                            None => "The game starts right after.".into(),
+                        },
                     };
                     (5, format!("Getting the saves from {pc}…"), vec![line], true, vec![play("Play now")])
                 }

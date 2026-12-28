@@ -1,4 +1,5 @@
 use super::super::by_itself::tests::{QUEST, news, stands};
+use super::super::saves::Which;
 use super::super::saves::tests::{GAMES, Two, id, pc, read, save};
 use super::*;
 use crate::config::OneGameAtATime;
@@ -239,6 +240,91 @@ fn play_now_goes_on_without_them() {
     }
 }
 
+/// Not wanted any more while they are being put in their place: they are, and the game doesn't start.
+#[test]
+fn cancel_counts_while_the_saves_are_put_in_their_place() {
+    let mut t = two();
+    let (from, quest) = (pc(&t.lap).id, id(&t.lap, QUEST));
+    t.lap.take_from(from, true);
+    on_desk(&t, "one");
+    play(&mut t.lap, QUEST);
+    assert!(t.until(|t| t.lap.sharing.exchanges.taking_for(quest).is_some()));
+    // (Only that one: there is nothing to go on without.)
+    t.lap.answer_before_play(&Answer::Play);
+    assert!(t.lap.before_play_question().is_some_and(|q| q.busy && q.first() == Answer::Cancel));
+    t.lap.answer_before_play(&Answer::Cancel);
+    assert_eq!(t.lap.before_play_question(), None);
+    t.settle();
+    t.for_a_while(Duration::from_millis(200));
+    assert_eq!((starts(&mut t.lap, QUEST), has(&t.lap).as_deref()), (0, Some("one")));
+}
+
+/// They come already as Play is pressed: the start waits for them, and that PC isn't said to be away.
+#[test]
+fn a_start_waits_for_saves_that_are_on_their_way() {
+    let mut t = two();
+    let (from, quest) = (pc(&t.lap).id, id(&t.lap, QUEST));
+    t.lap.take_from(from, true);
+    for (n, by) in [By::News, By::Click].into_iter().enumerate() {
+        let text = format!("there {n}");
+        on_desk(&t, &text);
+        let pair = Pair { pc: from, here: quest, there: id(&t.desk, QUEST), one: false, by, again: 0 };
+        t.lap.sharing.exchanges.add(Todo::Get(pair));
+        assert!(t.until(|t| t.lap.sharing.exchanges.sent_by(from) == Some(quest)));
+        play(&mut t.lap, QUEST);
+        t.lap.poll_sharing();
+        assert!(t.lap.before_play_question().is_some_and(|q| q.busy && q.title.starts_with("Getting the saves")));
+        assert_eq!(starts(&mut t.lap, QUEST) as usize, n);
+        assert!(t.until(|t| t.lap.sharing.before_play.start.is_none()));
+        assert_eq!((starts(&mut t.lap, QUEST) as usize, has(&t.lap)), (n + 1, Some(text)));
+        t.settle();
+    }
+}
+
+/// That PC is sending another game's saves and can't answer in time. It told of this game's: they are offered.
+#[test]
+fn a_pc_that_sends_another_games_saves_isnt_away() {
+    let mut t = two();
+    let (from, quest, racer) = (pc(&t.lap).id, id(&t.lap, QUEST), id(&t.lap, "Racer"));
+    on_desk(&t, "one");
+    save(&t.desk, "racer", "slot.sav", "one");
+    t.played(QUEST);
+    assert!(t.until(|t| news(&t.lap) == [quest]));
+    t.lap.get_saves(from, Which::Game(racer));
+    assert!(t.until(|t| t.lap.sharing.exchanges.sent_by(from) == Some(racer)));
+    play(&mut t.lap, QUEST);
+    t.lap.poll_sharing();
+    let (title, answers) = asked(&t.lap).unwrap();
+    assert_eq!(title, "Desktop has saves of Made-up Quest");
+    assert_eq!(answers, ["Get them and play", "Play without them"]);
+    t.lap.answer_before_play(&Answer::Get);
+    assert_eq!(t.lap.before_play_question().unwrap().lines, ["Those of Racer come first."]);
+    assert!(t.until(|t| t.lap.sharing.before_play.start.is_none()));
+    assert_eq!((starts(&mut t.lap, QUEST), has(&t.lap).as_deref()), (1, Some("one")));
+    t.settle();
+    assert_eq!(read(&t.lap, "racer", "slot.sav").as_deref(), Some("one"));
+}
+
+/// Whose saves to use is asked before the start, and they are got anew by a click meanwhile: the start goes on.
+#[test]
+fn a_question_that_is_asked_anew_keeps_the_start() {
+    let mut t = two();
+    let (from, quest) = (pc(&t.lap).id, id(&t.lap, QUEST));
+    t.lap.take_from(from, true);
+    on_desk(&t, "there");
+    save(&t.lap, "quest", "slot.sav", "here");
+    play(&mut t.lap, QUEST);
+    wait_for_question(&mut t);
+    let q = t.lap.before_play_question().unwrap();
+    assert!(!q.recommends() && q.first() == Answer::Whose(Answered::Later), "nothing is chosen by a second press");
+    // (The same on both by now.)
+    save(&t.lap, "quest", "slot.sav", "there");
+    t.lap.get_saves(from, Which::Game(quest));
+    assert!(t.lap.before_play_question().is_some_and(|q| q.busy));
+    assert!(t.until(|t| t.lap.sharing.before_play.start.is_none()));
+    assert_eq!(starts(&mut t.lap, QUEST), 1);
+}
+
 /// How Play was asked for is kept over the question: here a command of its own, as for Play in a window.
 #[test]
 fn the_way_it_was_to_start_is_kept_and_nothing_is_asked_twice() {
@@ -256,7 +342,7 @@ fn the_way_it_was_to_start_is_kept_and_nothing_is_asked_twice() {
     assert_eq!(has(&t.lap).as_deref(), Some("one"));
     assert!(t.until(|_| made[0].exists()));
     t.lap.launcher.pretend_ended(quest);
-    // Meanwhile another game runs: that was asked about before, and isn't again.
+    // Another game runs by now: whether two may was looked at when Play was pressed, and isn't again.
     on_desk(&t, "two");
     t.lap.start_game_as(quest, None, spec(1));
     wait_for_question(&mut t);
