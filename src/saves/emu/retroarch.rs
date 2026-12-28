@@ -29,7 +29,7 @@ fn only_core(words: &[String]) -> Option<&str> {
 }
 
 /// Its save files are named after the file the game is started from, by the core that plays it.
-pub const SAVER: Saver = Saver { id: "retroarch", program: "retroarch", place };
+pub const SAVER: Saver = Saver { id: "retroarch", name: "RetroArch", program: "retroarch", place };
 
 /// Said before a restore, and after one of several games'.
 const LOADS_STATE: &str = "RetroArch is set to load a save state when this game starts, which can bring back other \

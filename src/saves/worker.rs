@@ -1119,7 +1119,10 @@ impl Restoring<'_> {
             if as_seen { Ok(()) } else { Err(one_game::CHANGED.into()) }
         };
         // The backup is read again and checked by the restore: it must still be the same one.
-        let guard = game.emu.as_ref().map(super::emu::guard::Guard::of);
+        let guard = game.emu.as_ref().map(|e| {
+            let saves = places.emu.clone().unwrap_or_default();
+            super::emu::guard::Guard::of(e, &saves)
+        });
         let place = |i: &archive::Index| {
             if i.roots != index.roots || i.files != index.files {
                 return Err(restore::Error::Unreadable("it changed while it was read".into()));
@@ -1791,7 +1794,8 @@ fn back_up_found(
     };
     // An emulated game: never a ROM, BIOS file or key, whatever found it.
     if let Some(e) = &g.emu {
-        let refused: usize = plan.roots.iter_mut().map(|r| e.keep_allowed(&r.path, &mut r.files)).sum();
+        let saves = l.emu.clone().unwrap_or_default();
+        let refused: usize = plan.roots.iter_mut().map(|r| e.keep_allowed(&saves, &r.path, &mut r.files)).sum();
         if refused > 0 {
             log::info!("save backups: {}: {refused} file(s) left out: not saves", g.game.name);
         }

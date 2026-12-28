@@ -66,7 +66,7 @@ fn game(home: &Path) -> EmuGame {
 #[test]
 fn a_games_own_files_are_refused_whatever_they_are_named() {
     let t = tempfile::tempdir().unwrap();
-    let g = Guard::of(&game(t.path()));
+    let g = Guard::of(&game(t.path()), &Saves::default());
     let roms = t.path().join("roms/saturn");
     for f in ["Quest.cue", "Quest (Track 1).bin", "Quest.srm", "Quest (Demo).sav"] {
         assert_eq!(g.refuses(&roms.join(f)), Some(Refused::GameFile), "{f}");
@@ -99,7 +99,7 @@ fn a_games_own_files_are_refused_whatever_they_are_named() {
 #[test]
 fn keys_and_settings_are_refused_by_name_alone() {
     let t = tempfile::tempdir().unwrap();
-    let g = Guard::of(&game(t.path()));
+    let g = Guard::of(&game(t.path()), &Saves::default());
     // None of them is there, so nothing was opened to tell.
     for f in ["prod.keys", "TITLE.KEYS", "keys.txt", "Game.rap", "boot9.bin", "retroarch.cfg", "secrets.ini"] {
         assert_eq!(g.refuses(&t.path().join("saves").join(f)), Some(Refused::Private), "{f}");
@@ -109,7 +109,7 @@ fn keys_and_settings_are_refused_by_name_alone() {
 #[test]
 fn bios_files_are_refused_by_name_and_by_content() {
     let t = tempfile::tempdir().unwrap();
-    let g = Guard::of(&game(t.path()));
+    let g = Guard::of(&game(t.path()), &Saves::default());
     let saves = t.path().join("saves");
     assert_eq!(g.refuses(&saves.join("SCPH5501.bin")), Some(Refused::Bios));
     // A PS2 BIOS named like a save: told by what is in it. (Its list of files, at 1024, puts
@@ -126,7 +126,7 @@ fn bios_files_are_refused_by_name_and_by_content() {
 #[test]
 fn firmware_and_key_folders_are_closed_and_a_save_folder_beside_them_isnt() {
     let t = tempfile::tempdir().unwrap();
-    let g = Guard::of(&game(t.path()));
+    let g = Guard::of(&game(t.path()), &Saves::default());
     let app = t.path().join(".var/app");
     for f in [
         "dev.eden_emu.eden/data/eden/keys/Quest.srm",
@@ -146,7 +146,7 @@ fn firmware_and_key_folders_are_closed_and_a_save_folder_beside_them_isnt() {
 fn too_large_links_and_an_unknown_library_are_refused() {
     let t = tempfile::tempdir().unwrap();
     let mut e = game(t.path());
-    let g = Guard::of(&e);
+    let g = Guard::of(&e, &Saves::default());
     let save = write(&t.path().join("saves/Quest.srm"), b"save");
     assert_eq!(g.refuses(&save), None);
     let link = t.path().join("saves/Link.srm");
@@ -156,7 +156,7 @@ fn too_large_links_and_an_unknown_library_are_refused() {
     fs::File::create(&big).unwrap().set_len(LARGEST + 1).unwrap();
     assert_eq!(g.refuses(&big), Some(Refused::TooLarge));
     e.roms = None;
-    assert_eq!(Guard::of(&e).refuses(&save), Some(Refused::Unchecked));
+    assert_eq!(Guard::of(&e, &Saves::default()).refuses(&save), Some(Refused::Unchecked));
 }
 
 /// ParaLLEl N64's save of a 64DD game holds the whole disk: larger than any other save.
@@ -176,12 +176,12 @@ fn only_a_nintendo_64_save_may_be_as_large_as_a_64dd_disk() {
             .is_ok()
     };
     let srm = sized("Quest.srm", DISK_AND_SAVES);
-    assert_eq!(Guard::of(&e).refuses(&srm), Some(Refused::TooLarge), "a Saturn game");
-    assert!(!back(&Guard::of(&e), "New.srm", DISK_AND_SAVES));
+    assert_eq!(Guard::of(&e, &Saves::default()).refuses(&srm), Some(Refused::TooLarge), "a Saturn game");
+    assert!(!back(&Guard::of(&e, &Saves::default()), "New.srm", DISK_AND_SAVES));
     let mut n64 = (*e.game).clone();
     n64.emu.as_mut().unwrap().platform = "nintendo_64".into();
     e.game = Arc::new(n64);
-    let g = Guard::of(&e);
+    let g = Guard::of(&e, &Saves::default());
     assert_eq!(g.refuses(&srm), None);
     assert!(back(&g, "Quest.srm", DISK_AND_SAVES));
     assert_eq!(g.refuses(&sized("Quest.srm", LARGEST_N64 + 1)), Some(Refused::TooLarge));
@@ -192,7 +192,7 @@ fn only_a_nintendo_64_save_may_be_as_large_as_a_64dd_disk() {
 #[test]
 fn a_backup_that_would_write_over_a_game_or_key_is_refused() {
     let t = tempfile::tempdir().unwrap();
-    let g = Guard::of(&game(t.path()));
+    let g = Guard::of(&game(t.path()), &Saves::default());
     let root = |p: &str| RootRec { path: t.path().join(p).to_string_lossy().into_owned(), ..Default::default() };
     let file = |rel: &str, size| FileRec { rel: rel.into(), size, ..Default::default() };
     assert!(g.allows_restore(&[root("saves")], &[file("Quest.srm", 4)]).is_ok());

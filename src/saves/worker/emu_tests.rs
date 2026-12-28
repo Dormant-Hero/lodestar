@@ -1,7 +1,7 @@
 //! Emulated games' saves backed up and restored by whole jobs, in a made-up home with RetroArch.
 
 use super::*;
-use crate::saves::emu::tests::{Home, home, write};
+use crate::saves::emu::tests::{Home, home, madeup_home, write};
 use std::fs;
 
 fn quest() -> Home {
@@ -836,4 +836,46 @@ fn a_folder_card_that_cant_be_read_is_not_replaced() {
     std::os::unix::fs::symlink("/dev/null", dir.join("BASLUS-12345QUEST/link")).unwrap();
     assert!(restore_card(&h, &card, &b).unwrap_err().contains("can't be read"));
     assert_eq!(read(&dir.join("BASLUS-12345QUEST/save")), "q2");
+}
+
+/// An emulator with a folder for each save, by whole jobs: only the game's folders, all of what is in them.
+#[test]
+fn a_folder_of_the_games_own_comes_back_and_no_other() {
+    let mut h = madeup_home();
+    let saves = h.home.join("MadeUp/SAVES");
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let b = newest(&h);
+    assert_eq!((b.files, archive::read_index(&b.path).unwrap().cores), (3, vec!["MadeUp".to_string()]));
+    assert_eq!(back_up_now(&h, Kind::Timed), Outcome::Same);
+    let (own, other) = (saves.join("TEST12345DATA00/PARAM.SFO"), saves.join("TEST54321DATA00/PARAM.SFO"));
+    fs::write(&own, b"worse").unwrap();
+    fs::write(&other, b"played on").unwrap();
+    fs::remove_dir_all(saves.join("TEST12345SYS")).unwrap();
+    assert_eq!(view(&h).changed, Some(true));
+    restore_now(&h, b.path.clone()).unwrap();
+    assert_eq!((read(&own), read(&other)), ("save".into(), "played on".into()));
+    assert_eq!(read(&saves.join("TEST12345SYS/a.iso")), "save");
+    // On a new computer nothing is there yet.
+    fs::remove_dir_all(h.home.join("MadeUp")).unwrap();
+    restore_now(&h, b.path.clone()).unwrap();
+    assert!(read(&own) == "save" && !other.exists());
+    // Another game's number: nothing is put anywhere.
+    h.game.emu.as_mut().unwrap().serial = Some("TEST99999".into());
+    fs::write(&own, b"since").unwrap();
+    let why = restore_now(&h, b.path).unwrap_err();
+    assert!(why.contains("can't tell where Quest's saves"), "{why}");
+    assert_eq!(read(&own), "since");
+}
+
+/// A backup of one emulator's saves isn't put where another's are.
+#[test]
+fn a_restore_names_the_emulator_the_saves_were_made_with() {
+    let h = madeup_home();
+    back_up_now(&h, Kind::Manual);
+    let index = archive::read_index(&newest(&h).path).unwrap();
+    let saves = h.info().emu.unwrap().saves(&[]);
+    let files: Vec<PathBuf> = index.files.iter().map(|f| f.rel.clone().into()).collect();
+    assert!(saves.place(Path::new("/gone"), &files, &["MadeUp".into()]).is_ok());
+    let why = saves.place(Path::new("/gone"), &files, &["PCSX2".into()]).unwrap_err();
+    assert!(why.contains("made with PCSX2.") && why.contains("starts with MadeUp now"), "{why}");
 }

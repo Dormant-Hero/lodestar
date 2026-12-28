@@ -471,3 +471,69 @@ fn cores_are_found_by_their_files_name() {
     }
     assert_eq!(cores::of("/c/mgba_libretro.dll").map(|c| c.library), Some("mGBA"));
 }
+
+/// An emulator that keeps a folder for each save, named after the game's number. (In PPSSPP's place, which has a
+/// profile for the game.)
+fn made_up() -> saver::Saver {
+    fn place(way: &saver::Way, out: &mut Saves) -> Result<(), Unplaced> {
+        way.unmoved(|a| a.starts_with("--saves"))?;
+        let id = way.e.serial.clone().unwrap_or_default();
+        let dir = real(&way.reg.home.join("MadeUp/SAVES"));
+        out.sets.push(SaveSet::new(dir, "{id}*", &id, "MadeUp").ok_or(Unplaced::Arguments)?);
+        Ok(())
+    }
+    saver::Saver { id: "ppsspp", name: "MadeUp", program: "madeup", place }
+}
+
+/// A game of [`made_up`]'s, with a save of its own and one of another game.
+pub(crate) fn madeup_home() -> Home {
+    saver::MADE_UP.set(Some(made_up()));
+    let mut h = home("sony_psp", "psp/Quest.iso", &[]);
+    let kind = InstallKind::Binary { path: h.home.join("bin/madeup") };
+    let e = &mut h.reg.emulators[0];
+    (e.id, e.def, e.name, e.kind) = ("madeup".into(), "ppsspp".into(), "MadeUp".into(), kind);
+    h.game.emu.as_mut().unwrap().serial = Some("TEST12345".into());
+    h.game.source_id = "quest".into();
+    for f in
+        ["TEST12345DATA00/PARAM.SFO", "TEST12345DATA00/setup.ini", "TEST12345SYS/a.iso", "TEST54321DATA00/PARAM.SFO"]
+    {
+        write(&h.home.join("MadeUp/SAVES").join(f), b"save");
+    }
+    h
+}
+
+#[test]
+fn a_save_set_has_only_what_is_named_after_the_game() {
+    let dir = || PathBuf::from("/s");
+    for (names, id) in [("{id}*", ""), ("{id}*", "AB"), ("{id}", "*"), ("{id}", "../../a"), ("*", "TEST12345")] {
+        assert_eq!(SaveSet::new(dir(), names, id, "MadeUp"), None, "{names} {id}");
+    }
+    let set = |names| SaveSet::new(dir(), names, "TEST12345", "MadeUp").unwrap();
+    let has = |names, f: &str| set(names).has(Path::new(f));
+    assert!(has("{id}*", "/s/TEST12345DATA/x/y") && has("{id}*", "/s/TEST12345/x"));
+    for f in ["/s/TEST1234/x", "/s/OTHER/TEST12345/x", "/s", "/TEST12345/x", "/s/TEST12345/../OTHER/x"] {
+        assert!(!has("{id}*", f), "{f}");
+    }
+    assert!(has("*/{id}", "/s/user/TEST12345/x") && !has("*/{id}", "/s/user/OTHER/x"));
+    assert!(has("??-{id}-*.gci", "/s/01-TEST12345-a.gci") && !has("??-{id}-*.gci", "/s/01-OTHER-a.gci"));
+}
+
+#[test]
+fn a_folder_of_the_games_own_is_taken_whole() {
+    let mut h = madeup_home();
+    let its = ["DATA00/PARAM.SFO", "DATA00/setup.ini", "SYS/a.iso"].map(|f| format!("MadeUp/SAVES/TEST12345{f}"));
+    assert_eq!((h.found(), h.unplaced()), (its.to_vec(), None));
+    // A key is never in a backup, nor a link followed.
+    write(&h.home.join("MadeUp/SAVES/TEST12345SYS/prod.keys"), b"key");
+    std::os::unix::fs::symlink(h.home.join("roms"), h.home.join("MadeUp/SAVES/TEST12345LINK")).unwrap();
+    assert_eq!((h.found(), h.locate().found.refused), (its.to_vec(), 1));
+    // Left out by the player.
+    h.off = vec![h.home.join("MadeUp/SAVES/TEST12345DATA00")];
+    assert_eq!(h.found(), its[2..]);
+    // Its number isn't known, or the saves are somewhere else.
+    h.reg.emulators[0].args = "--saves=/elsewhere".into();
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Arguments)));
+    h.reg.emulators[0].args.clear();
+    h.game.emu.as_mut().unwrap().serial = None;
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Arguments)));
+}

@@ -8,7 +8,7 @@ use crate::emulation::registry::{self, Registry};
 use crate::emulation::{platforms, roms};
 use crate::model::{ActionKind, EmuRef, Game, GameAction};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 pub mod card;
@@ -126,10 +126,51 @@ pub struct SaveFile {
     pub core: &'static str,
 }
 
+/// Saves whose files a game names itself, told by where they are: a folder for each game, or for each of its saves,
+/// named after its number. All that is in it is the game's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaveSet {
+    /// Below the folder a backup names, which other games' saves are in too.
+    pattern: Pattern,
+    /// The emulator that writes them ([`saver::Saver::name`]).
+    core: &'static str,
+}
+
+impl SaveSet {
+    /// The folders or files `names` below `dir` (links in it followed: [`real`]), with the game's number for `{id}`:
+    /// "{id}*", "*/{id}". None when that isn't a whole number no other game has: `names` would be every game's.
+    #[cfg_attr(not(test), expect(dead_code))] // Until the first emulator uses it.
+    pub fn new(dir: PathBuf, names: &str, id: &str, core: &'static str) -> Option<SaveSet> {
+        let whole = id.len() >= 4 && id.chars().all(|c| c.is_ascii_alphanumeric());
+        (whole && names.contains("{id}"))
+            .then(|| SaveSet { pattern: Pattern::new(dir, &names.replace("{id}", id), false), core })
+    }
+
+    pub fn dir(&self) -> &PathBuf {
+        &self.pattern.base
+    }
+
+    /// `file` (there or not) is one of them.
+    pub fn has(&self, file: &Path) -> bool {
+        // (`..` would lead out of it.)
+        let plain = file.components().all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
+        plain && self.pattern.takes(file)
+    }
+
+    /// Those that are there, by their places in [`SaveSet::dir`], and what went wrong (`skip`: never looked at).
+    fn find(&self, skip: Vec<PathBuf>) -> (Vec<PathBuf>, Found) {
+        let mut there = Found { skip, ..Default::default() };
+        walk::walk(&self.pattern, &[], &mut there);
+        let files = there.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f)));
+        (files.filter_map(|f| Some(f.strip_prefix(self.dir()).ok()?.to_path_buf())).collect(), there)
+    }
+}
+
 /// What is known of where an emulated game saves.
 #[derive(Clone, Debug, Default)]
 pub struct Saves {
     pub files: Vec<SaveFile>,
+    pub sets: Vec<SaveSet>,
     /// Why Play's own way isn't among them.
     pub unplaced: Option<Unplaced>,
     /// The names its files are started under, without their endings.
@@ -227,9 +268,10 @@ impl EmuGame {
         files.iter().any(whole).then(|| said.to_string())
     }
 
-    /// Take out of `files` (in the folder `root`) what may not be in a backup: how many.
-    pub fn keep_allowed(&self, root: &Path, files: &mut Vec<PathBuf>) -> usize {
-        let guard = guard::Guard::of(self);
+    /// Take out of `files` (in the folder `root`) what may not be in a backup: how many. `saves`: where the
+    /// game's are.
+    pub fn keep_allowed(&self, saves: &Saves, root: &Path, files: &mut Vec<PathBuf>) -> usize {
+        let guard = guard::Guard::of(self, saves);
         let before = files.len();
         files.retain(|f| guard.refuses(&root.join(f)).is_none());
         before - files.len()
@@ -337,7 +379,7 @@ impl EmuGame {
     /// like the game. Never one the last check refuses, nor one the player left out (`off`; in a
     /// folder of their own, it counts).
     pub fn find(&self, saves: &Saves, off: &[PathBuf], out: &mut Found) {
-        let guard = guard::Guard::of(self);
+        let guard = guard::Guard::of(self, saves);
         if let Some(card) = &saves.card
             && walk::kind_of(&card.dir.join(&card.file)) == Kind::Dir
         {
@@ -364,6 +406,13 @@ impl EmuGame {
             if !off.iter().any(|o| dir.join(file).starts_with(o)) {
                 one(dir, file, out);
             }
+        }
+        for set in &saves.sets {
+            let (files, mut there) = set.find(out.skip.iter().chain(off).cloned().collect());
+            files.iter().for_each(|f| one(set.dir(), f, out));
+            out.too_many |= there.too_many;
+            out.unread.append(&mut there.unread);
+            out.skipped.append(&mut there.skipped);
         }
         for p in &saves.own {
             let mut there =
@@ -444,6 +493,7 @@ impl Saves {
     /// `file` (there or not) is one of the game's save files.
     pub fn holds(&self, file: &Path) -> bool {
         self.all_files().any(|f| f.dir.join(&f.file) == file)
+            || self.sets.iter().any(|s| s.has(file))
             || self.on_card(file)
             || self.own.iter().any(|o| o == file || self.owns(o, file))
     }
@@ -455,7 +505,8 @@ impl Saves {
 
     /// The cores its files are of.
     pub fn cores(&self) -> Vec<String> {
-        let mut v: Vec<String> = self.all_files().map(|f| f.core.to_string()).collect();
+        let all = self.all_files().map(|f| f.core).chain(self.sets.iter().map(|s| s.core));
+        let mut v: Vec<String> = all.map(str::to_string).collect();
         v.sort();
         v.dedup();
         v
@@ -480,20 +531,28 @@ impl Saves {
             then.iter().any(|t| t == now || pair(t))
         };
         let mut dirs: Vec<(&PathBuf, &str)> = self.files.iter().map(|f| (&f.dir, f.core)).collect();
+        dirs.extend(self.sets.iter().map(|s| (s.dir(), s.core)));
         dirs.sort();
         dirs.dedup();
-        let has = |dir: &PathBuf, file: &PathBuf| self.files.iter().any(|f| f.dir == *dir && f.file == *file);
+        let has = |dir: &PathBuf, file: &PathBuf| {
+            self.files.iter().any(|f| f.dir == *dir && f.file == *file)
+                || self.sets.iter().any(|s| s.dir() == dir && s.has(&dir.join(file)))
+        };
         dirs.retain(|(d, _)| !files.is_empty() && files.iter().all(|f| has(d, f)));
         let other = dirs.iter().find(|(_, c)| !reads(c)).map(|(_, c)| *c);
         let mut dirs: Vec<&PathBuf> = dirs.into_iter().filter(|(_, c)| reads(c)).map(|(d, _)| d).collect();
         dirs.dedup();
         match (dirs.as_slice(), other, &self.unplaced) {
             ([one], ..) => Ok(one.to_path_buf()),
-            ([], Some(now), _) if !then.is_empty() => Err(format!(
-                "They were made with RetroArch's {} core. The game starts with {now} now, which may not read them: \
-                 choose the other core for it again (Edit → Installation), then restore.",
-                then.join(" or ")
-            )),
+            ([], Some(now), _) if !then.is_empty() => {
+                let then: Vec<String> = then.iter().map(|t| saver::said(t)).collect();
+                Err(format!(
+                    "They were made with {}. The game starts with {} now, which may not read them: choose the other \
+                     one for it again (Edit → Installation), then restore.",
+                    then.join(" or "),
+                    saver::said(now)
+                ))
+            }
             (_, _, Some(why)) => Err(why.line()),
             _ => Err("The game's saves have other names now: its game file isn't the one it was then.".into()),
         }
@@ -501,7 +560,7 @@ impl Saves {
 
     /// The folders its saves may be in.
     pub fn dirs(&self) -> impl Iterator<Item = &PathBuf> {
-        self.all_files().map(|f| &f.dir).chain(&self.own)
+        self.all_files().map(|f| &f.dir).chain(self.sets.iter().map(SaveSet::dir)).chain(&self.own)
     }
 
     /// `file` is the game's in `folder`, one the player added for it: named like it, and in no folder

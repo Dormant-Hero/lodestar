@@ -102,8 +102,9 @@ pub fn gather(g: &GameInfo, env: &Env, m: Option<&Manifest>, backed: &[CloudSour
     }
     let mut whole = roots_in(g, env, &l);
     if let Some(e) = &g.emu {
+        let saves = l.emu.clone().unwrap_or_default();
         for r in &mut whole {
-            e.keep_allowed(&r.path, &mut r.files);
+            e.keep_allowed(&saves, &r.path, &mut r.files);
         }
         whole.retain(|r| !r.files.is_empty());
         let files: Vec<PathBuf> = whole.iter().flat_map(|r| r.files.iter().map(|f| r.path.join(f))).collect();
