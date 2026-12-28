@@ -1,0 +1,151 @@
+use super::super::tests::{Home, home, unread_settings_are_said, write};
+use super::*;
+use crate::emulation::detect::InstallKind;
+
+fn quest(id: &str, kind: impl Fn(&Path) -> InstallKind) -> Home {
+    let mut h = home("nintendo_gamecube", "gc/Quest.iso", &[]);
+    h.install("dolphin", "Dolphin", kind(&h.home));
+    h.game.emu.as_mut().unwrap().serial = Some(id.into());
+    h
+}
+
+fn native(home: &Path) -> InstallKind {
+    InstallKind::Binary { path: home.join("bin/dolphin-emu") }
+}
+
+fn gci(code: &str) -> Vec<u8> {
+    [code.as_bytes(), &[0; 0x3c], &[7; 0x2000]].concat()
+}
+
+/// Saves of the game GTSE and another's in `dir`; those that are its.
+fn fill(h: &Home, dir: &str) -> Vec<String> {
+    let own = ["01-GTSE-data.gci", "Finished.gci"].map(|f| format!("{dir}/{f}"));
+    own.iter().for_each(|f| drop(write(&h.home.join(f), &gci("GTSE"))));
+    // (Dolphin goes by what is in it: the last two are the other game's, or none.)
+    for (f, is) in [("01-GOTE-data.gci", "GOTE"), ("02-GTSE-x.gci", "GOTE"), ("cut.gci", "GT")] {
+        write(&h.home.join(dir).join(f), &if is.len() == 4 { gci(is) } else { is.into() });
+    }
+    for f in ["01-GTSE-data.gci.deleted", "MC_SYSTEM_AREA", "old/01-GTSE-data.gci"] {
+        write(&h.home.join(dir).join(f), &gci("GTSE"));
+    }
+    own.to_vec()
+}
+
+#[test]
+fn a_games_saves_are_the_files_with_its_code() {
+    type Kind = fn(&Path) -> InstallKind;
+    let appimage: Kind = |h| InstallKind::AppImage { path: h.join("Apps/Dolphin.AppImage") };
+    let kinds: [(Kind, &str, &str); 5] = [
+        (native, "", ".local/share/dolphin-emu"),
+        (native, "bin/portable.txt", "bin/User"),
+        (native, ".dolphin-emu/x", ".dolphin-emu"),
+        (
+            |_| InstallKind::Flatpak { app_id: "org.DolphinEmu.dolphin-emu".into() },
+            "",
+            ".var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu",
+        ),
+        (appimage, "Apps/Dolphin.AppImage.home/x", "Apps/Dolphin.AppImage.home/.local/share/dolphin-emu"),
+    ];
+    for (kind, marker, user) in kinds {
+        let h = quest("GTSE01", kind);
+        if !marker.is_empty() {
+            write(&h.home.join(marker), b"");
+        }
+        assert_eq!((h.found(), h.unplaced()), (vec![], None), "{user}: known, and nothing saved yet");
+        let own = fill(&h, &format!("{user}/GC/USA/Card A"));
+        // (Nothing is in slot B until the player puts it there.)
+        fill(&h, &format!("{user}/GC/USA/Card B"));
+        assert_eq!((h.found(), h.unplaced()), (own, None), "{user}");
+    }
+}
+
+const CARDS: &str = ".local/share/dolphin-emu/GC";
+const SETTINGS: &str = ".config/dolphin-emu/Dolphin.ini";
+
+fn set(h: &Home, file: &str, text: &str) {
+    write(&h.home.join(file), text.replace("~", h.home.to_str().unwrap()).as_bytes());
+}
+
+#[test]
+fn a_games_region_has_a_folder_of_its_own() {
+    for (id, dir) in [("GTSE01", "USA"), ("GTSJ01", "JAP"), ("GTSP01", "EUR"), ("GTSD01", "EUR"), ("GTSK01", "JAP")] {
+        let h = quest(id, native);
+        let dirs: Vec<PathBuf> = h.emu().saves(&[]).dirs().cloned().collect();
+        assert_eq!(dirs, [h.home.join(CARDS).join(dir).join("Card A")], "{id}");
+    }
+    // A Korean game in English has the code of an American one.
+    let h = quest("GTSE01", native);
+    let own = fill(&h, &format!("{CARDS}/JAP/Card A"));
+    assert_eq!(h.found(), own);
+}
+
+#[test]
+fn the_players_own_folder_and_a_games_own_settings_count() {
+    let h = quest("GTSE01", native);
+    let usual = fill(&h, &format!("{CARDS}/USA/Card A"));
+    let mine = fill(&h, "Saves/gc/USA");
+    let exact = fill(&h, "Saves/exact");
+    for path in ["~/Saves/gc", "~/Saves/gc/", "~/Saves/gc/USA", "~/Saves/gc/JPN", "\"~/Saves/gc/EUR/\""] {
+        set(&h, SETTINGS, &format!("[General]\nx = 1\n[Core]\nSlotA = 8\nGCIFolderAPath = {path}\n"));
+        assert_eq!((h.found(), h.unplaced()), (mine.clone(), None), "{path}");
+    }
+    let own = ".local/share/dolphin-emu/GameSettings";
+    set(&h, &format!("{own}/G.ini"), "[Core]\nGCIFolderAPath =\n");
+    assert_eq!(h.found(), usual);
+    set(&h, &format!("{own}/GTSE01.ini"), "[Main.Core]\nGCIFolderAPathOverride = ~/Saves/exact\n");
+    assert_eq!(h.found(), exact);
+    // Both slots.
+    set(&h, &format!("{own}/GTSE01.ini"), "[Core]\nSlotB = 8\n");
+    let both = [usual, fill(&h, &format!("{CARDS}/USA/Card B"))].concat();
+    assert_eq!((h.found(), h.unplaced()), (both, None));
+    set(&h, &format!("{own}/GTSE01.ini"), "[Core]\nSlotA = 255\n");
+    assert_eq!((h.found(), h.unplaced()), (vec![], None), "it can't save at all");
+}
+
+#[test]
+fn what_cant_be_told_is_said() {
+    let mut h = quest("GTSE01", native);
+    fill(&h, &format!("{CARDS}/USA/Card A"));
+    for args in ["-u /x", "--user=/x", "-C Dolphin.Core.SlotA=1", "--config=Dolphin.Core.GCIFolderAPath=/x"] {
+        h.reg.emulators[0].args = args.into();
+        assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Arguments)), "{args}");
+    }
+    h.reg.emulators[0].args = "-C Dolphin.Core.EnableCheats=True".into();
+    assert_eq!((h.found().len(), h.unplaced()), (2, None));
+    set(&h, SETTINGS, "[Core]\nSlotA = 1\n");
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Shared("Dolphin".into()))));
+    set(&h, SETTINGS, "[Core]\nGCIFolderAPath = /gone/away/USA\n");
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Away("Dolphin".into()))));
+    set(&h, SETTINGS, "");
+    h.game.emu.as_mut().unwrap().serial = Some("GTSE".into());
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Number("Dolphin".into()))));
+    let e = h.game.emu.as_mut().unwrap();
+    (e.serial, e.platform) = (Some("RTSE01".into()), "nintendo_wii".into());
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Emulator("Dolphin (Wii)".into()))));
+}
+
+#[test]
+fn another_games_save_is_never_written_over() {
+    let h = quest("GTSE01", native);
+    let dir = h.home.join(CARDS).join("USA/Card A");
+    fill(&h, &format!("{CARDS}/USA/Card A"));
+    let saves = h.emu().saves(&[]);
+    // Those of the game, there or gone, and one the player gave a name of its own.
+    for f in ["01-GTSE-data.gci", "01-GTSE-more.gci", "Finished.gci", "Before the end.gci"] {
+        assert!(saves.holds(&dir.join(f)), "{f}");
+    }
+    for f in
+        ["01-GOTE-data.gci", "01-GOTE-gone.gci", "02-GTSE-x.gci", "cut.gci", "../x.gci", "old/a.gci", "MC_SYSTEM_AREA"]
+    {
+        assert!(!saves.holds(&dir.join(f)), "{f}");
+    }
+}
+
+#[test]
+fn settings_that_cant_be_read_are_said() {
+    let h = quest("GTSE01", native);
+    fill(&h, ".local/share/dolphin-emu/GC/USA/Card A");
+    for file in [".config/dolphin-emu/Dolphin.ini", ".local/share/dolphin-emu/GameSettings/GTS.ini"] {
+        unread_settings_are_said(&h, file);
+    }
+}

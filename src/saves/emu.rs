@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 pub mod card;
 pub mod cores;
+mod dolphin;
 pub mod foldercard;
 pub mod guard;
 mod melonds;
@@ -226,8 +227,8 @@ impl SaveSet {
     }
 }
 
-/// Save files right in a folder all games share that can be told to be the game's, though their whole names can't be
-/// worked out before they are there.
+/// Save files right in a folder all games share that can be told to be the game's, by what is in them or by a part of
+/// their names, though their whole names can't be worked out before they are there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Told {
     dir: PathBuf,
@@ -241,6 +242,8 @@ pub struct Told {
 enum By {
     /// Files with such a name.
     Name(String),
+    /// GameCube saves with this code ([`dolphin::is_of`]).
+    Code(String),
 }
 
 impl Told {
@@ -263,11 +266,14 @@ impl Told {
         Told { loose: true, ..self }
     }
 
-    /// `file` (there or not) is the game's.
+    /// `file` is the game's, or can be: one that isn't there.
     fn has(&self, file: &Path) -> bool {
         let Some(name) = file.file_name().and_then(|n| n.to_str()) else { return false };
-        let By::Name(like) = &self.by;
-        file.parent() == Some(&self.dir) && walk::glob_match(like, name, false)
+        let kind = match &self.by {
+            By::Name(like) => walk::glob_match(like, name, false),
+            By::Code(code) => name.ends_with(".gci") && dolphin::is_of(file, code),
+        };
+        kind && file.parent() == Some(&self.dir)
     }
 
     /// The game's files that are there. Err: the folder can't be read.
