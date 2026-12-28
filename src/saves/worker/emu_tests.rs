@@ -731,6 +731,35 @@ fn a_card_half_restored_isnt_backed_up() {
     assert!(matches!(now(), Outcome::Made(_)));
 }
 
+/// PCSX2 run by another file than the one Lodestar knows, and any program with one of the card's files open, also one
+/// the backup doesn't have: nothing goes back meanwhile.
+#[test]
+fn a_card_waits_for_whatever_may_write_to_it() {
+    let (h, card, dir) = folder_card_home();
+    back_up_card(&h, &card);
+    let b = card_backups(&h, &card).remove(0).path;
+    made::save(&dir, made::QUEST, &[("save", "q2")]);
+    let new = write(&dir.join("BASLUS-77777NEW/save"), b"n");
+    let was = sums(&dir).unwrap();
+    let exe = h.home.join("store/pcsx2-qt");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::copy("/bin/sleep", &exe).unwrap();
+    crate::test_support::chmod_exe(&exe);
+    let mut wrapped = std::process::Command::new(&exe);
+    wrapped.env("HOME", &h.home);
+    let mut other = std::process::Command::new("sleep");
+    other.stdin(fs::File::open(&new).unwrap());
+    for (mut c, what) in [(wrapped, "PCSX2"), (other, "a file of the card open")] {
+        let mut open = c.arg("60").spawn().unwrap();
+        let got = restore_card(&h, &card, &b);
+        open.kill().unwrap();
+        open.wait().unwrap();
+        assert!(got.as_ref().is_err_and(|e| e.contains("Close it first")), "{what}: {got:?}");
+        assert_eq!(sums(&dir).unwrap(), was, "{what}");
+    }
+    restore_card(&h, &card, &b).unwrap();
+}
+
 /// A card's file and a card's folder may have one name and place, and then one list of backups.
 #[test]
 fn a_card_of_one_kind_never_replaces_one_of_the_other() {

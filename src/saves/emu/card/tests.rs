@@ -132,3 +132,16 @@ fn where_a_backup_goes() {
     let none = EmuGame { reg: None, ..e };
     assert_eq!(none.saves(&[]).unplaced, Some(Unplaced::NotLooked));
 }
+
+/// A backup is of a card's file or of a card's folder, and nothing else is in it.
+#[test]
+fn which_kind_of_card_a_backup_is_of() {
+    let of = |files: &[&str]| Kept::of(Path::new("Mcd001.ps2"), &files.iter().map(PathBuf::from).collect::<Vec<_>>());
+    assert_eq!(of(&["Mcd001.ps2"]), Some(Kept::File));
+    let whole = ["Mcd001.ps2/_pcsx2_superblock", "Mcd001.ps2/BASLUS-12345QUEST/save"];
+    assert_eq!(of(&whole), Some(Kept::Folder));
+    for more in ["Mcd002.ps2", "Mcd002.ps2/BASLUS-12345QUEST/save", "Mcd001.ps2/notes.txt", "Mcd001.ps2"] {
+        assert_eq!(of(&[whole[0], whole[1], more]), None, "{more}");
+    }
+    assert_eq!((of(&[]), of(&["Mcd002.ps2"])), (None, None));
+}

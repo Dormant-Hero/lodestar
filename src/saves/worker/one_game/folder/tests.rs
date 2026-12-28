@@ -61,6 +61,47 @@ fn one_game_goes_back_and_the_others_stay() {
     assert_eq!(all(&s), was);
 }
 
+/// Who may read a file is kept, for those that go back too.
+#[test]
+fn files_keep_their_modes() {
+    let mode = |p: &Path| fs::metadata(p).unwrap().mode() & 0o777;
+    let set = |p: &Path, m: u32| fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap();
+    let s = setup_with(|dir| {
+        folder_card(dir, "q1", "r1");
+        set(&dir.join(QUEST).join("save"), 0o640);
+    });
+    since(&s.file);
+    let (quest, racer) = (s.file.join(QUEST).join("save"), s.file.join(RACER).join("save"));
+    set(&quest, 0o600);
+    set(&racer, 0o604);
+    s.restore(s.ask()).unwrap();
+    assert_eq!((fs::read(&quest).unwrap(), mode(&quest), mode(&racer)), (b"q1".to_vec(), 0o640, 0o604));
+}
+
+/// Once the new card is in place, something writes the old one back: it isn't said to be restored.
+#[test]
+fn the_old_card_back_in_place_is_no_restore() {
+    let s = setup();
+    let then = in_backup(&s.file, &archive::read_index(&s.backup).unwrap()).unwrap();
+    let was = all(&s);
+    let new: Sums = of(&then, QUEST).into_iter().chain(others(&was, QUEST)).collect();
+    let old: Vec<(PathBuf, Vec<u8>)> =
+        was.keys().map(|rel| s.file.join(rel)).map(|p| (p.clone(), fs::read(p).unwrap())).collect();
+    let (dir, wrote) = (s.file.clone(), std::rc::Rc::new(std::cell::Cell::new(false)));
+    let did = wrote.clone();
+    at_looks(move |_| {
+        if !did.get() && sums(&dir).unwrap() == new {
+            old.iter().for_each(|(p, b)| drop(write(p, b)));
+            did.set(true);
+        }
+    });
+    let why = s.restore(s.ask()).unwrap_err();
+    AT_LOOKS.set(None);
+    assert!(wrote.get(), "the new one was there");
+    assert!(why.contains("written to just now"), "{why}");
+    assert!(all(&s) == was && s.left() == 0);
+}
+
 #[test]
 fn a_game_that_isnt_on_the_card_now_comes_back() {
     let s = setup();
