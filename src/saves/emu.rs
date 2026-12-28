@@ -549,7 +549,9 @@ impl EmuGame {
             out.too_many |= there.too_many;
             out.unread.append(&mut there.unread);
             for (root, files) in &there.roots {
-                for f in files.iter().filter(|f| !whole || saves.owns(p, &root.join(f))) {
+                // (What is in a save that is a folder is backed up with it, or not at all.)
+                let in_set = |f: &PathBuf| saves.sets.iter().any(|s| s.has(&root.join(f)));
+                for f in files.iter().filter(|f| (!whole || saves.owns(p, &root.join(f))) && !in_set(f)) {
                     one(root, f, out);
                 }
             }

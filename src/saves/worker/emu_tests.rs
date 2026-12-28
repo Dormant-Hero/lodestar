@@ -1112,3 +1112,23 @@ fn a_save_that_may_be_a_namesakes_is_no_ones() {
     let said = view(&h).emulated;
     assert!(said.len() == 1 && said[0].contains("Quest DX"), "{said:?}");
 }
+
+/// A file, or a folder, of such a save that the player added themselves changes nothing: the save is backed up whole.
+#[test]
+fn a_file_of_a_whole_save_added_by_hand_is_no_other_save() {
+    let mut h = madeup_home();
+    let dir = h.home.join("MadeUp/SAVES/TEST12345DATA00");
+    let own = write(&dir.join("Quest.sav"), b"save");
+    for added in [own.clone(), dir.clone(), dir.parent().unwrap().to_path_buf()] {
+        h.own = vec![added];
+        fs::write(&own, format!("{:?}", h.own)).unwrap();
+        assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)), "{:?}", h.own);
+        let b = newest(&h);
+        let index = archive::read_index(&b.path).unwrap();
+        assert_eq!((b.files, index.roots.len(), index.whole.len()), (4, 1, 2), "{:?}", h.own);
+        let was = read(&own);
+        fs::write(&own, b"since").unwrap();
+        restore_now(&h, b.path).unwrap();
+        assert_eq!(read(&own), was);
+    }
+}
