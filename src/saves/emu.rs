@@ -17,6 +17,7 @@ pub mod cores;
 pub mod foldercard;
 pub mod guard;
 mod melonds;
+mod mgba;
 pub mod pcsx2;
 mod ppsspp;
 pub mod ps2card;
