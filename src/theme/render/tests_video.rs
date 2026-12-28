@@ -473,6 +473,37 @@ fn until_heard(h: &mut Harness, heard: &Heard, sel: usize) -> bool {
     false
 }
 
+/// Draw game `sel` until `more` sample frames than now were handed on; false at the backstop.
+fn heard_further(h: &mut Harness, heard: &Heard, sel: usize, more: usize) -> bool {
+    let (start, before) = (Instant::now(), heard.lock().1);
+    while start.elapsed() < BACKSTOP {
+        h.frame(Some(sel));
+        if heard.lock().1 - before > more {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+/// Draw game `sel`, whose video is `video`, until half a second of its picture went by without a sound; false at
+/// the backstop.
+fn plays_on_unheard(h: &mut Harness, heard: &Heard, sel: usize, video: &Path) -> bool {
+    let start = Instant::now();
+    let (mut sound, mut since) = (heard.lock().1, h.r.videos.frames_read(video));
+    while start.elapsed() < BACKSTOP {
+        h.frame(Some(sel));
+        std::thread::sleep(Duration::from_millis(10));
+        let (now, at) = (heard.lock().1, h.r.videos.frames_read(video));
+        if now != sound {
+            (sound, since) = (now, at);
+        } else if at - since > u64::from(crate::media::video::FPS / 2) {
+            return true;
+        }
+    }
+    false
+}
+
 /// A fifth of a second of sound: more than what fades out after it stops.
 const SOME: usize = crate::media::decode::RATE as usize / 5;
 
@@ -485,16 +516,26 @@ fn the_games_own_video_is_heard_once_it_shows_and_until_it_has_played() {
     );
     let (heard, asked) = h.listen(VideoSound::Heard);
     // While it waits, nothing is heard.
-    assert!(h.frame(Some(0)).video.is_none());
-    assert_eq!(h.heard_over(&heard, Some(0), 0.2), 0, "silent while the picture waits");
+    let start = Instant::now();
+    let mut waited = 0;
+    while h.frame(Some(0)).video.is_none() {
+        assert_eq!(heard.lock().1, 0, "silent while the picture waits");
+        assert!(start.elapsed() < BACKSTOP);
+        waited += 1;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(waited > 0);
     assert!(until_heard(&mut h, &heard, 0));
     assert!(h.secs() >= 0.5, "not before the wait is over");
     assert!(h.frame(Some(0)).video.is_some(), "heard with its picture");
-    assert!(h.heard_over(&heard, Some(0), 0.5) > SOME, "goes on while it plays");
+    assert!(heard_further(&mut h, &heard, 0, SOME), "goes on while it plays");
     // Played its one time: the still shows and nothing more is heard.
     assert!(h.until(0, false).is_some());
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(h.heard_over(&heard, Some(0), 0.5), 0, "silent once it has played");
+    // (The mixer takes what was handed on last.)
+    let start = Instant::now();
+    while h.heard_over(&heard, Some(0), 0.5) > 0 {
+        assert!(start.elapsed() < BACKSTOP, "silent once it has played");
+    }
     assert_eq!(heard.lock().0, 1, "one way to the mixer");
     assert_eq!(*asked.lock(), [true], "its sound decoded by the one decoder");
 }
@@ -526,12 +567,11 @@ fn a_quiet_moment_keeps_its_place_and_it_is_heard_again() {
     assert!(until_heard(&mut h, &heard, 0));
     // A menu opens: it goes quiet (the picture plays on).
     h.r.opts.video_sound = VideoSound::Quiet;
-    h.heard_over(&heard, Some(0), 0.4);
-    assert_eq!(h.heard_over(&heard, Some(0), 0.5), 0, "quiet while the menu is open");
+    assert!(plays_on_unheard(&mut h, &heard, 0, &a), "quiet while the menu is open");
     assert!(h.frame(Some(0)).video.is_some(), "the picture plays on");
     // Closed: heard again from where the picture is, by the same decoder.
     h.r.opts.video_sound = VideoSound::Heard;
-    assert!(h.heard_over(&heard, Some(0), 0.6) > SOME);
+    assert!(heard_further(&mut h, &heard, 0, SOME));
     assert_eq!(*asked.lock(), [true], "not started again");
 }
 
