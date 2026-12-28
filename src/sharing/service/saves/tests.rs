@@ -210,6 +210,6 @@ fn without_a_connection_the_answer_is_no() {
     let t = two();
     drop(t.desk);
     assert!(until(|| !connected(&t.lap, t.asker.key)));
-    assert_eq!(t.asker.still(7, "d"), Err(Not::Connected));
+    assert_eq!(t.asker.still(7, "d", &|| true), Err(Not::Connected));
     assert!(t.asker.games().recv().is_err());
 }

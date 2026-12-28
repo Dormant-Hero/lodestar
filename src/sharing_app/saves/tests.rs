@@ -285,10 +285,12 @@ fn a_game_isnt_started_while_its_saves_are_replaced() {
     let (from, quest, racer) = (pc(&t.lap).id, id(&t.lap, "Made-up Quest"), id(&t.lap, "Racer"));
     t.lap.get_saves(from, Which::Game(quest));
     assert!(t.until(|t| t.lap.sharing.exchanges.taking()));
-    assert!(!t.lap.saves_launch_gate(quest));
-    assert!(t.lap.saves_launch_gate(racer));
+    assert!(t.lap.sharing.exchanges.swap_begins());
+    assert!(!t.lap.saves_launch_gate(quest) && !t.lap.starts_with_these_saves(quest));
+    assert!(t.lap.saves_launch_gate(racer) && t.lap.starts_with_these_saves(racer));
     t.settle();
     assert!(t.lap.saves_launch_gate(quest));
+    assert_eq!(read(&t.lap, "quest", "slot.sav").as_deref(), Some("one"));
 }
 
 /// Sharing is switched off just then: they are put in place or not, and the game can be started after.
@@ -299,6 +301,7 @@ fn a_game_can_be_started_after_sharing_was_switched_off_while_its_saves_came() {
     let (from, quest) = (pc(&t.lap).id, id(&t.lap, "Made-up Quest"));
     t.lap.get_saves(from, Which::Game(quest));
     assert!(t.until(|t| t.lap.sharing.exchanges.taking()));
+    assert!(t.lap.sharing.exchanges.swap_begins());
     t.lap.config.sharing.enabled = false;
     t.lap.sharing_switched();
     assert!(!t.lap.saves_launch_gate(quest));
@@ -534,6 +537,14 @@ fn stopping_changes_nothing() {
         std::thread::sleep(Duration::from_millis(100));
     }
     assert!(t.desk.sharing.exchanges.taking());
+    // (Not begun yet: they aren't.)
+    t.desk.sharing.exchanges.stop_getting(to);
+    t.settle();
+    assert_eq!(line(&t.desk), "Stopped. Nothing was changed.");
+    assert_eq!(read(&t.desk, "quest", "slot.sav"), None);
+    t.desk.get_saves(to, Which::All);
+    assert!(t.until(|t| t.desk.sharing.exchanges.taking()));
+    assert!(t.desk.sharing.exchanges.swap_begins());
     t.desk.sharing.exchanges.stop_getting(to);
     t.settle();
     assert_eq!(went(&t.desk), quest("Made-up Quest", Went::Got));

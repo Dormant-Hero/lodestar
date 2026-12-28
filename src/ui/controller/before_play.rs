@@ -13,7 +13,16 @@ fn items(q: &Question) -> Vec<Item> {
     v
 }
 
+/// So long after the question came up or changed, a press was still meant for what was there before.
+const SECOND_PRESS: f64 = 0.6;
+
 impl ControllerUi {
+    /// The second press of two would answer a question that nobody has read yet, or cancel the start.
+    pub(super) fn before_play_just_changed(&self, now: f64) -> bool {
+        let its = |m: &&Menu| matches!(m.kind, MenuKind::BeforePlay(..));
+        self.menus.iter().find(its).is_some_and(|m| now - m.opened < SECOND_PRESS)
+    }
+
     /// Per frame: it appears when a launch waits, follows it, and goes with it.
     pub(super) fn refresh_before_play(&mut self, st: &AppState, now: f64) {
         let q = st.before_play_question();
@@ -64,7 +73,14 @@ mod tests {
             if back {
                 ui.pop_menu(&mut t.lap);
             } else {
-                ui.menu_act(&mut t.lap, Act::BeforePlay(Answer::Get), 0.0);
+                // (Pressed as it came up: not yet.)
+                ui.menu_act(&mut t.lap, Act::BeforePlay(Answer::Get), 0.2);
+                assert_eq!(ui.menus.len(), 1);
+                ui.menu_act(&mut t.lap, Act::BeforePlay(Answer::Get), 1.0);
+                // Pressed twice: the next menu has "Cancel" selected, which that press doesn't mean.
+                ui.refresh_before_play(&t.lap, 1.0);
+                assert_eq!(ui.menus[0].selected_act(), Some(&Act::BeforePlay(Answer::Cancel)));
+                ui.menu_act(&mut t.lap, Act::BeforePlay(Answer::Cancel), 1.2);
             }
             ui.refresh_before_play(&t.lap, 0.0);
             assert_eq!(t.lap.before_play_question().is_none(), back);
