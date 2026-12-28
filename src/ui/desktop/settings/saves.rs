@@ -38,7 +38,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     let p = &mut d.saves;
     let mut ch = false;
     let title = rows::page_heading(ui, "Save backups", pal);
-    experimental_tag(ui, title.rect, pal);
+    experimental_tag(ui, title.rect, crate::saves::EXPERIMENTAL_NOTE, pal);
     ui.add(egui::Label::new(RichText::new(crate::saves::EXPERIMENTAL_NOTE).size(12.5).color(pal.dim)).wrap());
     ui.add_space(6.0);
     let c = &mut st.config.save_backups;

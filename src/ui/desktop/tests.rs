@@ -4139,6 +4139,22 @@ fn a_top_bar_tile_moves_with_the_keys() {
     assert!(ui.dlg.settings.is_some());
 }
 
+/// Off for everyone at first, and marked Experimental before it is switched on.
+#[test]
+fn sharing_between_pcs_is_off_and_marked_experimental() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut ui = DesktopUi::new();
+    ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
+    frame_with(&mut ui, &mut st, vec![]);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(!st.config.sharing.enabled && st.sharing.status().is_none());
+    for text in ["Share with my other PCs", "Experimental", crate::sharing_app::EXPERIMENTAL_NOTE] {
+        assert!(drawn_at(&shown, text).is_some(), "{text}");
+    }
+    assert!(drawn_at(&shown, "Show a code").is_none());
+}
+
 /// Settings → Share between PCs and the game's page: get saves, the question, its answer.
 #[test]
 fn saves_are_got_from_another_pc_with_a_few_clicks() {

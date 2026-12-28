@@ -1171,9 +1171,9 @@ pub(crate) fn tone(t: ChipTone, pal: &Pal) -> Color32 {
     }
 }
 
-/// The "Experimental" tag of Save backups, right of the heading drawn at `heading`: it takes no room
-/// of its own, so nothing on a page moves for it. Returns where it is.
-pub(crate) fn experimental_tag(ui: &mut Ui, heading: egui::Rect, pal: &Pal) -> egui::Rect {
+/// The "Experimental" tag, right of the heading drawn at `heading`; `note` says what it means there. It takes no
+/// room of its own, so nothing on a page moves for it. Returns where it is.
+pub(crate) fn experimental_tag(ui: &mut Ui, heading: egui::Rect, note: &str, pal: &Pal) -> egui::Rect {
     let c = tone(ChipTone::Warn, pal);
     let gal = ui.painter().layout_no_wrap(crate::saves::EXPERIMENTAL.to_string(), egui::FontId::proportional(11.5), c);
     let size = vec2(gal.size().x + 16.0, 20.0);
@@ -1183,7 +1183,7 @@ pub(crate) fn experimental_tag(ui: &mut Ui, heading: egui::Rect, pal: &Pal) -> e
     let p = ui.painter();
     p.rect_filled(rect, 10.0, with_alpha(c, 26));
     p.galley(rect.center() - gal.size() / 2.0, gal, c);
-    r.on_hover_text(crate::saves::EXPERIMENTAL_NOTE);
+    r.on_hover_text(note);
     rect
 }
 

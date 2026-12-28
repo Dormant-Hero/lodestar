@@ -8,9 +8,9 @@ use crate::sharing::pair::{Side, clean_name};
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
 use crate::sharing_app::saves::{Answered, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
-    BLOCKED, COPY, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
+    BLOCKED, COPY, EXPERIMENTAL_NOTE, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
 };
-use crate::ui::desktop::emulation_ui::{ChipTone, card, empty_row, row, row_separator, tone};
+use crate::ui::desktop::emulation_ui::{ChipTone, card, empty_row, experimental_tag, row, row_separator, tone};
 use crate::ui::desktop::shared_saves::question;
 use std::net::{IpAddr, SocketAddr};
 
@@ -55,7 +55,10 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     let all_open = d.all_open;
     let p = &mut d.sharing;
     let mut act = None;
-    rows::page_heading(ui, "Share between your PCs", pal);
+    let title = rows::page_heading(ui, "Share between your PCs", pal);
+    experimental_tag(ui, title.rect, EXPERIMENTAL_NOTE, pal);
+    ui.add(egui::Label::new(RichText::new(EXPERIMENTAL_NOTE).size(12.5).color(pal.dim)).wrap());
+    ui.add_space(6.0);
     let mut switched = false;
     let status = st.sharing.status();
     card(ui, pal, |ui| {

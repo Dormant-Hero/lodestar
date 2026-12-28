@@ -9,7 +9,7 @@ use crate::sharing::pair::Side;
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
 use crate::sharing_app::saves::{Answered, Open, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
-    BLOCKED, COPY, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
+    BLOCKED, COPY, EXPERIMENTAL_NOTE, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
 };
 use std::net::SocketAddr;
 
@@ -50,14 +50,18 @@ impl ControllerUi {
     /// Settings → General: the way to the page.
     pub(super) fn sharing_settings_item(st: &AppState) -> Item {
         Item::value("Share between your PCs", settings::on(st.config.sharing.enabled), act(SharingAct::Page))
-            .with_help("Play on one PC, continue on another. Only on your home network.")
+            .with_help(about())
     }
 
     pub(super) fn sharing_act(&mut self, st: &mut AppState, a: SharingAct, now: f64) {
         match a {
             SharingAct::Page => {
                 let items = sharing_items(st, None);
-                self.menus.push(Menu::new(MenuKind::Sharing, "Share between your PCs", items, now).wide());
+                self.menus.push(
+                    Menu::new(MenuKind::Sharing, "Share between your PCs", items, now)
+                        .with_subtitle(crate::saves::EXPERIMENTAL)
+                        .wide(),
+                );
             }
             SharingAct::Switch => {
                 st.config.sharing.enabled = !st.config.sharing.enabled;
@@ -168,16 +172,20 @@ impl ControllerUi {
     }
 }
 
+/// What the page and its switch are for.
+fn about() -> String {
+    let tag = crate::saves::EXPERIMENTAL;
+    format!("Play on one PC, continue on another. Only on your home network. {tag}: {EXPERIMENTAL_NOTE}")
+}
+
 fn cancel() -> Item {
     Item::action("Cancel", act(SharingAct::StopPairing))
 }
 
 fn sharing_items(st: &AppState, command: Option<String>) -> Vec<Item> {
     let on = st.config.sharing.enabled;
-    let mut v = vec![
-        Item::value("Share with my other PCs", settings::on(on), act(SharingAct::Switch))
-            .with_help("Play on one PC, continue on another. Only on your home network."),
-    ];
+    let mut v =
+        vec![Item::value("Share with my other PCs", settings::on(on), act(SharingAct::Switch)).with_help(about())];
     if !on {
         return v;
     }
@@ -322,7 +330,12 @@ mod tests {
     fn the_page_is_only_a_switch_until_it_is_on() {
         let dir = tempfile::tempdir().unwrap();
         let mut st = AppState::for_test(dir.path());
+        assert!(!st.config.sharing.enabled, "off until the player turns it on");
         assert_eq!(labels(&sharing_items(&st, None)), ["Share with my other PCs"]);
+        // Said before it is switched on.
+        for i in [ControllerUi::sharing_settings_item(&st), sharing_items(&st, None).remove(0)] {
+            assert!(i.help.is_some_and(|h| h.contains("Experimental") && h.contains(EXPERIMENTAL_NOTE)));
+        }
         st.config.sharing.enabled = true;
         st.sharing.key = KeyState::Missing;
         assert_eq!(labels(&sharing_items(&st, None)), ["Share with my other PCs", "Make a new key"]);

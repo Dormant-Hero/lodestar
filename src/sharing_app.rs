@@ -431,6 +431,10 @@ pub fn blocked(pcs: &[PairedPc], status: &Status) -> bool {
 pub const COPY: &str = "Another PC here has the same key as this one. This may be a copy of the other PC: then make a \
                         new key on one of them.";
 
+/// What "Experimental" means at its headings.
+pub const EXPERIMENTAL_NOTE: &str = "Sharing between PCs is new and still being tried out. Keep a copy of your own of any \
+                                     save you can't lose.";
+
 /// Under "Make a new key".
 pub const NEW_KEY_NOTE: &str = "All paired PCs have to be paired again.";
 

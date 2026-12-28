@@ -2,10 +2,10 @@
 
 ## Unreleased
 
-### Sharing between your PCs
+### Sharing between your PCs (experimental)
 - **Play on one PC and continue on another: two PCs running Lodestar on your home network can share a game's saves.**
   It is off until you switch it on in Settings → Share between PCs, on both. Nothing goes over the internet and no account
-  is needed.
+  is needed. It is new and marked Experimental, so keep a copy of your own of any save you can't lose.
 - **Pair two PCs once, with a six-digit code.** One shows it, you type it on the other. From then on they find each other
   at home, and what they send is encrypted. A laptop on another network doesn't share there unless you say so.
 - **"Get saves" and "Send saves"**, for all games or on one game's page. Only newer saves are taken. When you played on both

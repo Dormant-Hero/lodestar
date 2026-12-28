@@ -164,7 +164,7 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
     ui.add_space(space_above);
     let title = RichText::new("Saves").family(look.bold.clone()).size(look.heading_pt).strong().color(pal.text);
     let title = ui.label(title);
-    experimental_tag(ui, title.rect, pal);
+    experimental_tag(ui, title.rect, crate::saves::EXPERIMENTAL_NOTE, pal);
     ui.add_space(6.0);
     // The status, with its mark.
     let (icon, colour) = match &s.status {
