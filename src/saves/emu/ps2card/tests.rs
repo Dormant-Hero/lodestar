@@ -1,75 +1,108 @@
 use super::*;
 use std::io::Cursor;
 
-/// A file of a made-up save: its name, size and the day it was written.
+/// A file of a made-up save: its name, size and the day it was written, which its contents go by too.
 pub(crate) type File<'a> = (&'a str, u32, u8);
+
+/// What is in such a file.
+pub(super) fn contents((name, size, day): File) -> Vec<u8> {
+    let seed = name.bytes().fold(u32::from(day) + 1, |n, b| n.wrapping_mul(31).wrapping_add(u32::from(b)));
+    (0..size).map(|i| (seed.wrapping_add(i).wrapping_mul(2_654_435_761) >> 24) as u8).collect()
+}
+
+fn put_u32(b: &mut [u8], at: usize, n: usize) {
+    b[at..at + 4].copy_from_slice(&(n as u32).to_le_bytes());
+}
+
+/// An entry of a folder. `at`: the first cluster, and for "." the folder's own place in the one above.
+fn entry(mode: u16, length: usize, at: (usize, usize), day: u8, name: &str) -> Vec<u8> {
+    let mut e = vec![0u8; PAGE];
+    e[..2].copy_from_slice(&mode.to_le_bytes());
+    put_u32(&mut e, 4, length);
+    put_u32(&mut e, 16, at.0);
+    put_u32(&mut e, 20, at.1);
+    e[24..32].copy_from_slice(&[0, 1, 2, 3, day, 5, 0xd6, 0x07]);
+    e[64..64 + name.len()].copy_from_slice(name.as_bytes());
+    e
+}
+
+/// The clusters of a made-up card.
+struct Making {
+    plain: Vec<u8>,
+    fat: Vec<u32>,
+    data: usize,
+    free: usize,
+}
+
+impl Making {
+    /// `bytes` in clusters of their own, the last one first. The first one's number.
+    fn write(&mut self, bytes: &[u8]) -> usize {
+        let count = bytes.len().div_ceil(CLUSTER);
+        let mine: Vec<usize> = (self.free..self.free + count).rev().collect();
+        self.free += count;
+        self.fill(&mine, bytes);
+        mine.first().map_or(u32::MAX as usize, |n| *n)
+    }
+
+    fn fill(&mut self, mine: &[usize], bytes: &[u8]) {
+        for (i, (n, part)) in mine.iter().zip(bytes.chunks(CLUSTER)).enumerate() {
+            self.fat[*n] = mine.get(i + 1).map_or(u32::MAX, |next| 0x8000_0000 | *next as u32);
+            let to = (self.data + n) * CLUSTER;
+            self.plain[to..to + CLUSTER].fill(0);
+            self.plain[to..to + part.len()].copy_from_slice(part);
+        }
+    }
+}
 
 /// A made-up card of `mb` MB with these folders, each with its files. `raw`: with the check data after each page.
 pub(crate) fn card(mb: usize, raw: bool, saves: &[(&str, &[File])]) -> Vec<u8> {
     let clusters = mb * 1024;
     let lists = clusters.div_ceil(NUMBERS);
     let data = 9 + lists;
-    let used = clusters - data - 16;
     let mut plain = vec![0xff; clusters * CLUSTER];
-    let mut fat = vec![0x7fff_ffff_u32; lists * NUMBERS];
-    let put = |b: &mut [u8], at: usize, n: u32| b[at..at + 4].copy_from_slice(&n.to_le_bytes());
     // The first cluster says how the card is laid out.
     plain[..CLUSTER].fill(0);
     plain[..MAGIC.len()].copy_from_slice(MAGIC);
-    plain[40..42].copy_from_slice(&512u16.to_le_bytes());
-    plain[42..44].copy_from_slice(&2u16.to_le_bytes());
-    for (at, n) in [(48, clusters), (52, data), (56, used), (60, 0), (80, 8)] {
-        put(&mut plain, at, n as u32);
+    for (at, n) in [(40, 512u16), (42, 2), (44, 16)] {
+        plain[at..at + 2].copy_from_slice(&n.to_le_bytes());
     }
+    let blocks = clusters / 8;
+    let used = clusters - data - 16;
+    for (at, n) in [(48, clusters), (52, data), (56, used), (60, 0), (64, blocks - 1), (68, blocks - 2), (80, 8)] {
+        put_u32(&mut plain, at, n);
+    }
+    plain[208..336].fill(0xff);
     for i in 0..lists {
-        put(&mut plain, 8 * CLUSTER + i * 4, (9 + i) as u32);
+        put_u32(&mut plain, 8 * CLUSTER + i * 4, 9 + i);
     }
-    let entry = |mode: u16, length: usize, cluster: usize, day: u8, name: &str| {
-        let mut e = vec![0u8; PAGE];
-        e[..2].copy_from_slice(&mode.to_le_bytes());
-        put(&mut e, 4, length as u32);
-        put(&mut e, 16, cluster as u32);
-        e[24..32].copy_from_slice(&[0, 1, 2, 3, day, 5, 0xd6, 0x07]);
-        e[64..64 + name.len()].copy_from_slice(name.as_bytes());
-        e
-    };
-    // Each folder's list, the root's first: clusters that aren't beside each other.
-    let mut free = saves.len().div_ceil(2) + 2;
-    let mut write = |first: usize, entries: Vec<Vec<u8>>, plain: &mut Vec<u8>| {
-        let mut at = first;
-        for (i, two) in entries.chunks(2).enumerate() {
-            if i > 0 {
-                fat[at] = 0x8000_0000 | free as u32;
-                at = free;
-                free += 1;
-            }
-            fat[at] = u32::MAX;
-            for (n, e) in two.iter().enumerate() {
-                let to = (data + at) * CLUSTER + n * PAGE;
-                plain[to..to + PAGE].copy_from_slice(e);
-            }
+    // The root's list first, then each folder's with its files.
+    let of_root = (saves.len() + 2).div_ceil(2);
+    let mut m = Making { plain, fat: vec![0x7fff_ffff; lists * NUMBERS], data, free: of_root };
+    let dots = |n: usize, at: usize| [entry(0x8427, n, (0, at), 1, "."), entry(0xa426, 0, (0, 0), 1, "..")].concat();
+    let mut root = dots(saves.len() + 2, 0);
+    for (i, (name, files)) in saves.iter().enumerate() {
+        let mut list = dots(0, i + 2);
+        for f in *files {
+            let at = m.write(&contents(*f));
+            list.extend(entry(0x8497, f.1 as usize, (at, 0), f.2, f.0));
         }
-        let next = free;
-        free += 1;
-        next
-    };
-    let dot = |n: usize| vec![entry(0x8427, n, 0, 1, "."), entry(0xa426, 0, 0, 1, "..")];
-    let mut root = dot(saves.len() + 2);
-    let mut at = write(0, vec![vec![0; PAGE]], &mut plain);
-    for (name, files) in saves {
-        root.push(entry(0x8427, files.len() + 2, at, 1, name));
-        let mut list = dot(0);
-        list.extend(files.iter().map(|(n, size, day)| entry(0x8497, *size as usize, 0, *day, n)));
-        at = write(at, list, &mut plain);
+        let at = m.write(&list);
+        root.extend(entry(0x8427, files.len() + 2, (at, 0), 1, name));
     }
-    write(0, root, &mut plain);
+    let mine: Vec<usize> = (0..of_root).collect();
+    m.fill(&mine, &root);
+    let Making { mut plain, fat, .. } = m;
     for (i, n) in fat.iter().enumerate() {
-        put(&mut plain, 9 * CLUSTER + i * 4, *n);
+        put_u32(&mut plain, 9 * CLUSTER + i * 4, *n as usize);
     }
-    if !raw {
-        return plain;
-    }
-    plain.chunks(PAGE).flat_map(|p| p.iter().copied().chain([0u8; 16])).collect()
+    if raw { with_check_data(&plain) } else { plain }
+}
+
+/// A plain card as PCSX2 keeps it: with the check data after each page.
+pub(super) fn with_check_data(plain: &[u8]) -> Vec<u8> {
+    // (A page never written is all ones, its check data too.)
+    let spare = |p: &[u8]| if p.iter().all(|b| *b == 0xff) { [0xff; 16] } else { put::check_data(p) };
+    plain.chunks(PAGE).flat_map(|p| p.iter().copied().chain(spare(p))).collect()
 }
 
 fn read_bytes(b: Vec<u8>) -> Card {

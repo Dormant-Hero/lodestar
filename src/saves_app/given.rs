@@ -86,8 +86,15 @@ impl AppState {
         ))
     }
 
-    /// The question's Restore: backups of a game that isn't in the library are `id`'s from now on.
+    /// `restore_part` of everything the backup holds.
+    #[cfg(test)]
     pub fn restore_to(&mut self, id: GameId, backup: PathBuf) {
+        self.restore_part(id, backup, &super::cards::Pick::Whole);
+    }
+
+    /// The question's Restore: backups of a game that isn't in the library are `id`'s from now on. `pick`: what
+    /// was picked of a memory card's backup.
+    pub fn restore_part(&mut self, id: GameId, backup: PathBuf, pick: &super::cards::Pick) {
         // (Refused below, saying why: nothing is given then.)
         let waits = self.saves.restoring.is_some() || self.restore_waits(id);
         if let Some((key, _)) = self.stray(&backup).filter(|(key, _)| !waits && self.give_targets(key).contains(&id))
@@ -99,7 +106,10 @@ impl AppState {
             self.name_backups();
             self.saves.giving = Some(key);
         }
-        self.restore_saves(id, backup);
+        match pick.game() {
+            Some(name) => self.restore_card_game(id, backup, name),
+            None => self.restore_saves(id, backup),
+        }
         // (Not even begun.)
         if self.saves.restoring.is_none() {
             self.given_if(false);

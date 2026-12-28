@@ -497,6 +497,17 @@ pub fn unfinished(journal_dir: &Path, but: &HashSet<PathBuf>) -> bool {
     std::iter::once(journal_path(journal_dir)).chain(waiting).any(|p| !but.contains(&p) && p.exists())
 }
 
+/// An interrupted restore that put saves in `folder` is still to be finished (or one that can't be read).
+pub fn unfinished_in(journal_dir: &Path, folder: &Path) -> bool {
+    let waiting = (1..100).map(|n| waiting_path(journal_dir, n));
+    let real = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    std::iter::once(journal_path(journal_dir)).chain(waiting).filter(|p| p.exists()).any(|p| {
+        let read = std::fs::read(&p).ok().and_then(|t| serde_json::from_slice::<Journal>(&t).ok());
+        let within = |p: &PathBuf| p.starts_with(folder) || p.starts_with(&real);
+        read.is_none_or(|j| j.roots.iter().any(within) || j.entries.iter().any(|e| within(&e.dest)))
+    })
+}
+
 /// [`recover`] and [`recover_waiting`], leaving the journals `but` as they are.
 pub fn recover_all(
     journal_dir: &Path,

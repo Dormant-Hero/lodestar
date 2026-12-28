@@ -157,6 +157,12 @@ impl Db {
         if !has_rich {
             conn.execute_batch("ALTER TABLE games ADD COLUMN rich_desc TEXT;")?;
         }
+        // The part of the playtime that the game's own launcher can't know of ([`Db::add_own_playtime`]).
+        let has_own_secs: bool =
+            conn.prepare("SELECT 1 FROM pragma_table_info('games') WHERE name = 'own_secs'")?.exists([])?;
+        if !has_own_secs {
+            conn.execute_batch("ALTER TABLE games ADD COLUMN own_secs INTEGER NOT NULL DEFAULT 0;")?;
+        }
         // When it was fetched (unix seconds), so a store page edited later is fetched again.
         let has_rich_at: bool =
             conn.prepare("SELECT 1 FROM pragma_table_info('games') WHERE name = 'rich_desc_at'")?.exists([])?;
@@ -679,7 +685,8 @@ impl Db {
         last_played: Option<i64>,
     ) -> Result<()> {
         self.conn.execute(
-            "UPDATE games SET playtime_secs = ?2, play_count = ?3, last_played = ?4 WHERE id = ?1",
+            "UPDATE games SET playtime_secs = ?2, own_secs = MIN(own_secs, ?2), play_count = ?3, last_played = ?4 \
+             WHERE id = ?1",
             params![id, playtime_secs as i64, play_count as i64, last_played],
         )?;
         Ok(())
@@ -898,6 +905,16 @@ impl Db {
     pub fn add_playtime(&self, id: GameId, secs: u64) -> Result<()> {
         self.conn
             .execute("UPDATE games SET playtime_secs = playtime_secs + ?2 WHERE id = ?1", params![id, secs as i64])?;
+        Ok(())
+    }
+
+    /// [`Db::add_playtime`] for a session its launcher doesn't count, though it counts others of the game (an itch
+    /// game that Lodestar started with Proton): it comes on top of that launcher's count at the next scan.
+    pub fn add_own_playtime(&self, id: GameId, secs: u64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE games SET playtime_secs = playtime_secs + ?2, own_secs = own_secs + ?2 WHERE id = ?1",
+            params![id, secs as i64],
+        )?;
         Ok(())
     }
 
@@ -1133,7 +1150,11 @@ fn upsert_scanned(
     let size = g.size_bytes.map(|v| v.min(i64::MAX as u64) as i64);
     match existing_row(conn, g, ok, renames)? {
         Some((id, pt, lp)) => {
-            let playtime = (pt.max(0) as u64).max(g.playtime_secs.unwrap_or(0));
+            // (What the launcher counts, and what only Lodestar could.)
+            let own: i64 =
+                conn.prepare_cached("SELECT own_secs FROM games WHERE id = ?1")?.query_row([id], |r| r.get(0))?;
+            let scanned = g.playtime_secs.map_or(0, |s| s.saturating_add(own.max(0) as u64));
+            let playtime = (pt.max(0) as u64).max(scanned);
             let last = match (lp, g.last_played) {
                 (Some(a), Some(b)) => Some(a.max(b)),
                 (a, b) => a.or(b),

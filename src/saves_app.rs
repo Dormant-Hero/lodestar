@@ -1275,23 +1275,28 @@ impl AppState {
         let question = self.saves.newer.take().filter(|(i, b, _)| (*i, b) == (id, &backup));
         let offers = question.and_then(|(_, _, found)| found).map(|f| f.offers).unwrap_or_default();
         let agreed = offers.into_iter().flat_map(|o| o.at).collect();
-        let Some(g) = self.saves_game(id) else { return };
-        if self.saves.restoring.is_some() {
-            self.notify("One restore at a time: wait for the one running.");
-            return;
-        }
-        if self.restore_waits(id) {
-            let why = format!("Close {} first: saves are never restored while a game runs.", g.display_name());
-            self.saves.restored = Some((id, Err(why.clone())));
-            self.notify_error(why);
-            return;
-        }
-        let game = self.game_info_adopting(g);
+        let Some(game) = self.may_restore(id) else { return };
         self.saves.fuller = self.fuller_backup_note(id, &backup);
         self.saves.restoring = Some(id);
         self.saves.restoring_from = Some(backup.clone());
         self.saves.restored = None;
         self.saves_send(Job::Restore { game, backup, agreed });
+    }
+
+    /// The game, or card, a restore can begin for now. None: it is said why not.
+    fn may_restore(&mut self, id: GameId) -> Option<GameInfo> {
+        let g = self.saves_game(id)?;
+        if self.saves.restoring.is_some() {
+            self.notify("One restore at a time: wait for the one running.");
+            return None;
+        }
+        if self.restore_waits(id) {
+            let why = format!("Close {} first: saves are never restored while a game runs.", g.display_name());
+            self.saves.restored = Some((id, Err(why.clone())));
+            self.notify_error(why);
+            return None;
+        }
+        Some(self.game_info_adopting(g))
     }
 
     /// The Save backups page opened: its backups are listed again, what a backup holds is read
@@ -2204,6 +2209,8 @@ impl AppState {
                 }
             }
             Done::Number { id, found } => self.number_settled(id, found),
+            Done::ItchLooked { id, found } => self.itch_looked(id, found),
+            Done::ItchCopied { id, result } => self.itch_copied(id, result),
             Done::Changes(keys) => self.saves_changed(keys),
             Done::Differs { id, yes, away } => {
                 self.saves.page_looked = Some(std::time::Instant::now());
@@ -2280,7 +2287,9 @@ impl AppState {
                 self.given_if(result.is_ok());
                 self.keep_added(id, added);
                 let settings = self.saves.restoring_from.take().is_some_and(|p| self.settings_backup(&p));
+                let one = result.as_ref().ok().and_then(|r| self.one_game_line(id, &name, r));
                 let line = match &result {
+                    Ok(_) if one.is_some() => Ok(one.unwrap_or_default()),
                     Ok(r) if r.same => {
                         let left = left_folders_note(r, &self.paths.home);
                         let every = if left.is_some() { "every other" } else { "every" };
@@ -2645,7 +2654,12 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
         t.push_str(&format!(" {same} had no changes since the last backup."));
     }
     if failed > 0 {
-        t.push_str(&format!(" {} couldn't be backed up.", games(failed)));
+        let failed = if last.failed.len() == failed {
+            cards::count_of(last.failed.iter().map(|(id, ..)| *id))
+        } else {
+            games(failed)
+        };
+        t.push_str(&format!(" {failed} couldn't be backed up."));
     }
     if !last.unread.is_empty() {
         let who: Vec<&str> = last.unread.iter().map(|(_, n, _)| n.as_str()).collect();

@@ -727,7 +727,12 @@ pub fn safe_folder_name(name: &str) -> String {
 
 /// A new Wine prefix folder for a game: `~/Games/Lodestar/<name>`.
 pub fn default_prefix(paths: &Paths, name: &str) -> PathBuf {
-    paths.home.join("Games/Lodestar").join(safe_folder_name(name))
+    default_prefix_in(&paths.home, name)
+}
+
+/// [`default_prefix`], by the home folder alone.
+pub(crate) fn default_prefix_in(home: &Path, name: &str) -> PathBuf {
+    home.join("Games/Lodestar").join(safe_folder_name(name))
 }
 
 /// `name` in `$PATH`.

@@ -118,7 +118,12 @@ pub fn play(
 ) -> anyhow::Result<PlayReport> {
     let id = game.id;
     let name = game.display_name().to_string();
-    let r = super::resolve(game)?;
+    // (Nobody can be asked here.)
+    let runs = &crate::itch_app::ask::unasked(game);
+    if game.itch_with_proton() && !runs.itch_with_proton() {
+        say("The itch app starts it this time. Press Play in Lodestar once to start it with Proton.");
+    }
+    let r = super::resolve(runs)?;
     say(&format!("Starting {name}: {}", r.display));
     for n in &r.notes {
         say(&format!("note: {n}"));
@@ -130,7 +135,14 @@ pub fn play(
     l.launch_planned(id, &name, &r, &plan)?;
     let mut started_at = now_unix();
     let prev = db.record_launch(id, started_at)?;
-    if let Some(e) = auto_playing_edits(game, config) {
+    let mut game = game.clone();
+    if let Some(e) = auto_playing_edits(&game, config) {
+        db.set_edits(id, &e)?;
+        game.edits = e;
+    }
+    if runs.itch_with_proton()
+        && let Some(e) = crate::itch_app::prefix_kept(&game)
+    {
         db.set_edits(id, &e)?;
     }
     let mut report = PlayReport { untracked: l.running() != Some(id), ..Default::default() };
@@ -145,7 +157,7 @@ pub fn play(
                     say(&format!("{name} is running"));
                 }
                 LaunchEvent::Preparing { step: Some(s), .. } => say(&s.line(&name)),
-                LaunchEvent::Preparing { step: None, .. } => {}
+                LaunchEvent::Preparing { step: None, .. } | LaunchEvent::EndedInError { .. } => {}
                 LaunchEvent::Failed { error, .. } => {
                     // Failed at once: not a play.
                     db.undo_launch(id, prev)?;
@@ -164,7 +176,7 @@ pub fn play(
                     report.secs = secs;
                     let kind = l.launch_kind(id);
                     if records_own_playtime(kind) && report.failed.is_none() && secs > 0 {
-                        db.add_playtime(id, secs)?;
+                        crate::itch_app::count_playtime(db, runs.itch_with_proton(), id, secs)?;
                         report.recorded_secs = secs;
                     }
                     // Its play history, as the library window keeps it (`AppState::record_session`).

@@ -144,8 +144,8 @@ pub(crate) fn short_path(p: &Path, home: &Path, max_chars: usize) -> String {
 }
 
 /// Proton builds, listed on a helper thread (directory listings).
-struct Protons {
-    list: Option<Vec<ProtonVersion>>,
+pub(super) struct Protons {
+    pub(super) list: Option<Vec<ProtonVersion>>,
     rx: Option<Receiver<Vec<ProtonVersion>>>,
     sel: usize,
     /// Preselect the build this existing prefix was last run with (when the list arrives).
@@ -153,7 +153,7 @@ struct Protons {
 }
 
 impl Protons {
-    fn start(ctx: &egui::Context, st: &AppState) -> Protons {
+    pub(super) fn start(ctx: &egui::Context, st: &AppState) -> Protons {
         let sctx = crate::scan::ScanContext::from_config(&st.config);
         Protons {
             list: None,
@@ -163,7 +163,7 @@ impl Protons {
         }
     }
 
-    fn poll(&mut self) {
+    pub(super) fn poll(&mut self) {
         if let Some(rx) = &self.rx
             && let Ok(v) = rx.try_recv()
         {

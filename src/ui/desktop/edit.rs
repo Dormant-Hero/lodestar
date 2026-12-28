@@ -29,6 +29,8 @@ mod actions;
 
 mod lookup;
 
+mod itch;
+
 pub(crate) use actions::*;
 pub(crate) use form::*;
 use tabs::*;
@@ -75,6 +77,8 @@ enum PickFor {
     ActionPath(usize),
     ActionCwd(usize),
     NewArt(ArtSlot),
+    ItchProgram,
+    ItchPrefix,
 }
 
 pub(crate) struct EditDlg {
@@ -127,6 +131,10 @@ pub(crate) struct EditDlg {
     installs: Vec<Install>,
     /// The launcher picked in Starts with (None = automatic).
     launch_via: Option<String>,
+    /// A Windows game from itch: what the player set for starting it with Proton.
+    itch: ItchProton,
+    /// The Proton builds to choose from, once that choice is shown.
+    protons: Option<super::add::Protons>,
     /// Emulated games: the RetroAchievements game id ("" = matched automatically).
     ra_game_id: String,
     /// Metadata from: the store this game's details come from (None = automatic).
@@ -312,6 +320,8 @@ impl EditDlg {
             },
             installs: g.installs.clone(),
             launch_via: e.launch_via.clone(),
+            itch: e.itch.clone(),
+            protons: None,
             ra_game_id: opt_num(e.ra_game_id).unwrap_or_default(),
             metadata_source: e.metadata_source,
             emu: super::edit_emulation::EmuEdit::from_game(g),
@@ -510,6 +520,9 @@ impl EditDlg {
         if !y.is_empty() && y.parse::<i32>().is_err() {
             return Some("Release year: a year like 2023".into());
         }
+        if let Some(p) = self.itch_problem() {
+            return Some(p);
+        }
         if parse_ra_id(&self.ra_game_id).is_err() {
             return Some("RetroAchievements game id: a number like 1234 (or empty)".into());
         }
@@ -588,6 +601,12 @@ impl EditDlg {
         e.install_dir = self.install_dir.value().map(PathBuf::from);
         e.installed = self.installed.over.then_some(self.installed.val);
         e.launch_via.clone_from(&self.launch_via);
+        // (Not the rest of it: the game may have started since this was opened.)
+        e.itch.program.clone_from(&self.itch.program);
+        e.itch.proton.clone_from(&self.itch.proton);
+        if self.itch.prefix.is_some() {
+            e.itch.prefix.clone_from(&self.itch.prefix);
+        }
         e.ra_game_id = parse_ra_id(&self.ra_game_id).ok().flatten();
         e.metadata_source = self.metadata_source;
         // None = automatic (per console / ROM folder / first emulator found); the game's switches.
@@ -914,6 +933,8 @@ impl EditDlg {
                 self.new_art.retain(|(s, _)| *s != slot);
                 self.new_art.push((slot, text));
             }
+            PickFor::ItchProgram => self.itch.program = Some(p),
+            PickFor::ItchPrefix => self.itch.prefix = Some(p),
         }
     }
 }
@@ -1097,6 +1118,7 @@ mod tests {
             install_dir: Some(dir.into()),
             launch: LaunchSpec::Url(url.into()),
             size_bytes: None,
+            itch: None,
         };
         g.installs = vec![
             install("heroic", "/g/heroic", "heroic://launch?appName=9&runner=legendary"),

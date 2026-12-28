@@ -194,12 +194,14 @@ fn the_launcher_the_user_picks_starts_the_game() {
             install_dir: Some("/g/heroic".into()),
             launch: heroic.clone(),
             size_bytes: None,
+            itch: None,
         },
         Install {
             via: "epic-launcher".into(),
             install_dir: Some("/g/epic".into()),
             launch: epic.clone(),
             size_bytes: Some(7),
+            itch: None,
         },
     ];
     db.merge_scan(std::slice::from_ref(&g), &stores).unwrap();
@@ -238,8 +240,20 @@ fn a_game_uninstalled_everywhere_forgets_its_installs() {
     g.installed = true;
     g.launch = Some(heroic.clone());
     g.installs = vec![
-        Install { via: "heroic".into(), install_dir: Some("/g/h".into()), launch: heroic, size_bytes: None },
-        Install { via: "epic-launcher".into(), install_dir: Some("/g/e".into()), launch: epic, size_bytes: None },
+        Install {
+            via: "heroic".into(),
+            install_dir: Some("/g/h".into()),
+            launch: heroic,
+            size_bytes: None,
+            itch: None,
+        },
+        Install {
+            via: "epic-launcher".into(),
+            install_dir: Some("/g/e".into()),
+            launch: epic,
+            size_bytes: None,
+            itch: None,
+        },
     ];
     db.merge_scan(std::slice::from_ref(&g), &[Source::Epic]).unwrap();
     let id = db.load_all().unwrap()[0].id;
@@ -272,12 +286,19 @@ fn a_failed_part_keeps_its_games_and_the_rest_updates() {
     let only = installed("only", "Only", link("only"));
     let mut both = installed("both", "Both", heroic("both"));
     both.installs = vec![
-        Install { via: "heroic".into(), install_dir: Some("/g/both".into()), launch: heroic("both"), size_bytes: None },
+        Install {
+            via: "heroic".into(),
+            install_dir: Some("/g/both".into()),
+            launch: heroic("both"),
+            size_bytes: None,
+            itch: None,
+        },
         Install {
             via: "epic-launcher".into(),
             install_dir: Some("/g/b2".into()),
             launch: link("both"),
             size_bytes: None,
+            itch: None,
         },
     ];
     let owned = installed("owned", "Owned", link("owned"));
@@ -401,4 +422,29 @@ fn rich_desc_column_is_added_to_older_libraries() {
     assert_eq!(db.rich_description(id + 1000).unwrap(), None, "no such game");
     // Not the user's data: storing one doesn't count as a change to the game.
     assert_eq!(modified(), before);
+}
+
+/// A game its launcher counts the time of, but not of the sessions Lodestar starts without that launcher.
+#[test]
+fn time_a_launcher_cant_know_of_comes_on_top_of_its_count() {
+    let mut db = Db::open_memory().unwrap();
+    let scan = |db: &mut Db, secs: u64| {
+        let mut g = sg(Source::Itch, "cave", "Made-up Valley");
+        g.playtime_secs = Some(secs);
+        db.merge_scan(&[g], &[Source::Itch]).unwrap();
+        let g = db.load_all().unwrap().remove(0);
+        (g.id, g.playtime_secs)
+    };
+    let (id, _) = scan(&mut db, 100);
+    db.add_own_playtime(id, 50).unwrap();
+    assert_eq!(scan(&mut db, 100).1, 150);
+    assert_eq!(scan(&mut db, 100).1, 150, "every scan the same");
+    // Played with the launcher again: both counts are in it.
+    assert_eq!(scan(&mut db, 400).1, 450);
+    // One that Lodestar counted too isn't counted twice.
+    db.add_playtime(id, 30).unwrap();
+    assert_eq!(scan(&mut db, 430).1, 480);
+    // Set by hand to less than the time without the launcher: no more than that comes on top.
+    db.set_play_stats(id, 20, 1, None).unwrap();
+    assert_eq!(scan(&mut db, 430).1, 450);
 }

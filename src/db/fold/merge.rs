@@ -70,6 +70,7 @@ pub(super) fn edits(to: &mut UserEdits, mut from: UserEdits, same: SamePictures)
         installed,
         install_size,
         launch_via,
+        itch,
         links,
         hide_auto_links,
         actions,
@@ -121,6 +122,11 @@ pub(super) fn edits(to: &mut UserEdits, mut from: UserEdits, same: SamePictures)
     fill("installed", &mut to.installed, installed, k);
     fill("install_size", &mut to.install_size, install_size, k);
     fill("launch_via", &mut to.launch_via, launch_via, k);
+    if to.itch.is_default() {
+        to.itch = itch;
+    } else if !itch.is_default() && to.itch != itch {
+        k.push("itch");
+    }
     union(&mut to.links, links);
     to.hide_auto_links |= hide_auto_links;
     let their_actions = actions.clone();

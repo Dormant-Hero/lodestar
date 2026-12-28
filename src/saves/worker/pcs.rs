@@ -123,7 +123,7 @@ pub enum Cant {
     Failed(String),
 }
 
-/// What [`PutBack`] does besides for another PC's saves.
+/// What [`Restoring`] does besides for another PC's saves.
 pub(super) struct Taking<'a> {
     pub whole: Vec<RootIn>,
     pub away: Vec<PathBuf>,
@@ -447,7 +447,7 @@ impl OnePc<'_> {
         let away = if asked { b.away_asked } else { b.away };
         let pc = Taking { whole: b.gathered.whole.clone(), away: away.clone(), asked, still: &still };
         let (ctx, game, env) = (self.ctx, self.game, self.env);
-        let of = PutBack { ctx, game, env, backup: &came.zip, index: &b.index, pc: Some(pc) };
+        let of = Restoring { ctx, game, env, backup: &came.zip, index: &b.index, pc: Some(pc) };
         let restored = of.now(self.m, self.running, b.aim).0.map_err(Cant::Failed)?;
         let stay: Vec<PathBuf> = restored.undo.iter().cloned().collect();
         let tidy = ctx.tidy(self.m, &stay);

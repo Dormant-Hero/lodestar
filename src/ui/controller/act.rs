@@ -3,6 +3,7 @@
 use super::power::Power;
 use super::*;
 use crate::emulation::registry;
+use crate::saves_app::cards::Pick;
 use crate::theme::parts::Part;
 use crate::ui::game_name;
 
@@ -262,6 +263,10 @@ impl ControllerUi {
                 }
                 self.refresh_launch_menu(st, id, now);
             }
+            Act::StartsWith(id) => {
+                st.next_launch_via(id);
+                self.refresh_launch_menu(st, id, now);
+            }
             Act::ClearOverride(id) => {
                 st.set_launch_override(id, None);
                 self.refresh_launch_menu(st, id, now);
@@ -394,6 +399,10 @@ impl ControllerUi {
             Act::AskOptiOff(id) => self.ask_opti_off(id, now),
             Act::OptiOff(id) => self.opti_off(st, id),
             Act::OptiAnswer(a) => self.opti_answer(st, a),
+            Act::ItchAnswer(a) => {
+                self.menus.retain(|m| !matches!(m.kind, MenuKind::ItchAsk(..)));
+                st.itch_answer(a);
+            }
             Act::SavesWhenMenu(id) => self.open_saves_when(st, id, now),
             Act::SavesWhen(id, w) => self.pick_saves_when(st, id, w),
             Act::SavesKeepMenu(id) => self.open_saves_keep(st, id, now),
@@ -407,7 +416,9 @@ impl ControllerUi {
             }
             Act::SavesNumber(id, of, same) => self.answer_number(st, id, &of, same),
             Act::AskRestoreSaves(id, path) => self.ask_restore_saves(st, id, path, now),
-            Act::RestoreSaves(id, path) => self.restore_saves(st, id, path),
+            Act::RestoreSaves(id, path) => self.restore_saves(st, id, path, &Pick::Whole),
+            Act::AskCardPart(id, path, pick) => self.ask_card_part(st, id, path, pick, now),
+            Act::RestoreCardPart(id, path, pick) => self.restore_saves(st, id, path, &pick),
             Act::BackUpAllSaves => st.back_up_all_saves(),
             Act::ChooseBackupFolder => st.pick_backup_folder(),
             Act::StartBackupsAgain => st.start_backups_again(),

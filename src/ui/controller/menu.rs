@@ -107,6 +107,8 @@ pub enum Act {
     SetSort(Option<SortBy>),
     ToggleDescending,
     EditOptions(GameId),
+    /// The next of the ways to start a game that has several (`Game::installs`), Automatic first.
+    StartsWith(GameId),
     EditCommand(GameId),
     UseSourceOptions(GameId),
     ClearOverride(GameId),
@@ -207,6 +209,8 @@ pub enum Act {
     OptiOff(GameId),
     /// The answer to "OptiScaler changed" before a launch.
     OptiAnswer(crate::optiscaler_app::Answer),
+    /// The answer to the question before an itch game's first start with Proton.
+    ItchAnswer(crate::itch_app::ask::Answer),
     /// Settings: "When to back up", and one picked.
     /// (for all games, or a game's own in its Saves menu; None picked: the same as all games).
     SavesWhenMenu(Option<GameId>),
@@ -222,6 +226,10 @@ pub enum Act {
     AskRestoreSaves(GameId, std::path::PathBuf),
     /// The confirm's Restore.
     RestoreSaves(GameId, std::path::PathBuf),
+    /// What of a memory card's backup was picked: ask first.
+    AskCardPart(GameId, std::path::PathBuf, crate::saves_app::cards::Pick),
+    /// That confirm's Restore.
+    RestoreCardPart(GameId, std::path::PathBuf, crate::saves_app::cards::Pick),
     /// Settings → General: back up every game's saves now.
     BackUpAllSaves,
     /// The backup folder isn't there: choose another, or make it again.
@@ -421,6 +429,8 @@ pub enum MenuKind {
     SaveBackups(GameId),
     /// "Restore the backup from …?" over them.
     RestoreSaves(GameId),
+    /// One game or the whole card, out of this backup of a memory card.
+    CardPick(GameId, std::path::PathBuf),
     /// Settings: "When to back up", "How long to keep backups".
     SavesWhen,
     SavesKeep,
@@ -441,6 +451,8 @@ pub enum MenuKind {
     OptiOff(GameId),
     /// "OptiScaler changed": the question before a launch.
     OptiAsk(GameId),
+    /// The question before an itch game's first start with Proton, by what it asks (`AskKind::title`).
+    ItchAsk(GameId, &'static str),
 }
 
 pub struct Menu {

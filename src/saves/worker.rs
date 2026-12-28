@@ -19,6 +19,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub mod one_game;
 pub mod pcs;
 
 /// After a game closes, its saves are read this long after (the game or Steam may still be
@@ -165,6 +166,8 @@ pub enum Job {
         /// The folders the player was asked about and agreed to (`aim::Offer`).
         agreed: Vec<PathBuf>,
     },
+    /// One game's saves out of a memory card's backup, back on the card.
+    OneGame(Box<one_game::Ask>),
     /// A game's save folders and backups (the Save backups dialog / menu).
     Look { game: GameInfo },
     /// Which of these games' saves (by key) changed since they were last looked at in full, by their
@@ -205,6 +208,11 @@ pub enum Job {
     Learn(Box<learn::Play>),
     /// A play of a game (all its entries) ended: what changes in its folders until then is its own.
     LearnEnd { games: Vec<super::archive::GameRef>, until: i64 },
+    /// What the itch app's prefix has of a game's saves. `fetch`: get the save-location list first when there is
+    /// none.
+    ItchLook { ways: bring::Ways, fetch: bool },
+    /// Copy them to the prefix Lodestar runs the game in, which `launch` makes.
+    ItchCopy { ways: bring::Ways, launch: crate::model::LaunchSpec },
     /// It starts again: whether the folders noticed have changed since.
     LearnStart { game: super::archive::GameRef, now: i64 },
     /// A game's saves go to another of the player's PCs, or come from one.
@@ -223,6 +231,7 @@ impl Job {
             | Job::Offers { games, .. } => games,
             Job::Restore { game, .. } | Job::Look { game } | Job::Newer { game, .. } => std::slice::from_mut(game),
             Job::ForPc(ask) => std::slice::from_mut(&mut ask.game),
+            Job::OneGame(ask) => std::slice::from_mut(&mut ask.card),
             Job::Totals { .. }
             | Job::Contents { .. }
             | Job::CheckList { .. }
@@ -231,6 +240,7 @@ impl Job {
             | Job::Folder { .. }
             | Job::Changes { .. }
             | Job::Differs { .. } => &mut [],
+            Job::ItchLook { ways, .. } | Job::ItchCopy { ways, .. } => &mut ways.games[..],
             // (Never of emulated games.)
             Job::Learn(_) | Job::LearnEnd { .. } | Job::LearnStart { .. } => &mut [],
         }
@@ -463,6 +473,15 @@ pub enum Done {
         id: GameId,
         found: Option<super::number::Found>,
     },
+    ItchLooked {
+        id: GameId,
+        found: bring::ItchSaves,
+    },
+    /// How many files were copied, or why none.
+    ItchCopied {
+        id: GameId,
+        result: Result<usize, String>,
+    },
     /// The games whose saves changed ([`Job::Changes`]), by key.
     Changes(Vec<String>),
     /// [`Job::Differs`].
@@ -604,6 +623,8 @@ fn emulator_open(g: &GameInfo, home: &Path, last: &mut Option<(Vec<PathBuf>, boo
     open
 }
 
+pub mod bring;
+
 const LOCKED: &str = "another Lodestar is busy with save backups; try again in a moment";
 
 /// Err(why) while a game Lodestar runs, or anything that may write saves in `roots` (see
@@ -667,6 +688,7 @@ fn do_job(
         for r in restore::recover_all(&dir, &but, &idle) {
             send(Done::Recovered(r));
         }
+        one_game::clean(&dir);
     }
     // Before anything is read, written or restored under a game's number: whether it is its own.
     if job.games_mut().iter().any(|g| g.number.is_some()) {
@@ -687,6 +709,24 @@ fn do_job(
     match job {
         Job::Numbers { .. } => {}
         Job::ForPc(ask) => pcs::answer(ctx, *ask, list, running),
+        Job::ItchLook { ways, fetch } => {
+            let found = bring::caught(|| {
+                if fetch && the_list(ctx, list).is_none() {
+                    manifest::refresh(&ctx.paths.cache_dir, &manifest::Http, now(), false);
+                }
+                let to = ways.games[1].launch_prefix.as_ref();
+                let unsettled = to.is_some_and(|p| restore::unfinished_in(&ctx.journal_dir(), p));
+                bring::ItchSaves { unsettled, ..bring::look(&ways, &ctx.env(), the_list(ctx, list)) }
+            });
+            let found = found.unwrap_or(bring::ItchSaves { unsettled: true, ..Default::default() });
+            send(Done::ItchLooked { id: ways.games[0].id, found });
+        }
+        Job::ItchCopy { ways, launch } => {
+            let make = &crate::launch::itch::make_prefix;
+            let result = bring::caught(|| bring::copy(ctx, &ways, &launch, make, the_list(ctx, list), running));
+            let result = result.unwrap_or_else(|| Err("something went wrong in Lodestar".into()));
+            send(Done::ItchCopied { id: ways.games[0].id, result });
+        }
         Job::Changes { keys } => {
             let dir = ctx.journal_dir();
             let mut all = AllSeen::load(&dir);
@@ -939,24 +979,17 @@ fn do_job(
             let why = super::away::line(&ctx.folder, &ctx.paths.home);
             send(not_restored(&game, format!("Nothing was changed. {why}")));
         }
+        Job::OneGame(ask) if ctx.away().is_some() => {
+            let why = super::away::line(&ctx.folder, &ctx.paths.home);
+            send(not_restored(&ask.card, format!("Nothing was changed. {why}")));
+        }
+        Job::OneGame(ask) => one_game::answer(ctx, the_list(ctx, list), &ask, running, send),
         Job::Restore { mut game, backup, agreed } => {
             let mut env = ctx.env();
             // (For what is said of Steam Cloud when the page looks again.)
             env.read_steam_cloud(game.steam_appid);
-            // Where the backup's save folders are now.
-            let index = restore::peek(&backup).unwrap_or_default();
-            let mut aim = super::aim::aim(&game, &env, the_list(ctx, list), &index);
-            // The folders the player agreed to: only those that would be asked about now.
-            let added: Vec<PathBuf> =
-                aim.offers.iter().flat_map(|o| &o.at).filter(|p| agreed.contains(p)).cloned().collect();
-            if !added.is_empty() {
-                game.own.extend(added.iter().cloned());
-                aim = super::aim::aim(&game, &env, the_list(ctx, list), &index);
-            }
-            // (Before it: also one cut off in the middle counts.)
-            ctx.note_by_hand(&game.game, now());
-            let of = PutBack { ctx, game: &game, env: &env, backup: &backup, index: &index, pc: None };
-            let (result, start_first) = of.now(the_list(ctx, list), running, aim);
+            let PutBack { result, added, start_first } =
+                put_back(ctx, &mut game, &backup, &agreed, &env, the_list(ctx, list), running);
             // The limits never take the backup just restored, nor the undo.
             let mut stay: Vec<PathBuf> = result.as_ref().ok().and_then(|r| r.undo.clone()).into_iter().collect();
             stay.push(backup.clone());
@@ -964,7 +997,6 @@ fn do_job(
                 ctx.remember_restored(&game.game, &backup);
             }
             let tidy = ctx.tidy(the_list(ctx, list), &stay);
-            let added = if result.is_ok() { added } else { vec![] };
             send(Done::Restored { id: game.id, name: game.game.name.clone(), result, added, start_first, tidy });
             // (Folders it made in the prefix weren't there when it was looked through.)
             env.numbered = Default::default();
@@ -974,8 +1006,42 @@ fn do_job(
     }
 }
 
-/// A backup to put back.
-struct PutBack<'a> {
+/// What came of a restore ([`put_back`]).
+struct PutBack {
+    result: Result<Restored, String>,
+    /// The folders agreed to that it put saves in.
+    added: Vec<PathBuf>,
+    start_first: bool,
+}
+
+/// Puts the saves in `backup` where the game has them here. The folders the player agreed to become its own.
+fn put_back(
+    ctx: &Ctx,
+    game: &mut GameInfo,
+    backup: &Path,
+    agreed: &[PathBuf],
+    env: &Env,
+    m: Option<&Manifest>,
+    running: &Mutex<HashSet<GameId>>,
+) -> PutBack {
+    // Where the backup's save folders are now.
+    let index = restore::peek(backup).unwrap_or_default();
+    let mut aim = super::aim::aim(game, env, m, &index);
+    // The folders the player agreed to: only those that would be asked about now.
+    let added: Vec<PathBuf> = aim.offers.iter().flat_map(|o| &o.at).filter(|p| agreed.contains(p)).cloned().collect();
+    if !added.is_empty() {
+        game.own.extend(added.iter().cloned());
+        aim = super::aim::aim(game, env, m, &index);
+    }
+    // (Before it: also one cut off in the middle counts.)
+    ctx.note_by_hand(&game.game, now());
+    let (result, start_first) = Restoring { ctx, game, env, backup, index: &index, pc: None }.now(m, running, aim);
+    let added = if result.is_ok() { added } else { vec![] };
+    PutBack { result, added, start_first }
+}
+
+/// A backup on its way to where the game has its saves here.
+struct Restoring<'a> {
     ctx: &'a Ctx,
     game: &'a GameInfo,
     env: &'a Env,
@@ -985,7 +1051,7 @@ struct PutBack<'a> {
     pc: Option<pcs::Taking<'a>>,
 }
 
-impl PutBack<'_> {
+impl Restoring<'_> {
     /// Restore it to where `aim` has its save folders now. With an error: whether the game has to be
     /// started once first.
     fn now(
@@ -994,7 +1060,7 @@ impl PutBack<'_> {
         running: &Mutex<HashSet<GameId>>,
         aim: super::aim::Aim,
     ) -> (Result<restore::Restored, String>, bool) {
-        let PutBack { ctx, game, env, backup, index, ref pc } = *self;
+        let Restoring { ctx, game, env, backup, index, ref pc } = *self;
         let super::aim::Aim { roots: now_at, left, two, places, .. } = aim;
         let located = find::locate(game, env, m);
         let mut allowed = vec![env.home.clone()];
@@ -1160,6 +1226,12 @@ fn refuse(job: Job, send: &dyn Fn(Done)) {
         }
         Job::Restore { game, .. } => send(not_restored(&game, format!("Nothing was changed: {LOCKED}."))),
         Job::ForPc(ask) => pcs::busy(*ask),
+        Job::OneGame(ask) => send(not_restored(&ask.card, format!("Nothing was changed: {LOCKED}."))),
+        Job::ItchLook { ways, .. } => {
+            let found = bring::ItchSaves { unsettled: true, ..Default::default() };
+            send(Done::ItchLooked { id: ways.games[0].id, found });
+        }
+        Job::ItchCopy { ways, .. } => send(Done::ItchCopied { id: ways.games[0].id, result: Err(LOCKED.into()) }),
         Job::Look { game } => {
             send(Done::Looked { id: game.id, view: View { locked: true, ..View::default() }, asked: true })
         }

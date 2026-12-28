@@ -23,10 +23,31 @@
   a place of its own under "Memory cards" on the Save backups page, with the games on it. It is backed up once after you
   played a PlayStation 2 game in PCSX2, and with "Back up all", when something on it changed. A card can have its own
   choice of when it is backed up and how long its backups are kept.
-- **Restoring a memory card brings back every game on it.** Lodestar says so first, names the games that changed since
-  that backup, and backs up the card as it is now. Restoring several games at once leaves memory cards alone.
+- **Restore one game from a memory card, or the whole card.** Pick a game in a card's backup and only its saves go back:
+  every other game on the card stays as it is, also the same game from another country. For the whole card, Lodestar
+  first names the games that changed since that backup. Either way the card as it is now is backed up first. Restoring
+  several games at once leaves memory cards alone.
 - A PlayStation 2 game's page says which card its saves are on. Cards that PCSX2 keeps as folders, and save states,
   aren't backed up yet.
+- **Saves of games from the itch app are found.** Windows games are looked for in the one Windows folder the app uses for all
+  of them, and Linux games in the folders of the itch Flatpak.
+
+### Games from itch.io
+- **Windows games you installed with the itch app now start with Proton, and the app stays closed.** Each game gets a
+  Windows folder of its own, as games you add yourself do. Edit → Installation shows what a game starts with and lets you
+  choose the itch app, the Proton build, the folder and the program. In controller mode it is "Starts with" under
+  Launch options.
+- **Before such a game starts for the first time, Lodestar looks for the saves it made with the itch app.** It offers to
+  copy them, and the originals stay where they are. If you have played a game and its saves can't be found or copied,
+  Lodestar says so and you can stay with the itch app. If you choose Proton for a game yourself, it starts without this
+  question. Saves made with Proton and with the itch app are kept apart after that.
+- **If a game closes with an error soon after it starts with Proton**, Lodestar offers to use the itch app for it.
+- The itch app is still used where Proton isn't installed, for games that sign in through the app, for its sandbox, and
+  for games you gave a launch command there. Linux games start with the itch app as before, and so do games whose
+  download is for both.
+- To use the itch app for all games, turn off "Start Windows games with Proton" in Settings → Libraries → itch.io.
+- Good to know: updates still come when you open the itch app. It doesn't count the time you play with Proton, Lodestar
+  does. As with other games started with Proton, the game can see your home folder.
 
 ## 0.18.26 — 27 December 2026
 

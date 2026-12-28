@@ -810,8 +810,13 @@ mod tests {
     #[test]
     fn uninstall_stays_with_heroic_when_the_launcher_starts_the_game() {
         let link = LaunchSpec::Url("com.epicgames.launcher://apps/ns%3Ai%3Aabc?action=launch&silent=true".into());
-        let install =
-            |via: &str, launch: LaunchSpec| Install { via: via.into(), install_dir: None, launch, size_bytes: None };
+        let install = |via: &str, launch: LaunchSpec| Install {
+            via: via.into(),
+            install_dir: None,
+            launch,
+            size_bytes: None,
+            itch: None,
+        };
         let mut g = game(Source::Epic, "abc", true, Some(link.clone()));
         assert_eq!(uninstall_plan(&g), None, "only the launcher has it");
         g.installs = vec![
