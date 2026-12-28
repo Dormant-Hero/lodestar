@@ -16,6 +16,7 @@ pub mod card;
 pub mod cores;
 pub mod foldercard;
 pub mod guard;
+mod melonds;
 pub mod pcsx2;
 mod ppsspp;
 pub mod ps2card;
@@ -88,6 +89,10 @@ pub enum Unplaced {
     /// Its emulator (its name) names a save after the game file and something that can't be worked out, and another
     /// game here has a file of the same name ([`Told::or_a_namesakes`]).
     Namesake(String),
+    /// It is in an archive, and the emulator (its name) names its save after the file in there, which can't be told.
+    Packed(String),
+    /// A settings file of the emulator (its name) is there but can't be read, and may name another folder.
+    Settings(String),
     /// The player's own arguments or launch options may put its saves elsewhere.
     Arguments,
     /// The save folder of the emulator's settings isn't there: its name. RetroArch would use its usual one,
@@ -118,6 +123,14 @@ impl Unplaced {
             Unplaced::Namesake(e) => format!(
                 "Another game here has a game file of the same name, and Lodestar can't tell which of the two a save in \
                  {e} is of. Choose this game's own with \"Add file…\"."
+            ),
+            Unplaced::Packed(e) => format!(
+                "{e} names this game's save after the file inside its archive, and Lodestar can't tell which that is. \
+                 Unpack the game to have its saves backed up."
+            ),
+            Unplaced::Settings(e) => format!(
+                "A settings file of {e} can't be read, and it may name another save folder, so Lodestar can't tell where \
+                 this game saves."
             ),
             Unplaced::Arguments => {
                 "This game starts with arguments or launch options of its own that may change where \

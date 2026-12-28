@@ -22,7 +22,8 @@
   This is new and still needs testing with real games.
 - If a folder card's backup looks only half written, for example because PCSX2 was closed while a game saved, Lodestar
   says so before you restore it.
-- **Games played in PPSSPP** are backed up and restored, each with its own save folders.
+- **Games played in PPSSPP and melonDS** are backed up and restored, each with its own saves. (melonDS in RetroArch was
+  already.)
 
 ### Fixes
 - A damaged Switch game file could close Lodestar while it looked for games. It is passed over now.

@@ -606,3 +606,19 @@ fn a_folder_of_the_games_own_is_taken_whole() {
     h.game.emu.as_mut().unwrap().serial = None;
     assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Number("MadeUp".into()))));
 }
+
+/// A settings file that is there but can't be read (here: far too large) may name another save folder: the game's saves
+/// aren't taken from the usual one then, and the page says why.
+pub(crate) fn unread_settings_are_said(h: &Home, file: &str) {
+    let name = h.reg.emulators[0].name.clone();
+    assert!(!h.found().is_empty() && h.unplaced().is_none(), "{file}");
+    let path = h.home.join(file);
+    let before = std::fs::read(&path).ok();
+    let f = write(&path, b"");
+    std::fs::File::options().write(true).open(&f).unwrap().set_len(5 * 1024 * 1024).unwrap();
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Settings(name))), "{file}");
+    match before {
+        Some(b) => std::fs::write(&path, b).unwrap(),
+        None => std::fs::remove_file(&path).unwrap(),
+    }
+}
