@@ -1,0 +1,208 @@
+//! Where emulators with a save folder for each title keep them: the folder all of these are in,
+//! as the emulator's own settings say. Only the settings named here are read, nothing else of
+//! those files is kept (some hold a login), and no value is ever logged.
+
+use super::{Where, base, config_dir, user_dir, xdg_folder, yuzu_name};
+use crate::emulation::detect::{Emulator, expand_home};
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+
+/// A settings file is never this large.
+const MAX_FILE: u64 = 4 * 1024 * 1024;
+
+/// A folder an emulator's settings can move.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Folder {
+    pub path: PathBuf,
+    /// The settings name it, and it isn't the usual one.
+    pub moved: bool,
+}
+
+impl Folder {
+    fn usual(path: PathBuf) -> Folder {
+        Folder { path, moved: false }
+    }
+
+    /// The folder the settings name, `usual` when they name none.
+    fn set(named: Option<String>, usual: PathBuf, home: &Path) -> Folder {
+        match named.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+            Some(v) => {
+                // (Compared and joined as paths, a slash at the end makes no difference.)
+                let path: PathBuf = expand_home(&v, home).components().collect();
+                Folder { moved: path != usual, path }
+            }
+            None => Folder::usual(usual),
+        }
+    }
+
+    /// It was moved to a folder that isn't there now, on a drive that isn't connected, say. The
+    /// emulator would use its usual one then, and a save left there from before would pass for
+    /// the newest.
+    pub fn away(&self) -> bool {
+        self.moved && !(self.path.is_absolute() && self.path.is_dir())
+    }
+}
+
+/// A settings file as text; None: not there, or no settings file.
+fn text(file: &Path) -> Option<String> {
+    let m = std::fs::metadata(file).ok()?;
+    let bytes = (m.is_file() && m.len() <= MAX_FILE).then(|| std::fs::read(file).ok())??;
+    Some(String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_string())
+}
+
+/// `key` in `[section]`, as it is written. Of two equal keys the last counts.
+fn ini<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str> {
+    let (mut inside, mut out) = (false, None);
+    for line in text.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            inside = name.trim().replace("%20", " ").eq_ignore_ascii_case(section);
+        } else if inside
+            && let Some((k, v)) = line.split_once('=')
+            && k.trim() == key
+        {
+            out = Some(v.trim());
+        }
+    }
+    out
+}
+
+/// A text value of a settings file Qt writes: maybe in quotes, `\\` and `\"` for those signs, and
+/// `\x` with a number for letters outside English.
+fn qt_text(v: &str) -> String {
+    let v = v.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(v);
+    let mut out = String::new();
+    let mut rest = v.chars().peekable();
+    while let Some(c) = rest.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match rest.next() {
+            Some('x') => {
+                let mut n = 0u32;
+                while let Some(d) = rest.peek().and_then(|c| c.to_digit(16)) {
+                    n = n.saturating_mul(16).saturating_add(d);
+                    rest.next();
+                }
+                out.push(char::from_u32(n).unwrap_or('\u{fffd}'));
+            }
+            Some(c) => out.push(c),
+            None => {}
+        }
+    }
+    out
+}
+
+/// The SD card folder of Azahar, Lime3DS or Citra (`Nintendo 3DS` is in it): its own, or the one
+/// set for "custom storage" when that is on.
+pub fn azahar_sd(emu: &Emulator, home: &Path) -> Option<Folder> {
+    let u = user_dir(emu, home)?;
+    let config = match (emu.def.as_str(), u.how) {
+        ("azahar" | "lime3ds" | "citra", Where::Portable) => u.path.join("config"),
+        ("azahar" | "lime3ds" | "citra", _) => base(emu, home).config.join(u.path.file_name()?),
+        _ => return None,
+    };
+    let ini_text = text(&config.join("qt-config.ini")).unwrap_or_default();
+    // A value marked as the default is an old one that no longer counts.
+    let value = |key: &str| {
+        let at = |k: &str| ini(&ini_text, "Data Storage", k);
+        at(key).filter(|_| at(&format!("{key}\\default")) != Some("true"))
+    };
+    let custom = value("use_custom_storage") == Some("true");
+    let named = value("sdmc_directory").filter(|_| custom).map(qt_text);
+    Some(Folder::set(named, u.path.join("sdmc"), home))
+}
+
+/// The folder that has the `user/save` for the game `title` of Eden and the emulators like it:
+/// the NAND folder, or one set for saves alone.
+pub fn switch_saves(emu: &Emulator, home: &Path, title: u64) -> Option<Folder> {
+    let name = yuzu_name(&emu.def)?;
+    let u = user_dir(emu, home)?;
+    let config = if u.how == Where::Portable { u.path.join("config") } else { base(emu, home).config.join(name) };
+    let ini_text = text(&config.join("qt-config.ini")).unwrap_or_default();
+    let folder = |key: &str, usual: PathBuf| {
+        let at = |k: &str| ini(&ini_text, "Data Storage", k);
+        let named = at(key).map(|v| v.replace('"', ""));
+        let set = Folder::set(named, usual.clone(), home);
+        // One marked as the default is used too, but only if it is there: it may be from another
+        // install, and the usual folder counts then.
+        let default = at(&format!("{key}\\default")) == Some("true");
+        if default && set.away() { Folder::usual(usual) } else { set }
+    };
+    let nand = folder("nand_directory", u.path.join("nand"));
+    if emu.def == "citron" {
+        // Kept the same as a folder elsewhere at each start: a restored save would be undone.
+        if citron_game(&ini_text, "MirroredSaves", title).is_some() {
+            return None;
+        }
+        let on = |key: &str| {
+            let at = |k: &str| ini(&ini_text, "Data Storage", k);
+            at(key).filter(|_| at(&format!("{key}\\default")) != Some("true"))
+        };
+        let all = || on("global_custom_save_path").filter(|_| on("global_custom_save_path_enabled") == Some("true"));
+        let own = citron_game(&ini_text, "CustomSavePaths", title).or_else(all);
+        return Some(match own.map(|v| v.replace('"', "")) {
+            Some(own) if !own.trim().is_empty() => Folder::set(Some(own), nand.path, home),
+            _ => nand,
+        });
+    }
+    let saves = folder("save_directory", nand.path.clone());
+    Some(if saves.moved { saves } else { nand })
+}
+
+/// The folder a list in Citron's settings (`1\title_id=…`, `1\path=…`) names for a game.
+fn citron_game<'a>(text: &'a str, list: &str, title: u64) -> Option<&'a str> {
+    let size: u32 = ini(text, list, "size")?.parse().ok()?;
+    (1..=size.min(4096)).find_map(|n| {
+        let id: u64 = ini(text, list, &format!("{n}\\title_id"))?.parse().ok()?;
+        ini(text, list, &format!("{n}\\path")).filter(|p| id == title && !p.trim_matches('"').is_empty())
+    })
+}
+
+/// Cemu's `mlc01`: the console's own storage, with `usr/save` in it.
+pub fn cemu_mlc(emu: &Emulator, home: &Path) -> Option<Folder> {
+    let u = user_dir(emu, home).filter(|_| emu.def == "cemu")?;
+    let b = base(emu, home);
+    let config = match u.how {
+        Where::Portable => u.path.clone(),
+        _ => xdg_folder(&b, home, "Cemu", b.config.join("Cemu")),
+    };
+    let xml = text(&config.join("settings.xml")).unwrap_or_default();
+    let doc = roxmltree::Document::parse(&xml).ok();
+    let named = doc.as_ref().and_then(|d| {
+        let top = d.root_element();
+        top.children().find(|e| e.has_tag_name("mlc_path"))?.text().map(str::to_string)
+    });
+    Some(Folder::set(named, u.path.join("mlc01"), home))
+}
+
+/// Dolphin's Wii storage, with `title` in it.
+pub fn dolphin_wii(emu: &Emulator, home: &Path) -> Option<Folder> {
+    let u = user_dir(emu, home).filter(|_| matches!(emu.def.as_str(), "dolphin" | "primehack"))?;
+    let ini_text = text(&config_dir(emu, home)?.path.join("Dolphin.ini")).unwrap_or_default();
+    let named = ini(&ini_text, "General", "NANDRootPath").map(|v| v.trim_matches('"').to_string());
+    Some(Folder::set(named, u.path.join("Wii"), home))
+}
+
+/// shadPS4's folder of users, each with its `savedata`: from the version that has users (0.16)
+/// on. Before that there was none.
+pub fn shadps4_home(emu: &Emulator, home: &Path) -> Option<Folder> {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Config {
+        #[serde(rename = "General")]
+        general: General,
+    }
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct General {
+        home_dir: Option<String>,
+    }
+    let u = user_dir(emu, home).filter(|_| emu.def == "shadps4")?;
+    let json = text(&u.path.join("config.json")).unwrap_or_default();
+    let config: Config = serde_json::from_str(&json).unwrap_or_default();
+    Some(Folder::set(config.general.home_dir, u.path.join("home"), home))
+}
+
+#[cfg(test)]
+mod tests;
