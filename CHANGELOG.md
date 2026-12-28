@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.27 — 28 December 2026
 
 ### Sharing between your PCs (experimental)
 - **Play on one PC and continue on another: two PCs running Lodestar on your home network can share a game's saves.**
