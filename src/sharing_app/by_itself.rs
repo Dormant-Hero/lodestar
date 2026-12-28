@@ -21,7 +21,7 @@ use crate::saves::worker::pcs::What;
 use crate::saves_app::can_back_up;
 use crate::sharing::games::{Match, Told, matches, tell};
 use crate::sharing::service::Not;
-use crossbeam_channel::{Receiver, TryRecvError, bounded};
+use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -121,9 +121,17 @@ struct With {
     stuck: HashMap<GameId, String>,
 }
 
+/// A PC wants to know which saves are here, unless they are those it knows.
+struct Wonders {
+    known: Option<String>,
+    look: Receiver<Looked>,
+    reply: Sender<Result<Option<State>, No>>,
+}
+
 #[derive(Default)]
 pub struct ByItself {
     with: HashMap<i64, With>,
+    wonders: Vec<Wonders>,
 }
 
 impl ByItself {
@@ -210,8 +218,27 @@ impl AppState {
         self.library.games.iter().find(its).filter(|g| self.game_info(g).game.name == name)
     }
 
+    /// Tell a PC which saves of `game` are here, unless they are the `known`.
+    pub(super) fn say_which(&mut self, game: GameId, known: Option<String>, reply: Sender<Result<Option<State>, No>>) {
+        let look = self.ask_worker(game, |reply| What::State { seen: None, reply });
+        self.sharing.by_itself.wonders.push(Wonders { known, look, reply });
+    }
+
+    fn pass_on_which(&mut self) {
+        self.sharing.by_itself.wonders.retain(|w| {
+            let said = match w.look.try_recv() {
+                Err(TryRecvError::Empty) => return true,
+                said => said.unwrap_or(Err(No::Failed)),
+            };
+            let state = said.map(|s| s.map(|s| s.0).filter(|s| w.known.as_ref() != Some(&s.digest)));
+            let _ = w.reply.send(state);
+            false
+        });
+    }
+
     /// Each frame while sharing is on.
     pub(super) fn poll_by_itself(&mut self) {
+        self.pass_on_which();
         let pcs = self.pcs_by_itself();
         self.sharing.by_itself.with.retain(|id, _| pcs.iter().any(|p| p.id == *id));
         if pcs.is_empty() {

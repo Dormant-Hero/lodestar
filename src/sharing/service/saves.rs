@@ -65,7 +65,6 @@ pub enum Asked {
     /// It has other saves of these now, and which.
     News { games: Vec<(GameId, String)>, reply: Sender<Result<(), No>> },
     /// Whether `game`'s saves are others than the `known`: which.
-    #[allow(dead_code)] // (Used from the next commits on.)
     Newer { game: GameId, known: Option<String>, reply: Sender<Result<Option<State>, No>> },
 }
 
@@ -230,7 +229,7 @@ impl Asker {
     }
 
     /// Which saves of `game` it has now, unless they are the `known`.
-    #[allow(dead_code)] // (Used from the next commits on.)
+    #[cfg_attr(not(test), allow(dead_code))] // (Used from the next commit on.)
     pub fn newer(&self, game: GameId, known: Option<String>) -> Answered<Option<State>> {
         self.ask(move |link| {
             send(link, &Request::Newer { game, known })?;

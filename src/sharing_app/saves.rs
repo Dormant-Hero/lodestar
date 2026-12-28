@@ -749,8 +749,15 @@ impl AppState {
                 let place = "Settings, Share between PCs";
                 self.notify_long(format!("{} wants to send its saves to this PC. Say yes or no in {place}.", pc.name));
             }
-            // (Not asked for yet.)
-            Asked::Newer { reply, .. } => drop(reply.send(Err(No::ByHand))),
+            Asked::Newer { game, known, reply } => {
+                let no = match () {
+                    _ if !pc.by_itself => No::ByHand,
+                    _ if off => No::Off,
+                    _ if !there(self, game) => No::NotThere,
+                    _ => return self.say_which(game, known, reply),
+                };
+                let _ = reply.send(Err(no));
+            }
             Asked::News { games, reply } => {
                 let _ = reply.send(self.heard_news(&pc, games));
             }

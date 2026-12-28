@@ -288,6 +288,29 @@ fn a_third_pc_is_told_of_saves_that_came_from_another() {
     assert_eq!((told(deck), told(from)), (vec![(QUEST.to_string(), true)], vec![]));
 }
 
+/// Which saves are here, before a start on another PC: only between PCs where it is on.
+#[test]
+fn a_pc_says_which_saves_it_has_where_it_is_on() {
+    let mut t = Two::new(GAMES, GAMES);
+    save(&t.desk, "quest", "slot.sav", "one");
+    let (from, there) = (pc(&t.lap).id, id(&t.desk, QUEST));
+    let ask = |t: &mut Two, known: Option<&str>| {
+        let said = t.lap.asker(from).unwrap().newer(there, known.map(str::to_string));
+        let got = std::cell::RefCell::new(None);
+        assert!(t.until(|_| {
+            *got.borrow_mut() = said.try_recv().ok();
+            got.borrow().is_some()
+        }));
+        got.into_inner().unwrap()
+    };
+    assert_eq!(ask(&mut t, None), Err(Not::No(No::ByHand)));
+    t.by_itself();
+    let one = ask(&mut t, None).unwrap().unwrap().digest;
+    assert_eq!(ask(&mut t, Some(&one)), Ok(None));
+    save(&t.desk, "quest", "slot.sav", "two");
+    assert_ne!(ask(&mut t, Some(&one)).unwrap().unwrap().digest, one);
+}
+
 /// Lies and leftovers: numbers of no game, cards, and what isn't a checksum are dropped.
 #[test]
 fn odd_news_does_nothing() {
