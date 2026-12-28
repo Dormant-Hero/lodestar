@@ -1909,8 +1909,38 @@ pub fn process_in(proc_root: &Path, w: &Watch) -> Option<String> {
         }
         let p = e.path();
         let comm = std::fs::read_to_string(p.join("comm")).unwrap_or_default().trim().to_string();
+        let exe = std::fs::read_link(p.join("exe"));
+        let called = || {
+            let exe = exe.as_deref().ok().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
+            let is = |n: &str| n.trim_start_matches('.').to_lowercase().starts_with("retroarch");
+            is(&comm) || exe.is_some_and(|n| is(&n))
+        };
+        let by_name = w.named.is_some() && called();
+        let wine = w.default_prefix.is_some() && comm.starts_with("wine");
+        // One that has ended keeps its name until its parent notices, but has no program any more.
+        let ended = |exe: &std::io::Result<PathBuf>| {
+            (by_name || wine) && exe.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        };
+        if ended(&exe) {
+            continue;
+        }
         let inside = |link: &str| std::fs::read_link(p.join(link)).is_ok_and(|t| under(&t, &w.dirs));
-        let env = std::fs::read(p.join("environ")).unwrap_or_default();
+        let mut env = std::fs::read(p.join("environ"));
+        // One that is just being started has its name a moment before its environment, which says whose it is.
+        for _ in 0..20 {
+            if !(by_name || wine) || !env.as_ref().is_ok_and(Vec::is_empty) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            env = std::fs::read(p.join("environ"));
+            if ended(&std::fs::read_link(p.join("exe"))) {
+                break;
+            }
+        }
+        if env.as_ref().is_ok_and(Vec::is_empty) && ended(&std::fs::read_link(p.join("exe"))) {
+            continue;
+        }
+        let env = env.unwrap_or_default();
         let mut has_prefix = false;
         let mut other_home = false;
         let env_says = crate::procfs::env_entries(&env).any(|(k, v)| {
@@ -1935,14 +1965,8 @@ pub fn process_in(proc_root: &Path, w: &Watch) -> Option<String> {
         });
         let flatpak = !flatpaks.is_empty()
             && std::fs::read_to_string(p.join("cgroup")).is_ok_and(|c| flatpaks.iter().any(|f| c.contains(f)));
-        let called = || {
-            let exe = std::fs::read_link(p.join("exe")).ok();
-            let exe = exe.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
-            let is = |n: &str| n.trim_start_matches('.').to_lowercase().starts_with("retroarch");
-            is(&comm) || exe.is_some_and(|n| is(&n))
-        };
-        let by_name = w.named.is_some() && !other_home && called();
-        let default_wine = w.default_prefix.is_some() && !has_prefix && comm.starts_with("wine");
+        let by_name = by_name && !other_home;
+        let default_wine = wine && !has_prefix;
         let open_file = !w.roots.is_empty()
             && std::fs::read_dir(p.join("fd"))
                 .into_iter()
@@ -2017,6 +2041,34 @@ mod tests {
         }
     }
 
+    /// One that has ended says nothing of its home folder or prefix any more, but keeps its name until its parent
+    /// notices.
+    #[test]
+    fn a_retroarch_or_wine_that_has_ended_is_not_seen() {
+        let t = tempfile::tempdir().unwrap();
+        let w = Watch { named: Some(t.path().into()), default_prefix: Some(t.path().into()), ..Default::default() };
+        for name in ["retroarch", "wineserver"] {
+            let exe = t.path().join(name);
+            fs::copy("/bin/sleep", &exe).unwrap();
+            crate::test_support::chmod_exe(&exe);
+            let mut its = std::process::Command::new(&exe);
+            let mut open = its.arg("60").env("HOME", t.path()).spawn().unwrap();
+            // (Only this process: others run on the computer.)
+            let proc_root = t.path().join(format!("proc-{name}"));
+            fs::create_dir(&proc_root).unwrap();
+            std::os::unix::fs::symlink(format!("/proc/{}", open.id()), proc_root.join("10")).unwrap();
+            assert_eq!(process_in(&proc_root, &w).as_deref(), Some(name));
+            open.kill().unwrap();
+            let start = std::time::Instant::now();
+            while crate::procfs::read_stat(open.id() as i32).is_some_and(|p| !p.zombie) {
+                assert!(start.elapsed().as_secs() < 20, "{name} doesn't end");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            assert_eq!(process_in(&proc_root, &w), None, "{name}");
+            open.wait().unwrap();
+        }
+    }
+
     /// The program that runs isn't always the file Lodestar knows: a wrapper's, a start script's, or
     /// a Flatpak's without systemd.
     #[test]
@@ -2061,6 +2113,7 @@ mod tests {
         let mk = |pid: &str, comm: &str, env: &str| {
             let p = proc_root.join(pid);
             fs::create_dir_all(p.join("fd")).unwrap();
+            std::os::unix::fs::symlink(format!("/usr/bin/{comm}"), p.join("exe")).unwrap();
             fs::write(p.join("comm"), format!("{comm}\n")).unwrap();
             fs::write(p.join("environ"), env).unwrap();
             p
