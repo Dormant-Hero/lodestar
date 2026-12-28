@@ -676,7 +676,8 @@ fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Resul
             let written = |e: &&Entry| {
                 let dest = walk::kind_of(&e.dest);
                 if dest == FsKind::Missing {
-                    return false;
+                    // (Nor set aside: it was deleted since. Of a save that is a folder, the others alone would be part.)
+                    return j.set(e).is_some() && e.had_original && walk::kind_of(&e.aside) == FsKind::Missing;
                 }
                 let sha = if dest == FsKind::File { sha_of(&e.dest) } else { None };
                 sha.is_none() || (sha.as_deref() != Some(e.new_sha.as_str()) && sha != e.old_sha)
@@ -684,8 +685,7 @@ fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Resul
             let mut played: HashSet<Option<&Path>> = j.entries.iter().filter(written).map(|e| j.set(e)).collect();
             // (In a folder that is one save, a file the restore left alone tells as well. One that is only new doesn't:
             // a file manager or a sync tool may have put it there.)
-            let changed =
-                |(p, sha): &&(PathBuf, String)| walk::kind_of(p) != FsKind::Missing && sha_of(p).as_ref() != Some(sha);
+            let changed = |(p, sha): &&(PathBuf, String)| sha_of(p).as_ref() != Some(sha);
             let of = |(p, _): &(PathBuf, String)| j.sets.iter().find(|s| p.starts_with(s)).map(PathBuf::as_path);
             played.extend(j.same.iter().filter(changed).filter_map(of).map(Some));
             // (Nor is a part put back beside a folder made again.)

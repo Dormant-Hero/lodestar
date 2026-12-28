@@ -1328,3 +1328,19 @@ fn a_restore_the_game_breaks_off_leaves_nothing_in_a_whole_folder() {
     assert!(undo.len() == 1 && has(&undo[0]));
     no_leftovers(&f);
 }
+
+/// After a cut-off, a save folder that was deleted since stays so: the files that were set aside would be part of one.
+#[test]
+fn a_whole_save_deleted_since_isnt_put_back_in_part() {
+    for p in [Point::Aside(0), Point::Place(0), Point::Aside(1), Point::Place(2), Point::Commit] {
+        let f = fx();
+        whole_folders(&f, &idle, Faults { fail: None, crash: Some(p) }).unwrap_err();
+        fs::remove_dir_all(f.saves.join("one")).unwrap();
+        let r = recover(&f.journal, &|_| Ok(())).unwrap();
+        assert!(r.settled && r.unknown.is_empty(), "{p:?} {r:?}");
+        let now = snapshot(&f.saves);
+        assert!(!now.keys().any(|k| k.starts_with("one") && now[k] != b""), "{p:?} {now:?}");
+        assert_eq!(now[Path::new("two/a")], b"since two/a", "{p:?}");
+        no_leftovers(&f);
+    }
+}
