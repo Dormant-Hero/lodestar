@@ -2,14 +2,14 @@
 //! ([`PairedPc::by_itself`], off at first). Without it nothing here sends or asks anything.
 //!
 //! A PC only ever says that its saves of a game are other ones now ([`Asked::News`]). That is no permission for
-//! anything: the PC that hears it keeps it until it has them, and whose are the newer ones is worked out from the
-//! files there, as always.
+//! anything: the PC that hears it keeps it until it has them, gets them as by a click ([`super::saves`]), and whose
+//! are the newer ones is worked out from the files there, as always.
 //!
 //! What is still to be told and what was heard is in the database, so neither sleep nor Quit loses it.
 //!
 //! [`Asked::News`]: crate::sharing::service::Asked
 
-use super::saves::Went;
+use super::saves::{By, Pair, Todo, Went, Which, some_names};
 use crate::app::AppState;
 use crate::db::sharing::{News, PairedPc, Tell};
 use crate::model::{Game, GameId, now_unix};
@@ -36,10 +36,20 @@ const EVERY: Duration = Duration::from_secs(10 * 60);
 const WAIT: Duration = Duration::from_secs(60);
 /// Saves that always change are told of once in this many seconds, unless the game was played.
 const APART: i64 = 6 * 3_600;
+/// Saves that couldn't be got are tried again after these, then only once in [`APART`]. (A connection that ended,
+/// as when the player didn't wait for a transfer, is mostly back at once.)
+const TRIES: [Duration; 4] = [
+    Duration::from_secs(if cfg!(test) { 2 } else { 10 }),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+    Duration::from_secs(600),
+];
 /// More games than this in one message aren't listened to.
 const HEAR_MOST: usize = 5_000;
 /// … and this many go in one.
 const TELL_MOST: usize = 1_000;
+/// "Decide later" counts this many seconds.
+const LATER: i64 = 24 * 3_600;
 /// News this old (seconds) isn't pointed out any more: it was said when it came, or is from before the start.
 const FRESH: i64 = 5 * 60;
 
@@ -102,9 +112,13 @@ struct With {
     /// To be sorted out: something came, or changed.
     unsorted: bool,
     news: Vec<Arrived>,
-    /// By the game's number there: the player saw a notice, and what came while saves were being got (which may be newer ones).
+    /// By the game's number there: how often it was tried, and when it is again.
+    tried: HashMap<GameId, (usize, Instant)>,
+    /// By the same: the player saw a notice, and what came while saves were being got (which may be newer ones).
     said: HashSet<GameId>,
     meanwhile: HashSet<GameId>,
+    /// By the game here: why its saves weren't got.
+    stuck: HashMap<GameId, String>,
 }
 
 #[derive(Default)]
@@ -222,7 +236,8 @@ impl AppState {
                 self.hear_games(&pc, &mut w);
             }
             self.sort_news(&pc, &mut w);
-            let wakes = [w.next, w.all, w.list_at].into_iter().flatten();
+            self.go_by_news(&pc, &mut w);
+            let wakes = [w.next, w.all, w.list_at].into_iter().flatten().chain(w.tried.values().map(|t| t.1));
             if let Some(at) = wakes.filter(|_| w.connected).filter(|t| *t > Instant::now()).min() {
                 self.ctx().request_repaint_after(at.saturating_duration_since(Instant::now()));
             }
@@ -240,6 +255,7 @@ impl AppState {
             tells: std::mem::take(&mut w.tells),
             played: std::mem::take(&mut w.played),
             news: std::mem::take(&mut w.news),
+            stuck: std::mem::take(&mut w.stuck),
             said: std::mem::take(&mut w.said),
             all: connected.then(Instant::now),
             next: connected.then(Instant::now),
@@ -470,6 +486,7 @@ impl AppState {
                 No::Failed
             })?;
             let w = self.with(pc.id);
+            w.tried.remove(&theirs);
             w.said.remove(&theirs);
             if busy {
                 w.meanwhile.insert(theirs);
@@ -512,7 +529,8 @@ impl AppState {
                 _ => self.drop_news(pc.id, news.theirs),
             }
         }
-        for a in w.news.iter().filter(|a| now_unix() - a.news.at < FRESH) {
+        w.stuck.retain(|id, _| w.news.iter().any(|a| a.here == *id));
+        for a in w.news.iter().filter(|a| !pc.takes && now_unix() - a.news.at < FRESH && a.news.asked == 0) {
             // (Once: from then on it is on the game's page.)
             if w.said.insert(a.news.theirs) {
                 self.notify_long(format!(
@@ -530,13 +548,45 @@ impl AppState {
         }
     }
 
-    /// Getting the saves of a game came to this.
-    pub(super) fn saves_went(&mut self, pc: i64, game: GameId, went: &Went) {
+    /// Get what is new there, when the player said "Always".
+    fn go_by_news(&mut self, pc: &PairedPc, w: &mut With) {
+        if !pc.takes || !w.connected || w.news.is_empty() || !self.launcher.active_games().is_empty() {
+            return;
+        }
+        let (now, today) = (Instant::now(), now_unix());
+        for a in &w.news {
+            let (tries, at) = w.tried.get(&a.news.theirs).copied().unwrap_or((0, now));
+            let put_off = (0..LATER).contains(&(today - a.news.asked));
+            let here = self.library.get(a.here).is_some_and(|g| g.installed);
+            if at > now || put_off || !here || self.sharing.exchanges.has(pc.id, a.here) {
+                continue;
+            }
+            let wait = TRIES.get(tries).copied().unwrap_or(Duration::from_secs(APART as u64));
+            w.tried.insert(a.news.theirs, (tries + 1, now + wait));
+            self.sharing.exchanges.add(Todo::Get(Pair {
+                pc: pc.id,
+                here: a.here,
+                there: a.news.theirs,
+                one: false,
+                by: By::News,
+                again: 0,
+            }));
+        }
+    }
+
+    /// Getting the saves of a game came to this, by a click (`click`) or without one.
+    pub(super) fn saves_went(&mut self, pc: i64, game: GameId, went: &Went, click: bool) {
         let news = self.sharing.by_itself.with.get(&pc);
         let theirs = news.and_then(|w| w.news.iter().find(|a| a.here == game)).map(|a| a.news.theirs);
+        let (name, from) = (self.name_of(game), self.pc_named(pc));
         match went {
             // (What it said meanwhile may be of still newer ones: that is looked at again.)
-            Went::Got => self.saves_to_tell(game, Some(pc)),
+            Went::Got => {
+                self.saves_to_tell(game, Some(pc));
+                if !click {
+                    self.notify(format!("{name}: got the saves from {from}."));
+                }
+            }
             // (Unless it said something while this was going on.)
             Went::InStep | Went::NothingNewer => {
                 let w = self.sharing.by_itself.with.get_mut(&pc);
@@ -544,10 +594,21 @@ impl AppState {
                     self.drop_news(pc, theirs);
                 }
             }
+            Went::Asked if !click => {
+                self.notify_long(format!("{name}: whose saves to use? Your answer is needed on its page."));
+            }
             Went::Asked | Went::Not(_) => {}
         }
         if let Some(w) = self.sharing.by_itself.with.get_mut(&pc) {
             w.unsorted = true;
+            match went {
+                Went::Not(why) if !click => drop(w.stuck.insert(game, why.clone())),
+                Went::Got => {
+                    w.stuck.remove(&game);
+                    theirs.map(|t| w.tried.remove(&t));
+                }
+                _ => drop(w.stuck.remove(&game)),
+            }
         }
     }
 
@@ -559,11 +620,24 @@ impl AppState {
         }
     }
 
+    /// The player doesn't want to decide about the saves of `game` now.
+    pub(super) fn put_off_news(&mut self, pc: i64, game: GameId) {
+        let Some(w) = self.sharing.by_itself.with.get_mut(&pc) else { return };
+        for a in w.news.iter_mut().filter(|a| a.here == game) {
+            a.news.asked = now_unix();
+            if let Err(e) = self.db.keep_news(pc, &a.news) {
+                log::warn!("sharing: {e:#}");
+            }
+        }
+    }
+
     /// How the saves of `game` stand with the PC `pc`, for the game's page; true: that PC has others.
     pub(crate) fn by_itself_line(&self, pc: &PairedPc, game: GameId) -> Option<(String, bool)> {
         let w = self.sharing.by_itself.with.get(&pc.id).filter(|_| pc.by_itself)?;
         if w.news.iter().any(|a| a.here == game) {
-            return Some((format!("{} has new saves.", pc.name), true));
+            let new = format!("{} has new saves.", pc.name);
+            let why = w.stuck.get(&game).map(|why| format!(" {why}"));
+            return Some((new + &why.unwrap_or_default(), true));
         }
         let own = self.game_info(self.library.get(game)?).game;
         let note = self.db.shared_game(pc.id, &own).ok().and_then(|s| s.note);
@@ -575,6 +649,32 @@ impl AppState {
         let note = note.filter(|n| !n.apart)?;
         let when = crate::model::format_last_played(Some(note.at)).to_lowercase();
         Some((format!("In step with {} ({when}).", pc.name), false))
+    }
+
+    /// The new saves on the PC `pc` that wait for the player's word: the games' numbers there, and in words.
+    pub(crate) fn new_saves_of(&self, pc: &PairedPc) -> Option<(Vec<GameId>, String)> {
+        let w = self.sharing.by_itself.with.get(&pc.id).filter(|_| pc.by_itself && !pc.takes)?;
+        let today = now_unix();
+        let waits =
+            |a: &&Arrived| !(0..LATER).contains(&(today - a.news.asked)) && !self.sharing.exchanges.has(pc.id, a.here);
+        let (names, theirs): (Vec<String>, Vec<GameId>) =
+            w.news.iter().filter(waits).map(|a| (self.name_of(a.here), a.news.theirs)).unzip();
+        (!names.is_empty()).then(|| (theirs, format!("{} has new saves of {}", pc.name, some_names(&names))))
+    }
+
+    /// The player's word about them: get them, and always.
+    pub(crate) fn answer_new_saves(&mut self, pc: &PairedPc, get: bool, always: bool) {
+        let Some((theirs, _)) = self.new_saves_of(pc) else { return };
+        if always {
+            self.take_from(pc.id, true);
+        }
+        if get {
+            return self.get_saves(pc.id, Which::Offered(theirs));
+        }
+        let news = self.sharing.by_itself.with.get(&pc.id).map(|w| w.news.clone()).unwrap_or_default();
+        for a in news.iter().filter(|a| theirs.contains(&a.news.theirs)) {
+            self.put_off_news(pc.id, a.here);
+        }
     }
 
     /// Why nothing goes to the PC `pc` by itself although it is switched on here.
@@ -594,6 +694,20 @@ pub const BY_ITSELF: &str = "Share saves by itself";
 /// What it does.
 pub fn by_itself_note(pc: &str) -> String {
     format!("After you play, {pc} hears of the new saves. Lodestar has to be open on both PCs.")
+}
+
+/// What "Always" means for `pc`.
+pub fn takes_note(pc: &PairedPc) -> String {
+    if pc.by_itself {
+        format!("Newer saves from {} are got without asking, once no game runs here.", pc.name)
+    } else {
+        format!("Saves that {} sends are got without asking.", pc.name)
+    }
+}
+
+/// … and what happens without it.
+pub fn asks_first(pc: &str) -> String {
+    format!("Lodestar tells you when {pc} has new saves. You get them with a click.")
 }
 
 #[cfg(test)]

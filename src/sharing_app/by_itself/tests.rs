@@ -1,7 +1,7 @@
-use super::super::saves::tests::{GAMES, Two, id, key, pc, read, save};
+use super::super::saves::tests::{GAMES, Two, id, key, pc, read, save, went};
 use super::*;
 use crate::sharing::identity::Identity;
-use crate::sharing_app::saves::Which;
+use crate::sharing_app::saves::{Answered, Open};
 
 pub(crate) const QUEST: &str = "Made-up Quest";
 
@@ -52,6 +52,13 @@ fn line(st: &AppState, game: &str) -> Option<String> {
     st.by_itself_line(&pc(st), id(st, game)).map(|l| l.0)
 }
 
+/// Where everything stands, for a test that failed.
+pub(crate) fn stands(st: &AppState) -> String {
+    let w = with(st).map(|w| (w.connected, w.agreed, &w.news, &w.tried, &w.stuck, w.tells.values().any(|t| t.due)));
+    let here = read(st, "quest", "slot.sav");
+    format!("{here:?}: {}; worker busy {}, {w:?}", st.sharing.exchanges.stands(), st.saves.busy)
+}
+
 fn notices(st: &AppState) -> Vec<&str> {
     st.toasts.iter().map(|t| t.text.as_str()).collect()
 }
@@ -72,13 +79,17 @@ fn after_a_play_the_other_pc_hears_of_the_saves_and_gets_them_with_a_click() {
     assert_eq!(line(&t.desk, QUEST).as_deref(), Some("Laptop doesn't have this PC's newest saves yet."));
     assert_eq!((line(&t.lap, "Racer"), line(&t.desk, "Racer")), (None, None));
     let from = pc(&t.lap).id;
-    t.lap.get_saves(from, Which::Game(quest));
+    let waits = t.lap.new_saves_of(&pc(&t.lap)).unwrap();
+    assert_eq!(waits, (vec![id(&t.desk, QUEST)], "Desktop has new saves of Made-up Quest".into()));
+    let desk = pc(&t.lap);
+    t.lap.answer_new_saves(&desk, true, false);
     t.settle();
     assert_eq!(read(&t.lap, "quest", "slot.sav").as_deref(), Some("one"));
     assert!(t.until(|t| news(&t.lap).is_empty()));
     assert!(t.lap.db.news(from).unwrap().is_empty());
     assert_eq!(line(&t.lap, QUEST).as_deref(), Some("In step with Desktop (today)."));
     assert_eq!(line(&t.desk, QUEST).as_deref(), Some("In step with Laptop (today)."));
+    assert_eq!(t.lap.new_saves_of(&pc(&t.lap)), None);
     // They came from there: that PC isn't told of them, nor the desktop's own ones again.
     t.for_a_while(Duration::from_millis(500));
     assert!(due(&t.lap).is_empty() && news(&t.desk).is_empty());
@@ -87,6 +98,69 @@ fn after_a_play_the_other_pc_hears_of_the_saves_and_gets_them_with_a_click() {
     assert!(t.until(|t| due(&t.desk).is_empty()));
     t.for_a_while(Duration::from_millis(300));
     assert!(news(&t.lap).is_empty());
+}
+
+#[test]
+fn with_always_the_saves_come_without_a_click_once_nothing_is_played() {
+    let mut t = Two::new(GAMES, GAMES);
+    t.by_itself();
+    let from = pc(&t.lap).id;
+    t.lap.take_from(from, true);
+    save(&t.desk, "quest", "slot.sav", "one");
+    let racer = id(&t.lap, "Racer");
+    t.lap.launcher.pretend_running(racer);
+    t.played(QUEST);
+    assert!(t.until(|t| !news(&t.lap).is_empty()));
+    t.for_a_while(Duration::from_millis(500));
+    assert_eq!(read(&t.lap, "quest", "slot.sav"), None, "a game runs");
+    t.lap.launcher.pretend_ended(racer);
+    assert!(t.until(|t| read(&t.lap, "quest", "slot.sav").as_deref() == Some("one")));
+    t.settle();
+    assert!(t.until(|t| news(&t.lap).is_empty()));
+    assert_eq!(notices(&t.lap), ["Made-up Quest: got the saves from Desktop."]);
+    // On and on, both ways.
+    let to = pc(&t.desk).id;
+    t.desk.take_from(to, true);
+    save(&t.lap, "quest", "slot.sav", "two");
+    let quest = id(&t.lap, QUEST);
+    t.lap.saves_after_play(quest);
+    assert!(t.until(|t| read(&t.desk, "quest", "slot.sav").as_deref() == Some("two")));
+    t.settle();
+    let quest = id(&t.desk, QUEST);
+    assert_eq!(t.desk.backups_of(quest).iter().filter(|b| b.may_go).count(), 1, "what was there is kept");
+}
+
+/// "Always" is no answer for when both PCs were played on.
+#[test]
+fn both_played_it_asks_once_and_replaces_nothing() {
+    let mut t = Two::new(GAMES, GAMES);
+    t.by_itself();
+    let from = pc(&t.lap).id;
+    t.lap.take_from(from, true);
+    save(&t.desk, "quest", "slot.sav", "there");
+    save(&t.lap, "quest", "slot.sav", "here");
+    t.played(QUEST);
+    assert!(t.until(|t| !t.lap.sharing.exchanges.open.is_empty()));
+    t.settle();
+    assert_eq!(read(&t.lap, "quest", "slot.sav").as_deref(), Some("here"));
+    assert!(matches!(t.lap.sharing.exchanges.open[..], [Open::Whose { .. }]));
+    let asked = "Made-up Quest: whose saves to use? Your answer is needed on its page.";
+    assert_eq!(notices(&t.lap), [asked]);
+    // Later: it rests, also after a new start of Lodestar.
+    let quest = id(&t.lap, QUEST);
+    t.lap.answer_saves(from, quest, &Answered::Later);
+    t.lap.sharing.by_itself.clear();
+    assert!(t.until(|t| news(&t.lap) == [quest]));
+    t.for_a_while(Duration::from_millis(500));
+    assert!(t.lap.sharing.exchanges.open.is_empty());
+    assert_eq!(read(&t.lap, "quest", "slot.sav").as_deref(), Some("here"));
+    // Those of here: what the desktop said is settled, and the desktop hears that these are others.
+    t.lap.get_saves(from, Which::Game(quest));
+    t.settle();
+    t.lap.answer_saves(from, quest, &Answered::Ours);
+    assert!(t.until(|t| news(&t.lap).is_empty()));
+    let there = id(&t.desk, QUEST);
+    assert!(t.until(|t| news(&t.desk) == [there]));
 }
 
 /// Switched off, as it is at first: not one new message, and nothing is kept or looked at.
@@ -220,6 +294,7 @@ fn odd_news_does_nothing() {
     let mut t = Two::new(GAMES, GAMES);
     t.by_itself();
     let from = pc(&t.lap);
+    t.lap.take_from(from.id, true);
     let digest = "ab".repeat(32);
     let odd = vec![(-3, digest.clone()), (0, digest.clone()), (2, "../x".into()), (9_999, digest)];
     assert_eq!(t.lap.heard_news(&from, odd), Ok(()));
@@ -227,6 +302,53 @@ fn odd_news_does_nothing() {
     t.settle();
     assert!(notices(&t.lap).is_empty() && !t.lap.sharing.exchanges.reports.contains_key(&from.id));
     assert_eq!(key(&t.desk), from.key);
+}
+
+/// A click isn't kept out by what waits until the game here ends: it is answered at once.
+#[test]
+fn a_click_goes_before_what_waits() {
+    let mut t = Two::new(GAMES, GAMES);
+    save(&t.desk, "quest", "slot.sav", "one");
+    let (from, quest, racer) = (pc(&t.lap).id, id(&t.lap, QUEST), id(&t.lap, "Racer"));
+    let there = id(&t.desk, QUEST);
+    let pair = Pair { pc: from, here: quest, there, one: false, by: By::News, again: 0 };
+    t.lap.sharing.exchanges.add(Todo::Get(pair));
+    t.lap.launcher.pretend_running(racer);
+    t.for_a_while(Duration::from_millis(300));
+    assert!(t.lap.sharing.exchanges.has(from, quest) && !t.lap.sharing.exchanges.busy(from));
+    assert_eq!(read(&t.lap, "quest", "slot.sav"), None);
+    t.lap.get_saves(from, Which::Game(quest));
+    t.settle();
+    let said = went(&t.lap);
+    assert!(matches!(&said[..], [(_, Went::Not(why))] if why.starts_with("Close the game")), "{said:?}");
+    t.lap.launcher.pretend_ended(racer);
+    t.lap.get_saves(from, Which::Game(quest));
+    t.settle();
+    assert_eq!(went(&t.lap), [(QUEST.to_string(), Went::Got)]);
+    assert!(!t.lap.sharing.exchanges.has(from, quest));
+}
+
+/// "Not now" counts for a day, "Always" at once and from then on.
+#[test]
+fn new_saves_are_put_off_or_always_got() {
+    let mut t = Two::new(GAMES, GAMES);
+    t.by_itself();
+    save(&t.desk, "quest", "slot.sav", "one");
+    t.played(QUEST);
+    let quest = id(&t.lap, QUEST);
+    assert!(t.until(|t| news(&t.lap) == [quest]));
+    let desk = pc(&t.lap);
+    t.lap.answer_new_saves(&desk, false, false);
+    assert_eq!((t.lap.new_saves_of(&desk), news(&t.lap)), (None, vec![quest]));
+    save(&t.desk, "racer", "slot.sav", "one");
+    t.played("Racer");
+    assert!(t.until(|t| news(&t.lap).len() == 2));
+    assert_eq!(t.lap.new_saves_of(&desk).unwrap().1, "Desktop has new saves of Racer");
+    t.lap.answer_new_saves(&desk, true, true);
+    assert!(t.until(|t| read(&t.lap, "racer", "slot.sav").as_deref() == Some("one")));
+    t.settle();
+    assert!(pc(&t.lap).takes);
+    assert_eq!(read(&t.lap, "quest", "slot.sav"), None, "put off a moment ago");
 }
 
 /// Played again while the other PC is being told: that isn't forgotten.
@@ -251,4 +373,112 @@ fn a_play_while_it_is_told_counts_too() {
     let there = with(&t.desk).unwrap().tells.values().next().unwrap().clone();
     assert!(!there.seen.unwrap().differs(), "told of the second");
     assert_eq!(to, pc(&t.desk).id);
+}
+
+/// What was in the saves of the quest in each of its backups.
+fn kept(st: &AppState) -> HashSet<String> {
+    let read = |path: &std::path::Path| {
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        let name = zip.file_names().filter_map(|n| Some(n.ok()?.into_owned())).find(|n| n.ends_with("slot.sav"))?;
+        std::io::read_to_string(zip.by_name(&name).unwrap()).ok()
+    };
+    // (As they are in the folder now.)
+    let all = crate::saves::store::list_all(&st.config.save_backups.folder(&st.paths), &Default::default());
+    all.iter().flatten().filter_map(|b| read(&b.path)).collect()
+}
+
+/// Played here and there, cut off, closed and answered at random: whatever is replaced was backed up first, and once
+/// all is quiet both PCs have the same. `ROUNDS`: how many (more by hand).
+#[test]
+fn whatever_happens_no_progress_is_lost() {
+    let rounds = std::env::var("ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(25);
+    let seed = std::env::var("SEED").ok().and_then(|r| r.parse().ok()).unwrap_or(20_261_228_u64);
+    let mut dice = seed;
+    let mut roll = move |of: u64| {
+        dice ^= dice << 13;
+        dice ^= dice >> 7;
+        dice ^= dice << 17;
+        dice % of
+    };
+    let mut t = Two::new(GAMES, GAMES);
+    t.by_itself();
+    for st in [&mut t.desk, &mut t.lap] {
+        let pc = pc(st).id;
+        st.take_from(pc, true);
+        // (No backups after a play: each waits five seconds, and only the copies made on the way are looked for.)
+        st.config.save_backups.set_when(crate::saves::rules::When::ByHand);
+    }
+    let now = |st: &AppState| read(st, "quest", "slot.sav");
+    let mut had = [None, None];
+    /// Nothing was replaced that isn't in a backup.
+    fn check(t: &Two, had: &mut [Option<String>; 2], what: &str) {
+        for (st, had) in [&t.desk, &t.lap].into_iter().zip(had) {
+            let now = read(st, "quest", "slot.sav");
+            if let Some(before) = had.as_ref().filter(|_| *had != now) {
+                assert!(kept(st).contains(before), "{what}: {before} is gone, {now:?} is there");
+            }
+            *had = now;
+        }
+    }
+    for n in 0..rounds {
+        let what = format!("seed {seed}, round {n}");
+        let on_desk = roll(2) == 0;
+        // A play goes on from what is there.
+        let st = if on_desk { &mut t.desk } else { &mut t.lap };
+        let text = format!("{} {n}", now(st).unwrap_or_default());
+        save(st, "quest", "slot.sav", &text);
+        had[usize::from(!on_desk)] = Some(text);
+        let quest = id(st, QUEST);
+        st.saves_after_play(quest);
+        t.for_a_while(Duration::from_millis(roll(400)));
+        check(&t, &mut had, &what);
+        let st = if roll(2) == 0 { &mut t.desk } else { &mut t.lap };
+        match roll(5) {
+            // Lodestar closes and opens.
+            0 => {
+                st.config.sharing.enabled = false;
+                st.sharing_switched();
+                st.config.sharing.enabled = true;
+                st.sharing_switched();
+            }
+            // Its network goes for a while.
+            1 => {
+                st.config.sharing.enabled = false;
+                st.sharing_switched();
+                t.for_a_while(Duration::from_millis(roll(300)));
+                for st in [&mut t.desk, &mut t.lap] {
+                    if !st.config.sharing.enabled {
+                        st.config.sharing.enabled = true;
+                        st.sharing_switched();
+                    }
+                }
+            }
+            _ => {}
+        }
+        t.for_a_while(Duration::from_millis(roll(400)));
+        check(&t, &mut had, &what);
+        for st in [&mut t.desk, &mut t.lap] {
+            let open = st.sharing.exchanges.open.iter().map(|o| (o.pc(), o.game())).next();
+            let answer = [Answered::Theirs, Answered::Ours, Answered::Later][roll(3) as usize].clone();
+            if let Some((pc, game)) = open {
+                st.answer_saves(pc, game, &answer);
+            }
+        }
+    }
+    // One last play, once both are connected, and the desktop's word counts.
+    t.connect();
+    let what = format!("seed {seed}, the end");
+    let same = |t: &Two| read(&t.desk, "quest", "slot.sav") == read(&t.lap, "quest", "slot.sav");
+    let t0 = Instant::now();
+    while !same(&t) {
+        if t0.elapsed() > Duration::from_secs(60) {
+            panic!("{what}\ndesktop {}\nlaptop {}\n{:?}", stands(&t.desk), stands(&t.lap), notices(&t.lap));
+        }
+        let (from, quest) = (pc(&t.lap).id, id(&t.lap, QUEST));
+        t.lap.get_saves(from, Which::Game(quest));
+        t.for_a_while(Duration::from_millis(500));
+        t.lap.answer_saves(from, quest, &Answered::Theirs);
+        t.for_a_while(Duration::from_millis(500));
+        check(&t, &mut had, &what);
+    }
 }

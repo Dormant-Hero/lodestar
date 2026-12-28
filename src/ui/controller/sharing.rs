@@ -7,7 +7,7 @@ use super::*;
 use crate::db::sharing::PairedPc;
 use crate::sharing::pair::Side;
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
-use crate::sharing_app::by_itself::{BY_ITSELF, by_itself_note};
+use crate::sharing_app::by_itself::{BY_ITSELF, asks_first, by_itself_note, takes_note};
 use crate::sharing_app::saves::{Answered, Open, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
     BLOCKED, COPY, EXPERIMENTAL_NOTE, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
@@ -40,9 +40,12 @@ pub enum SharingAct {
     /// To a PC that wants to send its saves: get them, and always.
     Offer(i64, bool, bool),
     AskFirst(i64),
+    AlwaysGet(i64),
     StopGetting(i64),
     /// Saves go to and from this PC without a click, or not.
     ByItself(i64, bool),
+    /// To its new saves: get them, and always.
+    NewSaves(i64, bool, bool),
 }
 
 fn act(a: SharingAct) -> Act {
@@ -134,8 +137,14 @@ impl ControllerUi {
             }
             SharingAct::Offer(pc, get, always) => st.answer_offer(pc, get, always),
             SharingAct::AskFirst(pc) => st.ask_before_taking(pc),
-            SharingAct::StopGetting(pc) => st.sharing.exchanges.stop_getting(pc),
+            SharingAct::AlwaysGet(pc) => st.take_from(pc, true),
+            SharingAct::StopGetting(pc) => st.stop_getting_saves(pc),
             SharingAct::ByItself(pc, on) => st.share_by_itself(pc, on),
+            SharingAct::NewSaves(id, get, always) => {
+                if let Some(pc) = st.sharing.pcs.iter().find(|p| p.id == id).cloned() {
+                    st.answer_new_saves(&pc, get, always);
+                }
+            }
         }
         self.refresh_sharing(st);
         self.refresh_save_backups(st);
@@ -241,6 +250,13 @@ fn saves_items(st: &AppState, pc: &PairedPc, status: &Status, game: Option<GameI
         v.push(Item::action(format!("Always from {name}"), act(SharingAct::Offer(pc.id, true, true))));
         v.push(Item::action("Not now", act(SharingAct::Offer(pc.id, false, false))));
     }
+    if let Some((_, says)) = st.new_saves_of(pc).filter(|_| game.is_none() && !ex.busy(pc.id)) {
+        let answer = |get, always| act(SharingAct::NewSaves(pc.id, get, always));
+        v.push(Item::info("New saves", says));
+        v.push(Item::action("Get them", answer(true, false)));
+        v.push(Item::action(format!("Always from {name}"), answer(true, true)));
+        v.push(Item::action("Not now", answer(false, false)));
+    }
     for o in ex.open.iter().filter(|o| o.pc() == pc.id && game.is_none_or(|g| g == o.game())) {
         let what = if matches!(o, Open::Whose { .. }) { "Whose saves?" } else { "Which game?" };
         let label = st.library.get(o.game()).map_or_else(String::new, |g| g.display_name().to_string());
@@ -274,7 +290,10 @@ fn saves_items(st: &AppState, pc: &PairedPc, status: &Status, game: Option<GameI
     }
     if pc.takes {
         let ask = Item::action(format!("Ask before getting {name}'s saves"), act(SharingAct::AskFirst(pc.id)));
-        v.push(ask.with_help(format!("Saves that {name} sends are got without asking.")));
+        v.push(ask.with_help(takes_note(pc)));
+    } else if pc.by_itself {
+        let always = Item::action(format!("Always get saves from {name}"), act(SharingAct::AlwaysGet(pc.id)));
+        v.push(always.with_help(asks_first(name)));
     }
 }
 

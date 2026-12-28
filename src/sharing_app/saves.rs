@@ -37,21 +37,30 @@ pub enum Which {
 
 /// One game, here and on the PC `pc`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Pair {
-    pc: i64,
-    here: GameId,
-    there: GameId,
+pub(super) struct Pair {
+    pub pc: i64,
+    pub here: GameId,
+    pub there: GameId,
     /// Asked for by itself: what the other PC has is shown also when it isn't newer.
-    one: bool,
+    pub one: bool,
+    pub by: By,
     /// How often it was begun anew: something changed meanwhile, or the other PC was at it.
-    again: u8,
+    pub again: u8,
+}
+
+/// What asked for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum By {
+    Click,
+    /// The other PC's news ([`super::by_itself`]). It waits while a game runs.
+    News,
 }
 
 const AGAIN_MOST: u8 = 5;
 /// A connection that ended comes back within this, or that PC is gone.
 const BACK: Duration = Duration::from_secs(20);
 
-enum Todo {
+pub(super) enum Todo {
     Get(Pair),
     /// Compared already (as the saves here were then); true: the player chose the other PC's.
     Take(Pair, Box<Came>, String, bool),
@@ -168,11 +177,45 @@ pub struct Exchanges {
 }
 
 impl Exchanges {
-    /// Something is under way with the PC `pc`.
+    /// Something is under way with the PC `pc`. (What nobody clicked for and only waits doesn't keep a click out.)
     pub fn busy(&self, pc: i64) -> bool {
         self.listing.iter().any(|l| l.0 == pc)
             || self.now.as_ref().is_some_and(|(p, _)| p.pc == pc)
-            || self.todo.iter().any(|t| t.pair().pc == pc)
+            || self.todo.iter().any(|t| t.pair().pc == pc && t.pair().by != By::News)
+    }
+
+    /// Where everything stands, for a test that failed.
+    #[cfg(test)]
+    pub(super) fn stands(&self) -> String {
+        let now = self.now.as_ref().map(|(p, s)| {
+            let s = match s {
+                Stage::Look(_) => "look",
+                Stage::Fetch(..) => "fetch",
+                Stage::Compare(..) => "compare",
+                Stage::Take(..) => "take",
+            };
+            (p.clone(), s)
+        });
+        let todo: Vec<&Pair> = self.todo.iter().map(Todo::pair).collect();
+        let (listing, packing, open) = (self.listing.len(), self.packing.len(), self.open.len());
+        format!("now {now:?}, to do {todo:?}, {listing} listing, {packing} packing, {open} open")
+    }
+
+    /// The game whose saves are being got from `pc` now without a click.
+    pub(super) fn by_itself_now(&self, pc: i64) -> Option<GameId> {
+        self.now.as_ref().filter(|(p, _)| p.pc == pc && p.by != By::Click).map(|(p, _)| p.here)
+    }
+
+    /// The saves of `game` are being got from `pc`, or a question about them is open.
+    pub(super) fn has(&self, pc: i64, game: GameId) -> bool {
+        let its = |p: &Pair| (p.pc, p.here) == (pc, game);
+        self.now.as_ref().is_some_and(|(p, _)| its(p))
+            || self.todo.iter().any(|t| its(t.pair()))
+            || self.open.iter().any(|o| (o.pc(), o.game()) == (pc, game))
+    }
+
+    pub(super) fn add(&mut self, todo: Todo) {
+        self.todo.push_back(todo);
     }
 
     /// The saves of the game `id` are being replaced here, by those of this PC.
@@ -198,8 +241,8 @@ impl Exchanges {
     /// The player doesn't want to wait for `pc` any longer. Saves that are being put in their place now are, in full.
     pub fn stop_getting(&mut self, pc: i64) {
         self.listing.retain(|l| l.0 != pc);
-        self.drop_todo(|p| p == pc);
-        let ends = self.stop_now(|p| p == pc);
+        self.drop_todo(|p| p.pc == pc);
+        let ends = self.stop_now(|p| p.pc == pc);
         let r = self.reports.entry(pc).or_default();
         // (Else the one that is put in its place tells how it went.)
         if ends && r.went.is_empty() {
@@ -207,10 +250,10 @@ impl Exchanges {
         }
     }
 
-    /// What is still to come with a PC `it` names isn't done, and its zips go.
-    fn drop_todo(&mut self, it: impl Fn(i64) -> bool) {
+    /// What is still to come and `it` names isn't done, and its zips go.
+    fn drop_todo(&mut self, it: impl Fn(&Pair) -> bool) {
         self.todo.retain(|t| {
-            let goes = it(t.pair().pc);
+            let goes = it(t.pair());
             if let (true, Todo::Take(_, came, ..)) = (goes, t) {
                 remove(came);
             }
@@ -218,9 +261,9 @@ impl Exchanges {
         });
     }
 
-    /// End what is under way with a PC `it` names. False: saves are being put in their place, which goes on to its end.
-    fn stop_now(&mut self, it: impl Fn(i64) -> bool) -> bool {
-        match self.now.take_if(|(p, _)| it(p.pc)) {
+    /// End what is under way, if `it` names it. False: saves are being put in their place, which goes on to its end.
+    fn stop_now(&mut self, it: impl Fn(&Pair) -> bool) -> bool {
+        match self.now.take_if(|(p, _)| it(p)) {
             Some((pair, Stage::Take(rx, taking))) => {
                 self.now = Some((pair, Stage::Take(rx, Taking { last: true, ..taking })));
                 return false;
@@ -251,7 +294,7 @@ impl Exchanges {
     pub fn stop(&mut self, pc: Option<i64>) {
         let it = |p: i64| pc.is_none_or(|pc| pc == p);
         self.listing.retain(|l| !it(l.0));
-        self.drop_todo(it);
+        self.drop_todo(|p| it(p.pc));
         self.offering.retain(|o| !it(o.0));
         for o in self.open.extract_if(.., |o| it(o.pc())) {
             if let Open::Whose { came, .. } = o {
@@ -261,7 +304,7 @@ impl Exchanges {
         self.offered.retain(|o| !it(o.0));
         self.reports.retain(|p, _| !it(*p));
         self.sent.retain(|(p, _), _| !it(*p));
-        self.stop_now(it);
+        self.stop_now(|p| it(p.pc));
     }
 }
 
@@ -384,7 +427,7 @@ pub struct Shown {
 /// At most this many names in a sentence.
 const NAMES: usize = 6;
 
-fn some_names(names: &[String]) -> String {
+pub(super) fn some_names(names: &[String]) -> String {
     let shown = names.iter().take(NAMES).cloned().collect::<Vec<_>>().join(", ");
     if names.len() > NAMES { format!("{shown} and {} more", names.len() - NAMES) } else { shown }
 }
@@ -399,7 +442,7 @@ impl AppState {
         Some(self.sharing.service.as_ref()?.asker(key))
     }
 
-    fn save_ref(&self, id: GameId) -> Option<GameRef> {
+    pub(super) fn save_ref(&self, id: GameId) -> Option<GameRef> {
         Some(self.game_info(self.library.get(id)?).game)
     }
 
@@ -416,7 +459,7 @@ impl AppState {
     }
 
     /// What both had of the game `id`, as long as it is still the game `there` on that PC.
-    fn game_note(&self, pc: i64, id: GameId, there: GameId) -> Option<Note> {
+    pub(super) fn game_note(&self, pc: i64, id: GameId, there: GameId) -> Option<Note> {
         self.db.shared_game(pc, &self.save_ref(id)?).ok()?.note.filter(|n| n.game == there)
     }
 
@@ -454,6 +497,8 @@ impl AppState {
             self.asker(pc).is_none().then(|| not_line(&Not::Connected, &name))
         };
         let ex = &mut self.sharing.exchanges;
+        // (What waits to be got without a click is part of this one, or is tried again later.)
+        ex.drop_todo(|p| p.pc == pc && p.by == By::News);
         // (A question that is still open is asked anew if it still is one.)
         let same = |o: &Open| o.pc() == pc && !matches!(which, Which::Game(g) if g != o.game());
         for o in ex.open.extract_if(.., |o| same(o)) {
@@ -493,19 +538,29 @@ impl AppState {
     pub(crate) fn answer_offer(&mut self, pc: i64, get: bool, always: bool) {
         let offered = self.sharing.exchanges.offered.extract_if(.., |o| o.0 == pc).next();
         if always {
-            if let Err(e) = self.db.take_from(pc, true) {
-                log::warn!("sharing: {e:#}");
-            }
-            self.reload_sharing();
+            self.take_from(pc, true);
         }
         if let Some((_, games)) = offered.filter(|_| get) {
             self.get_saves(pc, Which::Offered(games));
         }
     }
 
+    /// The player's click on "Stop".
+    pub(crate) fn stop_getting_saves(&mut self, pc: i64) {
+        if let Some(game) = self.sharing.exchanges.by_itself_now(pc) {
+            self.put_off_news(pc, game);
+        }
+        self.sharing.exchanges.stop_getting(pc);
+    }
+
     /// … or to be asked again.
     pub(crate) fn ask_before_taking(&mut self, pc: i64) {
-        if let Err(e) = self.db.take_from(pc, false) {
+        self.take_from(pc, false);
+    }
+
+    /// Whether saves of the PC `pc` that are newer are got without asking.
+    pub(crate) fn take_from(&mut self, pc: i64, always: bool) {
+        if let Err(e) = self.db.take_from(pc, always) {
             log::warn!("sharing: {e:#}");
         }
         self.reload_sharing();
@@ -517,7 +572,8 @@ impl AppState {
         let Some(o) = open.extract_if(.., |o| (o.pc(), o.game()) == (pc, game)).next() else { return };
         let went = match (o, answer) {
             (Open::Whose { there, came, compared, .. }, Answered::Theirs) => {
-                let todo = Todo::Take(Pair { pc, here: game, there, one: true, again: 0 }, came, compared.shown, true);
+                let pair = Pair { pc, here: game, there, one: true, by: By::Click, again: 0 };
+                let todo = Todo::Take(pair, came, compared.shown, true);
                 self.sharing.exchanges.todo.push_front(todo);
                 self.sharing.exchanges.reports.entry(pc).or_default().went.retain(|w| w.0 != game);
                 return;
@@ -533,6 +589,7 @@ impl AppState {
             }
             (Open::Whose { came, .. }, _) => {
                 remove(&came);
+                self.put_off_news(pc, game);
                 Went::Not("Not decided yet. Nothing was changed.".into())
             }
             (Open::Which { there, .. }, Answered::Is(id)) => {
@@ -544,6 +601,7 @@ impl AppState {
                         here: game,
                         there: *id,
                         one: true,
+                        by: By::Click,
                         again: 0,
                     }));
                 }
@@ -566,8 +624,20 @@ impl AppState {
         }
     }
 
+    /// How it went with `pair`.
+    fn went(&mut self, pair: &Pair, went: Went) {
+        let Pair { pc, here, by, .. } = *pair;
+        if by == By::Click {
+            return self.report(pc, here, went);
+        }
+        if let Went::Not(why) = &went {
+            log::info!("sharing: new saves not taken by itself ({} characters of reason)", why.len());
+        }
+        self.saves_went(pc, here, &went, false);
+    }
+
     fn report(&mut self, pc: i64, game: GameId, went: Went) {
-        self.saves_went(pc, game, &went);
+        self.saves_went(pc, game, &went, true);
         let name = self.name_of(game);
         if let Went::Not(why) = &went {
             // (Not why: it may name a folder.)
@@ -666,9 +736,6 @@ impl AppState {
                     self.in_step_by_that_pc(pc.id, theirs);
                 }
             }
-            Asked::News { games, reply } => drop(reply.send(self.heard_news(&pc, games))),
-            // (Not asked for yet.)
-            Asked::Newer { reply, .. } => drop(reply.send(Err(No::ByHand))),
             Asked::Offer { games, reply } => {
                 let _ = reply.send(if off { Err(No::Off) } else { Ok(()) });
                 if off || self.sharing.exchanges.busy(pc.id) {
@@ -681,6 +748,11 @@ impl AppState {
                 self.sharing.exchanges.offered.push((pc.id, games));
                 let place = "Settings, Share between PCs";
                 self.notify_long(format!("{} wants to send its saves to this PC. Say yes or no in {place}.", pc.name));
+            }
+            // (Not asked for yet.)
+            Asked::Newer { reply, .. } => drop(reply.send(Err(No::ByHand))),
+            Asked::News { games, reply } => {
+                let _ = reply.send(self.heard_news(&pc, games));
             }
         }
     }
@@ -776,7 +848,7 @@ impl AppState {
             match found {
                 Some(Match::Same(id)) if wanted(id) && !taken.contains(&id) => {
                     taken.push(id);
-                    todo.push(Todo::Get(Pair { pc, here: t.id, there: id, one, again: 0 }));
+                    todo.push(Todo::Get(Pair { pc, here: t.id, there: id, one, by: By::Click, again: 0 }));
                 }
                 Some(Match::OtherVersion(id)) if wanted(id) => {
                     let why =
@@ -808,7 +880,7 @@ impl AppState {
             if self.waits_for_the_next() {
                 return false;
             }
-            let Some(todo) = self.sharing.exchanges.todo.pop_front() else { return false };
+            let Some(todo) = self.next_todo() else { return false };
             self.begin(todo);
             return true;
         };
@@ -828,7 +900,7 @@ impl AppState {
         match stage {
             Stage::Look(rx) => match came!(rx, Stage::Look(rx), No::Failed) {
                 Ok(files) => self.fetch(pair, files),
-                Err(no) => self.report(pair.pc, pair.here, Went::Not(why_not(no, None))),
+                Err(no) => self.went(&pair, Went::Not(why_not(no, None))),
             },
             Stage::Fetch(rx, progress) => match came!(rx, Stage::Fetch(rx, progress), Not::Connected) {
                 Ok(Some(got)) => {
@@ -838,9 +910,9 @@ impl AppState {
                     let rx = self.ask_worker(pair.here, |reply| What::Compare { came: theirs, reply });
                     self.sharing.exchanges.now = Some((pair, Stage::Compare(rx, came)));
                 }
-                Ok(None) => self.report(pair.pc, pair.here, Went::NothingNewer),
+                Ok(None) => self.went(&pair, Went::NothingNewer),
                 // (Of all games, those never played there need no word each.)
-                Err(Not::No(No::Empty)) if !pair.one => self.report(pair.pc, pair.here, Went::NothingNewer),
+                Err(Not::No(No::Empty)) if !pair.one => self.went(&pair, Went::NothingNewer),
                 // (Cut off on its way: from the start, once the PC is back.)
                 Err(Not::Connected) if pair.again < 2 => {
                     let again = pair.again + 1;
@@ -848,7 +920,7 @@ impl AppState {
                 }
                 Err(not) => {
                     let why = not_line(&not, &self.pc_named(pair.pc));
-                    self.report(pair.pc, pair.here, Went::Not(why));
+                    self.went(&pair, Went::Not(why));
                 }
             },
             Stage::Compare(rx, came) => {
@@ -863,9 +935,21 @@ impl AppState {
         true
     }
 
+    /// The place of the next one. What nobody clicked for waits until no game runs.
+    fn next_place(&self) -> Option<usize> {
+        let playing = !self.launcher.active_games().is_empty();
+        self.sharing.exchanges.todo.iter().position(|t| !(playing && t.pair().by == By::News))
+    }
+
+    fn next_todo(&mut self) -> Option<Todo> {
+        let place = self.next_place()?;
+        self.sharing.exchanges.todo.remove(place)
+    }
+
     /// The connection ended meanwhile: often it is back in a moment.
     fn waits_for_the_next(&mut self) -> bool {
-        let Some(pc) = self.sharing.exchanges.todo.front().map(|t| t.pair().pc) else { return false };
+        let next = self.next_place().map(|n| self.sharing.exchanges.todo[n].pair().pc);
+        let Some(pc) = next else { return false };
         let key = self.sharing.pcs.iter().find(|p| p.id == pc).map(|p| p.key);
         let status = self.sharing.status();
         let connected = key.and_then(|k| status?.pcs.get(&k).map(|p| p.connected));
@@ -893,7 +977,7 @@ impl AppState {
     fn fetch(&mut self, pair: Pair, files: usize) {
         let Some(asker) = self.asker(pair.pc) else {
             let why = not_line(&Not::Connected, &self.pc_named(pair.pc));
-            return self.report(pair.pc, pair.here, Went::Not(why));
+            return self.went(&pair, Went::Not(why));
         };
         // (Gone here: they are wanted also when that PC has nothing new.)
         let note = self.game_note(pair.pc, pair.here, pair.there).filter(|_| files > 0 && !pair.one);
@@ -911,7 +995,7 @@ impl AppState {
                 Stand::NothingNewer(ours) if !(ours && pair.one) => Went::NothingNewer,
                 // (Asked for by itself: perhaps the older ones are wanted.)
                 Stand::NothingNewer(_) | Stand::Ask(_) => {
-                    let Pair { pc, here: game, there, .. } = pair;
+                    let Pair { pc, here: game, there, .. } = pair.clone();
                     self.sharing.exchanges.open.push(Open::Whose {
                         pc,
                         game,
@@ -919,13 +1003,13 @@ impl AppState {
                         came: Box::new(came),
                         compared: Box::new(c),
                     });
-                    return self.report(pc, game, Went::Asked);
+                    return self.went(&pair, Went::Asked);
                 }
             },
             Err(cant) => Went::Not(cant_line(&cant, &self.name_of(pair.here), &self.pc_named(pair.pc))),
         };
         remove(&came);
-        self.report(pair.pc, pair.here, went);
+        self.went(&pair, went);
     }
 
     /// Put `came` in its place, once the other PC says that its saves are still those.
@@ -933,13 +1017,13 @@ impl AppState {
         let name = self.pc_named(pair.pc);
         let Some(asker) = self.asker(pair.pc) else {
             remove(&came);
-            return self.report(pair.pc, pair.here, Went::Not(not_line(&Not::Connected, &name)));
+            return self.went(&pair, Went::Not(not_line(&Not::Connected, &name)));
         };
         // (They would go to where it had its saves so far.)
         if self.itch_copying(pair.here) {
             remove(&came);
             let why = "Its saves are being copied for its first start with Proton. Try again in a moment.";
-            return self.report(pair.pc, pair.here, Went::Not(why.into()));
+            return self.went(&pair, Went::Not(why.into()));
         }
         let (there, digest) = (pair.there, came.state.digest.clone());
         let busy = Arc::new(AtomicBool::new(false));
@@ -983,7 +1067,7 @@ impl AppState {
             }
             Err(cant) => Went::Not(cant_line(&cant, &self.name_of(pair.here), &self.pc_named(pair.pc))),
         };
-        self.report(pair.pc, pair.here, went);
+        self.went(&pair, went);
     }
 
     /// The question `o` in words.
@@ -1051,6 +1135,9 @@ fn take_ready<T>(waiting: &mut Vec<(i64, Receiver<T>)>) -> Vec<(i64, Option<T>)>
 /// The line about the last click for `pc`, and whether it is a warning. None: there was none.
 pub fn exchange_line(st: &AppState, pc: &PairedPc) -> Option<(String, bool)> {
     let ex = &st.sharing.exchanges;
+    if let Some(game) = ex.by_itself_now(pc.id) {
+        return Some((format!("Getting saves: {}", st.name_of(game)), false));
+    }
     let r = ex.reports.get(&pc.id)?;
     if let Some(said) = &r.said {
         return Some(said.clone());
