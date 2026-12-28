@@ -1299,3 +1299,32 @@ fn a_file_the_restore_left_alone_tells_of_play_too() {
         }
     }
 }
+
+/// The game starts and saves while its save folder is put back: no copy is left in there beside the file it wrote, and
+/// what was there before is in the backup made first.
+#[test]
+fn a_restore_the_game_breaks_off_leaves_nothing_in_a_whole_folder() {
+    let (f, looks) = (fx(), std::cell::Cell::new(0));
+    let one = f.saves.join("one/a");
+    let started = || {
+        looks.set(looks.get() + 1);
+        // (Once it is in its place.)
+        if looks.get() < 3 || fs::read(&one).unwrap() != b"one/a" {
+            return Ok(());
+        }
+        put(&one, b"played");
+        Err("the game runs".into())
+    };
+    let why = whole_folders(&f, &started, Faults::default()).unwrap_err().to_string();
+    assert!(why.contains("\"Before a restore\" backup has it") && !why.contains(".before-restore"), "{why}");
+    let now = snapshot(&f.saves);
+    assert_eq!(now[Path::new("one/a")], b"played");
+    for other in ["one/b", "two/a"] {
+        assert_eq!(now[Path::new(other)], format!("since {other}").as_bytes());
+    }
+    assert!(!now.keys().any(|k| k.to_string_lossy().contains("before-restore")), "{now:?}");
+    let undo = undo_backups(&f);
+    let has = |i: &archive::Index| i.files.iter().any(|x| x.rel == "one/a" && x.size == b"since one/a".len() as u64);
+    assert!(undo.len() == 1 && has(&undo[0]));
+    no_leftovers(&f);
+}

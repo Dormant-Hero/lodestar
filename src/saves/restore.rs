@@ -1262,6 +1262,7 @@ pub fn restore(req: &Request, faults: Faults) -> Result<Restored, Error> {
     if let (Err(e), Some(p)) = (&r, &run.made)
         && !matches!(e, Error::Swap(_, false))
         && run.kept.get() == 0
+        && !run.only_undo.get()
     {
         let _ = std::fs::remove_file(p);
     }
@@ -1274,6 +1275,22 @@ pub fn restore(req: &Request, faults: Faults) -> Result<Restored, Error> {
 struct Run {
     made: Option<PathBuf>,
     kept: std::cell::Cell<usize>,
+    /// A file that changed meanwhile is only in the undo backup as it was before.
+    only_undo: std::cell::Cell<bool>,
+}
+
+impl Run {
+    /// `e` changed meanwhile and stays so. What was there before is kept beside it; but not in a folder that goes back
+    /// whole, where it would be one more file of the save: the undo backup has it. false: it couldn't be kept.
+    fn keep(&self, j: &Journal, e: &Entry, roots: &[PathBuf]) -> bool {
+        if j.set(e).is_some() && is_held(e) {
+            self.only_undo.set(true);
+            return true;
+        }
+        let kept = keep_aside(e, roots).is_some();
+        self.kept.set(self.kept.get() + usize::from(kept));
+        kept
+    }
 }
 
 /// While files are swapped, whether the game was started is looked at again this often.
@@ -1742,7 +1759,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         looked = std::time::Instant::now();
         said.map_err(|why| {
             let back = rollback(&j, done, req.journal_dir, run);
-            if back && run.kept.get() == 0 {
+            if back && run.kept.get() == 0 && !run.only_undo.get() {
                 Error::Running(why)
             } else {
                 swap_error(std::io::Error::other(why), back, run)
@@ -1771,8 +1788,8 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
                 };
                 let moved = std::fs::symlink_metadata(&e.aside).ok();
                 if !matches!((&moved, &before), (Some(a), Some(b)) if same_file(a, b)) {
-                    if rename_noreplace(&e.aside, &e.dest).is_err() && keep_aside(e, &roots).is_some() {
-                        run.kept.set(run.kept.get() + 1);
+                    if rename_noreplace(&e.aside, &e.dest).is_err() {
+                        run.keep(&j, e, &roots);
                     }
                     return Err(Ok(changed()));
                 }
@@ -1783,8 +1800,8 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             }
             if let Err(err) = rename_noreplace(&e.staged, &e.dest) {
                 // Put this one back at once (never over something new).
-                if e.had_original && rename_noreplace(&e.aside, &e.dest).is_err() && keep_aside(e, &roots).is_some() {
-                    run.kept.set(run.kept.get() + 1);
+                if e.had_original && rename_noreplace(&e.aside, &e.dest).is_err() {
+                    run.keep(&j, e, &roots);
                 }
                 return Err(Ok(err));
             }
@@ -1854,6 +1871,9 @@ fn swap_error(err: std::io::Error, back: bool, run: &Run) -> Error {
     if run.kept.get() > 0 {
         why.push_str("; a file that changed meanwhile is kept beside it as \".before-restore\"");
     }
+    if run.only_undo.get() {
+        why.push_str("; a save file that changed meanwhile stays as it is now, and the \"Before a restore\" backup has it as it was");
+    }
     Error::Swap(why, back)
 }
 
@@ -1865,10 +1885,7 @@ fn rollback(j: &Journal, done: usize, journal_dir: &Path, run: &Run) -> bool {
     for e in j.entries[..done.min(j.entries.len())].iter().rev() {
         match undo_entry(e, &roots) {
             Ok(_) => {}
-            Err(Undone::Unknown) => match keep_aside(e, &roots) {
-                Some(_) => run.kept.set(run.kept.get() + 1),
-                None => ok = false,
-            },
+            Err(Undone::Unknown) => ok &= run.keep(j, e, &roots),
             Err(Undone::Failed) => ok = false,
         }
     }
