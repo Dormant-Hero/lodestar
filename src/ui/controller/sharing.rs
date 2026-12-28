@@ -7,7 +7,7 @@ use super::*;
 use crate::db::sharing::PairedPc;
 use crate::sharing::pair::Side;
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
-use crate::sharing_app::by_itself::{BY_ITSELF, asks_first, by_itself_note, takes_note};
+use crate::sharing_app::by_itself::{BY_ITSELF, KEEP, asks_first, by_itself_note, takes_note};
 use crate::sharing_app::saves::{Answered, Open, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
     BLOCKED, COPY, EXPERIMENTAL_NOTE, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
@@ -46,6 +46,7 @@ pub enum SharingAct {
     ByItself(i64, bool),
     /// To its new saves: get them, and always.
     NewSaves(i64, bool, bool),
+    KeepRunning,
 }
 
 fn act(a: SharingAct) -> Act {
@@ -145,6 +146,7 @@ impl ControllerUi {
                     st.answer_new_saves(&pc, get, always);
                 }
             }
+            SharingAct::KeepRunning => st.keep_running(),
         }
         self.refresh_sharing(st);
         self.refresh_save_backups(st);
@@ -221,6 +223,9 @@ fn sharing_items(st: &AppState, command: Option<String>) -> Vec<Item> {
         let line = pc_line(pc, Some(&status)).0;
         v.push(Item::value(&pc.name, line, act(SharingAct::AskRemove(pc.id))).with_help("A: remove this PC"));
         saves_items(st, pc, &status, None, &mut v);
+    }
+    if let Some(note) = st.could_keep_running() {
+        v.push(Item::action(KEEP, act(SharingAct::KeepRunning)).with_help(note));
     }
     trouble_items(st, &status, command, &mut v);
     if let Place::On(_, at) = &status.place {

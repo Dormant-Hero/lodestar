@@ -6,7 +6,7 @@ use super::*;
 use crate::db::sharing::PairedPc;
 use crate::sharing::pair::{Side, clean_name};
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
-use crate::sharing_app::by_itself::{BY_ITSELF, asks_first, by_itself_note, takes_note};
+use crate::sharing_app::by_itself::{BY_ITSELF, KEEP, asks_first, by_itself_note, takes_note};
 use crate::sharing_app::saves::{Answered, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
     BLOCKED, COPY, EXPERIMENTAL_NOTE, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
@@ -55,6 +55,7 @@ enum Do {
     ByItself(i64, bool),
     /// To its new saves: get them, and always.
     NewSaves(PairedPc, bool, bool),
+    KeepRunning,
 }
 
 pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> bool {
@@ -95,6 +96,14 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         for pc in &st.sharing.pcs {
             act = pc_row(ui, p, pc, &status, pal).or(act.take());
             act = saves_with(ui, st, pc, &status, pal).or(act.take());
+            row_separator(ui, pal);
+        }
+        if let Some(note) = st.could_keep_running() {
+            row(ui, pal, KEEP, &[(note.to_string(), pal.dim)], |ui| {
+                if ui.button("Keep it running").clicked() {
+                    act = Some(Do::KeepRunning);
+                }
+            });
             row_separator(ui, pal);
         }
         if st.sharing.pcs.is_empty() && status.pairing.is_none() {
@@ -473,6 +482,7 @@ fn do_it(st: &mut AppState, p: &mut SharingPage, act: Option<Do>) -> bool {
         Some(Do::StopGetting(pc)) => st.stop_getting_saves(pc),
         Some(Do::ByItself(pc, on)) => st.share_by_itself(pc, on),
         Some(Do::NewSaves(pc, get, always)) => st.answer_new_saves(&pc, get, always),
+        Some(Do::KeepRunning) => st.keep_running(),
     }
     false
 }

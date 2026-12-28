@@ -11,6 +11,8 @@
 
 use super::saves::{By, Pair, Todo, Went, Which, some_names};
 use crate::app::AppState;
+use crate::autostart::{self, OpenIn};
+use crate::config::WhenClosing;
 use crate::db::sharing::{News, PairedPc, Tell};
 use crate::model::{Game, GameId, now_unix};
 use crate::saves::archive::GameRef;
@@ -752,6 +754,33 @@ impl AppState {
         }
     }
 
+    /// Saves only come and go while Lodestar runs: what keeps it running. None: it does already, or none go by
+    /// themselves.
+    pub(crate) fn could_keep_running(&self) -> Option<&'static str> {
+        if self.pcs_by_itself().is_empty() || self.keeps_running() {
+            return None;
+        }
+        Some(if self.config.tray_icon && !self.tray_shown() { crate::autostart_app::NO_TRAY_NOTE } else { KEEP_NOTE })
+    }
+
+    fn keeps_running(&self) -> bool {
+        self.config.tray_icon
+            && self.config.when_closing == Some(WhenClosing::TrayAlways)
+            && self.autostart() == autostart::State::On(OpenIn::Tray)
+    }
+
+    /// The player's click on "Keep it running".
+    pub(crate) fn keep_running(&mut self) {
+        self.config.tray_icon = true;
+        self.config.when_closing = Some(WhenClosing::TrayAlways);
+        self.save_config();
+        self.apply_tray_setting();
+        self.set_autostart(Some(OpenIn::Tray), false);
+        if self.keeps_running() {
+            self.notify_long("Lodestar stays in the tray from now on. You can change that in Settings, General.");
+        }
+    }
+
     /// Why nothing goes to the PC `pc` by itself although it is switched on here.
     pub(crate) fn by_itself_trouble(&self, pc: &PairedPc) -> Option<String> {
         let name = &pc.name;
@@ -765,6 +794,9 @@ impl AppState {
 
 /// The switch, the same in both modes.
 pub const BY_ITSELF: &str = "Share saves by itself";
+
+pub const KEEP: &str = "Keep Lodestar running";
+const KEEP_NOTE: &str = "It then starts hidden in the tray when you log in, and closing its window hides it there.";
 
 /// What it does.
 pub fn by_itself_note(pc: &str) -> String {

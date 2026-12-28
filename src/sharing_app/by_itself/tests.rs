@@ -374,6 +374,20 @@ fn new_saves_are_put_off_or_always_got() {
     assert_eq!(read(&t.lap, "quest", "slot.sav"), None, "put off a moment ago");
 }
 
+/// Never switched on by itself, and offered only to those who need it.
+#[test]
+fn lodestar_is_kept_running_by_a_click() {
+    let mut t = Two::new(GAMES, GAMES);
+    t.desk.fake_tray(true);
+    assert_eq!(t.desk.could_keep_running(), None);
+    t.by_itself();
+    assert_eq!(t.desk.could_keep_running(), Some(KEEP_NOTE));
+    assert_eq!((t.desk.config.when_closing, t.desk.autostart()), (None, autostart::State::Off));
+    t.desk.keep_running();
+    assert_eq!(t.desk.config.when_closing, Some(WhenClosing::TrayAlways));
+    assert_eq!((t.desk.autostart(), t.desk.could_keep_running()), (autostart::State::On(OpenIn::Tray), None));
+}
+
 /// Played again while the other PC is being told: that isn't forgotten.
 #[test]
 fn a_play_while_it_is_told_counts_too() {
