@@ -1254,9 +1254,9 @@ fn ask(
     answer
 }
 
-/// Why Restore waits, while nothing of a memory card is picked.
+/// Why Restore waits, while nothing of a memory card is picked, or can be.
 pub(super) fn not_picked(q: Option<&Question>) -> Option<&'static str> {
-    q.is_some_and(|q| q.pick.is_none()).then_some(cards::CHOOSE)
+    q.filter(|q| q.pick.is_none()).map(|q| if q.of.is_empty() { cards::CANNOT } else { cards::CHOOSE })
 }
 
 /// The games in a card's backup and the whole card, one of which is picked. Some: another was.

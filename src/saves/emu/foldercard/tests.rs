@@ -78,7 +78,8 @@ fn what_belongs_to_a_card() {
     for no in ["", "notes.txt", "_pcsx2_other", "_pcsx2_deleted_BASLUS-99999OLD/save", "../x/y", "/x/y"] {
         assert!(!belongs(Path::new(no)), "{no}");
     }
-    assert_eq!(folders(&names(&dir).unwrap()), ["BADATA-SYSTEM", QUEST, RACER], "an empty folder is no save");
+    assert_eq!(folders(&read(&dir).unwrap()), ["BADATA-SYSTEM", QUEST, RACER], "an empty folder is no save");
+    assert_eq!(folders(&names(&dir).unwrap()), ["BADATA-SYSTEM", QUEST, RACER]);
     assert_eq!(list(&dir.join("gone")).unwrap(), Listed::default());
 }
 
@@ -89,7 +90,7 @@ fn a_card_with_something_else_in_it_isnt_read() {
     let other = t.path().join("other");
     save(&other, QUEST, &[("save", "x")]);
     std::os::unix::fs::symlink(other.join(QUEST), dir.join("BASLUS-00002LINK")).unwrap();
-    assert!(list(&dir).is_err() && names(&dir).is_err());
+    assert!(list(&dir).is_err() && read(&dir).is_err());
     fs::remove_file(dir.join("BASLUS-00002LINK")).unwrap();
     std::os::unix::fs::symlink(other.join(QUEST).join("save"), dir.join(QUEST).join("link")).unwrap();
     assert!(list(&dir).is_err());
@@ -119,6 +120,16 @@ fn which_folder_is_a_card() {
     assert!(!is_card(&other));
     write(&other.join(SUPERBLOCK), b"");
     assert!(is_card(&other), "a new one, not formatted yet");
+}
+
+#[test]
+fn a_save_that_changed_is_told_apart() {
+    let (_t, dir) = setup();
+    let was = read(&dir).unwrap();
+    write(&dir.join(QUEST).join("save"), b"q2");
+    save(&dir, "BASLUS-77777NEW", &[("save", "x")]);
+    let c = ps2card::compare(&was, &read(&dir).unwrap());
+    assert_eq!((folders(&c.changed), folders(&c.new)), (vec![QUEST], vec!["BASLUS-77777NEW"]));
 }
 
 #[test]

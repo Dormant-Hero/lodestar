@@ -17,7 +17,7 @@ const SUPERBLOCK_LEN: usize = 8192;
 /// PCSX2's note of a folder's files.
 const NOTE: &str = "_pcsx2_index";
 /// … never this large.
-const MAX_NOTE: u64 = 1024 * 1024;
+pub const MAX_NOTE: u64 = 1024 * 1024;
 /// How its own names start. A folder right in the card with one is no save (`_pcsx2_deleted_…`: one that was
 /// deleted, which it never looks at again).
 const ITS_OWN: &str = "_pcsx2_";
@@ -127,6 +127,14 @@ pub fn saves<'a>(files: impl Iterator<Item = (&'a Path, u64, &'a str)>) -> Vec<S
         Save { folder, files }
     };
     all.into_iter().map(save).collect()
+}
+
+/// The saves on the card `dir`, as they are now.
+pub fn read(dir: &Path) -> Result<Vec<Save>> {
+    let sums = sums(dir)?;
+    let size = |rel: &Path| dir.join(rel).symlink_metadata().map(|m| m.len());
+    let files = sums.iter().map(|(rel, sum)| Ok((rel.as_path(), size(rel)?, sum.as_str())));
+    Ok(saves(files.collect::<Result<Vec<_>>>()?.into_iter()))
 }
 
 /// Which saves are on the card `dir`. What is in them isn't read, so they can't be compared.
