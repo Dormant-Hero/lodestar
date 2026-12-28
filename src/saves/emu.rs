@@ -16,6 +16,7 @@ pub mod card;
 pub mod cores;
 pub mod foldercard;
 pub mod guard;
+mod mesen;
 mod named;
 pub mod pcsx2;
 mod ppsspp;

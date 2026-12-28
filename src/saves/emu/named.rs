@@ -3,7 +3,8 @@
 
 use super::saver::Way;
 use super::{SaveFile, Saves, Unplaced, real};
-use crate::emulation::{detect, roots};
+use crate::emulation::detect::{self, InstallKind};
+use crate::emulation::{roots, zipread};
 use std::path::{Path, PathBuf};
 
 /// Lodestar knows the emulator, but not where this install, or a game started like this, saves.
@@ -20,6 +21,10 @@ pub fn add(out: &mut Saves, dir: &Path, name: &str, ends: &[&str], core: &'stati
 /// A file's name without its last ending.
 pub fn stem(file: &Path) -> Option<&str> {
     file.file_stem()?.to_str().filter(|s| !s.is_empty())
+}
+
+pub fn ending(file: &Path) -> String {
+    file.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
 /// The folder a setting names. None: it names none, and the usual one counts. Err: not one that can be told, or it
@@ -52,4 +57,19 @@ pub fn settings<const N: usize>(
 ) -> Result<[Option<String>; N], Unplaced> {
     text(way, file)?;
     Ok(super::saver::settings(file, wanted))
+}
+
+/// The folder of the program itself, links followed, where some look for a portable copy's files. None: a Flatpak, or
+/// an AppImage, whose program isn't in the folder the AppImage is in.
+pub fn beside(way: &Way) -> Option<PathBuf> {
+    match &way.emu.kind {
+        InstallKind::Binary { path } => real(path).parent().map(Path::to_path_buf),
+        _ => None,
+    }
+}
+
+/// The game files with one of `ends` in the zip `file`.
+pub fn zipped(file: &Path, ends: &[String]) -> Vec<zipread::Entry> {
+    let all = zipread::list(file).unwrap_or_default();
+    all.into_iter().filter(|e| !zipread::junk(&e.name) && ends.contains(&ending(Path::new(e.base_name())))).collect()
 }
