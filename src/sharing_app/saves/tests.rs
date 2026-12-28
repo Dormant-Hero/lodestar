@@ -7,7 +7,9 @@ use crate::sharing::identity::Identity;
 use std::fs;
 use std::time::{Duration, Instant};
 
-const SOON: Duration = Duration::from_secs(20);
+/// A wait ends as soon as what it waits for is there; it gives up after this. (Longer than Lodestar itself waits for
+/// a connection to come back.)
+const GIVE_UP: Duration = Duration::from_secs(120);
 
 pub(crate) struct Two {
     _t: tempfile::TempDir,
@@ -20,7 +22,7 @@ pub(crate) const GAMES: &[(&str, &str)] = &[("quest", "Made-up Quest"), ("racer"
 fn app(dir: &Path, games: &[(&str, &str)], prefix: &str) -> AppState {
     let mut st = AppState::for_test(dir);
     st.start_secrets(None, false);
-    assert!(st.poll_until(SOON, AppState::keys_read));
+    assert!(st.poll_until(GIVE_UP, AppState::keys_read));
     let entry = |(id, name): &(&str, &str)| Entry {
         name: name.to_string(),
         files: vec![FileEntry { path: format!("<xdgData>/{id}"), tags: vec!["save".into()], when: vec![] }],
@@ -83,7 +85,7 @@ impl Two {
 
     fn until(&mut self, done: impl Fn(&Two) -> bool) -> bool {
         let t = Instant::now();
-        while t.elapsed() < SOON {
+        while t.elapsed() < GIVE_UP {
             for st in [&mut self.desk, &mut self.lap] {
                 st.poll_saves();
                 st.poll_sharing();

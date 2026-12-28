@@ -599,6 +599,13 @@ impl Videos {
         self.failed.iter().any(|f| f == path)
     }
 
+    /// How many frames of `path` were read so far (tests: how far its picture is).
+    #[cfg(test)]
+    pub fn frames_read(&self, path: &Path) -> u64 {
+        let of = self.slots.iter().filter(|((p, _), _)| p == path);
+        of.map(|(_, s)| s.shared.frames.load(Ordering::Acquire)).sum()
+    }
+
     /// Mark `path` as giving no picture (tests: the fake video never fails).
     #[cfg(test)]
     pub fn fail(&mut self, path: &Path) {
