@@ -152,6 +152,8 @@ pub struct Exchanges {
     /// Since when the next one waits for its PC to be connected again.
     waits: Option<Instant>,
     now: Option<(Pair, Stage)>,
+    /// The game of `now`, for what may be tidied away meanwhile (kept through each step).
+    pub(crate) under_way: Option<GameId>,
     /// Zips nobody waits for any more, but that may still come.
     unwanted: Vec<Receiver<Result<Option<Got>, Not>>>,
     /// Asked whether the other PC wants them.
@@ -604,6 +606,17 @@ impl AppState {
             if !self.step() {
                 break;
             }
+        }
+        self.note_under_way();
+    }
+
+    /// Which game's saves are on their way, for the limits of a job that runs now.
+    pub(super) fn note_under_way(&mut self) {
+        let ex = &mut self.sharing.exchanges;
+        let now = ex.now.as_ref().map(|(p, _)| p.here);
+        if ex.under_way != now {
+            ex.under_way = now;
+            self.saves_limits_changed();
         }
     }
 

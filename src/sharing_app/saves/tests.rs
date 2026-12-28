@@ -169,7 +169,10 @@ fn a_games_saves_are_got_and_go_back_after_playing_there() {
     assert_eq!((on_their_way(&t.desk), on_their_way(&t.lap)), (0, 0));
     // Again: nothing to do.
     t.lap.get_saves(from, which);
+    let quests = Some(id(&t.lap, game));
+    assert!(t.until(|t| t.lap.sharing.exchanges.under_way == quests));
     t.settle();
+    assert_eq!(t.lap.sharing.exchanges.under_way, None);
     assert_eq!(went(&t.lap), quest(game, Went::InStep));
     t.lap.get_saves(from, Which::All);
     t.settle();

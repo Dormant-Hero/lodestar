@@ -640,6 +640,7 @@ mod tests {
         let mut over = |quiet: bool| {
             let tidy = crate::saves::store::Tidy {
                 removed: vec![("Quest".into(), 1, 1)],
+                thinned: vec![],
                 over_game: vec![("Quest".into(), 9)],
                 over_total: Some(9),
             };

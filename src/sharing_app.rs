@@ -131,6 +131,7 @@ impl AppState {
     fn stop_sharing(&mut self) {
         let ctx = self.ctx().clone();
         self.sharing.exchanges.stop(None);
+        self.note_under_way();
         self.sharing.stop(&ctx);
     }
 

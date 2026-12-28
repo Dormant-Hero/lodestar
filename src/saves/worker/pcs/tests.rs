@@ -729,3 +729,48 @@ fn a_backup_drive_that_goes_changes_nothing() {
         assert_eq!(desk.all(), saves(&[("slot.sav", "two")]));
     }
 }
+
+/// One copy after every play on the other PC: over their limit only the last ones stay, also for this very game, and
+/// all of them while an interrupted restore waits to be finished.
+#[test]
+fn the_copies_made_on_the_way_dont_pile_up() {
+    let (desk, lap) = (pc("4"), pc("12"));
+    let play = |n: usize| {
+        desk.save("slot.sav", &format!("save {n}"));
+        lap.get(&desk, false).unwrap();
+        lap.undos().len()
+    };
+    assert_eq!((0..8).map(play).max(), Some(7), "no such limit");
+    lap.ctx.limits.lock().from_pcs = Some(1);
+    let journal = lap.ctx.journal_dir().join("restore-journal.json");
+    put(&journal, "cut off");
+    assert_eq!(lap.ctx.tidy(None, &[]), Tidy::default());
+    fs::remove_file(&journal).unwrap();
+    lap.ctx.limits.lock().busy = [lap.game.game.key()].into();
+    assert_eq!(lap.ctx.tidy(None, &[]), Tidy::default(), "its saves are on their way");
+    let left = play(8);
+    // (One more when a week ended just now.)
+    assert!((5..=6).contains(&left), "{left}");
+    assert_eq!(lap.all()["slot.sav"], "save 8");
+}
+
+/// The clock was set back: the copy made now still is the game's newest.
+#[test]
+fn a_copy_made_with_the_clock_set_back_comes_after_the_newest() {
+    let (desk, lap) = (pc("4"), pc("12"));
+    desk.save("slot.sav", "one");
+    lap.get(&desk, false).unwrap();
+    let ahead = now() + 90 * 86_400;
+    let root = RootIn { path: lap.saves(), portable: String::new(), files: vec!["slot.sav".into()] };
+    let plan = archive::Plan {
+        game: lap.game.game.clone(),
+        kind: Kind::Manual,
+        created: ahead,
+        roots: vec![root],
+        skipped: vec![],
+    };
+    archive::write(&store::new_path(&store::game_dir(&lap.ctx.folder, &lap.game.game), ahead), &plan).unwrap();
+    desk.save("slot.sav", "two");
+    let undo = lap.get(&desk, false).unwrap().restored.undo.unwrap();
+    assert_eq!(archive::read_index(&undo).unwrap().created, ahead + 1);
+}

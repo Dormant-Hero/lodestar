@@ -450,6 +450,8 @@ impl OnePc<'_> {
         let of = Restoring { ctx, game, env, backup: &came.zip, index: &b.index, pc: Some(pc) };
         let restored = of.now(self.m, self.running, b.aim).0.map_err(Cant::Failed)?;
         let stay: Vec<PathBuf> = restored.undo.iter().cloned().collect();
+        // (This game's are in their place, and what was there is in its copy.)
+        ctx.limits.lock().busy.remove(&self.game.game.key());
         let tidy = ctx.tidy(self.m, &stay);
         if restored.undo.is_some() {
             ctx.note_folder();

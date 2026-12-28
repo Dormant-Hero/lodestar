@@ -72,6 +72,10 @@ impl Ctx {
         }
         let mut limits = self.limits.lock().clone();
         limits.wanted.extend(self.last_restored().values().map(|p| self.folder.join(p)));
+        // (A restore that was interrupted isn't finished yet: what it needs may be among them.)
+        if restore::unfinished(&self.journal_dir(), &HashSet::new()) {
+            limits.from_pcs = None;
+        }
         store::enforce(&self.folder, m, &limits, stay, now())
     }
     /// By game (`GameRef::key`): the backup last restored, by its path in the backup folder.
@@ -1122,6 +1126,13 @@ impl Restoring<'_> {
         let fits = |root: &Path| places.hold(root);
         let shared = |root: &Path| places.shared_root(root);
         let fits_file = |file: &Path| places.holds_file(file);
+        // (The copy made for another PC's comes after the game's newest, also with the clock set back: only the last
+        // ones are kept for sure.)
+        let after = |b: store::Backup| b.created.saturating_add(1);
+        let newest = pc
+            .as_ref()
+            .and_then(|_| store::list_game(&ctx.folder, &game.game, &game.split).into_iter().map(after).max());
+        let at = newest.map_or(now(), |n| n.max(now()));
         let req = restore::Request {
             backup,
             game: game.game.clone(),
@@ -1143,7 +1154,7 @@ impl Restoring<'_> {
             exact: folders_exact,
             never: ctx.never(),
             idle: &idle,
-            now: now(),
+            now: at,
             out: &out,
             other_pc: pc.as_ref().map(|pc| restore::OtherPc {
                 whole: pc.whole.clone(),

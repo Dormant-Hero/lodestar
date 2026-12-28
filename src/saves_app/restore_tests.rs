@@ -847,6 +847,17 @@ fn a_backup_that_waits_to_be_restored_is_not_removed_first() {
     w.st.count_newer(id, &spring);
     assert!(wanted(&w));
     settle(&mut w.st);
+    // The copies from other PCs' saves aren't thinned while its saves are restored, or come from one.
+    let busy = |w: &World| w.st.saves_limits().busy;
+    assert!(busy(&w).is_empty());
+    let key = w.st.config.save_backups.key(w.st.library.get(id).unwrap());
+    w.st.sharing.exchanges.under_way = Some(id);
+    assert_eq!(busy(&w), [key.clone()].into());
+    w.st.sharing.exchanges.under_way = None;
+    w.st.restore_saves(id, spring.clone());
+    assert_eq!(busy(&w), [key].into());
+    settle(&mut w.st);
+    assert!(busy(&w).is_empty());
 }
 
 /// The page of a game added again shows its backups though it was open before they were listed.
