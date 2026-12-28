@@ -272,9 +272,20 @@ impl super::Db {
         Ok(())
     }
 
-    pub fn drop_news(&self, pc: i64, theirs: GameId) -> Result<()> {
-        self.conn.execute("DELETE FROM sharing_news WHERE pc = ?1 AND theirs = ?2", params![pc, theirs])?;
-        Ok(())
+    /// All of one message, written once.
+    pub fn keep_all_news(&self, pc: i64, news: &[News]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        news.iter().try_for_each(|n| self.keep_news(pc, n))?;
+        Ok(tx.commit()?)
+    }
+
+    /// What it said of its games `theirs` is over.
+    pub fn drop_news(&self, pc: i64, theirs: &[GameId]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for id in theirs {
+            self.conn.execute("DELETE FROM sharing_news WHERE pc = ?1 AND theirs = ?2", params![pc, id])?;
+        }
+        Ok(tx.commit()?)
     }
 
     /// The games here that something is remembered of with the PC `pc`.
@@ -452,8 +463,10 @@ mod tests {
         db.keep_news(pc, &news).unwrap();
         let newer = News { digest: "b".into(), at: 8, asked: 0, ..news };
         db.keep_news(pc, &newer).unwrap();
-        db.keep_news(pc, &News { theirs: 5, ..newer.clone() }).unwrap();
-        db.drop_news(pc, 5).unwrap();
+        let more = [5, 6].map(|theirs| News { theirs, ..newer.clone() });
+        db.keep_all_news(pc, &more).unwrap();
+        assert_eq!(db.news(pc).unwrap().len(), 3);
+        db.drop_news(pc, &[5, 6]).unwrap();
         assert_eq!(db.news(pc).unwrap(), [newer]);
         db.remove_paired_pc(&laptop).unwrap();
         assert!(db.tells(pc).unwrap().is_empty() && db.news(pc).unwrap().is_empty());

@@ -567,6 +567,7 @@ impl AppState {
         }
         let before = self.db.news(pc.id).unwrap_or_default();
         let mut room = HEAR_MOST.saturating_sub(before.len());
+        let mut new = vec![];
         for (theirs, digest) in games.into_iter().take(HEAR_MOST).filter(|(id, d)| *id > 0 && is_digest(d)) {
             match before.iter().find(|n| n.theirs == theirs) {
                 Some(n) if n.digest == digest => continue,
@@ -574,12 +575,15 @@ impl AppState {
                 None if room == 0 => continue,
                 None => room -= 1,
             }
-            let news = News { theirs, digest, at: now_unix(), asked: 0 };
-            self.db.keep_news(pc.id, &news).map_err(|e| {
-                log::warn!("sharing: what another PC said couldn't be kept: {e:#}");
-                No::Failed
-            })?;
-            let w = self.with(pc.id);
+            new.push(News { theirs, digest, at: now_unix(), asked: 0 });
+        }
+        // (Once for all of them: the window waits for it.)
+        self.db.keep_all_news(pc.id, &new).map_err(|e| {
+            log::warn!("sharing: what another PC said couldn't be kept: {e:#}");
+            No::Failed
+        })?;
+        let w = self.with(pc.id);
+        for theirs in new.into_iter().map(|n| n.theirs) {
             w.tried.remove(&theirs);
             w.said.remove(&theirs);
             // Perhaps it is new there.
@@ -603,6 +607,7 @@ impl AppState {
         }
         let shared = self.db.shared_games(pc.id).unwrap_or_default();
         w.news.clear();
+        let mut over = vec![];
         for news in self.db.news(pc.id).unwrap_or_default() {
             let its = shared.iter().find(|s| s.theirs == Some(news.theirs));
             let known = its.and_then(|s| Some((self.game_of(&s.game, &s.name)?.id, s.note.as_ref())));
@@ -617,8 +622,13 @@ impl AppState {
                         w.list_at.get_or_insert_with(Instant::now);
                     }
                 }
-                _ => self.drop_news(pc.id, news.theirs),
+                _ => over.push(news.theirs),
             }
+        }
+        if !over.is_empty()
+            && let Err(e) = self.db.drop_news(pc.id, &over)
+        {
+            log::warn!("sharing: {e:#}");
         }
         w.stuck.retain(|id, _| w.news.iter().any(|a| a.here == *id));
         for a in w.news.iter().filter(|a| !pc.takes && now_unix() - a.news.at < FRESH && a.news.asked == 0) {
@@ -634,7 +644,7 @@ impl AppState {
     }
 
     pub(super) fn drop_news(&self, pc: i64, theirs: GameId) {
-        if let Err(e) = self.db.drop_news(pc, theirs) {
+        if let Err(e) = self.db.drop_news(pc, &[theirs]) {
             log::warn!("sharing: {e:#}");
         }
     }
