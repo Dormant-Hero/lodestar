@@ -1069,3 +1069,46 @@ fn a_folder_left_out_of_a_whole_one_isnt_put_back() {
         assert_eq!(now, ["save", "since", "since"], "added: {:?}", h.own);
     }
 }
+
+/// A save named after the game file and a sum nobody can work out may be another game's with a file of the same name:
+/// then it goes into neither's backup, nor back over it. One named after something of the game's own is said to be both's.
+#[test]
+fn a_save_that_may_be_a_namesakes_is_no_ones() {
+    use crate::saves::emu::{Saves, Told, Unplaced, saver};
+    fn place(way: &saver::Way, out: &mut Saves) -> Result<(), Unplaced> {
+        let dir = std::fs::canonicalize(way.reg.home.join("MadeUp/files")).unwrap();
+        let name = way.e.rom.file_stem().unwrap().to_str().unwrap();
+        let like = format!("{name}.{}.sav", "[0-9a-f]".repeat(8));
+        out.told.push(Told::named(dir.clone(), &like, "MadeUp").unwrap().or_a_namesakes());
+        out.told.push(Told::named(dir, "*-1A2B3C4D.eep", "MadeUp").unwrap());
+        Ok(())
+    }
+    let mut h = told_home();
+    saver::MADE_UP.set(saver::MADE_UP.get().map(|s| saver::Saver { place, ..s }));
+    let files = h.home.join("MadeUp/files");
+    let save = write(&files.join("Quest.0a1b2c3d.sav"), b"save");
+    fs::remove_file(files.join("QUEST-1A2B3C4D.eep")).unwrap();
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h).path;
+    let mut other = h.game.clone();
+    (other.id, other.name) = (h.game.id + 1, "Quest DX".into());
+    // Another game file's name, or another case: no namesake to this emulator.
+    for (rom, alone) in [("other/Quest 2.iso", true), ("other/quest.iso", true), ("other/Quest.iso", false)] {
+        other.emu.as_mut().unwrap().rom = write(&h.home.join("roms").join(rom), b"rom");
+        h.alike = vec![other.clone()];
+        fs::write(&save, b"played on").unwrap();
+        let (seen, put) = (view(&h), restore_now(&h, b.clone()));
+        assert_eq!((seen.folders.len(), seen.unplaced.is_none(), put.is_ok()), (alone.into(), alone, alone), "{rom}");
+        assert_eq!(read(&save), if alone { "save" } else { "played on" }, "{rom}");
+    }
+    assert!(view(&h).unplaced.unwrap().line().contains("a game file of the same name"));
+    // The player says which is its own.
+    h.own = vec![save.clone()];
+    assert_eq!(view(&h).folders.len(), 1);
+    restore_now(&h, b).unwrap();
+    assert_eq!(read(&save), "save");
+    h.own.clear();
+    write(&files.join("QUEST-1A2B3C4D.eep"), b"save");
+    let said = view(&h).emulated;
+    assert!(said.len() == 1 && said[0].contains("Quest DX"), "{said:?}");
+}

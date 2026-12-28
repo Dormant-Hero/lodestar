@@ -85,6 +85,9 @@ pub enum Unplaced {
     Card(String),
     /// The game's number, which the emulator (its name) names its saves after, isn't known.
     Number(String),
+    /// Its emulator (its name) names a save after the game file and something that can't be worked out, and another
+    /// game here has a file of the same name ([`Told::or_a_namesakes`]).
+    Namesake(String),
     /// The player's own arguments or launch options may put its saves elsewhere.
     Arguments,
     /// The save folder of the emulator's settings isn't there: its name. RetroArch would use its usual one,
@@ -111,6 +114,10 @@ impl Unplaced {
             Unplaced::Number(e) => format!(
                 "{e} keeps saves under the game's number, and Lodestar couldn't read that from the game file, so it can't \
                  tell which are this game's."
+            ),
+            Unplaced::Namesake(e) => format!(
+                "Another game here has a game file of the same name, and Lodestar can't tell which of the two a save in \
+                 {e} is of. Choose this game's own with \"Add file…\"."
             ),
             Unplaced::Arguments => {
                 "This game starts with arguments or launch options of its own that may change where \
@@ -212,6 +219,8 @@ pub struct Told {
     dir: PathBuf,
     core: &'static str,
     by: By,
+    /// Another game with a game file of the same name may have saved such a file.
+    loose: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -230,7 +239,14 @@ impl Told {
         let own = stem.split(|c: char| !c.is_alphanumeric()).map(|w| w.chars().count()).max()?;
         let least = if name.contains('*') { 8 } else { 1 };
         let plain = !name.contains('/') && !ending.is_empty() && !walk::has_glob(ending);
-        (plain && own >= least).then(|| Told { dir, core, by: By::Name(name.to_string()) })
+        (plain && own >= least).then(|| Told { dir, core, by: By::Name(name.to_string()), loose: false })
+    }
+
+    /// … whose name has no more of the game than its game file's name, and something that isn't known. While another
+    /// game may save such files too, they are no one's.
+    #[cfg_attr(not(test), expect(dead_code, reason = "for the emulators that name saves so"))]
+    pub fn or_a_namesakes(self) -> Told {
+        Told { loose: true, ..self }
     }
 
     /// `file` (there or not) is the game's.
@@ -316,12 +332,32 @@ impl EmuGame {
         self.game.emu.as_ref().map_or("", |e| &e.platform)
     }
 
+    /// Where another game of the library saves.
+    fn saves_of(&self, g: &Arc<Game>) -> Saves {
+        EmuGame { game: g.clone(), reg: self.reg.clone(), roms: None, alike: vec![] }.ways(&[])
+    }
+
+    /// Take out of `saves` the files that may as well be another game's.
+    fn leave_a_namesakes(&self, saves: &mut Saves) {
+        if !saves.told.iter().any(|t| t.loose) {
+            return;
+        }
+        let theirs: Vec<Told> = self.alike.iter().flat_map(|g| self.saves_of(g).told).collect();
+        let (not, its): (Vec<Told>, _) =
+            std::mem::take(&mut saves.told).into_iter().partition(|t| t.loose && theirs.contains(t));
+        saves.told = its;
+        if let Some(t) = not.first() {
+            saves.unplaced.get_or_insert_with(|| Unplaced::Namesake(t.core.into()));
+        }
+    }
+
     /// What the player should know when one of `files`, where they are or will be put, is another
     /// game's save file too: RetroArch names them after the game's file alone.
     pub fn shared_note(&self, files: &[PathBuf]) -> Option<String> {
         let uses = |g: &&Arc<Game>| {
-            let other = EmuGame { game: (*g).clone(), reg: self.reg.clone(), roms: None, alike: vec![] };
-            other.ways(&[]).files.iter().any(|f| files.contains(&f.dir.join(&f.file)))
+            let its = self.saves_of(g);
+            its.files.iter().any(|f| files.contains(&f.dir.join(&f.file)))
+                || its.told.iter().any(|t| files.iter().any(|f| t.has(f)))
         };
         let name = |g: &Arc<Game>| {
             let console = g.emu.as_ref().and_then(|e| platforms::by_id(&e.platform)).map_or("", |p| p.name);
@@ -369,6 +405,7 @@ impl EmuGame {
     /// files for it.
     pub fn saves(&self, own: &[PathBuf]) -> Saves {
         let mut out = self.ways(own);
+        self.leave_a_namesakes(&mut out);
         // Only needed to tell files apart in the player's own folders.
         if !out.own.is_empty() {
             let folders = self.game.emu.iter().flat_map(|e| std::iter::once(&e.rom).chain(&e.files));
