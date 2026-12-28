@@ -266,6 +266,34 @@ fn nothing_changes_when_the_other_pc_isnt_ready_or_the_saves_changed() {
     assert_eq!(still(&made.state.digest), Err(No::JustChanged));
 }
 
+/// Which saves are here is told without sending them; a file that looks as it did isn't read again.
+#[test]
+fn which_saves_are_here_is_told_without_them() {
+    let desk = pc("4");
+    let state = |seen: Option<Seen>| desk.ask(|reply| What::State { seen, reply });
+    assert_eq!(state(None), Err(No::Empty));
+    desk.save("slot.sav", "one");
+    desk.save("video.cfg", "desk's screen");
+    let (one, seen) = state(None).unwrap().unwrap();
+    assert_eq!(one, desk.make().unwrap().state);
+    assert_eq!(state(Some(seen.clone())), Ok(None), "as they were");
+    assert_eq!(state(None).unwrap().unwrap().0, one);
+    // As long as before, and with the same time.
+    let slot = desk.saves().join("slot.sav");
+    let time = fs::metadata(&slot).unwrap().modified().unwrap();
+    fs::write(&slot, "two").unwrap();
+    fs::File::options().write(true).open(&slot).unwrap().set_modified(time).unwrap();
+    let two = state(None).unwrap().unwrap().0;
+    assert!(two.digest != one.digest && two == desk.make().unwrap().state);
+    // Its settings are nobody else's.
+    desk.save("video.cfg", "another screen");
+    assert_eq!(state(None).unwrap().unwrap().0.digest, two.digest);
+    fs::write(&slot, "three").unwrap();
+    assert_eq!(state(None), Err(No::JustChanged));
+    desk.running.lock().insert(desk.game.id);
+    assert_eq!(state(None), Err(No::Running));
+}
+
 #[test]
 fn never_while_the_game_runs_or_just_after_it_saved() {
     let (desk, lap) = (pc("4"), pc("12"));

@@ -317,6 +317,7 @@ fn why_not(no: No, pc: Option<&str>) -> String {
         No::Running => format!("Close it on {on} first."),
         No::JustChanged => format!("It saved on {on} just now. Try again in a minute."),
         No::Busy => format!("Its saves are being changed on {on} right now. Try again in a moment."),
+        No::ByHand => format!("On {on}, saves only go by hand."),
         No::Failed => format!("Its saves on {on} couldn't be prepared."),
         No::Other => format!("{on} doesn't send them. Update Lodestar on both PCs."),
     }
@@ -661,6 +662,9 @@ impl AppState {
                     self.note_game(pc.id, (game, theirs), mine, state, false);
                 }
             }
+            // (Nothing goes by itself here yet.)
+            Asked::News { reply, .. } => drop(reply.send(Err(No::ByHand))),
+            Asked::Newer { reply, .. } => drop(reply.send(Err(No::ByHand))),
             Asked::Offer { games, reply } => {
                 let _ = reply.send(if off { Err(No::Off) } else { Ok(()) });
                 if off || self.sharing.exchanges.busy(pc.id) {

@@ -52,6 +52,8 @@ pub enum No {
     JustChanged,
     /// They are being replaced, or another PC's are.
     Busy,
+    /// Nothing goes by itself between that PC and this one.
+    ByHand,
     Failed,
     /// (What a newer Lodestar says.)
     #[serde(other)]
@@ -166,12 +168,17 @@ impl Gathered {
 
     /// Every file read. None: one couldn't be.
     pub fn here(&self) -> Option<Vec<Here>> {
+        self.here_by(&mut archive::sha_file)
+    }
+
+    /// The same, with the files' checksums from `sha`.
+    pub fn here_by(&self, sha: &mut dyn FnMut(&Path) -> Option<String>) -> Option<Vec<Here>> {
         let mut out = vec![];
         for r in &self.plan.roots {
             for f in &r.files {
                 let path = r.path.join(f);
                 let size = std::fs::symlink_metadata(&path).ok()?.len();
-                out.push(Here { name: named(&r.portable, f.to_str()?), sha: archive::sha_file(&path)?, size, path });
+                out.push(Here { name: named(&r.portable, f.to_str()?), sha: sha(&path)?, size, path });
             }
         }
         Some(out)
