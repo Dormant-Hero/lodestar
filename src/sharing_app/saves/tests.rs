@@ -7,9 +7,7 @@ use crate::sharing::identity::Identity;
 use std::fs;
 use std::time::{Duration, Instant};
 
-/// A wait ends as soon as what it waits for is there; it gives up after this. (Longer than Lodestar itself waits for
-/// a connection to come back.)
-const GIVE_UP: Duration = Duration::from_secs(120);
+const SOON: Duration = Duration::from_secs(20);
 
 pub(crate) struct Two {
     _t: tempfile::TempDir,
@@ -22,7 +20,7 @@ pub(crate) const GAMES: &[(&str, &str)] = &[("quest", "Made-up Quest"), ("racer"
 fn app(dir: &Path, games: &[(&str, &str)], prefix: &str) -> AppState {
     let mut st = AppState::for_test(dir);
     st.start_secrets(None, false);
-    assert!(st.poll_until(GIVE_UP, AppState::keys_read));
+    assert!(st.poll_until(SOON, AppState::keys_read));
     let entry = |(id, name): &(&str, &str)| Entry {
         name: name.to_string(),
         files: vec![FileEntry { path: format!("<xdgData>/{id}"), tags: vec!["save".into()], when: vec![] }],
@@ -85,7 +83,7 @@ impl Two {
 
     fn until(&mut self, done: impl Fn(&Two) -> bool) -> bool {
         let t = Instant::now();
-        while t.elapsed() < GIVE_UP {
+        while t.elapsed() < SOON {
             for st in [&mut self.desk, &mut self.lap] {
                 st.poll_saves();
                 st.poll_sharing();
@@ -271,23 +269,6 @@ fn a_game_isnt_started_while_its_saves_are_replaced() {
     assert!(t.lap.saves_launch_gate(racer));
     t.settle();
     assert!(t.lap.saves_launch_gate(quest));
-}
-
-/// Sharing is switched off just then: they are put in place or not, and the game can be started after.
-#[test]
-fn a_game_can_be_started_after_sharing_was_switched_off_while_its_saves_came() {
-    let mut t = Two::new(GAMES, GAMES);
-    save(&t.desk, "quest", "slot.sav", "one");
-    let (from, quest) = (pc(&t.lap).id, id(&t.lap, "Made-up Quest"));
-    t.lap.get_saves(from, Which::Game(quest));
-    assert!(t.until(|t| t.lap.sharing.exchanges.taking()));
-    t.lap.config.sharing.enabled = false;
-    t.lap.sharing_switched();
-    assert!(!t.lap.saves_launch_gate(quest));
-    assert!(t.until(|t| !t.lap.sharing.exchanges.taking()));
-    assert!(t.lap.saves_launch_gate(quest));
-    let noted = t.lap.game_note(from, quest, id(&t.desk, "Made-up Quest")).is_some();
-    assert_eq!(noted, read(&t.lap, "quest", "slot.sav").is_some());
 }
 
 #[test]

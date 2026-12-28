@@ -475,6 +475,11 @@ fn place_card(card: &SaveFile, files: &[PathBuf], then: &[String]) -> Result<Pat
 }
 
 impl Saves {
+    /// They are a memory card.
+    pub fn is_card(&self) -> bool {
+        self.card.is_some()
+    }
+
     fn all_files(&self) -> impl Iterator<Item = &SaveFile> {
         self.files.iter().chain(&self.card)
     }

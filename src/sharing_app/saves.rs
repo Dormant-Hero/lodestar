@@ -575,14 +575,6 @@ impl AppState {
         r.left = left;
     }
 
-    /// Each frame while sharing is off: saves that were being put in their place are, in full, and what came of it is
-    /// noted. Until then their game can't be started.
-    pub(super) fn finish_taking(&mut self) {
-        if self.sharing.exchanges.now.is_some() {
-            self.step();
-        }
-    }
-
     /// Each frame while sharing is on.
     pub(super) fn poll_exchanges(&mut self) {
         while let Some(q) = self.sharing.service.as_ref().and_then(|s| s.next_question()) {

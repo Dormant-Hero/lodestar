@@ -198,8 +198,9 @@ fn put_back(ctx: &Ctx, ask: &Ask, running: &Mutex<HashSet<GameId>>) -> Result<re
     let file = card::file(&emu.game).ok_or_else(|| not(WHOLE))?.to_path_buf();
     let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else { return Err(not(WHOLE)) };
     // PCSX2, every install of it, or anything with the card open.
-    let programs = emu.saves(&[]).programs;
-    let watch = Watch::of(std::slice::from_ref(&file), programs.clone(), None, &ctx.paths.home);
+    let saves = emu.saves(&[]);
+    let mut watch = Watch::of(std::slice::from_ref(&file), saves.programs.clone(), None, &ctx.paths.home);
+    watch.named = Watch::named(&saves, &ctx.paths.home);
     busy_check(running, &watch).map_err(not)?;
 
     let saved = saved(ask)?;
@@ -298,7 +299,7 @@ fn put_back(ctx: &Ctx, ask: &Ask, running: &Mutex<HashSet<GameId>>) -> Result<re
         fits: &|_| false,
         shared: &|_| true,
         fits_file: &|f| f == file,
-        watch_dirs: programs,
+        watch_dirs: saves.programs,
         steam_appid: None,
         windows: false,
         folder: &ctx.folder,

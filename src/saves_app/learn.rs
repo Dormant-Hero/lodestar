@@ -11,8 +11,6 @@ use std::time::{Duration, Instant};
 
 /// After a game closes: it and its launcher may still be writing.
 const CLOSED: Duration = Duration::from_secs(30);
-/// After a look that made way for something else.
-const AGAIN: Duration = Duration::from_secs(5);
 /// The awake time played may be this much longer than what the clock says.
 const CLOCK: i64 = 120;
 
@@ -22,8 +20,6 @@ pub struct Learning {
     /// question on the game's page and its switch.
     pub(super) on: bool,
     waiting: Option<(Instant, Box<Play>)>,
-    /// The start of the play that was given to the worker to look at; None once a game started since.
-    given: Option<i64>,
     /// When games last ended in this run, by the clock (the play history keeps the time awake).
     ended: HashMap<GameId, i64>,
 }
@@ -84,7 +80,6 @@ impl AppState {
             return;
         }
         self.saves.learning.waiting = None;
-        self.saves.learning.given = None;
         if let Some(g) = self.library.get(id).filter(|g| can_learn(g)) {
             let game = self.game_info(g).game;
             self.saves_send(Job::LearnStart { game, now });
@@ -100,18 +95,7 @@ impl AppState {
         } else if let Some((_, play)) = self.saves.learning.waiting.take()
             && self.launcher.active_games().is_empty()
         {
-            self.saves.learning.given = Some(play.started);
             self.saves_send(Job::Learn(play));
-        }
-    }
-
-    /// The look made way for something else (often only the count after the backup of that very play): once
-    /// more in a moment, unless a game started since.
-    pub(super) fn learn_again(&mut self, play: Box<Play>) {
-        let l = &mut self.saves.learning;
-        if l.waiting.is_none() && l.given == Some(play.started) && self.launcher.active_games().is_empty() {
-            l.waiting = Some((Instant::now() + AGAIN, play));
-            self.ctx().request_repaint_after(AGAIN);
         }
     }
 }
@@ -164,15 +148,12 @@ mod tests {
         assert!(st.poll_until(Duration::from_secs(15), |s| s.launcher.running().is_none()), "game never exited");
     }
 
-    /// The wait after a game closed is over, and any after a look that made way.
+    /// The wait after a game closed is over.
     fn look_now(st: &mut AppState) {
-        let start = Instant::now();
-        while let Some((at, _)) = &mut st.saves.learning.waiting {
-            assert!(start.elapsed() < Duration::from_secs(20), "the look never comes to its end");
+        if let Some((at, _)) = &mut st.saves.learning.waiting {
             *at = Instant::now();
-            st.learn_timer();
-            settle(st);
         }
+        st.learn_timer();
         settle(st);
     }
 
@@ -212,39 +193,6 @@ mod tests {
             assert!(folders[0]["path"].as_str().unwrap().ends_with(&format!("Emu/{n}")), "{v}");
             assert_eq!(folders[0]["sure"], "Clear");
         }
-    }
-
-    /// The count of the backups that follows the play's own backup isn't the end of the look, but a game that
-    /// starts is.
-    #[test]
-    fn a_look_that_made_way_comes_again_unless_a_game_started() {
-        use std::os::fd::AsRawFd;
-        let dir = tempfile::tempdir().unwrap();
-        let (mut st, one, two) = setup(dir.path());
-        st.saves.learning.on = true;
-        played(&mut st, one);
-        settle(&mut st);
-        let lock = std::fs::File::create(st.paths.data_dir.join("save-backups/lock")).unwrap();
-        // The look waits for the lock, and the count is asked for meanwhile.
-        let made_way = |st: &mut AppState| {
-            // SAFETY: flock on a file of this test's own.
-            assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
-            st.saves.learning.waiting.as_mut().unwrap().0 = Instant::now();
-            st.learn_timer();
-            st.count_saves();
-            assert!(st.saves.learning.waiting.is_none());
-            // SAFETY: as above.
-            assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_UN) }, 0);
-        };
-        made_way(&mut st);
-        settle(&mut st);
-        assert!(st.saves.learning.waiting.is_some(), "again in a moment");
-        assert_eq!(learned(&st).matches("Emu/One").count(), 0);
-        made_way(&mut st);
-        st.learn_before_play(two, now_unix());
-        settle(&mut st);
-        assert!(st.saves.learning.waiting.is_none(), "a game started since");
-        assert_eq!(learned(&st).matches("Emu/One").count(), 0);
     }
 
     #[test]
