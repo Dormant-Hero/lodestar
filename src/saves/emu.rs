@@ -20,6 +20,7 @@ pub mod guard;
 mod mame;
 mod mednafen;
 mod mesen;
+mod n64;
 mod named;
 pub mod pcsx2;
 mod ppsspp;

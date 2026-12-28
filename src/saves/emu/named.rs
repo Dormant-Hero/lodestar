@@ -79,6 +79,14 @@ pub fn beside(way: &Way) -> Option<PathBuf> {
     }
 }
 
+/// The data folder `sub` of an emulator that takes the home folder from HOME.
+pub fn data(way: &Way, sub: &str) -> PathBuf {
+    let base = roots::base(way.emu, &way.reg.home);
+    let usual = base.data.join(sub);
+    // (An AppImage's own home, and a Flatpak's folder, are what they are.)
+    if base.how == roots::Where::Usual { roots::saves::data_folder(usual, &way.reg.home, sub) } else { usual }
+}
+
 /// [`data`] of one that asks the system, not HOME, where the home folder is: an AppImage's own home doesn't count.
 pub fn system_data(way: &Way, sub: &str) -> PathBuf {
     let home = &way.reg.home;
