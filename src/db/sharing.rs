@@ -4,6 +4,7 @@
 
 use crate::model::GameId;
 use crate::saves::archive::GameRef;
+use crate::saves::changes::Seen;
 use crate::saves::received::note::Note;
 use crate::sharing::identity::PublicKey;
 use anyhow::{Context, Result};
@@ -18,7 +19,8 @@ pub(super) const CREATE: &str = "CREATE TABLE IF NOT EXISTS sharing_pcs (
         address TEXT NOT NULL DEFAULT '',
         paired INTEGER NOT NULL,
         seen INTEGER,
-        takes INTEGER NOT NULL DEFAULT 0
+        takes INTEGER NOT NULL DEFAULT 0,
+        by_itself INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS sharing_games (
         pc INTEGER NOT NULL,
@@ -35,10 +37,40 @@ pub(super) const CREATE: &str = "CREATE TABLE IF NOT EXISTS sharing_pcs (
         name TEXT NOT NULL,
         announced TEXT NOT NULL,
         PRIMARY KEY (profile, gateway)
+    );
+    CREATE TABLE IF NOT EXISTS sharing_tells (
+        pc INTEGER NOT NULL,
+        game TEXT NOT NULL,
+        name TEXT NOT NULL,
+        due INTEGER NOT NULL DEFAULT 0,
+        told INTEGER NOT NULL DEFAULT 0,
+        seen TEXT,
+        PRIMARY KEY (pc, game)
+    );
+    CREATE TABLE IF NOT EXISTS sharing_news (
+        pc INTEGER NOT NULL,
+        theirs INTEGER NOT NULL,
+        digest TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        asked INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (pc, theirs)
     );";
+
+/// What a library from before saves went by themselves lacks. After [`CREATE`].
+pub(super) fn upgrade(conn: &rusqlite::Connection) -> Result<()> {
+    let has: bool =
+        conn.prepare("SELECT 1 FROM pragma_table_info('sharing_pcs') WHERE name = 'by_itself'")?.exists([])?;
+    if !has {
+        conn.execute_batch("ALTER TABLE sharing_pcs ADD COLUMN by_itself INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    Ok(())
+}
 
 /// `sharing_games.theirs`: the game isn't there, by the player's word.
 const NONE: GameId = -1;
+
+/// What is kept for a paired PC, and goes with it.
+const OF_A_PC: [&str; 3] = ["sharing_games", "sharing_tells", "sharing_news"];
 
 /// Where the public half of this Lodestar's own key is (kv).
 const OWN_KEY: &str = "sharing_public_key";
@@ -58,6 +90,46 @@ pub struct PairedPc {
     /// Saves it wants to send are taken without a question first (one about the saves themselves is
     /// still asked).
     pub takes: bool,
+    /// Saves go to it, and are looked for there, without a click ([`crate::sharing_app::by_itself`]).
+    pub by_itself: bool,
+}
+
+/// A game here that is known to be one of a paired PC's, or none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shared {
+    /// `GameRef::key` and the name.
+    pub game: String,
+    pub name: String,
+    /// Its number there. None: it isn't there, by the player's word.
+    pub theirs: Option<GameId>,
+    pub note: Option<Note>,
+}
+
+/// Whether a paired PC is to be told that a game's saves here changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tell {
+    /// `GameRef::key` and the name.
+    pub game: String,
+    pub name: String,
+    /// It is, as soon as it can be.
+    pub due: bool,
+    /// When it last was (0: never).
+    pub told: i64,
+    /// How the saves were when it was, or when both PCs had the same.
+    pub seen: Option<Seen>,
+}
+
+/// A paired PC said that it has saves of a game that weren't got here yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct News {
+    /// The game's number there.
+    pub theirs: GameId,
+    /// Which saves ([`State::digest`](crate::saves::received::note::State)).
+    pub digest: String,
+    /// When it was said.
+    pub at: i64,
+    /// When the player last put it off (0: never).
+    pub asked: i64,
 }
 
 /// What is remembered of a game here and a paired PC.
@@ -92,7 +164,9 @@ impl super::Db {
     pub fn set_sharing_key(&self, key: &PublicKey) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM sharing_pcs", [])?;
-        tx.execute("DELETE FROM sharing_games", [])?;
+        for table in OF_A_PC {
+            tx.execute(&format!("DELETE FROM {table}"), [])?;
+        }
         tx.execute(
             "INSERT INTO kv (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![OWN_KEY, key.text()],
@@ -101,13 +175,14 @@ impl super::Db {
     }
 
     pub fn paired_pcs(&self) -> Result<Vec<PairedPc>> {
-        let mut st =
-            self.conn.prepare("SELECT id, key, name, address, paired, seen, takes FROM sharing_pcs ORDER BY id")?;
+        let mut st = self
+            .conn
+            .prepare("SELECT id, key, name, address, paired, seen, takes, by_itself FROM sharing_pcs ORDER BY id")?;
         let rows = st.query_map([], |r| {
             let key = PublicKey::parse(&r.get::<_, String>(1)?);
             let (id, name, address) = (r.get(0)?, r.get(2)?, r.get(3)?);
-            let (paired, seen, takes) = (r.get(4)?, r.get(5)?, r.get(6)?);
-            Ok(key.map(|key| PairedPc { id, key, name, address, paired, seen, takes }))
+            let (paired, seen, takes, by_itself) = (r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?);
+            Ok(key.map(|key| PairedPc { id, key, name, address, paired, seen, takes, by_itself }))
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().flatten().collect())
     }
@@ -136,7 +211,10 @@ impl super::Db {
 
     pub fn remove_paired_pc(&self, key: &PublicKey) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute("DELETE FROM sharing_games WHERE pc IN (SELECT id FROM sharing_pcs WHERE key = ?1)", [key.text()])?;
+        for table in OF_A_PC {
+            let its = format!("DELETE FROM {table} WHERE pc IN (SELECT id FROM sharing_pcs WHERE key = ?1)");
+            tx.execute(&its, [key.text()])?;
+        }
         tx.execute("DELETE FROM sharing_pcs WHERE key = ?1", [key.text()])?;
         Ok(tx.commit()?)
     }
@@ -145,6 +223,73 @@ impl super::Db {
     pub fn take_from(&self, pc: i64, takes: bool) -> Result<()> {
         self.conn.execute("UPDATE sharing_pcs SET takes = ?2 WHERE id = ?1", params![pc, takes])?;
         Ok(())
+    }
+
+    /// Whether saves go to and from the PC `pc` without a click.
+    pub fn share_by_itself(&self, pc: i64, on: bool) -> Result<()> {
+        self.conn.execute("UPDATE sharing_pcs SET by_itself = ?2 WHERE id = ?1", params![pc, on])?;
+        Ok(())
+    }
+
+    /// The games the PC `pc` is or was told of.
+    pub fn tells(&self, pc: i64) -> Result<Vec<Tell>> {
+        let mut st =
+            self.conn.prepare("SELECT game, name, due, told, seen FROM sharing_tells WHERE pc = ?1 ORDER BY game")?;
+        let rows = st.query_map([pc], |r| {
+            // (How they were can't be read: they are looked at in full.)
+            let seen = r.get::<_, Option<String>>(4)?.and_then(|s| serde_json::from_str(&s).ok());
+            Ok(Tell { game: r.get(0)?, name: r.get(1)?, due: r.get(2)?, told: r.get(3)?, seen })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn keep_tell(&self, pc: i64, t: &Tell) -> Result<()> {
+        let seen = t.seen.as_ref().map(serde_json::to_string).transpose()?;
+        self.conn.execute(
+            "INSERT INTO sharing_tells (pc, game, name, due, told, seen) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(pc, game) DO UPDATE SET name = excluded.name, due = excluded.due, told = excluded.told,
+                seen = excluded.seen",
+            params![pc, t.game, t.name, t.due, t.told, seen],
+        )?;
+        Ok(())
+    }
+
+    /// What the PC `pc` said it has, and wasn't got yet.
+    pub fn news(&self, pc: i64) -> Result<Vec<News>> {
+        let mut st =
+            self.conn.prepare("SELECT theirs, digest, at, asked FROM sharing_news WHERE pc = ?1 ORDER BY at")?;
+        let rows =
+            st.query_map([pc], |r| Ok(News { theirs: r.get(0)?, digest: r.get(1)?, at: r.get(2)?, asked: r.get(3)? }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn keep_news(&self, pc: i64, n: &News) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO sharing_news (pc, theirs, digest, at, asked) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(pc, theirs) DO UPDATE SET digest = excluded.digest, at = excluded.at, asked = excluded.asked",
+            params![pc, n.theirs, n.digest, n.at, n.asked],
+        )?;
+        Ok(())
+    }
+
+    pub fn drop_news(&self, pc: i64, theirs: GameId) -> Result<()> {
+        self.conn.execute("DELETE FROM sharing_news WHERE pc = ?1 AND theirs = ?2", params![pc, theirs])?;
+        Ok(())
+    }
+
+    /// The games here that something is remembered of with the PC `pc`.
+    pub fn shared_games(&self, pc: i64) -> Result<Vec<Shared>> {
+        let mut st = self.conn.prepare("SELECT game, name, theirs, note FROM sharing_games WHERE pc = ?1")?;
+        let rows = st.query_map([pc], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<GameId>>(2)?, r.get::<_, Option<String>>(3)?))
+        })?;
+        let of = |(game, name, picked, note): (String, String, Option<GameId>, Option<String>)| {
+            let note: Option<Note> = note.and_then(|n| serde_json::from_str(&n).ok());
+            let theirs = picked.or(note.as_ref().map(|n| n.game))?;
+            let (theirs, note) = ((theirs != NONE).then_some(theirs), note.filter(|n| n.game == theirs));
+            Some(Shared { game, name, theirs, note })
+        };
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().filter_map(of).collect())
     }
 
     /// What is remembered of `game` and the PC `pc`. Nothing when that was of another game: a launcher may give
@@ -232,7 +377,7 @@ fn has_tables(conn: &rusqlite::Connection) -> bool {
             r.get(0)
         })
         .unwrap();
-    n == 3
+    n == 5
 }
 
 #[cfg(test)]
@@ -252,11 +397,88 @@ mod tests {
         {
             let db = Db::open(&path).unwrap();
             db.conn
-                .execute_batch("DROP TABLE sharing_pcs; DROP TABLE sharing_networks; DROP TABLE sharing_games;")
+                .execute_batch(
+                    "DROP TABLE sharing_pcs; DROP TABLE sharing_networks; DROP TABLE sharing_games;
+                     DROP TABLE sharing_tells; DROP TABLE sharing_news;",
+                )
                 .unwrap();
             assert!(!has_tables(&db.conn));
         }
         assert!(has_tables(&Db::open(&path).unwrap().conn));
+    }
+
+    /// From the first Lodestar that shared: its PCs stay paired, with nothing going by itself. It can still read them.
+    #[test]
+    fn pcs_paired_before_stay_as_they_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let laptop = key();
+        {
+            let db = Db::open(&path).unwrap();
+            db.add_paired_pc(&laptop, "Laptop", "192.168.1.20:1", 1).unwrap();
+            db.take_from(1, true).unwrap();
+            db.conn
+                .execute_batch(
+                    "ALTER TABLE sharing_pcs DROP COLUMN by_itself; DROP TABLE sharing_tells; DROP TABLE sharing_news;",
+                )
+                .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let pc = db.paired_pcs().unwrap().remove(0);
+        assert_eq!((pc.key, pc.takes, pc.by_itself), (laptop, true, false));
+        db.share_by_itself(pc.id, true).unwrap();
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        assert!(db.paired_pcs().unwrap()[0].by_itself);
+        // As that Lodestar pairs one.
+        let row = "INSERT INTO sharing_pcs (key, name, address, paired) VALUES (?1, 'Deck', '', 2)";
+        db.conn.execute(row, [key().text()]).unwrap();
+        assert!(!db.paired_pcs().unwrap()[1].by_itself);
+    }
+
+    #[test]
+    fn what_a_pc_is_told_of_and_says_goes_with_it() {
+        let db = Db::open_memory().unwrap();
+        let laptop = key();
+        db.add_paired_pc(&laptop, "Laptop", "", 1).unwrap();
+        let pc = db.paired_pcs().unwrap()[0].id;
+        let tell = Tell { game: "steam-1".into(), name: "Quest".into(), due: true, told: 0, seen: None };
+        db.keep_tell(pc, &tell).unwrap();
+        assert_eq!((db.tells(pc).unwrap(), db.tells(pc + 1).unwrap()), (vec![tell.clone()], vec![]));
+        let told = Tell { due: false, told: 7, seen: Some(Seen::default()), ..tell };
+        db.keep_tell(pc, &told).unwrap();
+        assert_eq!(db.tells(pc).unwrap(), [told]);
+        let news = News { theirs: 4, digest: "a".into(), at: 5, asked: 6 };
+        db.keep_news(pc, &news).unwrap();
+        let newer = News { digest: "b".into(), at: 8, asked: 0, ..news };
+        db.keep_news(pc, &newer).unwrap();
+        db.keep_news(pc, &News { theirs: 5, ..newer.clone() }).unwrap();
+        db.drop_news(pc, 5).unwrap();
+        assert_eq!(db.news(pc).unwrap(), [newer]);
+        db.remove_paired_pc(&laptop).unwrap();
+        assert!(db.tells(pc).unwrap().is_empty() && db.news(pc).unwrap().is_empty());
+    }
+
+    #[test]
+    fn games_known_on_both_pcs_are_listed() {
+        let db = Db::open_memory().unwrap();
+        db.add_paired_pc(&key(), "Laptop", "", 1).unwrap();
+        let game = |id: &str| GameRef { source: "steam".into(), source_id: id.into(), name: format!("Game {id}") };
+        let note = |game| Note { game, at: 5, ..Default::default() };
+        db.keep_note(1, &game("1"), &note(11)).unwrap();
+        db.pick_game(1, &game("2"), Some((12, "Game"))).unwrap();
+        db.pick_game(1, &game("3"), None).unwrap();
+        // The player picked another one since: the note is of the one before.
+        db.pick_game(1, &game("4"), Some((14, "Game"))).unwrap();
+        db.keep_note(1, &game("4"), &note(44)).unwrap();
+        let mut all = db.shared_games(1).unwrap();
+        all.sort_by_key(|g| g.game.clone());
+        let of =
+            |id: &str, theirs, note| Shared { game: format!("steam-{id}"), name: format!("Game {id}"), theirs, note };
+        assert_eq!(
+            all,
+            [of("1", Some(11), Some(note(11))), of("2", Some(12), None), of("3", None, None), of("4", Some(14), None)]
+        );
     }
 
     #[test]

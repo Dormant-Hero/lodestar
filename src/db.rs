@@ -217,6 +217,7 @@ impl Db {
         // 0.19: play history (`history.rs`).
         conn.execute_batch(sessions::CREATE)?;
         conn.execute_batch(sharing::CREATE)?;
+        sharing::upgrade(&conn)?;
         Ok(Db { conn })
     }
 
@@ -1526,6 +1527,7 @@ mod emu_dupes;
 mod emu_roms;
 mod fold;
 mod sessions;
+#[allow(dead_code)] // (What saves that go by themselves need: used from the next commits on.)
 pub mod sharing;
 
 #[cfg(test)]
