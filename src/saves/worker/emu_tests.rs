@@ -855,6 +855,16 @@ fn a_folder_of_the_games_own_comes_back_and_no_other() {
     restore_now(&h, b.path.clone()).unwrap();
     assert_eq!((read(&own), read(&other)), ("save".into(), "played on".into()));
     assert_eq!(read(&saves.join("TEST12345SYS/a.iso")), "save");
+    // Files made since go, as in the emulator the save would be part old and part new. The copy has them.
+    write(&saves.join("TEST12345DATA00/since/new"), b"since");
+    fs::remove_file(saves.join("TEST12345DATA00/setup.ini")).unwrap();
+    write(&saves.join("TEST12345SLOT2/a"), b"another save, which the backup knows nothing of");
+    let undo = restore_now(&h, b.path.clone()).unwrap().undo.expect("a copy");
+    assert!(!saves.join("TEST12345DATA00/since").exists() && saves.join("TEST12345SLOT2/a").exists());
+    assert_eq!(read(&saves.join("TEST12345DATA00/setup.ini")), "save");
+    restore_now(&h, undo).unwrap();
+    assert_eq!(read(&saves.join("TEST12345DATA00/since/new")), "since");
+    assert!(!saves.join("TEST12345DATA00/setup.ini").exists());
     // On a new computer nothing is there yet.
     fs::remove_dir_all(h.home.join("MadeUp")).unwrap();
     restore_now(&h, b.path.clone()).unwrap();
@@ -878,6 +888,55 @@ fn a_restore_names_the_emulator_the_saves_were_made_with() {
     assert!(saves.place(Path::new("/gone"), &files, &["MadeUp".into()]).is_ok());
     let why = saves.place(Path::new("/gone"), &files, &["PCSX2".into()]).unwrap_err();
     assert!(why.contains("made with PCSX2.") && why.contains("starts with MadeUp now"), "{why}");
+}
+
+/// A folder in the save with nothing in it may mean something to the game.
+#[test]
+fn empty_folders_in_a_save_come_back_too() {
+    let h = madeup_home();
+    let dir = h.home.join("MadeUp/SAVES/TEST12345DATA00");
+    fs::create_dir_all(dir.join("slots/two")).unwrap();
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h).path;
+    fs::remove_dir_all(dir.join("slots")).unwrap();
+    fs::create_dir_all(dir.join("other")).unwrap();
+    // Nothing but them is another.
+    assert!(restore_now(&h, b.clone()).unwrap().same);
+    assert!(dir.join("slots/two").is_dir() && !dir.join("other").exists());
+    fs::remove_dir_all(&dir).unwrap();
+    write(&dir.join("since/a"), b"x");
+    let undo = restore_now(&h, b).unwrap().undo.unwrap();
+    assert!(dir.join("slots/two").is_dir() && !dir.join("since").exists());
+    restore_now(&h, undo).unwrap();
+    assert!(!dir.join("slots").exists() && read(&dir.join("since/a")) == "x");
+}
+
+/// What is there now can't be copied whole, or changes meanwhile: nothing is replaced.
+#[test]
+fn a_folder_that_cant_be_copied_first_isnt_replaced() {
+    let h = madeup_home();
+    let saves = h.home.join("MadeUp/SAVES");
+    let own = saves.join("TEST12345DATA00/PARAM.SFO");
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h).path;
+    fs::write(&own, b"since").unwrap();
+    let key = write(&saves.join("TEST12345SYS/a.rap"), b"key");
+    let why = restore_now(&h, b.clone()).unwrap_err();
+    assert!(why.contains("a.rap in it is a key or a licence") && why.contains("Nothing was changed"), "{why}");
+    fs::remove_file(&key).unwrap();
+    let link = saves.join("TEST12345SYS/link");
+    std::os::unix::fs::symlink(&own, &link).unwrap();
+    let why = restore_now(&h, b.clone()).unwrap_err();
+    assert!(why.contains("link in it is a link"), "{why}");
+    fs::remove_file(&link).unwrap();
+    let new = saves.join("TEST12345DATA00/new");
+    BEFORE_WRITING.set(Some(Box::new(move || drop(write(&new, b"x")))));
+    let why = restore_now(&h, b.clone()).unwrap_err();
+    BEFORE_WRITING.set(None);
+    assert!(why.contains("changed just now"), "{why}");
+    assert_eq!(read(&own), "since");
+    restore_now(&h, b).unwrap();
+    assert_eq!(read(&own), "save");
 }
 
 /// Made while the game writes, a backup would have some old and some new files.
@@ -909,6 +968,39 @@ fn an_earlier_lodestar_leaves_whole_folders_alone() {
     assert!(!newest(&h).newer);
 }
 
+/// A backup that names no folders to put back whole, or one that isn't the game's, is refused.
+#[test]
+fn a_whole_folder_the_backup_doesnt_name_right_is_refused() {
+    let h = madeup_home();
+    let saves = h.home.join("MadeUp/SAVES");
+    let own = write(&saves.join("TEST12345DATA00/PARAM.SFO"), b"now");
+    let plan = |files: &[&str]| archive::Plan {
+        game: h.info().game,
+        kind: Kind::Manual,
+        created: 5,
+        roots: vec![archive::RootIn {
+            path: saves.clone(),
+            portable: String::new(),
+            files: files.iter().map(PathBuf::from).collect(),
+        }],
+        skipped: vec![],
+    };
+    let of = |name: &str, whole: &[&str]| {
+        let whole = whole.iter().map(|w| archive::Whole { dir: saves.join(w), empty: vec![] }).collect();
+        let about =
+            archive::About { whole, cores: vec!["MadeUp".into()], console: "sony_psp".into(), ..Default::default() };
+        let to = h.home.join("backups").join(name);
+        archive::write_about(&to, &plan(&["TEST12345DATA00/PARAM.SFO"]), &about).unwrap();
+        fs::write(&own, b"since").unwrap();
+        let r = restore_now(&h, to);
+        fs::write(&own, b"now").unwrap();
+        r
+    };
+    assert!(of("a.zip", &[]).unwrap_err().contains("which of its folders belong together"));
+    assert!(of("b.zip", &["TEST12345DATA00", "TEST54321DATA00"]).unwrap_err().contains("isn't one of the game's"));
+    assert!(of("c.zip", &["TEST12345DATA00"]).is_ok());
+}
+
 /// Not sent to another PC, nor taken from one, also when there is no save here yet.
 #[test]
 fn whole_folders_arent_shared_with_other_pcs_yet() {
@@ -917,4 +1009,20 @@ fn whole_folders_arent_shared_with_other_pcs_yet() {
     assert_eq!(gather(&h.info(), &h.env(), None, &[], 1).err(), Some(No::NotYet));
     fs::remove_dir_all(h.home.join("MadeUp")).unwrap();
     assert_eq!(gather(&h.info(), &h.env(), None, &[], 1).err(), Some(No::NotYet));
+}
+
+/// A restore that was cut off left some of the old and some of the new: no backup of that.
+#[test]
+fn no_backup_is_made_of_a_folder_a_restore_left_half_done() {
+    let h = madeup_home();
+    let saves = h.home.join("MadeUp/SAVES");
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h).path;
+    fs::write(saves.join("TEST12345DATA00/PARAM.SFO"), b"since").unwrap();
+    let journals = h.home.join("lodestar/data/save-backups");
+    fs::create_dir_all(&journals).unwrap();
+    assert!(!restore::unfinished_for(&journals, |_| true));
+    restore::cut_off(&b, &h.home.join("backups"), &journals, &h.home);
+    let its = |p: &Path| p.starts_with(saves.join("TEST12345DATA00"));
+    assert!(restore::unfinished_for(&journals, its) && !restore::unfinished_for(&journals, |p| p.ends_with("other")));
 }

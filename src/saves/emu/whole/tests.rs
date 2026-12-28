@@ -56,6 +56,36 @@ fn a_folder_with_something_that_cant_be_stored_isnt_listed() {
 }
 
 #[test]
+fn what_the_backup_doesnt_have_goes() {
+    let (_t, dir) = save();
+    let here = list(&dir, &[]).unwrap();
+    let files = |v: &[&str]| paths(v).into_iter().collect::<HashSet<_>>();
+    // Its empty folders stay, those only here go.
+    let (gone, folders) = to_go(&here, &files(&["main.bin"]), &paths(&["slots/two"]));
+    assert_eq!((gone, folders), (paths(&["slots/one/data"]), paths(&["cache", "slots/one"])));
+    let (gone, folders) = to_go(&here, &files(&["main.bin", "slots/one/data", "new"]), &here.empty);
+    assert!(gone.is_empty() && folders.is_empty());
+}
+
+#[test]
+fn only_the_old_and_the_new_files_are_expected() {
+    let (_t, dir) = save();
+    let mut e = Expected::new(&[dir.join("cache")]);
+    let then = HashMap::from([(PathBuf::from("main.bin"), archive::sha_file(&dir.join("slots/one/data")).unwrap())]);
+    e.add(&dir, &list(&dir, &[]).unwrap(), &then).unwrap();
+    assert!(e.holds());
+    fs::write(dir.join("main.bin"), b"12").unwrap();
+    fs::remove_file(dir.join("slots/one/data")).unwrap();
+    write(&dir.join("cache/x"), b"left out");
+    assert!(e.holds(), "the backup's file is there, another is on its way");
+    fs::write(dir.join("main.bin"), b"five!").unwrap();
+    assert!(!e.holds());
+    fs::write(dir.join("main.bin"), b"four").unwrap();
+    write(&dir.join("new"), b"x");
+    assert!(!e.holds());
+}
+
+#[test]
 fn why_a_folder_isnt_backed_up_is_said() {
     let key = NotWhole::Refused("a.rap".into(), Refused::Private).line("~/saves/TEST12345");
     assert_eq!(

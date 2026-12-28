@@ -4,6 +4,7 @@
 use super::guard::{Guard, Refused};
 use crate::saves::archive;
 use crate::saves::walk;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// More bytes than one game's saves have, all its folders together.
@@ -125,6 +126,53 @@ pub fn allowed(dir: &Path, skip: &[PathBuf], guard: &Guard) -> Result<Listed, No
     match all.files.iter().find_map(refused) {
         Some(why) => Err(why),
         None => Ok(all),
+    }
+}
+
+/// What goes when the folder that has `here` becomes one with `files` and the empty folders `empty`: the files that
+/// aren't among them, and the folders with nothing in them after that.
+pub fn to_go(here: &Listed, files: &HashSet<PathBuf>, empty: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let needed = |d: &PathBuf| files.iter().chain(empty).any(|f| f.starts_with(d));
+    let gone = here.files.iter().filter(|f| !files.contains(*f)).cloned().collect();
+    (gone, here.folders.iter().filter(|d| !needed(d)).cloned().collect())
+}
+
+/// What may be in the folders a restore replaces until it is done: each file as it was before, or as in the backup.
+#[derive(Debug, Default)]
+pub struct Expected {
+    dirs: Vec<PathBuf>,
+    skip: Vec<PathBuf>,
+    sums: HashMap<PathBuf, Vec<String>>,
+}
+
+impl Expected {
+    pub fn new(skip: &[PathBuf]) -> Expected {
+        Expected { skip: skip.to_vec(), ..Default::default() }
+    }
+
+    /// The folder `dir` with `now` in it, that becomes one with the files `then` (their places in it and checksums).
+    pub fn add(&mut self, dir: &Path, now: &Listed, then: &HashMap<PathBuf, String>) -> Result<(), NotWhole> {
+        self.dirs.push(dir.to_path_buf());
+        for f in &now.files {
+            let at = dir.join(f);
+            let sum = archive::sha_file(&at).ok_or(NotWhole::Unread)?;
+            self.sums.entry(at).or_default().push(sum);
+        }
+        for (f, sum) in then {
+            self.sums.entry(dir.join(f)).or_default().push(sum.clone());
+        }
+        Ok(())
+    }
+
+    /// Nothing else is there. (Some may be on their way.)
+    pub fn holds(&self) -> bool {
+        let known = |f: PathBuf| {
+            let of = self.sums.get(&f)?;
+            of.contains(&archive::sha_file(&f)?).then_some(())
+        };
+        let as_seen =
+            |d: &PathBuf| list(d, &self.skip).is_ok_and(|l| l.files.into_iter().all(|f| known(d.join(f)).is_some()));
+        self.dirs.iter().all(as_seen)
     }
 }
 

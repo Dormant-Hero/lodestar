@@ -502,6 +502,7 @@ fn a_finished_restore_only_tidies() {
     put(&stage.join("0.old"), b"old");
     let j = Journal {
         whole: None,
+        sets: vec![],
         game: "Made-up Quest".into(),
         machine: machine_id(),
         backup: f.backup.clone(),
@@ -1071,6 +1072,7 @@ fn an_unfinished_restore_is_known_by_the_folder_it_puts_saves_in() {
         watch: vec![],
         steam_appid: None,
         whole: None,
+        sets: vec![],
     };
     let is = |folder: &str| unfinished_in(t.path(), Path::new(folder));
     assert!(!is("/games/valley"));
@@ -1085,10 +1087,10 @@ fn an_unfinished_restore_is_known_by_the_folder_it_puts_saves_in() {
 #[test]
 fn the_rest_of_a_whole_folder_goes_or_nothing_does() {
     let rest = |f: &Fx| Rest {
-        dir: f.saves.clone(),
-        keep: vec![],
+        card: Some(f.saves.clone()),
         files: ["extra.sav", "more/x/one", "more/two", "a.sav"].iter().map(|p| f.saves.join(p)).collect(),
         folders: ["more", "more/x", "more/none", "kept"].iter().map(|p| f.saves.join(p)).collect(),
+        ..Default::default()
     };
     let setup = || {
         let f = fx();
@@ -1155,7 +1157,7 @@ fn a_game_that_saved_since_doesnt_keep_the_others_half_restored() {
             put(&f.saves.join(file), format!("since {file}").as_bytes());
         }
         let rest = Rest {
-            dir: f.saves.clone(),
+            card: Some(f.saves.clone()),
             files: ["three/a", "three/b"].map(|p| f.saves.join(p)).into(),
             folders: vec![f.saves.join("three")],
             ..Default::default()
@@ -1179,5 +1181,74 @@ fn a_game_that_saved_since_doesnt_keep_the_others_half_restored() {
         assert_eq!(others(snapshot(&f.saves)), others(before), "{p:?}");
         assert!(!f.saves.join("two").read_dir().unwrap().flatten().any(|e| e.path().extension().is_some()));
         no_leftovers(&f);
+    }
+}
+
+/// Two folders that are one save each. Cut off anywhere, a restore leaves each as it was, or both as in the backup: no
+/// folder is part old and part new, its empty folders neither. One the game wrote to since stays as the game left it.
+#[test]
+fn a_save_that_is_a_folder_is_the_old_or_the_new_one() {
+    let points = (0..8).flat_map(|n| [Point::Aside(n), Point::Place(n)]).chain((0..4).map(Point::Stage));
+    for p in points.chain([Point::Commit]) {
+        for since in [false, true] {
+            let f = fx();
+            let its = ["one/a", "one/b", "two/a", "two/b"];
+            its.iter().for_each(|file| put(&f.saves.join(file), file.as_bytes()));
+            let files = its.map(PathBuf::from).into();
+            let root = RootIn { path: f.saves.clone(), portable: String::new(), files };
+            let plan =
+                Plan { game: game(), kind: archive::Kind::Manual, created: 1_500, roots: vec![root], skipped: vec![] };
+            let backup = f.home.join("whole.zip");
+            archive::write(&backup, &plan).unwrap();
+            for file in its.iter().chain(&["one/new", "two/more/new"]) {
+                put(&f.saves.join(file), format!("since {file}").as_bytes());
+            }
+            fs::create_dir_all(f.saves.join("two/none")).unwrap();
+            let at = |v: &[&str]| v.iter().map(|p| f.saves.join(p)).collect::<Vec<_>>();
+            let rest = Rest {
+                sets: at(&["one", "two"]),
+                files: at(&["one/new", "two/more/new"]),
+                folders: at(&["two/more", "two/none"]),
+                empty: at(&["one/slots/empty"]),
+                undo: vec![archive::Whole { dir: f.saves.join("two"), empty: vec!["none".into()] }],
+                ..Default::default()
+            };
+            let before = snapshot(&f.saves);
+            let whole = |faults| {
+                let shared = &|_: &Path| true;
+                restore(
+                    &Request { backup: &backup, rest: Some(&rest), shared, fits_file: shared, ..req(&f, &idle) },
+                    faults,
+                )
+            };
+            if whole(Faults { fail: None, crash: Some(p) }).is_ok() {
+                assert!(matches!(p, Point::Stage(_) | Point::Aside(_) | Point::Place(_)), "{p:?}");
+                let now = snapshot(&f.saves);
+                assert!(now.contains_key(Path::new("one/slots/empty/")) && !now.contains_key(Path::new("two/none/")));
+                assert!(its.iter().all(|i| now[Path::new(i)] == i.as_bytes()));
+                no_leftovers(&f);
+                let undo = &undo_backups(&f)[0];
+                assert_eq!((undo.format, undo.whole[0].rel.as_str()), (2, "two"));
+                continue;
+            }
+            if since {
+                put(&f.saves.join("one/a"), b"played");
+            }
+            let r = recover(&f.journal, &|_| Ok(())).unwrap();
+            assert!(r.settled && r.unknown.is_empty(), "{p:?} {r:?}");
+            let now = snapshot(&f.saves);
+            let two = |m: &BTreeMap<PathBuf, Vec<u8>>| {
+                m.iter().filter(|(k, _)| k.starts_with("two")).map(|(k, v)| (k.clone(), v.clone())).collect::<Vec<_>>()
+            };
+            if since {
+                assert_eq!((now[Path::new("one/a")].as_slice(), two(&now)), (&b"played"[..], two(&before)), "{p:?}");
+                if r.played_since {
+                    assert!(r.some_folders && r.message().contains("some of its save folders since"), "{p:?}");
+                }
+            } else {
+                assert_eq!(now, before, "{p:?}");
+            }
+            no_leftovers(&f);
+        }
     }
 }
