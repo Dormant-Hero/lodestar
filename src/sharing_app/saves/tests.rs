@@ -273,6 +273,23 @@ fn a_game_isnt_started_while_its_saves_are_replaced() {
     assert!(t.lap.saves_launch_gate(quest));
 }
 
+/// Sharing is switched off just then: they are put in place or not, and the game can be started after.
+#[test]
+fn a_game_can_be_started_after_sharing_was_switched_off_while_its_saves_came() {
+    let mut t = Two::new(GAMES, GAMES);
+    save(&t.desk, "quest", "slot.sav", "one");
+    let (from, quest) = (pc(&t.lap).id, id(&t.lap, "Made-up Quest"));
+    t.lap.get_saves(from, Which::Game(quest));
+    assert!(t.until(|t| t.lap.sharing.exchanges.taking()));
+    t.lap.config.sharing.enabled = false;
+    t.lap.sharing_switched();
+    assert!(!t.lap.saves_launch_gate(quest));
+    assert!(t.until(|t| !t.lap.sharing.exchanges.taking()));
+    assert!(t.lap.saves_launch_gate(quest));
+    let noted = t.lap.game_note(from, quest, id(&t.desk, "Made-up Quest")).is_some();
+    assert_eq!(noted, read(&t.lap, "quest", "slot.sav").is_some());
+}
+
 #[test]
 fn played_on_both_it_asks_and_does_what_is_answered() {
     let mut t = Two::new(&GAMES[..1], &GAMES[..1]);
