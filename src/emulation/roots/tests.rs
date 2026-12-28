@@ -332,7 +332,7 @@ fn every_portable_marker_and_the_usual_folders() {
         ("azahar", "azahar", "user", true, "user"),
         ("citra", "citra-qt", "user", true, "user"),
         ("shadps4", "shadps4", "user", true, "user"),
-        ("melonds", "melonDS", "melonDS.toml", false, ""),
+        ("melonds", "melonDS", "portable", true, "portable"),
         ("mgba", "mgba-qt", "portable.ini", false, ""),
         ("xemu", "xemu", "xemu.toml", false, ""),
         ("retroarch", "retroarch", "retroarch.cfg", false, ""),
@@ -427,7 +427,10 @@ fn files_the_emulators_settings_name_count_as_theirs() {
     write_exe(&dir.join("melonDS"), b"\x7fELF");
     let b9 = tmp.path().join("elsewhere/bios9.bin");
     write_file(&b9, b"arm9");
-    write_file(&dir.join("melonDS.toml"), format!("[DS]\nBIOS9Path = \"{}\"\nBIOS7Path = \"\"\n", b9.display()));
+    write_file(
+        &dir.join("portable/melonDS.toml"),
+        format!("[DS]\nBIOS9Path = \"{}\"\nBIOS7Path = \"\"\n", b9.display()),
+    );
     let e = emu("melonds", "melonds", program(&dir.join("melonDS")));
     assert_eq!(config_named_files(&e, &home), vec![b9]);
     let x = tmp.path().join("xemu");
@@ -721,6 +724,9 @@ fn settings_folders_follow_each_emulators_rules() {
     assert_eq!(cfg(&usual("ppsspp")), Some(xdg.join("ppsspp/PSP/SYSTEM")));
     assert_eq!(cfg(&usual("flycast")), Some(xdg.join("flycast")));
     assert_eq!(cfg(&usual("dolphin")), Some(home.join(".dolphin-emu/Config")), "~/.dolphin-emu still first");
+    for (def, dir) in [("melonds", "melonDS"), ("mgba", "mgba")] {
+        assert_eq!(user_dir(&usual(def), &home).unwrap().path, xdg.join(dir));
+    }
     assert_eq!(bios::bios_dir(&usual("duckstation"), &home), Some(xdg.join("duckstation/bios")));
     // …but not for a Flatpak (it has its own).
     assert_eq!(fl("flycast", "org.flycast.Flycast"), app("org.flycast.Flycast/config/flycast"));
@@ -736,6 +742,27 @@ fn settings_folders_follow_each_emulators_rules() {
     set_test_xdg_config(Some(tmp.path().join("elsewhere")));
     assert_eq!(cfg(&usual("flycast")), Some(home.join(".config/flycast")));
     set_test_xdg_config(None);
+}
+
+/// mGBA's `portable.ini` may name another folder; an AppImage of melonDS sees none beside it.
+#[test]
+fn melonds_and_mgba_portable_rules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let dir = tmp.path().join("mgba");
+    let e = emu("mgba", "mgba", program(&dir.join("mgba-qt")));
+    for (text, want) in [
+        ("", dir.clone()),
+        ("[other]\npath=x\n[portable]\npath = data\n", dir.join("data")),
+        ("[portable]\npath=/elsewhere\n", "/elsewhere".into()),
+    ] {
+        write_file(&dir.join("portable.ini"), text);
+        assert_eq!(user_dir(&e, &home), Some(UserDir { path: want, how: Where::Portable }), "{text}");
+    }
+    let dir = tmp.path().join("melonds");
+    std::fs::create_dir_all(dir.join("portable")).unwrap();
+    let e = emu("m", "melonds", InstallKind::AppImage { path: dir.join("melonDS.AppImage") });
+    assert_eq!(user_dir(&e, &home), Some(UserDir { path: home.join(".config/melonDS"), how: Where::Usual }));
 }
 
 #[test]
