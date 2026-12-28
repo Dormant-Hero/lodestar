@@ -786,7 +786,7 @@ impl AppState {
         if self.pcs_by_itself().is_empty() || self.keeps_running() {
             return None;
         }
-        Some(if self.config.tray_icon && !self.tray_shown() { crate::autostart_app::NO_TRAY_NOTE } else { KEEP_NOTE })
+        Some(if self.config.tray_icon && !self.tray_shown() { NO_TRAY } else { KEEP_NOTE })
     }
 
     fn keeps_running(&self) -> bool {
@@ -822,7 +822,9 @@ impl AppState {
 pub const BY_ITSELF: &str = "Share saves by itself";
 
 pub const KEEP: &str = "Keep Lodestar running";
-const KEEP_NOTE: &str = "It then starts hidden in the tray when you log in, and closing its window hides it there.";
+// (One line each: the page cuts what is longer.)
+const KEEP_NOTE: &str = "It starts in the tray when you log in, and closing its window keeps it there.";
+const NO_TRAY: &str = "There is no system tray now. Without one its window opens when you log in.";
 
 /// What it does.
 pub fn by_itself_note(pc: &str) -> String {
