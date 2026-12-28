@@ -25,6 +25,7 @@ pub mod ps2card;
 pub mod retroarch;
 pub mod saver;
 mod snes9x;
+mod supermodel;
 pub mod whole;
 
 use saver::Way;
