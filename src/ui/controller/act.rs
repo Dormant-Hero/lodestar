@@ -400,6 +400,9 @@ impl ControllerUi {
             Act::OptiOff(id) => self.opti_off(st, id),
             Act::OptiAnswer(a) => self.opti_answer(st, a),
             Act::BeforePlay(a) => {
+                if self.before_play_just_changed(now) {
+                    return;
+                }
                 self.menus.retain(|m| !matches!(m.kind, MenuKind::BeforePlay(..)));
                 st.answer_before_play(&a);
             }
