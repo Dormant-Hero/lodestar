@@ -5,7 +5,7 @@
 //! A save that holds the game itself (some cores write the whole changed disk or cartridge) is
 //! still a save: a file is a game's by where it is and its ending, never by what is in it.
 
-use super::{EmuGame, SaveSet, Saves, card, foldercard, ps2card, whole};
+use super::{EmuGame, SaveSet, Saves, card, foldercard, whole};
 use crate::emulation::{bios, detect::Emulator, registry::Registry, roms as rom_list, roots};
 use crate::model::Game;
 use crate::saves::archive::{FileRec, RootRec};
@@ -187,6 +187,8 @@ pub struct Guard {
     n64: bool,
     /// It is a memory card: this file and nothing else, or what is on it when it is a folder.
     card: Option<PathBuf>,
+    /// … of this emulator.
+    maker: Option<&'static card::Maker>,
     /// The folders of the game's own saves.
     sets: Vec<SaveSet>,
 }
@@ -200,15 +202,16 @@ impl Guard {
                 system_folders(e, reg, &mut closed, &mut bios);
             }
         }
-        let card = card::file(&g.game).map(Path::to_path_buf);
-        Guard { roms: g.roms.clone(), closed, bios, n64: g.console() == "nintendo_64", card, sets: saves.sets.clone() }
+        let (card, maker) = (card::file(&g.game).map(Path::to_path_buf), card::maker_of(&g.game));
+        let n64 = g.console() == "nintendo_64";
+        Guard { roms: g.roms.clone(), closed, bios, n64, card, maker, sets: saves.sets.clone() }
     }
 
     /// The most bytes `file` may have.
     fn largest(&self, file: &Path) -> u64 {
         let srm = || lower_name(file).is_some_and(|n| n.ends_with(".srm"));
         match self.card {
-            Some(_) => ps2card::LARGEST,
+            Some(_) => self.maker.map_or(0, |m| m.format.largest),
             // (All of them together have a limit.)
             None if self.in_set(file) => whole::LARGEST,
             None if self.n64 && srm() => LARGEST_N64,
@@ -270,7 +273,7 @@ impl Guard {
             return Some(Refused::TooLarge);
         }
         if self.card.is_some() && !on_card {
-            return (!card::may_be(file)).then_some(Refused::NotTheCard);
+            return (!self.maker.is_some_and(|m| card::may_be(file, m))).then_some(Refused::NotTheCard);
         }
         bios::identify_file(file).map(|_| Refused::Bios)
     }
@@ -283,7 +286,8 @@ impl Guard {
         for f in files {
             let to = roots.get(f.root).map(|r| Path::new(&r.path).join(&f.rel)).unwrap_or_default();
             let largest = self.largest(&to);
-            let another_size = self.card.is_some() && !self.on_card(&to) && !ps2card::is_size(f.size);
+            let sized = self.maker.is_some_and(|m| (m.format.is_size)(f.size));
+            let another_size = self.card.is_some() && !self.on_card(&to) && !sized;
             if f.size > largest || another_size || self.refuses(&to).is_some() {
                 return Err(Error::NotAllowed(to));
             }

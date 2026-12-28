@@ -1,11 +1,11 @@
 //! PCSX2's memory cards: which there are, by its settings and what is in its folder for them.
 
+use super::card::{CardFile, Maker, On};
 use super::foldercard;
-use super::ps2card::{self, Card, Save};
+use super::ps2card::{self, Card};
 use super::saver::{Saver, Way};
 use super::{Saves, Unplaced};
 use crate::emulation::detect::Emulator;
-use crate::emulation::registry::Registry;
 use crate::emulation::roots;
 use std::path::{Path, PathBuf};
 
@@ -18,6 +18,16 @@ pub const SAVER: Saver = Saver {
     name: "PCSX2",
     program: "pcsx2",
     place: |way: &Way, _: &mut Saves| Err(Unplaced::Card(way.emu.name.clone())),
+};
+
+pub const CARDS: Maker = Maker {
+    saver: SAVER,
+    name: "PCSX2",
+    platform: "sony_playstation2",
+    database: "Sony - PlayStation 2",
+    format: ps2card::FORMAT,
+    one_game: true,
+    cards_of,
 };
 
 /// Its settings files are never this large.
@@ -60,25 +70,6 @@ fn settings(file: &Path) -> Settings {
         }
     }
     out
-}
-
-/// What is on a card.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum On {
-    /// Its saves. None: they can't be told.
-    Saves(Option<Vec<Save>>),
-    /// Nothing, or it isn't there (any more).
-    Nothing,
-}
-
-/// A memory card.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CardFile {
-    /// Its file, or its folder. Links followed.
-    pub path: PathBuf,
-    /// "PCSX2 memory card 1", "PCSX2 memory card (Quest)".
-    pub name: String,
-    pub on: On,
 }
 
 /// What is at `path`; None: something else than a card.
@@ -141,24 +132,6 @@ fn cards_of(emu: &Emulator, home: &Path) -> Vec<CardFile> {
         }
         if let Some(on) = look(&path) {
             out.push(CardFile { path, name, on });
-        }
-    }
-    out
-}
-
-/// The cards of every PCSX2 here, each file once. Reads its settings and the cards' lists of saves.
-pub fn cards(reg: &Registry) -> Vec<CardFile> {
-    let mut out: Vec<CardFile> = vec![];
-    for emu in reg.emulators.iter().filter(|e| e.def == ID) {
-        for mut c in cards_of(emu, &reg.home) {
-            if out.iter().any(|o| o.path == c.path) {
-                continue;
-            }
-            // (Two installs, each with a card 1.)
-            if out.iter().any(|o| o.name == c.name) && !emu.how.is_empty() {
-                c.name = format!("{} ({})", c.name, emu.how);
-            }
-            out.push(c);
         }
     }
     out

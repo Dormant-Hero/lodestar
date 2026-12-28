@@ -1,5 +1,6 @@
 use super::*;
 use crate::emulation::detect::InstallKind;
+use crate::emulation::registry::Registry;
 use crate::saves::emu::ps2card::tests::card;
 use crate::saves::emu::tests::{home, write};
 
@@ -109,4 +110,9 @@ fn two_installs() {
     let ini = format!("[Folders]\nMemoryCards = {}\n", dir.join("memcards").display());
     write(&theirs.with_file_name("../inis/PCSX2.ini"), ini.as_bytes());
     assert_eq!(cards(&reg).iter().filter(one).count(), 1);
+}
+
+/// The cards of all installs.
+fn cards(reg: &Registry) -> Vec<CardFile> {
+    super::super::card::cards(reg).into_iter().map(|(c, _)| c).collect()
 }

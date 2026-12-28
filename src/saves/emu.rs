@@ -455,11 +455,12 @@ impl EmuGame {
     fn card(&self, file: &Path) -> Saves {
         let mut out = Saves { console: self.console().to_string(), ..Default::default() };
         let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else { return out };
-        out.card = Some(SaveFile { dir: dir.to_path_buf(), file: name.into(), core: card::CORE });
+        let Some(m) = card::maker_of(&self.game) else { return out };
+        out.card = Some(SaveFile { dir: dir.to_path_buf(), file: name.into(), core: m.saver.name });
         match &self.reg {
             Some(reg) => {
-                out.programs = programs(reg, pcsx2::ID);
-                out.called = vec![pcsx2::SAVER.program];
+                out.programs = programs(reg, m.saver.id);
+                out.called = vec![m.saver.program];
             }
             None => out.unplaced = Some(Unplaced::NotLooked),
         }
@@ -538,12 +539,13 @@ impl EmuGame {
         {
             return find_card(card, &guard, out);
         }
+        let maker = card::maker_of(&self.game);
         let one = |root: &Path, file: &Path, out: &mut Found| {
             let p = root.join(file);
             match walk::kind_of(&p) {
-                Kind::File if saves.card.is_some() && card::has_games(&p) != Some(true) => {
+                Kind::File if maker.is_some_and(|m| card::has_games(&p, m) != Some(true)) => {
                     // (An empty card: its backups stay the newest.)
-                    if card::has_games(&p).is_none() {
+                    if maker.is_some_and(|m| card::has_games(&p, m).is_none()) {
                         out.unread.push(p);
                     }
                 }
@@ -629,7 +631,7 @@ fn find_card(card: &SaveFile, guard: &guard::Guard, out: &mut Found) {
     let dir = card.dir.join(&card.file);
     match foldercard::list(&dir) {
         Ok(l) if l.files.iter().any(|f| guard.refuses(&dir.join(f)).is_some()) => out.unread.push(dir),
-        Ok(_) if card::has_games(&dir) != Some(true) => {}
+        Ok(_) if card::has_games(&dir, &pcsx2::CARDS) != Some(true) => {}
         Ok(l) => {
             let files = l.files.into_iter().map(|f| card.file.join(f));
             out.roots.entry(card.dir.clone()).or_default().extend(files);
@@ -656,9 +658,10 @@ fn programs(reg: &Registry, def: &str) -> Vec<PathBuf> {
 /// as a file over one kept as a folder, or the other way round.
 fn place_card(card: &SaveFile, files: &[PathBuf], then: &[String]) -> Result<PathBuf, String> {
     let kind = card::Kept::of(&card.file, files).filter(|_| matches!(then, [c] if c == card.core));
-    let kind = kind.ok_or("This memory card's file has another name than the one in the backup.")?;
+    let kind = kind.zip(card::maker_with(card.core));
+    let (kind, maker) = kind.ok_or("This memory card's file has another name than the one in the backup.")?;
     match card::Kept::here(&card.dir.join(&card.file)) {
-        Some(here) if here != kind => Err(kind.not_over(&card.file.to_string_lossy())),
+        Some(here) if here != kind => Err(kind.not_over(&card.file.to_string_lossy(), maker)),
         _ => Ok(card.dir.clone()),
     }
 }

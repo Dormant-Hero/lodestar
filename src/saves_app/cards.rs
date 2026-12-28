@@ -5,9 +5,9 @@
 use super::*;
 use crate::emulation::registry::{self, Registry};
 use crate::saves::archive::{FileRec, Index};
-use crate::saves::emu::pcsx2::{self, CardFile, On};
+use crate::saves::emu::card::{self, CardFile, Maker, On};
 use crate::saves::emu::ps2card::{self, Compared, Save};
-use crate::saves::emu::{Unplaced, card, foldercard};
+use crate::saves::emu::{Unplaced, foldercard};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -19,6 +19,7 @@ type Titles = HashMap<String, String>;
 pub struct Card {
     /// The item that is backed up.
     pub game: Game,
+    maker: &'static Maker,
     on: On,
     /// The games with saves on it, each once.
     pub games: Vec<String>,
@@ -31,7 +32,7 @@ pub struct Card {
 impl Card {
     /// There is something on it to back up. (One it was wiped on since isn't: its backups stay the newest.)
     fn to_back_up(&self) -> bool {
-        matches!(&self.on, On::Saves(v) if ps2card::has_games(v))
+        matches!(&self.on, On::Saves(v) if self.maker.format.has_games(v))
     }
 }
 
@@ -163,8 +164,8 @@ pub fn is_card_id(id: GameId) -> bool {
 const NOT_MANY: &str = "Memory cards aren't restored here, as each holds many games' saves: pick one on the Save \
                         backups page to restore it.";
 /// Said over the cards on the Save backups page.
-pub const ABOUT: &str = "Each card holds many games' saves, so it is backed up whole. From a backup you can restore one \
-                         game, or the whole card.";
+pub const ABOUT: &str = "Each card holds many games' saves, so it is backed up whole. From a backup of a PCSX2 card you \
+                         can restore one game, or the whole card.";
 /// Said of a card with no game's saves on it.
 pub const NOTHING: &str = "No game has saves on it now.";
 
@@ -204,18 +205,20 @@ pub fn ask_line(name: &str, created: i64) -> String {
 /// Said of the backups `e` whose card isn't here (any more). `can`: they can go onto another.
 pub fn not_here(e: &BackedUp, can: bool) -> String {
     let here = "Lodestar finds no such card on this computer now.";
+    let Some((f, m)) = card::file_name(&e.key).zip(card::maker_by_name(&e.name)).filter(|_| !can) else {
+        return here.into();
+    };
     // (PCSX2 makes either kind, and one never goes onto the other.)
     let kind = match e.latest() {
+        _ if !m.one_game => "",
         Some(b) if b.files > 1 => " that is a folder",
         _ => " that is a file, not a folder",
     };
-    match card::file_name(&e.key).filter(|_| !can) {
-        Some(f) => format!(
-            "{here} To restore it, make a card called {f}{kind} in PCSX2, then open this page again. If a damaged {f} \
-             is there, move it away first."
-        ),
-        None => here.into(),
-    }
+    let e = m.name;
+    format!(
+        "{here} To restore it, make a card called {f}{kind} in {e}, then open this page again. If a damaged {f} is \
+         there, move it away first."
+    )
 }
 
 /// In the question before a card is restored.
@@ -228,8 +231,8 @@ const UNDO: &str = "The card as it is now is backed up first, so you can undo th
 pub enum OnCard {
     /// On these cards.
     These(Vec<CardRef>),
-    /// On one of these, as far as Lodestar can tell (none: nothing was saved on one yet).
-    Some(Vec<CardRef>),
+    /// On one of these of the emulator so called, as far as Lodestar can tell (none: nothing was saved on one yet).
+    Some(Vec<CardRef>, &'static str),
 }
 
 /// A card, as a game's page names it.
@@ -248,7 +251,7 @@ pub struct CardRef {
 impl OnCard {
     pub fn cards(&self) -> &[CardRef] {
         match self {
-            OnCard::These(v) | OnCard::Some(v) => v,
+            OnCard::These(v) | OnCard::Some(v, _) => v,
         }
     }
 
@@ -258,10 +261,10 @@ impl OnCard {
             None => "not backed up yet".to_string(),
         };
         match self {
-            OnCard::Some(v) if v.is_empty() => {
-                "Games in PCSX2 save on its memory cards. Lodestar found no saves on one yet.".into()
+            OnCard::Some(v, e) if v.is_empty() => {
+                format!("This game saves on {e}'s memory cards. Lodestar found no saves on one yet.")
             }
-            OnCard::Some(_) => "Games in PCSX2 save on its memory cards, which have backups of their own.".into(),
+            OnCard::Some(_, e) => format!("This game saves on {e}'s memory cards, which have backups of their own."),
             OnCard::These(v) => match v.as_slice() {
                 [c] => {
                     let with = match c.games.saturating_sub(1) {
@@ -283,27 +286,31 @@ impl OnCard {
 /// Where a game with this number was sold, when the number says so.
 fn sold_in(serial: &str) -> Option<&'static str> {
     match serial.as_bytes() {
-        [b'S', _, b'U', ..] => Some("USA"),
-        [b'S', _, b'E', ..] => Some("Europe"),
-        [b'S', _, b'P', ..] => Some("Japan"),
+        [b'S', _, b'U', _, b'-', ..] => Some("USA"),
+        [b'S', _, b'E', _, b'-', ..] => Some("Europe"),
+        [b'S', _, b'P', _, b'-', ..] => Some("Japan"),
         _ => None,
     }
 }
 
 /// What the game of each of these saves is called, by the save's folder. (Not the console's own settings.) Two
 /// numbers are two games, each with its own saves: when they have one name, it says which is which.
-pub(super) fn names_of<'a>(folders: impl Iterator<Item = &'a str>, titles: &Titles) -> HashMap<String, String> {
+pub(super) fn names_of<'a>(
+    folders: impl Iterator<Item = &'a str>,
+    titles: &Titles,
+    m: &Maker,
+) -> HashMap<String, String> {
     let of = |folder: &'a str| {
-        let serial = ps2card::serial(folder);
+        let serial = (m.format.serial)(folder);
         let known = serial.and_then(|s| titles.get(&crate::emulation::romdb::norm_serial(s)).cloned());
         // ("Quest (USA)": where it was sold says nothing yet.)
         let listed = || {
-            let all = crate::emulation::romdb::by_serial("Sony - PlayStation 2", serial?);
+            let all = crate::emulation::romdb::by_serial(m.database, serial?);
             Some(all.first()?.name.split(" (").next()?.to_string())
         };
         (folder, serial, known.or_else(listed).unwrap_or_else(|| folder.to_string()))
     };
-    let all: Vec<(&str, Option<&str>, String)> = folders.filter(|f| !ps2card::is_system(f)).map(of).collect();
+    let all: Vec<(&str, Option<&str>, String)> = folders.filter(|f| !(m.format.is_system)(f)).map(of).collect();
     let told = |(folder, serial, name): &(&str, Option<&str>, String)| {
         let of_name = all.iter().filter(|(.., n)| n == name);
         let numbers: HashSet<&str> = of_name.map(|(folder, serial, _)| serial.unwrap_or(folder)).collect();
@@ -351,25 +358,26 @@ fn in_backup(then: &Saved, now: &[Save], names: &HashMap<String, String>) -> Vec
     games_of(&then.saves, names).into_iter().map(of).collect()
 }
 
-/// The cards here: reads PCSX2's settings and each card's list of saves.
+/// The cards here: reads their emulators' settings and each card's list of saves.
 fn look(reg: &Registry, titles: &Titles) -> Vec<Card> {
-    let found = |c: CardFile| {
+    let found = |(c, maker): (CardFile, &'static Maker)| {
         let folders: Vec<&str> = match &c.on {
             On::Saves(v) => v.iter().flatten().map(|s| s.folder.as_str()).collect(),
             On::Nothing => vec![],
         };
-        let serials = folders.iter().filter_map(|f| ps2card::serial(f)).map(crate::emulation::romdb::norm_serial);
+        let serials = folders.iter().filter_map(|f| (maker.format.serial)(f)).map(crate::emulation::romdb::norm_serial);
         let written = card::written(&c.path);
         let written = written.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
         Card {
             written,
             serials: serials.collect(),
-            games: in_order(names_of(folders.into_iter(), titles).into_values()),
-            game: card::item(&c, &reg.home),
+            games: in_order(names_of(folders.into_iter(), titles, maker).into_values()),
+            game: card::item(&c, maker, &reg.home),
+            maker,
             on: c.on,
         }
     };
-    pcsx2::cards(reg).into_iter().map(found).collect()
+    card::cards(reg).into_iter().map(found).collect()
 }
 
 /// The card in a backup.
@@ -383,10 +391,10 @@ struct Saved {
 }
 
 /// The card in the backup at `path`, to go to `card`. None: which saves are on it can't be told.
-fn saved_in(path: &Path, card: &Path) -> Option<Saved> {
+fn saved_in(path: &Path, card: &Path, m: &Maker) -> Option<Saved> {
     let mut zip = crate::saves::archive::Reader::open(path).ok()?;
     let index = zip.index().ok()?;
-    if foldercard::in_backup(card, &index).is_some() {
+    if m.one_game && foldercard::in_backup(card, &index).is_some() {
         let rel = |f: &FileRec| Some(Path::new(&f.rel).strip_prefix(card.file_name()?).ok()?.to_path_buf());
         let files: Vec<(PathBuf, &FileRec)> = index.files.iter().filter_map(|f| Some((rel(f)?, f))).collect();
         let saves = foldercard::saves(files.iter().map(|(rel, f)| (rel.as_path(), f.size, f.sha256.as_str())));
@@ -399,19 +407,19 @@ fn saved_in(path: &Path, card: &Path) -> Option<Saved> {
         let (damage, block) = (foldercard::damage(&places, read), foldercard::has_block(&places));
         return Some(Saved { kept: card::Kept::Folder, saves, damage, block });
     }
-    let saves = saves_in(&mut zip, &index)?;
+    let saves = saves_in(&mut zip, &index, m)?;
     Some(Saved { kept: card::Kept::File, saves, damage: Default::default(), block: true })
 }
 
 /// The saves on the card that is the one file of a backup.
-fn saves_in(zip: &mut crate::saves::archive::Reader, index: &Index) -> Option<Vec<Save>> {
+fn saves_in(zip: &mut crate::saves::archive::Reader, index: &Index, m: &Maker) -> Option<Vec<Save>> {
     let [file] = index.files.as_slice() else { return None };
-    if !ps2card::is_size(file.size) {
+    if !(m.format.is_size)(file.size) {
         return None;
     }
     let mut bytes = Vec::with_capacity(file.size as usize);
     zip.extract(file, &mut bytes).ok()?;
-    match ps2card::read(&mut std::io::Cursor::new(bytes), file.size) {
+    match (m.format.read)(&bytes) {
         Ok(ps2card::Card::Saves(v)) => v,
         Ok(ps2card::Card::Blank) => Some(vec![]),
         _ => None,
@@ -419,8 +427,8 @@ fn saves_in(zip: &mut crate::saves::archive::Reader, index: &Index) -> Option<Ve
 }
 
 /// What a restore of `backup` over the card at `file` changes.
-fn changes(backup: &Path, file: &Path, titles: &Titles) -> Answer {
-    let then = saved_in(backup, file).ok_or(Blind::Backup)?;
+fn changes(backup: &Path, file: &Path, titles: &Titles, m: &Maker) -> Answer {
+    let then = saved_in(backup, file, m).ok_or(Blind::Backup)?;
     let here = card::Kept::here(file);
     if here.is_some_and(|here| here != then.kept) {
         return Err(Blind::Other(then.kept));
@@ -429,7 +437,7 @@ fn changes(backup: &Path, file: &Path, titles: &Titles) -> Answer {
         let formatted = !foldercard::damage_here(file)?.card;
         Ok::<_, std::io::Error>((foldercard::read(file)?, formatted))
     };
-    let (now, formatted) = match ps2card::read_file(file) {
+    let (now, formatted) = match (m.format.read_file)(file) {
         _ if here == Some(card::Kept::Folder) => folder().map_err(|_| Blind::Card)?,
         Ok(ps2card::Card::Saves(v)) => (v.ok_or(Blind::Card)?, true),
         // (Only a whole card can go there.)
@@ -438,14 +446,14 @@ fn changes(backup: &Path, file: &Path, titles: &Titles) -> Answer {
         _ => return Err(Blind::Card),
     };
     // (Of both together: a game is called the same in the backup and on the card.)
-    let called = names_of(then.saves.iter().chain(&now).map(|s| s.folder.as_str()), titles);
-    let games = if formatted { in_backup(&then, &now, &called) } else { vec![] };
+    let called = names_of(then.saves.iter().chain(&now).map(|s| s.folder.as_str()), titles, m);
+    let games = if formatted && m.one_game { in_backup(&then, &now, &called) } else { vec![] };
     let Saved { saves: then, damage, block, .. } = then;
     // (Without a first block in the backup, the one here stays.)
     let unformatted = damage.card && (block || !formatted);
     let mends = here.is_some() && !formatted && !unformatted;
     let same = then == now && !mends;
-    let empty = !now.iter().any(|s| !ps2card::is_system(&s.folder));
+    let empty = !now.iter().any(|s| !(m.format.is_system)(&s.folder));
     let Compared { changed, new } = ps2card::compare(&then, &now);
     let gone = ps2card::compare(&now, &then).new;
     let names = |v: &[Save]| in_order(v.iter().filter_map(|s| called.get(&s.folder).cloned()));
@@ -564,9 +572,10 @@ impl AppState {
         let on = On::Saves(Some(games.iter().map(|g| ps2card::tests::save(g)).collect()));
         let c = CardFile { path: self.paths.home.join(file), name: name.into(), on: on.clone() };
         let games = games.iter().map(|g| g.to_string()).collect();
-        let game = card::item(&c, &self.paths.home);
+        let maker = card::maker_by_name(name).unwrap();
+        let game = card::item(&c, maker, &self.paths.home);
         let id = game.id;
-        self.saves.cards.all.push(Card { game, on, games, serials: Default::default(), written: None });
+        self.saves.cards.all.push(Card { game, maker, on, games, serials: Default::default(), written: None });
         self.name_backups();
         id
     }
@@ -641,10 +650,10 @@ impl AppState {
         (!few.is_empty()).then(|| if all { few.join(", ") } else { names(&few) })
     }
 
-    /// The titles of the library's PlayStation 2 games, by number.
-    fn ps2_titles(&self) -> Titles {
+    /// The titles of the library's games that may save on cards, by number. (No two consoles have the same ones.)
+    fn card_titles(&self) -> Titles {
         let of = |g: &Game| {
-            let e = g.emu.as_ref().filter(|e| e.platform == "sony_playstation2")?;
+            let e = g.emu.as_ref().filter(|e| card::is_platform(&e.platform))?;
             Some((crate::emulation::romdb::norm_serial(e.serial.as_deref()?), g.display_name().to_string()))
         };
         self.library.games.iter().filter_map(of).collect()
@@ -681,11 +690,11 @@ impl AppState {
             return;
         }
         (self.saves.cards.of, self.saves.cards.due) = (of, false);
-        if !reg.emulators.iter().any(|e| e.def == pcsx2::ID) {
+        if !reg.emulators.iter().any(|e| card::maker(&e.def).is_some()) {
             self.cards_found(vec![]);
             return;
         }
-        let titles = self.ps2_titles();
+        let titles = self.card_titles();
         let wait = if self.saves.cards.played { AFTER_PLAY } else { Default::default() };
         let (tx, rx) = crossbeam_channel::bounded(1);
         let ui = self.ctx().clone();
@@ -734,19 +743,22 @@ impl AppState {
 
     /// `g` was played: when it saves on memory cards, they are looked at, and backed up when that is due.
     pub(super) fn cards_after_play(&mut self, id: GameId) {
-        if self.library.get(id).is_some_and(|g| self.saves_on_cards(g)) {
+        if self.library.get(id).is_some_and(|g| self.with_cards(g).next().is_some()) {
             (self.saves.cards.played, self.saves.cards.due) = (true, true);
         }
     }
 
-    /// Play, or an action of the game's, starts it in PCSX2.
-    fn saves_on_cards(&self, g: &Game) -> bool {
-        let Some(e) = g.emu.as_ref().filter(|e| e.platform == "sony_playstation2") else { return false };
-        let Some(reg) = self.emulators() else { return false };
-        let play = registry::choose_for(&reg, Some(g), e).is_some_and(|(emu, _)| emu.def == pcsx2::ID);
-        let of =
-            |a: &crate::model::GameAction| registry::action_choice(&reg, g, a).is_ok_and(|(e, _)| e.def == pcsx2::ID);
-        play || g.edits.actions.iter().filter(|a| a.kind == crate::model::ActionKind::Emulator).any(of)
+    /// The emulators with cards that Play (first), or an action of the game's, starts it in.
+    fn with_cards(&self, g: &Game) -> impl Iterator<Item = &'static Maker> {
+        let e = g.emu.as_ref().filter(|e| card::is_platform(&e.platform));
+        let mut ids: Vec<String> = vec![];
+        if let Some((e, reg)) = e.zip(self.emulators()) {
+            ids.extend(registry::choose_for(&reg, Some(g), e).map(|(emu, _)| emu.def.clone()));
+            let actions = g.edits.actions.iter().filter(|a| a.kind == crate::model::ActionKind::Emulator);
+            ids.extend(actions.filter_map(|a| Some(registry::action_choice(&reg, g, a).ok()?.0.def.clone())));
+        }
+        let console = g.emu.as_ref().map(|e| e.platform.clone()).unwrap_or_default();
+        ids.into_iter().filter_map(|id| card::maker(&id)).filter(move |m| m.platform == console)
     }
 
     /// Where a game that saves on cards has its saves. None: the cards weren't looked at yet.
@@ -765,23 +777,26 @@ impl AppState {
             games: card.games.len(),
             newest: newest(&c.key(&card.game)),
         };
-        let all = &self.saves.cards.all;
-        let these: Vec<CardRef> = all.iter().filter(|c| c.to_back_up()).filter(has).map(of).collect();
+        let maker = self.with_cards(g).next()?;
+        let all = || self.saves.cards.all.iter().filter(|c| c.maker.saver.id == maker.saver.id);
+        let these: Vec<CardRef> = all().filter(|c| c.to_back_up()).filter(has).map(of).collect();
         if !these.is_empty() {
             return Some(OnCard::These(these));
         }
-        let some: Vec<CardRef> = all.iter().filter(|c| c.to_back_up()).map(of).collect();
-        Some(OnCard::Some(some))
+        let some: Vec<CardRef> = all().filter(|c| c.to_back_up()).map(of).collect();
+        Some(OnCard::Some(some, maker.name))
     }
 
     /// The question before `backup` is put on a card is open: find out what that changes, once.
     pub(super) fn compare_card(&mut self, id: GameId, backup: &Path) {
-        let Some(file) = self.card(id).and_then(|c| card::file(&c.game)).map(Path::to_path_buf) else { return };
-        let titles = self.ps2_titles();
+        let Some(c) = self.card(id) else { return };
+        let Some(file) = card::file(&c.game).map(Path::to_path_buf) else { return };
+        let maker = c.maker;
+        let titles = self.card_titles();
         let (tx, rx) = crossbeam_channel::bounded(1);
         let (ui, from) = (self.ctx().clone(), backup.to_path_buf());
         std::thread::spawn(move || {
-            let answer = changes(&from, &file, &titles);
+            let answer = changes(&from, &file, &titles, maker);
             let _ = tx.send((from, answer));
             ui.request_repaint();
         });
@@ -814,8 +829,8 @@ impl AppState {
             return Question { head: WHAT, text, of: &[], pick: None };
         };
         if let Some(Err(Blind::Other(kept))) = self.saves.cards.asked.as_ref().and_then(|(_, _, a)| a.as_ref()) {
-            let file = self.card(id).and_then(|c| card::file(&c.game)?.file_name());
-            let text = kept.not_over(&file.unwrap_or_default().to_string_lossy());
+            let of = self.card(id).and_then(|c| Some((card::file(&c.game)?.file_name()?.to_string_lossy(), c.maker)));
+            let text = of.map(|(file, maker)| kept.not_over(&file, maker)).unwrap_or_default();
             return Question { head: ASK, text, of: &[], pick: None };
         }
         let one = pick.and_then(Pick::game).and_then(|name| self.card_choice(id, backup, name));
