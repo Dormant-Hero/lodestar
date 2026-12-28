@@ -393,8 +393,9 @@ fn backups_of_a_card_from_another_install() {
     assert_eq!(w.st.give_targets(&e.key), [ids[0]]);
     let said = w.st.given_note(ids[0], &e.latest().unwrap().path).unwrap();
     assert!(said.contains("name, ~/.config/PCSX2/memcards/Mcd001.ps2. It goes onto ~/.var/app/"), "{said}");
-    assert!(!not_here(&e.key, true).contains("make a card"));
-    assert!(not_here(&e.key, false).contains("make a card called Mcd001.ps2"));
+    assert!(!not_here(&e, true).contains("make a card"));
+    let said = not_here(&e, false);
+    assert!(said.contains("make a card called Mcd001.ps2 that is a file, not a folder"), "{said}");
     w.st.restore_to(ids[0], e.latest().unwrap().path.clone());
     settle(&mut w.st);
     assert!(std::fs::read(w.home.join(FLATPAK).join("Mcd001.ps2")).unwrap() == card_of(1, 1));
@@ -660,7 +661,7 @@ fn a_half_written_folder_card_is_told() {
     let mut w = setup(&[]);
     let dir = w.home.join(CARDS).join("Mcd001.ps2");
     folder_card(&dir, "q1", "r1");
-    std::fs::remove_file(dir.join("BASLUS-12345QUEST/save")).unwrap();
+    put(&dir.join("BASLUS-12345QUEST/_pcsx2_index"), b"$ROOT: {timeCr");
     looked(&mut w);
     let id = cards(&w)[0];
     w.st.back_up_game_saves(id);
@@ -680,6 +681,39 @@ fn a_half_written_folder_card_is_told() {
     // The card here is such a one: one game more on it would be of no use.
     let q = w.st.card_question(id, &bad, 0, None);
     assert!(q.of.is_empty() && q.pick == Some(Pick::Whole));
+}
+
+/// Games see a card without its first block, or with a broken one, as empty. The question goes by the one the card
+/// would have then.
+#[test]
+fn a_folder_card_without_its_first_block() {
+    let (mut w, id, whole, dir) = folder_backup();
+    let block = dir.join("_pcsx2_superblock");
+    let good = std::fs::read(&block).unwrap();
+    // The saves are the same, but the card is broken: the restore puts that right.
+    put(&block, b"");
+    let said = question(&mut w, id, &whole);
+    assert!(said.contains("This puts that right.") && !said.contains("Nothing on the card"), "{said}");
+    // A backup of a card without one says what games would see …
+    std::fs::remove_file(&block).unwrap();
+    w.st.back_up_game_saves(id);
+    listed(&mut w);
+    let without = w.st.backups_of(id).into_iter().map(|b| b.path).find(|p| *p != whole).unwrap();
+    w.st.saves.newer = None;
+    assert!(question(&mut w, id, &without).contains("This backup looks damaged"));
+    // … unless the card here has a good one, which stays.
+    put(&block, &good);
+    w.st.saves.newer = None;
+    let said = question(&mut w, id, &without);
+    assert!(!said.contains("looks damaged") && said.contains("Nothing on the card has changed"), "{said}");
+}
+
+#[test]
+fn what_to_do_without_a_folder_card() {
+    let (w, ..) = folder_backup();
+    let e = w.st.backed_up_games().remove(0);
+    let said = not_here(&e, false);
+    assert!(said.contains("make a card called Mcd001.ps2 that is a folder in PCSX2"), "{said}");
 }
 
 #[test]

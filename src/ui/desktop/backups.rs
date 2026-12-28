@@ -788,11 +788,8 @@ fn game_panel(
         (None, _) => {
             let can = !st.give_targets(&e.key).is_empty();
             let more = if can { " If you have it under another name, restore its saves to that game." } else { "" };
-            let line = if e.is_card() {
-                cards::not_here(&e.key, can)
-            } else {
-                format!("This game isn't in your library.{more}")
-            };
+            let line =
+                if e.is_card() { cards::not_here(e, can) } else { format!("This game isn't in your library.{more}") };
             let text = RichText::new(line).size(12.5).color(pal.dim);
             ui.add(egui::Label::new(text).wrap());
             if can {

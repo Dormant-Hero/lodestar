@@ -61,6 +61,8 @@ struct Changes {
     empty: bool,
     /// Games would see the backup's card as one that isn't formatted.
     unformatted: bool,
+    /// They see the card here as one now, and wouldn't then.
+    mends: bool,
     /// The games whose saves in the backup look half written.
     broken: Vec<String>,
     /// Each game in the backup, to be put back alone.
@@ -199,13 +201,18 @@ pub fn ask_line(name: &str, created: i64) -> String {
     format!("{name} goes back to the backup of {}.", crate::saves::store::when_in_text(created))
 }
 
-/// Said of backups (under `key`) whose card isn't here (any more). `can`: they can go onto another.
-pub fn not_here(key: &str, can: bool) -> String {
+/// Said of the backups `e` whose card isn't here (any more). `can`: they can go onto another.
+pub fn not_here(e: &BackedUp, can: bool) -> String {
     let here = "Lodestar finds no such card on this computer now.";
-    match card::file_name(key).filter(|_| !can) {
+    // (PCSX2 makes either kind, and one never goes onto the other.)
+    let kind = match e.latest() {
+        Some(b) if b.files > 1 => " that is a folder",
+        _ => " that is a file, not a folder",
+    };
+    match card::file_name(&e.key).filter(|_| !can) {
         Some(f) => format!(
-            "{here} To restore it, make a card called {f} in PCSX2, then open this page again. If a damaged {f} is \
-             there, move it away first."
+            "{here} To restore it, make a card called {f}{kind} in PCSX2, then open this page again. If a damaged {f} \
+             is there, move it away first."
         ),
         None => here.into(),
     }
@@ -213,6 +220,7 @@ pub fn not_here(key: &str, can: bool) -> String {
 
 /// In the question before a card is restored.
 const WHOLE: &str = "This puts the whole card back, with every game on it, not only one.";
+const MENDS: &str = "Games see the card here as one that isn't formatted. This puts that right.";
 const UNDO: &str = "The card as it is now is backed up first, so you can undo this.";
 
 /// Where a game that saves on memory cards has its saves.
@@ -370,6 +378,8 @@ struct Saved {
     saves: Vec<Save>,
     /// What of it looks half written (known only of one that is a folder).
     damage: foldercard::Damage,
+    /// It has the card's own first block.
+    block: bool,
 }
 
 /// The card in the backup at `path`, to go to `card`. None: which saves are on it can't be told.
@@ -386,10 +396,11 @@ fn saved_in(path: &Path, card: &Path) -> Option<Saved> {
             zip.extract(f, &mut out).ok().map(|_| out)
         };
         let places: Vec<PathBuf> = files.iter().map(|(rel, _)| rel.clone()).collect();
-        return Some(Saved { kept: card::Kept::Folder, saves, damage: foldercard::damage(&places, read) });
+        let (damage, block) = (foldercard::damage(&places, read), foldercard::has_block(&places));
+        return Some(Saved { kept: card::Kept::Folder, saves, damage, block });
     }
     let saves = saves_in(&mut zip, &index)?;
-    Some(Saved { kept: card::Kept::File, saves, damage: Default::default() })
+    Some(Saved { kept: card::Kept::File, saves, damage: Default::default(), block: true })
 }
 
 /// The saves on the card that is the one file of a backup.
@@ -429,8 +440,11 @@ fn changes(backup: &Path, file: &Path, titles: &Titles) -> Answer {
     // (Of both together: a game is called the same in the backup and on the card.)
     let called = names_of(then.saves.iter().chain(&now).map(|s| s.folder.as_str()), titles);
     let games = if formatted { in_backup(&then, &now, &called) } else { vec![] };
-    let Saved { saves: then, damage, .. } = then;
-    let same = then == now;
+    let Saved { saves: then, damage, block, .. } = then;
+    // (Without a first block in the backup, the one here stays.)
+    let unformatted = damage.card && (block || !formatted);
+    let mends = here.is_some() && !formatted && !unformatted;
+    let same = then == now && !mends;
     let empty = !now.iter().any(|s| !ps2card::is_system(&s.folder));
     let Compared { changed, new } = ps2card::compare(&then, &now);
     let gone = ps2card::compare(&now, &then).new;
@@ -444,7 +458,7 @@ fn changes(backup: &Path, file: &Path, titles: &Titles) -> Answer {
     changed.dedup();
     let broken = then.iter().filter(|s| damage.saves.contains(&s.folder));
     let broken = in_order(broken.filter_map(|s| called.get(&s.folder).cloned()));
-    Ok(Changes { changed, new, back, same, empty, games, unformatted: damage.card, broken })
+    Ok(Changes { changed, new, back, same, empty, games, unformatted, mends, broken })
 }
 
 /// How the card in the backup looks damaged. Empty: it doesn't.
@@ -477,7 +491,7 @@ fn question(c: Option<&Answer>) -> String {
         // (`card_question` says it, and nothing can be restored.)
         Some(Err(Blind::Other(_))) => return String::new(),
         Some(Ok(Changes { same: true, .. })) => "Nothing on the card has changed since then.".into(),
-        Some(Ok(Changes { changed, new, back, .. })) => {
+        Some(Ok(Changes { changed, new, back, mends, .. })) => {
             // (Those to be gone are all named.)
             let lines = [
                 (
@@ -501,7 +515,8 @@ fn question(c: Option<&Answer>) -> String {
             ];
             let said = lines.into_iter().filter(|(v, ..)| !v.is_empty());
             let said = said.map(|(v, names, one, many)| format!("{}: {names}.", if v.len() == 1 { one } else { many }));
-            said.collect::<Vec<_>>().join("\n\n")
+            let mended = mends.then(|| MENDS.to_string());
+            mended.into_iter().chain(said).collect::<Vec<_>>().join("\n\n")
         }
     };
     let damage = c.and_then(|c| c.as_ref().ok()).map(damage_line).unwrap_or_default();

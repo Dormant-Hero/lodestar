@@ -148,7 +148,7 @@ impl ControllerUi {
             }
             (None, _) if g.is_card() => {
                 let can = !st.give_targets(&g.key).is_empty();
-                v.push(Item::info("Memory card", card_text::not_here(&g.key, can)));
+                v.push(Item::info("Memory card", card_text::not_here(g, can)));
                 if can {
                     let help = "Puts its newest backup on a card with the same file name. It asks first.";
                     v.push(Item::action("Restore to another card…", Act::GivePick(g.key.clone())).with_help(help));
