@@ -164,6 +164,17 @@ impl Open {
             Open::Whose { game, .. } | Open::Which { game, .. } => *game,
         }
     }
+
+    /// Whether getting the saves of `which` asks it anew, if it still is a question then.
+    fn is_of(&self, which: &Which) -> bool {
+        match (which, self) {
+            (Which::All, _) => true,
+            (Which::Game(g), _) => *g == self.game(),
+            (Which::Offered(games), _) if games.is_empty() => true,
+            (Which::Offered(games), Open::Whose { there, .. }) => games.contains(there),
+            (Which::Offered(games), Open::Which { there, .. }) => there.iter().any(|t| games.contains(&t.0)),
+        }
+    }
 }
 
 /// The player's answer to an [`Open`] question.
@@ -309,6 +320,21 @@ impl Exchanges {
     /// The game whose saves `pc` is sending: until it has, it answers nothing else.
     pub(super) fn sent_by(&self, pc: i64) -> Option<GameId> {
         self.now.as_ref().filter(|(p, s)| p.pc == pc && matches!(s, Stage::Fetch(..))).map(|(p, _)| p.here)
+    }
+
+    /// Whether saves of `game` may still come from `pc`, or it is asked whose to use.
+    pub(super) fn may_come(&self, pc: i64, game: GameId) -> bool {
+        self.listing.iter().any(|l| l.0 == pc) || self.coming_for(pc, game).is_some() || self.asks_whose(pc, game)
+    }
+
+    /// Why those of `game` don't come from `pc`, as far as it was said.
+    pub(super) fn why_none(&self, pc: i64, game: GameId) -> Option<String> {
+        let r = self.reports.get(&pc)?;
+        let its = r.went.iter().find(|w| w.0 == game).and_then(|w| match &w.2 {
+            Went::Not(why) => Some(why.clone()),
+            _ => None,
+        });
+        its.or_else(|| r.said.clone().filter(|s| s.1).map(|s| s.0))
     }
 
     /// How much of the saves of `game` has come.
@@ -615,9 +641,8 @@ impl AppState {
         let ex = &mut self.sharing.exchanges;
         // (What waits to be got without a click is part of this one, or is tried again later.)
         ex.drop_todo(|p| p.pc == pc && p.by == By::News);
-        // (A question that is still open is asked anew if it still is one.)
-        let same = |o: &Open| o.pc() == pc && !matches!(which, Which::Game(g) if g != o.game());
-        for o in ex.open.extract_if(.., |o| same(o)) {
+        // (Nothing is asked anew where nothing is got.)
+        for o in ex.open.extract_if(.., |o| said.is_none() && o.pc() == pc && o.is_of(&which)) {
             if let Open::Whose { came, .. } = o {
                 remove(&came);
             }

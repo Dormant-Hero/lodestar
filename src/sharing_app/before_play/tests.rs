@@ -399,6 +399,52 @@ fn a_question_that_is_asked_anew_keeps_the_start() {
     assert_eq!(starts(&mut t.lap, QUEST), 1);
 }
 
+/// It is asked whose saves to use, and that PC sends another game's: the question stays.
+#[test]
+fn an_offer_of_another_game_keeps_the_question() {
+    let mut t = two();
+    let from = pc(&t.lap);
+    t.lap.take_from(from.id, true);
+    on_desk(&t, "there");
+    save(&t.lap, "quest", "slot.sav", "here");
+    save(&t.desk, "racer", "slot.sav", "one");
+    play(&mut t.lap, QUEST);
+    let asks = wait_for_question(&mut t);
+    let racer = id(&t.desk, "Racer");
+    t.desk.send_saves(pc(&t.desk).id, Some(racer));
+    assert!(t.until(|t| read(&t.lap, "racer", "slot.sav").is_some()));
+    t.settle();
+    assert_eq!(asked(&t.lap), Some(asks.clone()));
+    // Its own: it is asked anew.
+    t.lap.get_saves(from.id, Which::Offered(vec![id(&t.desk, QUEST)]));
+    assert!(t.lap.before_play_question().is_some_and(|q| q.busy));
+    assert_eq!(wait_for_question(&mut t), asks);
+    t.lap.answer_before_play(&Answer::Whose(Answered::Theirs));
+    assert!(t.until(|t| t.lap.sharing.before_play.start.is_none()));
+    assert_eq!((starts(&mut t.lap, QUEST), has(&t.lap).as_deref()), (1, Some("there")));
+}
+
+/// Asked anew, and that PC doesn't even say which games it has: the start hears of it.
+#[test]
+fn a_list_that_doesnt_come_ends_the_wait() {
+    let mut t = two();
+    let from = pc(&t.lap).id;
+    t.lap.take_from(from, true);
+    on_desk(&t, "there");
+    save(&t.lap, "quest", "slot.sav", "here");
+    play(&mut t.lap, QUEST);
+    wait_for_question(&mut t);
+    // (It is still connected, as far as this one knows.)
+    t.lap.get_saves(from, Which::All);
+    t.desk.config.sharing.enabled = false;
+    t.desk.sharing_switched();
+    assert!(t.lap.before_play_question().is_some_and(|q| q.busy));
+    assert_eq!(wait_for_question(&mut t).0, "Couldn't get the saves from Desktop");
+    assert_eq!(t.lap.before_play_question().unwrap().lines, ["Desktop isn't connected any more."]);
+    t.lap.answer_before_play(&Answer::Play);
+    assert_eq!((starts(&mut t.lap, QUEST), has(&t.lap).as_deref()), (1, Some("here")));
+}
+
 /// How Play was asked for is kept over the question: here a command of its own, as for Play in a window.
 #[test]
 fn the_way_it_was_to_start_is_kept_and_nothing_is_asked_twice() {

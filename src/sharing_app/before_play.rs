@@ -257,6 +257,15 @@ impl AppState {
             return;
         }
         if start.stage != Stage::Asking {
+            // (Got anew by a click or an offer meanwhile, and that came to nothing: it doesn't wait for ever.)
+            let ex = &self.sharing.exchanges;
+            if let Stage::Getting { pc } | Stage::Whose { pc } = start.stage
+                && !ex.may_come(pc, start.id)
+            {
+                let why = ex.why_none(pc, start.id).unwrap_or_else(|| "They aren't on their way any more.".into());
+                start.stage = Stage::Not { pc, why };
+                self.ctx().request_repaint();
+            }
             self.sharing.before_play.start = Some(start);
             return;
         }
