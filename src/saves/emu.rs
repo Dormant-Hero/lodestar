@@ -18,6 +18,7 @@ pub mod cores;
 pub mod foldercard;
 pub mod guard;
 mod mame;
+mod mednafen;
 mod mesen;
 mod named;
 pub mod pcsx2;
@@ -239,7 +240,6 @@ impl Told {
     /// Those in `dir` with a name like `name`, where `*` is any text and `?` any character, dots too (`[[]` is a `[`):
     /// "*-1A2B3C4D.eep". None when so little of it is the game's own that it may be another's: with a `*` it has eight
     /// letters and digits in a row besides the ending.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for the emulators that name saves so"))]
     pub fn named(dir: PathBuf, name: &str, core: &'static str) -> Option<Told> {
         let (stem, ending) = name.rsplit_once('.')?;
         let own = stem.split(|c: char| !c.is_alphanumeric()).map(|w| w.chars().count()).max()?;
@@ -250,7 +250,6 @@ impl Told {
 
     /// … whose name has no more of the game than its game file's name, and something that isn't known. While another
     /// game may save such files too, they are no one's.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for the emulators that name saves so"))]
     pub fn or_a_namesakes(self) -> Told {
         Told { loose: true, ..self }
     }

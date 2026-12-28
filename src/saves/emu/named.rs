@@ -2,7 +2,7 @@
 //! files beside this one share.
 
 use super::saver::Way;
-use super::{SaveFile, Saves, Unplaced, real};
+use super::{SaveFile, Saves, Told, Unplaced, real};
 use crate::emulation::detect::{self, InstallKind};
 use crate::emulation::{roots, zipread};
 use std::path::{Path, PathBuf};
@@ -16,6 +16,17 @@ pub fn unknown(way: &Way) -> Unplaced {
 pub fn add(out: &mut Saves, dir: &Path, name: &str, ends: &[&str], core: &'static str) {
     let dir = real(dir);
     out.files.extend(ends.iter().map(|end| SaveFile { dir: dir.clone(), file: format!("{name}{end}").into(), core }));
+}
+
+/// The files in `dir` with such a name and one of `ends`, there or not ([`Told::named`]).
+pub fn like(dir: &Path, name: &str, ends: &[&str], core: &'static str) -> Vec<Told> {
+    let dir = real(dir);
+    ends.iter().filter_map(|end| Told::named(dir.clone(), &format!("{name}{end}"), core)).collect()
+}
+
+/// `name` in such a pattern: nothing in it stands for something else.
+pub fn plainly(name: &str) -> String {
+    name.replace('[', "[[]").replace('*', "[*]").replace('?', "[?]")
 }
 
 /// A file's name without its last ending.
