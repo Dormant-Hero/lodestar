@@ -103,13 +103,12 @@ impl AppState {
             if self.sharing.service.is_some() {
                 self.stop_sharing();
             }
-            self.finish_taking();
             return;
         }
         if self.sharing.service.is_none() {
             self.start_sharing();
         }
-        let Some(s) = &self.sharing.service else { return self.finish_taking() };
+        let Some(s) = &self.sharing.service else { return };
         let events: Vec<Event> = std::iter::from_fn(|| s.next_event()).collect();
         if !events.is_empty() {
             for e in events {

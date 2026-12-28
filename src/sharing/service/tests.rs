@@ -6,8 +6,6 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 
 const SOON: Duration = Duration::from_secs(8);
-/// A wait that ends as soon as what it waits for is there gives up after this: a computer may be busy.
-const GIVE_UP: Duration = Duration::from_secs(60);
 
 pub(super) fn id() -> Identity {
     Identity::read(&Identity::new_key().unwrap()).unwrap()
@@ -36,7 +34,7 @@ pub(super) fn start(
 }
 
 pub(super) fn until(mut what: impl FnMut() -> bool) -> bool {
-    let end = Instant::now() + GIVE_UP;
+    let end = Instant::now() + SOON;
     while Instant::now() < end {
         if what() {
             return true;
@@ -152,8 +150,8 @@ fn two_pcs_are_paired_with_the_code_and_connect() {
                 Ok(())
             })
         ));
-        assert!(matches!(heard.recv_timeout(GIVE_UP), Ok(links::Answer::Pong)));
-        assert!(matches!(heard.recv_timeout(GIVE_UP), Ok(links::Answer::Unknown)));
+        assert!(matches!(heard.recv_timeout(SOON), Ok(links::Answer::Pong)));
+        assert!(matches!(heard.recv_timeout(SOON), Ok(links::Answer::Unknown)));
     }
 }
 
@@ -647,4 +645,26 @@ fn two_pcs_on_a_network_of_their_own() {
     }
     say("again");
     wait("done");
+}
+
+#[test]
+fn sleep_is_told_by_the_two_clocks() {
+    let (ran, wall) = (Instant::now(), SystemTime::now());
+    let secs = Duration::from_secs;
+    // After so long on the clock that stands still in sleep, and on the one on the wall.
+    let slept = |awake: u64, on_the_wall: u64| {
+        let mut c = Clocks { ran, wall };
+        c.slept(Clocks { ran: ran + secs(awake), wall: wall + secs(on_the_wall) })
+    };
+    assert!(!slept(3, 3) && !slept(0, 0), "awake");
+    assert!(!slept(86_400, 86_400), "however long");
+    assert!(!slept(3, 7), "a moment isn't worth it: the connections are still good");
+    assert!(slept(3, 9) && slept(3, 8 * 3_600), "asleep");
+
+    // The clock was set back: no sleep, and the next one is still seen.
+    let mut c = Clocks { ran, wall };
+    assert!(!c.slept(Clocks { ran: ran + secs(3), wall: wall - secs(3_600) }));
+    assert!(c.slept(Clocks { ran: ran + secs(6), wall: wall - secs(3_000) }));
+    // It is told once.
+    assert!(!c.slept(Clocks { ran: ran + secs(9), wall: wall - secs(2_997) }));
 }

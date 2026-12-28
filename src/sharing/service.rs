@@ -203,7 +203,7 @@ impl Service {
             finding: Instant::now(),
             heard: Instant::now(),
             announced_pairing: false,
-            clock: (Instant::now(), SystemTime::now()),
+            clocks: Clocks { ran: Instant::now(), wall: SystemTime::now() },
         };
         let thread = std::thread::Builder::new().name("sharing".into()).spawn(move || keeper.run(&orders));
         let thread = thread.map_err(|e| log::warn!("sharing: no thread: {e}")).ok();
@@ -466,14 +466,34 @@ struct Keeper {
     heard: Instant,
     /// The name is announced, for pairing.
     announced_pairing: bool,
-    clock: (Instant, SystemTime),
+    clocks: Clocks,
+}
+
+/// Both clocks when the PC was last known to be awake.
+struct Clocks {
+    /// Stands still while the PC sleeps.
+    ran: Instant,
+    /// Goes on.
+    wall: SystemTime,
+}
+
+impl Clocks {
+    /// The PC slept since last asked, as it is `now` on both clocks. (One that was set forward looks the same: then
+    /// the PCs only connect anew.)
+    fn slept(&mut self, now: Clocks) -> bool {
+        let ran = now.ran.saturating_duration_since(self.ran);
+        let wall = now.wall.duration_since(self.wall).unwrap_or_default();
+        *self = now;
+        wall > ran + SLEPT
+    }
 }
 
 impl Keeper {
     fn run(&mut self, orders: &Receiver<Command>) {
         let mut look_at_network = Instant::now();
         while !self.inner.is_stopped() {
-            if self.slept() {
+            if self.clocks.slept(Clocks { ran: Instant::now(), wall: SystemTime::now() }) {
+                // Every connection is stale, and the PC may be somewhere else.
                 self.leave();
                 look_at_network = Instant::now();
             }
@@ -527,13 +547,6 @@ impl Keeper {
             Command::Look => {}
         }
         false
-    }
-
-    /// The PC slept since last asked: every connection is stale, and it may be somewhere else.
-    fn slept(&mut self) -> bool {
-        let (ran, wall) = (self.clock.0.elapsed(), self.clock.1.elapsed().unwrap_or_default());
-        self.clock = (Instant::now(), SystemTime::now());
-        wall > ran + SLEPT
     }
 
     /// Stop listening and end all connections.

@@ -167,9 +167,7 @@ impl Image {
         let stride = stride(b.len() as u64)?;
         let clusters = b.len() / (stride * PAGES);
         let mut c = Image { b, stride, data: 0, used: 0, root: 0, fat: vec![], end: 0, bad: vec![], cut_off: false };
-        // (Only its first page. In the second the console keeps something of its own from formatting the card, and
-        // leaves the check data as it was.)
-        let head = c.page(0)?.to_vec();
+        let head = c.cluster(0)?;
         let sizes = (u16_at(&head, 40), u16_at(&head, 42), u16_at(&head, 44), u32_at(&head, 48));
         if !head.starts_with(MAGIC) || sizes != (PAGE as u16, PAGES as u16, BLOCK as u16, clusters) {
             return None;
@@ -209,18 +207,19 @@ impl Image {
         n * self.stride
     }
 
-    /// The page `n` of the card, when its check data is right.
-    fn page(&self, n: usize) -> Option<&[u8]> {
-        let raw = self.b.get(self.page_at(n)..self.page_at(n + 1))?;
-        let (page, check) = raw.split_at(PAGE);
-        // (The last byte: the page was never written, and the console takes it as it is.)
-        let right = check.last().is_none_or(|b| *b == 0xff) || check[..12] == check_data(page)[..12];
-        right.then_some(page)
-    }
-
-    /// The cluster `n` of the card, when the check data of both its pages is right.
+    /// The cluster `n` of the card, when its check data is right.
     fn cluster(&self, n: usize) -> Option<Vec<u8>> {
-        Some([self.page(n * PAGES)?, self.page(n * PAGES + 1)?].concat())
+        let mut out = Vec::with_capacity(CLUSTER);
+        for page in n * PAGES..(n + 1) * PAGES {
+            let raw = self.b.get(self.page_at(page)..self.page_at(page + 1))?;
+            let (page, check) = raw.split_at(PAGE);
+            // (The last byte: the page was never written, and the console takes it as it is.)
+            if check.last().is_some_and(|b| *b != 0xff) && check[..12] != check_data(page)[..12] {
+                return None;
+            }
+            out.extend(page);
+        }
+        Some(out)
     }
 
     fn write(&mut self, n: usize, bytes: &[u8]) {

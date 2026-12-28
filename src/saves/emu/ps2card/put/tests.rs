@@ -157,32 +157,6 @@ fn one_game_goes_back_and_the_others_stay() {
     put_back(&card(64, true, here), &card(8, true, backup), &["BASLUS-12345Q"]).unwrap();
 }
 
-/// Formatting a card, the console writes eight bytes behind the header and leaves the check data of that page as
-/// it is for an empty one (seen on a card formatted by the BIOS in PCSX2). That isn't damage.
-#[test]
-fn a_card_the_console_formatted_is_taken() {
-    let formatted = |own: u8, folders: Folders| {
-        let mut c = card(8, true, folders);
-        let page = &mut c[RAW_PAGE..2 * RAW_PAGE];
-        page.fill(0xff);
-        page[..8].copy_from_slice(&[0x1d, 0x8f, 0x49, own, 0x05, 0x7e, 0xd8, 0x19]);
-        page[PAGE..].copy_from_slice(&check_data(&[0xff; PAGE]));
-        assert_ne!(page[PAGE..], check_data(&page[..PAGE]));
-        c
-    };
-    let quest = |day| [("data", 70_000, day)];
-    let (old, new) = (quest(1), quest(9));
-    let here = formatted(7, &[("BASLUS-12345Q", &new), SYSTEM]);
-    let after = put_back(&here, &formatted(3, &[SYSTEM, ("BASLUS-12345Q", &old)]), &["BASLUS-12345Q"]).unwrap();
-    assert_eq!(file(&after, "BASLUS-12345Q", "data"), contents(("data", 70_000, 1)));
-    // That page stays this card's own.
-    assert_eq!(after[..2 * RAW_PAGE], here[..2 * RAW_PAGE]);
-    // The header's own check data still counts.
-    let mut c = here.clone();
-    c[300] ^= 1;
-    assert_eq!(put(c, here, &["BASLUS-12345Q".into()]), Err(No::Card));
-}
-
 #[test]
 fn a_game_that_isnt_on_the_card_comes_back() {
     let f: &[File] = &[("a", 5000, 1), ("b", 1, 1), ("c", 1024, 1)];

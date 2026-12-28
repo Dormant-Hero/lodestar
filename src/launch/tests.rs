@@ -2370,6 +2370,7 @@ fn closing_waits_once_for_steams_windows() {
 #[test]
 fn heroic_starts_without_its_window_only_when_it_may() {
     use crate::launch::heroic::Window;
+    use std::os::unix::fs::PermissionsExt as _;
     use std::sync::atomic::AtomicBool;
     const LINK: &str = "heroic://launch?appName=x&runner=gog";
     // Starts between the two looks of a launch with a script before the game.
@@ -2384,8 +2385,9 @@ fn heroic_starts_without_its_window_only_when_it_may() {
     // The stand-in for Heroic: notes the link it got.
     let got = dir.path().join("got");
     let client = dir.path().join("client");
-    let script = format!("#!/bin/sh\necho \"$1\" > '{0}.new' && mv '{0}.new' '{0}'\n", got.display());
-    crate::test_support::write_exe(&client, script);
+    std::fs::write(&client, format!("#!/bin/sh\necho \"$1\" > '{0}.new' && mv '{0}.new' '{0}'\n", got.display()))
+        .unwrap();
+    std::fs::set_permissions(&client, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     let followed = plan(TrackingMode::Default, Some(&game_dir));
     let mut scripted = followed.clone();
