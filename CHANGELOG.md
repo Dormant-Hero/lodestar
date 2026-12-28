@@ -13,6 +13,7 @@
   while its window is closed.
 - What is replaced is still backed up first. Save backups now shows how much space those copies take. When the copies for one
   game take more than 5 GB, the oldest go: its last 5 and the newest of each week always stay.
+- This has only been tried with made-up games so far, so it still needs testing.
 
 ### Save backups
 - **PCSX2 memory cards that are kept as folders are backed up too**, and restored like card files: one game, or the whole
