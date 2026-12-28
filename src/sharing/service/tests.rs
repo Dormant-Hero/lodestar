@@ -645,6 +645,50 @@ fn two_pcs_on_a_network_of_their_own() {
         let got = get(&Progress::default()).recv_timeout(Duration::from_secs(30)).unwrap().unwrap().unwrap();
         assert!(std::fs::read(&got.zip).unwrap() == bytes);
     }
+    // Word of new saves, and the question for them. (`TWO_PCS_WITH_OLDER`: the other PC runs an earlier Lodestar.)
+    let games = vec![(7, "ab".repeat(32))];
+    let older = std::env::var("TWO_PCS_WITH_OLDER").is_ok();
+    if shows || older {
+        assert!(until(|| s.inner.links.lock().has(&other, links::Kind::Asking)));
+        let expected = if older { Err(Not::Older) } else { Ok(()) };
+        let told = s.asker(other).news(games.clone());
+        assert_eq!(told.recv_timeout(Duration::from_secs(30)).unwrap(), expected);
+    } else {
+        let mut asked = None;
+        assert!(until(|| {
+            asked = s.next_question().map(|q| q.what);
+            asked.is_some()
+        }));
+        let Some(Asked::News { games: heard, reply }) = asked else { panic!("another question") };
+        assert_eq!(heard, games);
+        reply.send(Ok(())).unwrap();
+    }
+    if older {
+        let newer = s.asker(other).newer(7, None);
+        assert_eq!(newer.recv_timeout(Duration::from_secs(30)).unwrap(), Err(Not::Older));
+    }
     say("again");
     wait("done");
+}
+
+#[test]
+fn sleep_is_told_by_the_two_clocks() {
+    let (ran, wall) = (Instant::now(), SystemTime::now());
+    let secs = Duration::from_secs;
+    // After so long on the clock that stands still in sleep, and on the one on the wall.
+    let slept = |awake: u64, on_the_wall: u64| {
+        let mut c = Clocks { ran, wall };
+        c.slept(Clocks { ran: ran + secs(awake), wall: wall + secs(on_the_wall) })
+    };
+    assert!(!slept(3, 3) && !slept(0, 0), "awake");
+    assert!(!slept(86_400, 86_400), "however long");
+    assert!(!slept(3, 7), "a moment isn't worth it: the connections are still good");
+    assert!(slept(3, 9) && slept(3, 8 * 3_600), "asleep");
+
+    // The clock was set back: no sleep, and the next one is still seen.
+    let mut c = Clocks { ran, wall };
+    assert!(!c.slept(Clocks { ran: ran + secs(3), wall: wall - secs(3_600) }));
+    assert!(c.slept(Clocks { ran: ran + secs(6), wall: wall - secs(3_000) }));
+    // It is told once.
+    assert!(!c.slept(Clocks { ran: ran + secs(9), wall: wall - secs(2_997) }));
 }

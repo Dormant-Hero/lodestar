@@ -62,6 +62,10 @@ pub enum Asked {
     Settled { game: GameId, theirs: GameId, digest: String, state: State },
     /// It wants to send the saves of these.
     Offer { games: Vec<GameId>, reply: Sender<Result<(), No>> },
+    /// It has other saves of these now, and which.
+    News { games: Vec<(GameId, String)>, reply: Sender<Result<(), No>> },
+    /// Whether `game`'s saves are others than the `known`: which.
+    Newer { game: GameId, known: Option<String>, reply: Sender<Result<Option<State>, No>> },
 }
 
 /// Why asking the other PC came to nothing.
@@ -223,6 +227,26 @@ impl Asker {
             yes(answer_of(link, STILL)?)
         })
     }
+
+    /// Which saves of `game` it has now, unless they are the `known`.
+    pub fn newer(&self, game: GameId, known: Option<String>) -> Answered<Option<State>> {
+        self.ask(move |link| {
+            send(link, &Request::Newer { game, known })?;
+            match answer_of(link, STILL)? {
+                Ok(Answer::Now(state)) => Ok(Ok(Some(state))),
+                Ok(Answer::Same) => Ok(Ok(None)),
+                other => refusal(other),
+            }
+        })
+    }
+
+    /// Tell it that the saves of these are other ones now.
+    pub fn news(&self, games: Vec<(GameId, String)>) -> Answered<()> {
+        self.ask(move |link| {
+            send(link, &Request::News { games })?;
+            yes(answer_of(link, STILL)?)
+        })
+    }
 }
 
 fn send(link: &mut Link, request: &Request) -> Result<(), wire::Error> {
@@ -379,6 +403,14 @@ impl Answering<'_> {
                 Answer::Yes
             }
             Request::Offer { games } => done(self.app(link, |reply| Asked::Offer { games, reply })?),
+            Request::News { games } => done(self.app(link, |reply| Asked::News { games, reply })?),
+            Request::Newer { game, known } => {
+                match self.app(link, |reply| Asked::Newer { game, known, reply })?.unwrap_or(Err(No::Failed)) {
+                    Ok(Some(state)) => Answer::Now(state),
+                    Ok(None) => Answer::Same,
+                    Err(no) => Answer::No(no),
+                }
+            }
         };
         link.within(HELLO);
         wire::send(link, &answer)

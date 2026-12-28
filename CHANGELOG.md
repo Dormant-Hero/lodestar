@@ -2,10 +2,24 @@
 
 ## Unreleased
 
+### Saves that go between your PCs by themselves (experimental)
+- **After you play, your other PC can hear of the new saves without a click.** Turn on "Share saves by itself" for a paired PC in
+  Settings → Share between PCs, on both. It is off at first. A PC that is off hears of them when it is back.
+- **You decide what happens with new saves.** Lodestar tells you and you get them with a click, or you choose "Always" and they
+  come once no game runs. When you played on both PCs it still asks which saves to use, also with "Always".
+- **Play looks for newer saves on the other PC first**, for a second at most. If there are some, you can get them and play, or
+  play without them. If that PC is off but had newer saves, or the game is still open there, Lodestar tells you before it starts.
+- "Keep Lodestar running", on the same page, keeps it in the tray and starts it hidden when you log in, so saves can come and go
+  while its window is closed.
+- What is replaced is still backed up first. Save backups now shows how much space those copies take. When the copies for one
+  game take more than 5 GB, the oldest go: its last 5 and the newest of each week always stay.
+- This has only been tried with made-up games so far, so it still needs testing.
+
 ### Save backups
 - **PCSX2 memory cards that are kept as folders are backed up too**, and restored like card files: one game, or the whole
   card. When you restore the whole card, saves made since that backup are taken off it. They are in the copy Lodestar makes
   of the card first.
+  This is new and still needs testing with real games.
 - If a folder card's backup looks only half written, for example because PCSX2 was closed while a game saved, Lodestar
   says so before you restore it.
 - **Games played in PPSSPP** are backed up and restored, each with its own save folders.

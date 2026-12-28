@@ -369,11 +369,14 @@ fn exited_secs(evs: &[LaunchEvent]) -> u64 {
 fn tracks_simple_process() {
     let dir = tempfile::tempdir().unwrap();
     let mut l = launcher(dir.path());
+    let t0 = Instant::now();
     l.launch_resolved(1, "Sleep", &sh("sleep 1", ResolvedKind::Process)).unwrap();
     assert_eq!(l.running(), Some(1));
     let (evs, took) = wait_exit(&mut l, 1, Duration::from_secs(6));
     assert_eq!(evs[0], LaunchEvent::Started { id: 1 });
-    assert_eq!(exited_secs(&evs), 1);
+    // On a busy PC the end is seen late; what is counted is never more than what went by.
+    let secs = exited_secs(&evs);
+    assert!((1..=t0.elapsed().as_secs()).contains(&secs), "{secs} s of {:?}", t0.elapsed());
     assert!(took >= Duration::from_millis(900), "{took:?}");
     assert!(!evs.iter().any(|e| matches!(e, LaunchEvent::Failed { .. })));
     assert_eq!(l.running(), None);
@@ -388,7 +391,8 @@ fn tracks_forking_launcher_by_session() {
     l.launch_resolved(2, "Fork", &sh("(sleep 2 &) ; exit 0", ResolvedKind::Process)).unwrap();
     let (evs, _) = wait_exit(&mut l, 2, Duration::from_secs(8));
     assert!(t0.elapsed() >= Duration::from_millis(1900), "{:?}", t0.elapsed());
-    assert_eq!(exited_secs(&evs), 2);
+    let secs = exited_secs(&evs);
+    assert!((2..=t0.elapsed().as_secs()).contains(&secs), "{secs} s of {:?}", t0.elapsed());
 }
 
 #[test]

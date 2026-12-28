@@ -2694,6 +2694,7 @@ fn page_of_backups(n: i64) -> (tempfile::TempDir, AppState, DesktopUi) {
             name: name.to_string(),
         },
         created: 1_800_000_000,
+        clock: 1_800_000_000,
         kind: crate::saves::archive::Kind::Manual,
         size: 1024,
         files: 1,

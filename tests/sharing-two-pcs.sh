@@ -1,11 +1,12 @@
 #!/bin/sh
 # Two PCs and a router made up of network namespaces, cut off from the real network: runs the
 # ignored test two_pcs_on_a_network_of_their_own on both PCs at once.
-#   tests/sharing-two-pcs.sh <test program> [block|deaf|unheard]
+#   tests/sharing-two-pcs.sh <test program> [block|deaf|unheard|older-desktop|older-laptop]
 # TWO_PCS_PAIR_ONLY=1: over once they are paired and connected.
 # block: the PC that shows the code can't call the other one (as a firewall there would do).
 # deaf: the PC that shows the code gets no calls: its firewall drops them without a word, as ufw does.
 # unheard: the PC that types the code gets no calls and doesn't hear of the other one: its address is typed.
+# older-…: that PC runs TWO_PCS_OLDER, the test program of an earlier Lodestar.
 set -eu
 if [ -z "${TWO_PCS:-}" ]; then
     TWO_PCS=$(mktemp -d)
@@ -55,11 +56,23 @@ esac
 run() {
     # (With its own list of network cards.)
     exec nsenter -t "$1" -n unshare -m sh -c 'mount -t sysfs net /sys && exec "$@"' sh \
-        "$program" --ignored --nocapture two_pcs_on_a_network_of_their_own
+        "$2" --ignored --nocapture two_pcs_on_a_network_of_their_own
 }
-TWO_PCS_SHOWS=1 run "$desktop" > "$TWO_PCS/desktop.log" 2>&1 &
+on_desktop=$program
+on_laptop=$program
+case "${2:-}" in
+older-desktop)
+    on_desktop=$TWO_PCS_OLDER
+    ;;
+older-laptop)
+    on_laptop=$TWO_PCS_OLDER
+    ;;
+esac
+# (The earlier one doesn't look at this.)
+case "${2:-}" in older-*) export TWO_PCS_WITH_OLDER=1 ;; esac
+TWO_PCS_SHOWS=1 run "$desktop" "$on_desktop" > "$TWO_PCS/desktop.log" 2>&1 &
 one=$!
-run "$laptop" > "$TWO_PCS/laptop.log" 2>&1 &
+run "$laptop" "$on_laptop" > "$TWO_PCS/laptop.log" 2>&1 &
 two=$!
 both() {
     n=0

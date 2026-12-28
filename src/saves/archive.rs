@@ -180,6 +180,10 @@ pub struct Index {
     /// Folders that are one game's save each and go back whole.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub whole: Vec<WholeRec>,
+    /// What the clock said when it was made, if it is dated later than that: such a copy comes after the game's newest
+    /// backup, whatever the clock said then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<i64>,
 }
 
 /// One of [`Index::whole`]: every file of the backup in it is all there was in it.
@@ -443,6 +447,7 @@ fn write_zip<W: Write + Seek>(w: W, plan: &Plan, about: &About) -> Result<Index,
         partial: about.partial,
         other_pc: about.other_pc.clone(),
         whole: whole_in(plan, &about.whole).ok_or_else(|| Error::Write(std::io::Error::other("a folder's name")))?,
+        clock: about.other_pc.as_ref().map(|_| crate::model::now_unix()).filter(|now| *now < plan.created),
     };
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     zip.start_file(README_NAME, opts).map_err(zerr)?;

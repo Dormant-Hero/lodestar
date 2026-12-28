@@ -79,6 +79,15 @@ pub(super) enum Request {
     Settled { game: GameId, theirs: GameId, digest: String, state: State },
     /// Would you like to have the saves of these?
     Offer { games: Vec<GameId> },
+    /// The saves of these are other ones now: the game's number, and which they are (`State::digest`). None: only
+    /// whether that is wanted.
+    News { games: Vec<(GameId, String)> },
+    /// Are `game`'s saves other ones than the `known`?
+    Newer {
+        game: GameId,
+        #[serde(default)]
+        known: Option<String>,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -104,6 +113,8 @@ pub(super) enum Answer {
     },
     /// Those that are known.
     Same,
+    /// Others: these.
+    Now(State),
 }
 
 /// What an open connection is there for.

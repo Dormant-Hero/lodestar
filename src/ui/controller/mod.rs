@@ -9,6 +9,7 @@
 mod achievements;
 mod act;
 mod backups;
+mod before_play;
 mod card;
 mod card_choice;
 pub(crate) mod categories;
@@ -896,6 +897,7 @@ impl ControllerUi {
             MenuKind::SharingPair => st.stop_pairing(),
             // (Closing the question starts nothing.)
             MenuKind::ItchAsk(..) => st.itch_answer(crate::itch_app::ask::Answer::Cancel),
+            MenuKind::BeforePlay(..) => st.answer_before_play(&crate::sharing_app::before_play::Answer::Cancel),
             _ => {}
         }
     }
@@ -1325,6 +1327,7 @@ impl ControllerUi {
         self.refresh_sharing(st);
         self.refresh_optiscaler(st, now);
         self.refresh_itch(st, now);
+        self.refresh_before_play(st, now);
         self.follow_screens(st);
     }
 

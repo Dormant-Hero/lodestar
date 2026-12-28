@@ -175,6 +175,7 @@ impl AppState {
             *at = (*at).max(Instant::now() + CLOSED);
         }
         self.cards_after_play(id);
+        self.saves_to_tell(id, None);
         let c = &self.config.save_backups;
         let Some(g) = self.saves_game(id).filter(|g| c.enabled && super::can_back_up(g)) else { return };
         let key = self.config.save_backups.key(g);
@@ -640,6 +641,7 @@ mod tests {
         let mut over = |quiet: bool| {
             let tidy = crate::saves::store::Tidy {
                 removed: vec![("Quest".into(), 1, 1)],
+                thinned: vec![],
                 over_game: vec![("Quest".into(), 9)],
                 over_total: Some(9),
             };

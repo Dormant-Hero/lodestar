@@ -9,7 +9,7 @@ use crate::saves::aim::{self, Aim};
 use crate::saves::archive::{Index, RootIn};
 use crate::saves::received::note::{self, Here, Mine, Note, Stand, State, Theirs};
 use crate::saves::received::{self, Gathered, No};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 #[derive(Clone, Debug)]
 pub struct Ask {
@@ -27,6 +27,9 @@ pub enum What {
     Make { dir: PathBuf, known: Option<String>, reply: Reply<Option<Made>, No> },
     /// Whether they are still `digest`, with nothing that may write them.
     Still { digest: String, reply: Reply<(), No> },
+    /// Which they are now, and how they look, for telling another PC. None: they look as when `seen`. (What was
+    /// read of a file that didn't change since counts: whoever goes by it looks at the files themselves.)
+    State { seen: Option<Seen>, reply: Reply<Option<(State, Seen)>, No> },
     /// Whether those of another PC could be put here at all. How many files there are now.
     Look { reply: Reply<usize, No> },
     /// How those of another PC stand to them. Changes nothing.
@@ -41,6 +44,7 @@ impl std::fmt::Debug for What {
         f.write_str(match self {
             What::Make { .. } => "Make",
             What::Still { .. } => "Still",
+            What::State { .. } => "State",
             What::Look { .. } => "Look",
             What::Compare { .. } => "Compare",
             What::Take { .. } => "Take",
@@ -150,6 +154,9 @@ fn refuse(what: What, no: No) {
         What::Still { reply, .. } => {
             let _ = reply.send(Err(no));
         }
+        What::State { reply, .. } => {
+            let _ = reply.send(Err(no));
+        }
         What::Look { reply } => {
             let _ = reply.send(Err(no));
         }
@@ -169,6 +176,12 @@ pub(super) fn answer(ctx: &Ctx, ask: Ask, list: &mut Option<(PathBuf, Manifest)>
     if restore::unfinished(&ctx.journal_dir(), &HashSet::new()) {
         return refuse(what, No::Busy);
     }
+    if let What::State { seen: Some(seen), reply } = &what
+        && !seen.differs()
+    {
+        let _ = reply.send(Ok(None));
+        return;
+    }
     let mut env = ctx.env();
     env.read_steam_cloud(game.steam_appid);
     let pc = OnePc { ctx, game: &game, env: &env, m: the_list(ctx, list), running };
@@ -178,6 +191,9 @@ pub(super) fn answer(ctx: &Ctx, ask: Ask, list: &mut Option<(PathBuf, Manifest)>
         }
         What::Still { digest, reply } => {
             let _ = reply.send(pc.still(&digest));
+        }
+        What::State { reply, .. } => {
+            let _ = reply.send(pc.state().map(Some));
         }
         What::Look { reply } => {
             let _ = reply.send(pc.gathered().map(|g| g.plan.roots.iter().map(|r| r.files.len()).sum()));
@@ -197,6 +213,36 @@ struct OnePc<'a> {
     env: &'a Env,
     m: Option<&'a Manifest>,
     running: &'a Mutex<HashSet<GameId>>,
+}
+
+/// A file as it was when it was read: size, times and number, and what it had in it.
+type Read = ((u64, i64, i64, i64, i64, u64), String);
+
+/// So many files are remembered.
+const READ_MOST: usize = 20_000;
+
+/// The checksum of `path`, from the last time when it looks the same. Before a game starts there is a second to say
+/// which saves are here.
+fn sha_as_read(path: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    thread_local!(static READ: std::cell::RefCell<HashMap<PathBuf, Read>> = Default::default());
+    let look = || std::fs::symlink_metadata(path).ok();
+    let as_now = |m: std::fs::Metadata| (m.size(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec(), m.ino());
+    let before = look().map(as_now)?;
+    let known = READ.with_borrow(|r| r.get(path).filter(|r| r.0 == before).map(|r| r.1.clone()));
+    if known.is_some() {
+        return known;
+    }
+    let sha = archive::sha_file(path)?;
+    if look().map(as_now) == Some(before) {
+        READ.with_borrow_mut(|r| {
+            if r.len() >= READ_MOST {
+                r.clear();
+            }
+            r.insert(path.to_path_buf(), (before, sha.clone()));
+        });
+    }
+    Some(sha)
 }
 
 /// Another PC's saves beside those here.
@@ -246,6 +292,13 @@ impl OnePc<'_> {
 
     /// The saves here, to be sent: known to be the game's, and nothing writes them.
     fn to_send(&self) -> Result<(Gathered, Vec<Here>), No> {
+        let g = self.sendable()?;
+        let here = g.here().ok_or(No::Unread)?;
+        Ok((g, here))
+    }
+
+    /// The same, none of them read yet.
+    fn sendable(&self) -> Result<Gathered, No> {
         let judged = judge(self.game, self.env, self.m, &self.ctx.folder);
         let g = self.gathered()?;
         if g.plan.roots.is_empty() {
@@ -255,8 +308,17 @@ impl OnePc<'_> {
             return Err(No::NotSure);
         }
         self.quiet(&g)?;
-        let here = g.here().ok_or(No::Unread)?;
-        Ok((g, here))
+        Ok(g)
+    }
+
+    fn state(&self) -> Result<(State, Seen), No> {
+        let g = self.sendable()?;
+        let seen = see(self.game, self.env, &g.at);
+        let here = g.here_by(&mut sha_as_read).ok_or(No::Unread)?;
+        if received::any_program(&here) {
+            return Err(No::Program);
+        }
+        Ok((self.in_full(received::state_of(&here), &g), seen))
     }
 
     /// When the player last put a backup of the game back by hand.
@@ -454,6 +516,8 @@ impl OnePc<'_> {
         let of = Restoring { ctx, game, env, backup: &came.zip, index: &b.index, pc: Some(pc) };
         let restored = of.now(self.m, self.running, b.aim).0.map_err(Cant::Failed)?;
         let stay: Vec<PathBuf> = restored.undo.iter().cloned().collect();
+        // (This game's are in their place, and what was there is in its copy.)
+        ctx.limits.lock().busy.remove(&self.game.game.key());
         let tidy = ctx.tidy(self.m, &stay);
         if restored.undo.is_some() {
             ctx.note_folder();
