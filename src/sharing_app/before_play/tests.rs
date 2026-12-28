@@ -1,0 +1,301 @@
+use super::super::by_itself::tests::{QUEST, news, stands};
+use super::super::saves::tests::{GAMES, Two, id, pc, read, save};
+use super::*;
+use crate::config::OneGameAtATime;
+
+/// Two PCs with the switch on, and games that end as soon as they start.
+fn two() -> Two {
+    let mut t = Two::new(GAMES, GAMES);
+    t.by_itself();
+    for st in [&mut t.desk, &mut t.lap] {
+        can_start(st);
+    }
+    t
+}
+
+fn can_start(st: &mut AppState) {
+    // (What a first play changes reads the library anew, without these.)
+    st.config.auto_playing = false;
+    for g in st.library.games.iter().map(|g| g.id).collect::<Vec<_>>() {
+        st.library.update(g, |g| g.launch = Some(program("true", &[])));
+    }
+}
+
+fn program(name: &str, args: &[&str]) -> LaunchSpec {
+    let args = args.iter().map(|a| a.to_string()).collect();
+    LaunchSpec::Command { program: name.into(), args, cwd: None, env: vec![] }
+}
+
+/// How often `game` was started, which counts as over right after.
+fn starts(st: &mut AppState, game: &str) -> u32 {
+    let g = id(st, game);
+    st.launcher.pretend_ended(g);
+    st.library.get(g).unwrap().play_count as u32
+}
+
+fn play(st: &mut AppState, game: &str) {
+    let g = id(st, game);
+    st.launch(g);
+}
+
+fn asked(st: &AppState) -> Option<(String, Vec<String>)> {
+    let q = st.before_play_question().filter(|q| !q.busy)?;
+    Some((q.title, q.answers.into_iter().map(|a| a.0).collect()))
+}
+
+fn has(st: &AppState) -> Option<String> {
+    read(st, "quest", "slot.sav")
+}
+
+/// The desktop's saves `text`, which the laptop doesn't hear of from a play.
+fn on_desk(t: &Two, text: &str) {
+    save(&t.desk, "quest", "slot.sav", text);
+}
+
+fn wait_for_question(t: &mut Two) -> (String, Vec<String>) {
+    assert!(t.until(|t| asked(&t.lap).is_some()));
+    asked(&t.lap).unwrap()
+}
+
+#[test]
+fn newer_saves_are_got_first_when_the_player_says_so() {
+    let mut t = two();
+    on_desk(&t, "one");
+    play(&mut t.lap, QUEST);
+    assert_eq!(starts(&mut t.lap, QUEST), 0);
+    let (title, answers) = wait_for_question(&mut t);
+    assert_eq!(title, "Desktop has saves of Made-up Quest");
+    assert_eq!(answers, ["Get them and play", "Play without them"]);
+    t.lap.answer_before_play(&Answer::Get);
+    assert_eq!((starts(&mut t.lap, QUEST), has(&t.lap)), (0, None));
+    assert!(t.until(|t| t.lap.sharing.before_play.start.is_none()));
+    assert_eq!((starts(&mut t.lap, QUEST), has(&t.lap).as_deref()), (1, Some("one")));
+    // The same on both: it starts, and nothing is asked.
+    play(&mut t.lap, QUEST);
+    assert!(t.until(|t| t.lap.sharing.before_play.start.is_none()));
+    assert_eq!(starts(&mut t.lap, QUEST), 2);
+    // Newer than what both had.
+    on_desk(&t, "two");
+    play(&mut t.lap, QUEST);
+    assert_eq!(wait_for_question(&mut t).0, "Desktop has newer saves of Made-up Quest");
+    t.lap.answer_before_play(&Answer::Cancel);
+    t.for_a_while(Duration::from_millis(300));
+    assert_eq!((starts(&mut t.lap, QUEST), has(&t.lap).as_deref()), (2, Some("one")), "not started");
+    // Without them, and those aren't asked about again; others are.
+    play(&mut t.lap, QUEST);
+    wait_for_question(&mut t);
+    t.lap.answer_before_play(&Answer::Play);
+    assert_eq!(starts(&mut t.lap, QUEST), 3);
+    play(&mut t.lap, QUEST);
+    assert!(t.until(|t| t.lap.sharing.before_play.start.is_none()));
+    assert_eq!((starts(&mut t.lap, QUEST), has(&t.lap).as_deref()), (4, Some("one")));
+    on_desk(&t, "three");
+    play(&mut t.lap, QUEST);
+    wait_for_question(&mut t);
+}
+
+#[test]
+fn with_always_they_are_got_without_a_question() {
+    let mut t = two();
+    let from = pc(&t.lap).id;
+    t.lap.take_from(from, true);
+    on_desk(&t, "one");
+    play(&mut t.lap, QUEST);
+    assert!(t.until(|t| t.lap.sharing.before_play.start.is_none()));
+    assert_eq!((starts(&mut t.lap, QUEST), has(&t.lap).as_deref()), (1, Some("one")));
+    // Both changed: always asked, and the answer is what the game starts with.
+    on_desk(&t, "there");
+    save(&t.lap, "quest", "slot.sav", "here");
+    play(&mut t.lap, QUEST);
+    let (title, answers) = wait_for_question(&mut t);
+    assert_eq!(title, "Made-up Quest was played on both PCs");
+    assert_eq!(answers, ["Use Desktop's", "Keep this PC's", "Play, decide later"]);
+    assert_eq!((starts(&mut t.lap, QUEST), has(&t.lap).as_deref()), (1, Some("here")));
+    t.lap.answer_before_play(&Answer::Whose(Answered::Later));
+    assert_eq!((starts(&mut t.lap, QUEST), has(&t.lap).as_deref()), (2, Some("here")));
+    play(&mut t.lap, QUEST);
+    wait_for_question(&mut t);
+    t.lap.answer_before_play(&Answer::Whose(Answered::Theirs));
+    assert!(t.until(|t| t.lap.sharing.before_play.start.is_none()));
+    assert_eq!((starts(&mut t.lap, QUEST), has(&t.lap).as_deref()), (3, Some("there")));
+    on_desk(&t, "there 2");
+    save(&t.lap, "quest", "slot.sav", "here 2");
+    play(&mut t.lap, QUEST);
+    wait_for_question(&mut t);
+    t.lap.answer_before_play(&Answer::Whose(Answered::Ours));
+    assert_eq!((starts(&mut t.lap, QUEST), has(&t.lap).as_deref()), (4, Some("here 2")));
+}
+
+/// Switched off, a start is what it always was: made at once, with nothing sent.
+#[test]
+fn switched_off_a_start_takes_no_time_and_sends_nothing() {
+    let mut t = Two::new(GAMES, GAMES);
+    can_start(&mut t.lap);
+    on_desk(&t, "one");
+    play(&mut t.lap, QUEST);
+    assert_eq!(starts(&mut t.lap, QUEST), 1, "by the time Play returns");
+    assert!(t.lap.sharing.before_play.start.is_none() && t.lap.sharing.before_play.late.is_empty());
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(500) {
+        t.lap.poll_sharing();
+        assert!(t.desk.sharing.service.as_ref().unwrap().next_question().is_none());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The other PC doesn't answer: the game starts after a second, and what is said later is told.
+#[test]
+fn a_slow_pc_holds_nothing_up() {
+    let mut t = two();
+    on_desk(&t, "one");
+    let begun = Instant::now();
+    play(&mut t.lap, QUEST);
+    while t.lap.sharing.before_play.start.is_some() {
+        assert!(begun.elapsed() < Duration::from_secs(3));
+        t.lap.poll_saves();
+        t.lap.poll_sharing();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(begun.elapsed() >= MOST);
+    let quest = id(&t.lap, QUEST);
+    assert_eq!(t.lap.library.get(quest).unwrap().play_count, 1);
+    let late = "Desktop has newer saves of Made-up Quest. You are playing with this PC's.";
+    assert!(t.until(|t| t.lap.toasts.iter().any(|n| n.text == late)));
+    assert!(t.until(|t| news(&t.lap) == [quest]));
+    assert_eq!(has(&t.lap), None);
+}
+
+/// It told of newer saves and is off now.
+#[test]
+fn a_pc_that_is_off_and_has_newer_saves_is_named() {
+    let mut t = two();
+    on_desk(&t, "one");
+    t.played(QUEST);
+    let quest = id(&t.lap, QUEST);
+    assert!(t.until(|t| news(&t.lap) == [quest]));
+    t.desk.config.sharing.enabled = false;
+    t.desk.sharing_switched();
+    assert!(t.until(|t| t.lap.sharing.status().unwrap().pcs.values().all(|p| !p.connected)));
+    t.for_a_while(Duration::from_millis(100));
+    // (Another game: nothing is known of it.)
+    play(&mut t.lap, "Racer");
+    assert_eq!(starts(&mut t.lap, "Racer"), 1);
+    play(&mut t.lap, QUEST);
+    t.lap.poll_sharing();
+    let (title, answers) = asked(&t.lap).unwrap();
+    assert_eq!(title, "Desktop has newer saves of Made-up Quest");
+    assert_eq!(answers, ["Play anyway", "Not now"]);
+    t.lap.answer_before_play(&Answer::Cancel);
+    assert_eq!(starts(&mut t.lap, QUEST), 0);
+    play(&mut t.lap, QUEST);
+    t.lap.poll_sharing();
+    t.lap.answer_before_play(&Answer::Play);
+    assert_eq!(starts(&mut t.lap, QUEST), 1);
+    // Said once.
+    play(&mut t.lap, QUEST);
+    assert_eq!(starts(&mut t.lap, QUEST), 2);
+}
+
+/// Saved there a moment ago: that is said, as what can be got now may be only a part.
+#[test]
+fn a_game_that_is_still_saving_there_is_told_of() {
+    let mut t = two();
+    on_desk(&t, "one");
+    std::fs::write(t.desk.paths.home.join(".local/share/quest/slot.sav"), "half").unwrap();
+    play(&mut t.lap, QUEST);
+    let (title, answers) = wait_for_question(&mut t);
+    assert_eq!(
+        (title.as_str(), &answers[..]),
+        ("Made-up Quest saved on Desktop just now", &["Play anyway".into(), "Not now".into()][..])
+    );
+    t.lap.answer_before_play(&Answer::Play);
+    assert_eq!((starts(&mut t.lap, QUEST), has(&t.lap)), (1, None));
+}
+
+/// "Play now" at any moment starts it with what is here, whole, and nothing is replaced after.
+#[test]
+fn play_now_goes_on_without_them() {
+    let mut t = two();
+    let from = pc(&t.lap).id;
+    t.lap.take_from(from, true);
+    for (n, wait) in [0, 1, 3, 10, 30, 60, 100, 200].into_iter().enumerate() {
+        let (there, here) = (format!("there {n}"), has(&t.lap));
+        on_desk(&t, &there);
+        play(&mut t.lap, QUEST);
+        t.for_a_while(Duration::from_millis(wait));
+        t.lap.answer_before_play(&Answer::Play);
+        // (Being put in their place just then: it starts right after.)
+        assert!(t.until(|t| t.lap.sharing.before_play.start.is_none()));
+        let quest = id(&t.lap, QUEST);
+        assert_eq!(t.lap.library.get(quest).unwrap().play_count as usize, n + 1);
+        let at_start = has(&t.lap);
+        assert!(at_start == here || at_start.as_deref() == Some(&there), "{at_start:?}");
+        t.for_a_while(Duration::from_millis(300));
+        assert_eq!(has(&t.lap), at_start, "nothing comes while it runs");
+        t.lap.launcher.pretend_ended(quest);
+        let came = t.until(|t| has(&t.lap).as_deref() == Some(&there));
+        assert!(came, "{n}, it does after: {}\n{}", stands(&t.lap), stands(&t.desk));
+        t.settle();
+    }
+}
+
+/// How Play was asked for is kept over the question: here a command of its own, as for Play in a window.
+#[test]
+fn the_way_it_was_to_start_is_kept_and_nothing_is_asked_twice() {
+    let mut t = two();
+    t.lap.config.launchers.one_game_at_a_time = OneGameAtATime::Ask;
+    let (quest, racer) = (id(&t.lap, QUEST), id(&t.lap, "Racer"));
+    on_desk(&t, "one");
+    let made = |n: u32| t.lap.paths.home.join(format!("windowed {n}"));
+    let made = [made(1), made(2)];
+    let spec = |n: usize| Some(program("touch", &[&made[n].to_string_lossy()]));
+    t.lap.start_game_as(quest, None, spec(0));
+    wait_for_question(&mut t);
+    t.lap.answer_before_play(&Answer::Get);
+    assert!(t.until(|t| t.lap.sharing.before_play.start.is_none()));
+    assert_eq!(has(&t.lap).as_deref(), Some("one"));
+    assert!(t.until(|_| made[0].exists()));
+    t.lap.launcher.pretend_ended(quest);
+    // Meanwhile another game runs: that was asked about before, and isn't again.
+    on_desk(&t, "two");
+    t.lap.start_game_as(quest, None, spec(1));
+    wait_for_question(&mut t);
+    t.lap.launcher.pretend_running(racer);
+    t.lap.answer_before_play(&Answer::Play);
+    assert_eq!(t.lap.switch_prompt, None);
+    assert!(t.until(|_| made[1].exists()));
+}
+
+/// The connection ends while they come: said, and the game can start with what is here.
+#[test]
+fn a_pc_that_goes_away_while_they_come_ends_the_wait() {
+    let mut t = two();
+    on_desk(&t, "one");
+    play(&mut t.lap, QUEST);
+    wait_for_question(&mut t);
+    t.desk.config.sharing.enabled = false;
+    t.desk.sharing_switched();
+    t.lap.answer_before_play(&Answer::Get);
+    let t0 = Instant::now();
+    while asked(&t.lap).is_none() {
+        assert!(t0.elapsed() < Duration::from_secs(60));
+        t.for_a_while(Duration::from_millis(100));
+    }
+    let (title, answers) = asked(&t.lap).unwrap();
+    assert_eq!(title, "Couldn't get the saves from Desktop");
+    assert_eq!(answers, ["Play anyway", "Not now"]);
+    t.lap.answer_before_play(&Answer::Play);
+    assert_eq!((starts(&mut t.lap, QUEST), has(&t.lap)), (1, None));
+}
+
+/// Play on both PCs in the same moment: neither waits for the other.
+#[test]
+fn both_pcs_can_start_at_once() {
+    let mut t = two();
+    on_desk(&t, "one");
+    save(&t.lap, "quest", "slot.sav", "one");
+    play(&mut t.lap, "Racer");
+    play(&mut t.desk, "Racer");
+    assert!(t.until(|t| t.lap.sharing.before_play.start.is_none() && t.desk.sharing.before_play.start.is_none()));
+    assert_eq!((starts(&mut t.lap, "Racer"), starts(&mut t.desk, "Racer")), (1, 1));
+}

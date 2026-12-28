@@ -98,6 +98,7 @@ impl DesktopUi {
         }
         launch_question(ctx, st, &pal, &fam);
         super::itch_ui::launch_question(ctx, st, &pal, &fam);
+        super::before_play_ui::question(ctx, st, &pal, &fam);
     }
 }
 

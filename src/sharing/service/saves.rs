@@ -229,7 +229,6 @@ impl Asker {
     }
 
     /// Which saves of `game` it has now, unless they are the `known`.
-    #[cfg_attr(not(test), allow(dead_code))] // (Used from the next commit on.)
     pub fn newer(&self, game: GameId, known: Option<String>) -> Answered<Option<State>> {
         self.ask(move |link| {
             send(link, &Request::Newer { game, known })?;

@@ -211,6 +211,8 @@ pub enum Act {
     OptiAnswer(crate::optiscaler_app::Answer),
     /// The answer to the question before an itch game's first start with Proton.
     ItchAnswer(crate::itch_app::ask::Answer),
+    /// To what a start waits for while another PC may have newer saves.
+    BeforePlay(crate::sharing_app::before_play::Answer),
     /// Settings: "When to back up", and one picked.
     /// (for all games, or a game's own in its Saves menu; None picked: the same as all games).
     SavesWhenMenu(Option<GameId>),
@@ -453,6 +455,8 @@ pub enum MenuKind {
     OptiAsk(GameId),
     /// The question before an itch game's first start with Proton, by what it asks (`AskKind::title`).
     ItchAsk(GameId, &'static str),
+    /// What a start waits for (`sharing_app::before_play`), and which question it is.
+    BeforePlay(GameId, u8),
 }
 
 pub struct Menu {

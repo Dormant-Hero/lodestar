@@ -54,6 +54,8 @@ pub(super) enum By {
     Click,
     /// The other PC's news ([`super::by_itself`]). It waits while a game runs.
     News,
+    /// A start that waits for it ([`super::before_play`]).
+    Play,
 }
 
 const AGAIN_MOST: u8 = 5;
@@ -216,6 +218,39 @@ impl Exchanges {
 
     pub(super) fn add(&mut self, todo: Todo) {
         self.todo.push_back(todo);
+    }
+
+    /// Before the others that wait: a game's start needs it.
+    pub(super) fn add_first(&mut self, todo: Todo) {
+        self.todo.push_front(todo);
+    }
+
+    /// The saves of `game` that come from `pc` already are for its start from now on. False: none do.
+    pub(super) fn now_for_play(&mut self, pc: i64, game: GameId) -> bool {
+        let its = |p: &Pair| (p.pc, p.here) == (pc, game);
+        // (One that waits is begun anew, before the others.)
+        self.drop_todo(its);
+        let Some((pair, _)) = self.now.as_mut().filter(|(p, _)| its(p)) else { return false };
+        pair.by = By::Play;
+        true
+    }
+
+    /// The start of `game` doesn't wait for its saves any more. Those that are being put in their place are, in full.
+    pub(super) fn stop_for_play(&mut self, game: GameId) {
+        let its = |p: &Pair| p.here == game && p.by == By::Play;
+        self.drop_todo(its);
+        self.stop_now(its);
+    }
+
+    /// Whether it is asked whose saves of `game` to use, this PC's or those of `pc`.
+    pub(super) fn asks_whose(&self, pc: i64, game: GameId) -> bool {
+        self.open.iter().any(|o| matches!(o, Open::Whose { .. }) && (o.pc(), o.game()) == (pc, game))
+    }
+
+    /// How much of the saves of `game` has come.
+    pub(super) fn progress_of(&self, game: GameId) -> Option<(u64, u64)> {
+        let (pair, _) = self.now.as_ref().filter(|(p, _)| p.here == game)?;
+        self.now(pair.pc)?.1
     }
 
     /// The saves of the game `id` are being replaced here, by those of this PC.
@@ -570,9 +605,11 @@ impl AppState {
     pub(crate) fn answer_saves(&mut self, pc: i64, game: GameId, answer: &Answered) {
         let open = &mut self.sharing.exchanges.open;
         let Some(o) = open.extract_if(.., |o| (o.pc(), o.game()) == (pc, game)).next() else { return };
+        let waits = self.sharing.before_play.waits(pc, game);
         let went = match (o, answer) {
             (Open::Whose { there, came, compared, .. }, Answered::Theirs) => {
-                let pair = Pair { pc, here: game, there, one: true, by: By::Click, again: 0 };
+                let by = if waits { By::Play } else { By::Click };
+                let pair = Pair { pc, here: game, there, one: true, by, again: 0 };
                 let todo = Todo::Take(pair, came, compared.shown, true);
                 self.sharing.exchanges.todo.push_front(todo);
                 self.sharing.exchanges.reports.entry(pc).or_default().went.retain(|w| w.0 != game);
@@ -613,6 +650,9 @@ impl AppState {
             }
             (Open::Which { .. }, _) => Went::Not("Not decided yet.".into()),
         };
+        if waits {
+            self.got_before_play(pc, game, &went);
+        }
         self.report(pc, game, went);
     }
 
@@ -633,7 +673,12 @@ impl AppState {
         if let Went::Not(why) = &went {
             log::info!("sharing: new saves not taken by itself ({} characters of reason)", why.len());
         }
-        self.saves_went(pc, here, &went, false);
+        // (A start that waits for them says it itself.)
+        let waits = by == By::Play && self.sharing.before_play.waits(pc, here);
+        self.saves_went(pc, here, &went, waits);
+        if waits {
+            self.got_before_play(pc, here, &went);
+        }
     }
 
     fn report(&mut self, pc: i64, game: GameId, went: Went) {
@@ -675,6 +720,7 @@ impl AppState {
         }
         self.games_told();
         self.poll_by_itself();
+        self.poll_before_play();
         // (Many small steps may be done already.)
         for _ in 0..64 {
             if !self.step() {
@@ -1075,6 +1121,12 @@ impl AppState {
             Err(cant) => Went::Not(cant_line(&cant, &self.name_of(pair.here), &self.pc_named(pair.pc))),
         };
         self.went(&pair, went);
+    }
+
+    /// The question whose saves of `game` to use, in words.
+    pub(super) fn whose_shown(&self, pc: i64, game: GameId) -> Option<Shown> {
+        let its = |o: &&Open| matches!(o, Open::Whose { .. }) && (o.pc(), o.game()) == (pc, game);
+        self.sharing.exchanges.open.iter().find(its).map(|o| self.open_shown(o))
     }
 
     /// The question `o` in words.

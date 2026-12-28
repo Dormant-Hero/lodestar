@@ -17,6 +17,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+pub mod before_play;
 pub mod by_itself;
 pub mod saves;
 
@@ -59,6 +60,8 @@ pub struct SharingState {
     pub exchanges: Exchanges,
     /// … and those that go by themselves.
     pub by_itself: by_itself::ByItself,
+    /// A game's start that waits for them.
+    pub before_play: before_play::BeforePlay,
 }
 
 impl SharingState {
@@ -136,6 +139,7 @@ impl AppState {
         self.sharing.exchanges.stop(None);
         self.note_under_way();
         self.sharing.by_itself.clear();
+        self.sharing.before_play.clear();
         self.sharing.stop(&ctx);
     }
 

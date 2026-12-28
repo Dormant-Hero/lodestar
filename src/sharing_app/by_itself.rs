@@ -128,6 +128,17 @@ struct Wonders {
     reply: Sender<Result<Option<State>, No>>,
 }
 
+/// A game here, on another PC.
+pub(super) struct There {
+    /// Its number there.
+    pub there: GameId,
+    /// The saves both had last, and those it told of since.
+    pub known: Option<String>,
+    pub heard: Option<String>,
+    /// It can be asked.
+    pub connected: bool,
+}
+
 #[derive(Default)]
 pub struct ByItself {
     with: HashMap<i64, With>,
@@ -216,6 +227,43 @@ impl AppState {
     fn game_of(&self, key: &str, name: &str) -> Option<&Game> {
         let its = |g: &&Game| self.config.save_backups.key(g) == key;
         self.library.games.iter().find(its).filter(|g| self.game_info(g).game.name == name)
+    }
+
+    /// Where the game `id` is on the PC `pc`, and what is known of its saves there.
+    pub(super) fn shared_with(&mut self, pc: &PairedPc, id: GameId) -> Option<There> {
+        let shared = self.db.shared_game(pc.id, &self.save_ref(id)?).ok()?;
+        self.with(pc.id);
+        let w = self.sharing.by_itself.with.get(&pc.id)?;
+        let there = match (shared.picked, &shared.note) {
+            (Some(picked), _) => picked?.0,
+            (None, Some(note)) => note.game,
+            (None, None) => {
+                let told = w.news.iter().find(|a| a.here == id).map(|a| a.news.theirs);
+                // (Looked up anew: the game may be new here.)
+                told.or_else(|| self.pairs_with(pc.id, &w.there).get(&id).copied())?
+            }
+        };
+        let known = shared.note.filter(|n| n.game == there).map(|n| n.theirs.digest);
+        let heard = w.news.iter().find(|a| a.news.theirs == there).map(|a| a.news.digest.clone());
+        Some(There { there, known, heard, connected: w.connected && w.refused.is_none() })
+    }
+
+    /// The PC `pc` has the saves `digest` of its game `theirs`: news, if it isn't yet.
+    pub(super) fn keep_found(&mut self, pc: i64, theirs: GameId, digest: &str) -> bool {
+        let before = self.db.news(pc).unwrap_or_default();
+        if before.iter().any(|n| n.theirs == theirs && n.digest == digest) {
+            return false;
+        }
+        let news = News { theirs, digest: digest.to_string(), at: now_unix(), asked: 0 };
+        if let Err(e) = self.db.keep_news(pc, &news) {
+            log::warn!("sharing: {e:#}");
+        }
+        let w = self.with(pc);
+        w.unsorted = true;
+        // (Whoever found it tells the player.)
+        w.said.insert(theirs);
+        w.tried.remove(&theirs);
+        true
     }
 
     /// Tell a PC which saves of `game` are here, unless they are the `known`.
@@ -647,7 +695,7 @@ impl AppState {
         }
     }
 
-    /// The player doesn't want to decide about the saves of `game` now.
+    /// The player doesn't want to decide about the saves of `game` now, or to wait for them.
     pub(super) fn put_off_news(&mut self, pc: i64, game: GameId) {
         let Some(w) = self.sharing.by_itself.with.get_mut(&pc) else { return };
         for a in w.news.iter_mut().filter(|a| a.here == game) {
