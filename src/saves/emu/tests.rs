@@ -53,6 +53,11 @@ pub(crate) fn home(platform: &str, rom: &str, cores: &[&str]) -> Home {
 }
 
 impl Home {
+    /// This emulator instead of RetroArch.
+    pub(crate) fn install(&mut self, def: &str, name: &str, kind: InstallKind) {
+        let e = &mut self.reg.emulators[0];
+        (e.id, e.def, e.name, e.kind) = (def.into(), def.into(), name.into(), kind);
+    }
     pub(crate) fn emu(&self) -> EmuGame {
         EmuGame {
             game: Arc::new(self.game.clone()),
@@ -73,7 +78,7 @@ impl Home {
         find::locate(&self.info(), &self.env(), None)
     }
     /// The save files found, by their path in the home folder.
-    fn found(&self) -> Vec<String> {
+    pub(crate) fn found(&self) -> Vec<String> {
         let l = self.locate();
         let files = l.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f)));
         let mut v: Vec<String> =
@@ -81,7 +86,7 @@ impl Home {
         v.sort();
         v
     }
-    fn unplaced(&self) -> Option<Unplaced> {
+    pub(crate) fn unplaced(&self) -> Option<Unplaced> {
         self.locate().emu.unwrap().unplaced
     }
     pub(crate) fn save(&self, rel: &str) {
@@ -479,7 +484,7 @@ fn made_up() -> saver::Saver {
         way.unmoved(|a| a.starts_with("--saves"))?;
         let id = way.e.serial.clone().unwrap_or_default();
         let dir = real(&way.reg.home.join("MadeUp/SAVES"));
-        out.sets.push(SaveSet::new(dir, "{id}*", &id, "MadeUp").ok_or(Unplaced::Arguments)?);
+        out.sets.push(SaveSet::new(dir, "{id}*", &id, "MadeUp").ok_or(Unplaced::Number("MadeUp".into()))?);
         Ok(())
     }
     saver::Saver { id: "ppsspp", name: "MadeUp", program: "madeup", place }
@@ -489,9 +494,7 @@ fn made_up() -> saver::Saver {
 pub(crate) fn madeup_home() -> Home {
     saver::MADE_UP.set(Some(made_up()));
     let mut h = home("sony_psp", "psp/Quest.iso", &[]);
-    let kind = InstallKind::Binary { path: h.home.join("bin/madeup") };
-    let e = &mut h.reg.emulators[0];
-    (e.id, e.def, e.name, e.kind) = ("madeup".into(), "ppsspp".into(), "MadeUp".into(), kind);
+    h.install("ppsspp", "MadeUp", InstallKind::Binary { path: h.home.join("bin/madeup") });
     h.game.emu.as_mut().unwrap().serial = Some("TEST12345".into());
     h.game.source_id = "quest".into();
     for f in
@@ -500,6 +503,16 @@ pub(crate) fn madeup_home() -> Home {
         write(&h.home.join("MadeUp/SAVES").join(f), b"save");
     }
     h
+}
+
+#[test]
+fn only_the_settings_asked_for_are_read() {
+    let t = tempfile::tempdir().unwrap();
+    let text = "\u{feff}[Login]\nToken = made-up\n[core]\nslota = 8\nSlotA = 1\n; SlotB = 2\n[Other]\nSlotB = 3\nPath=a = b \n";
+    let f = write(&t.path().join("x.ini"), text.as_bytes());
+    let got = saver::settings(&f, [("Core", "SlotA"), ("Core", "SlotB"), ("Other", "Path")]);
+    assert_eq!(got, [Some("8".into()), None, Some("a = b".into())]);
+    assert_eq!(saver::settings(&t.path().join("gone.ini"), [("Core", "SlotA")]), [None]);
 }
 
 #[test]
@@ -535,5 +548,5 @@ fn a_folder_of_the_games_own_is_taken_whole() {
     assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Arguments)));
     h.reg.emulators[0].args.clear();
     h.game.emu.as_mut().unwrap().serial = None;
-    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Arguments)));
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Number("MadeUp".into()))));
 }

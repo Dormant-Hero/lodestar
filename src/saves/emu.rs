@@ -16,6 +16,7 @@ pub mod cores;
 pub mod foldercard;
 pub mod guard;
 pub mod pcsx2;
+mod ppsspp;
 pub mod ps2card;
 pub mod retroarch;
 pub mod saver;
@@ -79,6 +80,8 @@ pub enum Unplaced {
     Shared(String),
     /// On memory cards, which are backed up as items of their own ([`card`]): the emulator.
     Card(String),
+    /// The game's number, which the emulator (its name) names its saves after, isn't known.
+    Number(String),
     /// The player's own arguments or launch options may put its saves elsewhere.
     Arguments,
     /// The save folder of the emulator's settings isn't there: its name. RetroArch would use its usual one,
@@ -102,6 +105,10 @@ impl Unplaced {
                 )
             }
             Unplaced::Card(e) => format!("Games in {e} save on its memory cards, which have backups of their own."),
+            Unplaced::Number(e) => format!(
+                "{e} keeps saves under the game's number, and Lodestar couldn't read that from the game file, so it can't \
+                 tell which are this game's."
+            ),
             Unplaced::Arguments => {
                 "This game starts with arguments or launch options of its own that may change where \
                                     it saves, so Lodestar can't tell where."
@@ -139,7 +146,6 @@ pub struct SaveSet {
 impl SaveSet {
     /// The folders or files `names` below `dir` (links in it followed: [`real`]), with the game's number for `{id}`:
     /// "{id}*", "*/{id}". None when that isn't a whole number no other game has: `names` would be every game's.
-    #[cfg_attr(not(test), expect(dead_code))] // Until the first emulator uses it.
     pub fn new(dir: PathBuf, names: &str, id: &str, core: &'static str) -> Option<SaveSet> {
         let whole = id.len() >= 4 && id.chars().all(|c| c.is_ascii_alphanumeric());
         (whole && names.contains("{id}"))

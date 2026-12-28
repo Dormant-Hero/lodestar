@@ -1,11 +1,11 @@
 //! What Lodestar knows of one emulator's saves. Each emulator has a file of its own beside this one, with a
 //! [`Saver`] in it and a line in [`ALL`]. One that isn't here is said not to be known yet: nothing is guessed.
 
-use super::{Saves, Unplaced, pcsx2, retroarch};
+use super::{Saves, Unplaced, pcsx2, ppsspp, retroarch};
 use crate::emulation::detect::{Emulator, Profile};
 use crate::emulation::registry::{self, BuildOpts, Registry};
 use crate::model::{EmuRef, Game, GameAction};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// One emulator.
 #[derive(Clone, Copy)]
@@ -25,7 +25,7 @@ pub struct Saver {
 /// What launch options move an emulator's folders with.
 const HOMES: &[&str] = &["HOME=", "XDG_CONFIG_HOME=", "XDG_DATA_HOME="];
 
-const ALL: &[Saver] = &[retroarch::SAVER, pcsx2::SAVER];
+const ALL: &[Saver] = &[retroarch::SAVER, pcsx2::SAVER, ppsspp::SAVER];
 
 /// The emulator with this id.
 pub fn of(id: &str) -> Option<Saver> {
@@ -51,6 +51,32 @@ thread_local! {
     pub(crate) static MADE_UP: std::cell::Cell<Option<Saver>> = const { std::cell::Cell::new(None) };
 }
 
+/// A settings file is never this large.
+const MAX_FILE: u64 = 4 * 1024 * 1024;
+
+/// The values `wanted` (`[section]`, `key`; their case doesn't matter) has in an emulator's settings file, where the
+/// first of two counts. No other line is kept, as these files also hold logins; don't log a value.
+pub fn settings<const N: usize>(file: &Path, wanted: [(&str, &str); N]) -> [Option<String>; N] {
+    let mut out = [const { None }; N];
+    if !std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE) {
+        return out;
+    }
+    let Ok(bytes) = std::fs::read(file) else { return out };
+    let mut section = String::new();
+    for line in String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if let Some(s) = line.strip_prefix('[').and_then(|l| l.split(']').next()) {
+            section = s.trim().to_string();
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=').filter(|_| !line.starts_with([';', '#'])) else { continue };
+        let is = |(s, key): &(&str, &str)| s.eq_ignore_ascii_case(&section) && key.eq_ignore_ascii_case(k.trim());
+        if let Some(i) = wanted.iter().position(is) {
+            out[i].get_or_insert_with(|| v.trim().to_string());
+        }
+    }
+    out
+}
+
 /// One way a game is started.
 pub struct Way<'a> {
     pub game: &'a Game,
@@ -70,6 +96,16 @@ impl Way<'_> {
     pub fn typed(&self) -> Option<Vec<String>> {
         let o = BuildOpts { fullscreen: None, game: Some(self.game), action: self.action };
         registry::typed_words(self.reg, self.emu, self.profile, &self.e.platform, &o)
+    }
+
+    /// The number of the game this way starts, as its file has it ("ULUS-12345"). Only a file the library hasn't
+    /// read yet (another ROM of the game) is opened for it.
+    pub fn number(&self) -> Option<String> {
+        let scanned = self.game.emu.as_ref().filter(|e| e.rom == self.e.rom);
+        self.e.serial.clone().or_else(|| scanned?.serial.clone()).or_else(|| {
+            let size = std::fs::metadata(&self.e.rom).ok().filter(|m| m.is_file() && scanned.is_none())?.len();
+            crate::scan::emulation::identify::probe_file(&self.e.rom, size).serial
+        })
     }
 
     /// Err when an argument that `moves` the saves, or one that can't be read, starts the game, or its launch options
