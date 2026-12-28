@@ -700,7 +700,19 @@ impl AppState {
     pub(super) fn finish_taking(&mut self) {
         if self.sharing.exchanges.now.is_some() {
             self.step();
+            self.note_under_way();
         }
+    }
+
+    /// The player switched off that saves come without a click, for a PC or all: what waits or is on its way doesn't.
+    /// Those that are being put in their place are, in full.
+    fn drop_what_isnt_wanted(&mut self) {
+        let off = self.sharing_needs_backups();
+        let pcs = &self.sharing.pcs;
+        let wanted = |pc: i64| !off && pcs.iter().any(|p| p.id == pc && p.by_itself && p.takes);
+        let goes = |p: &Pair| p.by == By::News && !wanted(p.pc);
+        self.sharing.exchanges.drop_todo(goes);
+        self.sharing.exchanges.stop_now(goes);
     }
 
     /// Each frame while sharing is on.
@@ -719,6 +731,7 @@ impl AppState {
             self.sharing.exchanges.reports.entry(pc).or_default().said = Some(said);
         }
         self.games_told();
+        self.drop_what_isnt_wanted();
         self.poll_by_itself();
         self.poll_before_play();
         // (Many small steps may be done already.)

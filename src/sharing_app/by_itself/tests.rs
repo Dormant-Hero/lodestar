@@ -288,6 +288,41 @@ fn a_third_pc_is_told_of_saves_that_came_from_another() {
     assert_eq!((told(deck), told(from)), (vec![(QUEST.to_string(), true)], vec![]));
 }
 
+/// Those that wait to be got aren't, once the player wants to be asked or switched it off.
+#[test]
+fn what_waits_isnt_got_once_it_is_switched_off() {
+    let mut t = Two::new(GAMES, GAMES);
+    t.by_itself();
+    save(&t.desk, "quest", "slot.sav", "one");
+    save(&t.desk, "racer", "slot.sav", "one");
+    let from = pc(&t.lap).id;
+    let pairs = [QUEST, "Racer"].map(|g| (id(&t.lap, g), id(&t.desk, g)));
+    let offs: [fn(&mut AppState, i64); 3] = [
+        |st, pc| st.ask_before_taking(pc),
+        |st, pc| st.share_by_itself(pc, false),
+        |st, _| st.config.save_backups.enabled = false,
+    ];
+    for off in offs {
+        t.lap.config.save_backups.enabled = true;
+        t.lap.share_by_itself(from, true);
+        t.lap.take_from(from, true);
+        // (They wait while a game runs.)
+        t.lap.launcher.pretend_running(pairs[1].0);
+        for (here, there) in pairs {
+            let pair = Pair { pc: from, here, there, one: false, by: By::News, again: 0 };
+            t.lap.sharing.exchanges.add(Todo::Get(pair));
+        }
+        t.for_a_while(Duration::from_millis(100));
+        assert!(pairs.iter().all(|p| t.lap.sharing.exchanges.has(from, p.0)));
+        off(&mut t.lap, from);
+        t.lap.poll_sharing();
+        assert!(!pairs.iter().any(|p| t.lap.sharing.exchanges.has(from, p.0)));
+        t.lap.launcher.pretend_ended(pairs[1].0);
+        t.for_a_while(Duration::from_millis(300));
+        assert_eq!((read(&t.lap, "quest", "slot.sav"), read(&t.lap, "racer", "slot.sav")), (None, None));
+    }
+}
+
 /// Which saves are here, before a start on another PC: only between PCs where it is on.
 #[test]
 fn a_pc_says_which_saves_it_has_where_it_is_on() {
@@ -331,8 +366,10 @@ fn odd_news_does_nothing() {
 #[test]
 fn a_click_goes_before_what_waits() {
     let mut t = Two::new(GAMES, GAMES);
+    t.by_itself();
     save(&t.desk, "quest", "slot.sav", "one");
     let (from, quest, racer) = (pc(&t.lap).id, id(&t.lap, QUEST), id(&t.lap, "Racer"));
+    t.lap.take_from(from, true);
     let there = id(&t.desk, QUEST);
     let pair = Pair { pc: from, here: quest, there, one: false, by: By::News, again: 0 };
     t.lap.sharing.exchanges.add(Todo::Get(pair));
