@@ -383,7 +383,11 @@ impl AppState {
         let Some(start) = &self.sharing.before_play.start else { return };
         let (id, stage) = (start.id, start.stage.clone());
         // (Being put in their place: that ends in a moment, and then the game starts, unless it isn't to any more.)
-        if *answer != Answer::Cancel && self.sharing.exchanges.taking_for(id).is_some() {
+        let swaps = match answer {
+            Answer::Play => !self.sharing.exchanges.keep_from_swapping(id),
+            _ => self.sharing.exchanges.taking_for(id).is_some(),
+        };
+        if swaps && *answer != Answer::Cancel {
             return;
         }
         match (answer, stage) {

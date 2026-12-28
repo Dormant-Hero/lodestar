@@ -22,7 +22,7 @@ use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
 /// Which games' saves to get.
@@ -81,8 +81,41 @@ struct Taking {
     asked: bool,
     /// The other PC was putting saves in their place too.
     busy: Arc<AtomicBool>,
+    swap: Swap,
     /// The player wants no more of it: it isn't begun anew.
     last: bool,
+}
+
+/// Until the other PC has said that its saves are still the same, nothing here is replaced, and the player needn't
+/// wait for it: either the swap begins, or it never does.
+#[derive(Clone, Default)]
+struct Swap(Arc<AtomicU8>);
+
+impl Swap {
+    const BEGUN: u8 = 1;
+    const NEVER: u8 = 2;
+
+    /// It is `to` from now on, unless it is the other already.
+    fn settle(&self, to: u8) -> bool {
+        self.0.compare_exchange(0, to, SeqCst, SeqCst).map_or_else(|is| is == to, |_| true)
+    }
+
+    fn begin(&self) -> bool {
+        self.settle(Swap::BEGUN)
+    }
+
+    /// It isn't wanted any more. False: it has begun, and goes on to its end.
+    fn never(&self) -> bool {
+        self.settle(Swap::NEVER)
+    }
+
+    fn begun(&self) -> bool {
+        self.0.load(SeqCst) == Swap::BEGUN
+    }
+
+    fn wanted(&self) -> bool {
+        self.0.load(SeqCst) != Swap::NEVER
+    }
 }
 
 /// How a game's went.
@@ -242,6 +275,26 @@ impl Exchanges {
         self.stop_now(its);
     }
 
+    /// The saves of `game` aren't replaced from now on, whatever the other PC says. False: they are being replaced.
+    pub(super) fn keep_from_swapping(&self, game: GameId) -> bool {
+        match &self.now {
+            Some((p, Stage::Take(_, taking))) if p.here == game => taking.swap.never(),
+            _ => true,
+        }
+    }
+
+    /// The game whose saves are here whole and wait for the other PC's word, or are being put in their place.
+    #[cfg(test)]
+    pub(super) fn now_taking(&self) -> Option<GameId> {
+        self.now.as_ref().filter(|(_, s)| matches!(s, Stage::Take(..))).map(|(p, _)| p.here)
+    }
+
+    /// The other PC has said that its saves are still the same.
+    #[cfg(test)]
+    pub(super) fn swap_begins(&self) -> bool {
+        matches!(&self.now, Some((_, Stage::Take(_, taking))) if taking.swap.begin())
+    }
+
     /// Whether it is asked whose saves of `game` to use, this PC's or those of `pc`.
     pub(super) fn asks_whose(&self, pc: i64, game: GameId) -> bool {
         self.open.iter().any(|o| matches!(o, Open::Whose { .. }) && (o.pc(), o.game()) == (pc, game))
@@ -266,10 +319,11 @@ impl Exchanges {
 
     /// The saves of the game `id` are being replaced here, by those of this PC.
     pub fn taking_for(&self, id: GameId) -> Option<i64> {
-        self.now.as_ref().filter(|(p, s)| p.here == id && matches!(s, Stage::Take(..))).map(|(p, _)| p.pc)
+        let swaps = |s: &Stage| matches!(s, Stage::Take(_, taking) if taking.swap.begun());
+        self.now.as_ref().filter(|(p, s)| p.here == id && swaps(s)).map(|(p, _)| p.pc)
     }
 
-    /// Saves are being replaced here.
+    /// Saves are being replaced here, or will be once the other PC has said that its own are still the same.
     fn taking(&self) -> bool {
         matches!(&self.now, Some((_, Stage::Take(..))))
     }
@@ -310,6 +364,8 @@ impl Exchanges {
     /// End what is under way, if `it` names it. False: saves are being put in their place, which goes on to its end.
     fn stop_now(&mut self, it: impl Fn(&Pair) -> bool) -> bool {
         match self.now.take_if(|(p, _)| it(p)) {
+            // (Not begun: its worker changes nothing any more.)
+            Some((_, Stage::Take(_, taking))) if taking.swap.never() => remove(&taking.came),
             Some((pair, Stage::Take(rx, taking))) => {
                 self.now = Some((pair, Stage::Take(rx, Taking { last: true, ..taking })));
                 return false;
@@ -502,6 +558,20 @@ impl AppState {
         let (name, pc) = (self.name_of(id), self.pc_named(pc));
         self.notify(format!("{name}'s saves from {pc} are being put in place. Press Play again in a moment."));
         false
+    }
+
+    /// The game `id` starts now: saves that wait to be put in their place aren't. False: they are being put there, which
+    /// is said.
+    pub(crate) fn starts_with_these_saves(&mut self, id: GameId) -> bool {
+        if !self.sharing.exchanges.keep_from_swapping(id) {
+            return self.saves_launch_gate(id);
+        }
+        let its = |(p, s): &mut (Pair, Stage)| p.here == id && matches!(s, Stage::Take(..));
+        if let Some((pair, Stage::Take(_, taking))) = self.sharing.exchanges.now.take_if(its) {
+            remove(&taking.came);
+            self.went(&pair, Went::Not(why_not(No::Running, None)));
+        }
+        true
     }
 
     /// What both had of the game `id`, as long as it is still the game `there` on that PC.
@@ -1110,12 +1180,21 @@ impl AppState {
         }
         let (there, digest) = (pair.there, came.state.digest.clone());
         let busy = Arc::new(AtomicBool::new(false));
-        let taking = Taking { came: came.clone(), shown: shown.clone(), asked, busy: busy.clone(), last: false };
+        let swap = Swap::default();
+        let taking = Taking {
+            came: came.clone(),
+            shown: shown.clone(),
+            asked,
+            busy: busy.clone(),
+            swap: swap.clone(),
+            last: false,
+        };
         let ready: Ready = Arc::new(move || {
-            asker.still(there, &digest).map_err(|not| {
+            asker.still(there, &digest, &|| swap.wanted()).map_err(|not| {
                 busy.store(not == Not::No(No::Busy), Relaxed);
                 not_line(&not, &name)
-            })
+            })?;
+            if swap.begin() { Ok(()) } else { Err("It isn't wanted any more.".into()) }
         });
         let rx = self.ask_worker(pair.here, |reply| What::Take { came, shown, asked, ready, reply });
         self.sharing.exchanges.now = Some((pair, Stage::Take(rx, taking)));
@@ -1123,7 +1202,7 @@ impl AppState {
 
     fn taken(&mut self, mut pair: Pair, taking: Taking, said: Result<Taken, Cant>) {
         pair.again += 1;
-        let Taking { came, shown, asked, busy, last } = taking;
+        let Taking { came, shown, asked, busy, last, .. } = taking;
         let again = !last && pair.again <= AGAIN_MOST;
         if said.is_err() && busy.load(Relaxed) && again {
             return self.sharing.exchanges.todo.push_back(Todo::Take(pair, Box::new(came), shown, asked));

@@ -1,6 +1,6 @@
 use super::super::by_itself::tests::{QUEST, news, stands};
 use super::super::saves::Which;
-use super::super::saves::tests::{GAMES, Two, id, pc, read, save};
+use super::super::saves::tests::{GAMES, Two, id, pc, read, save, went};
 use super::*;
 use crate::config::OneGameAtATime;
 
@@ -248,7 +248,9 @@ fn cancel_counts_while_the_saves_are_put_in_their_place() {
     t.lap.take_from(from, true);
     on_desk(&t, "one");
     play(&mut t.lap, QUEST);
-    assert!(t.until(|t| t.lap.sharing.exchanges.taking_for(quest).is_some()));
+    ready_here(&mut t);
+    assert!(t.lap.sharing.exchanges.swap_begins());
+    assert_eq!(t.lap.sharing.exchanges.taking_for(quest), Some(from));
     // (Only that one: there is nothing to go on without.)
     t.lap.answer_before_play(&Answer::Play);
     assert!(t.lap.before_play_question().is_some_and(|q| q.busy && q.first() == Answer::Cancel));
@@ -257,6 +259,78 @@ fn cancel_counts_while_the_saves_are_put_in_their_place() {
     t.settle();
     t.for_a_while(Duration::from_millis(200));
     assert_eq!((starts(&mut t.lap, QUEST), has(&t.lap).as_deref()), (0, Some("one")));
+}
+
+/// They came whole, and are only put in their place once the desktop says that its own are the same: it doesn't.
+fn ready_here(t: &mut Two) {
+    let quest = id(&t.lap, QUEST);
+    assert!(t.until(|t| t.lap.sharing.exchanges.now_taking() == Some(quest)));
+}
+
+/// Go on for so long with a desktop that went to sleep.
+fn desk_sleeps(t: &mut Two, long: Duration) {
+    let begun = Instant::now();
+    while begun.elapsed() < long {
+        t.lap.poll_saves();
+        t.lap.poll_sharing();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The other PC goes to sleep when they are all here: "Play now" starts the game at once, with what is here.
+#[test]
+fn a_pc_that_falls_asleep_at_the_end_holds_nothing_up() {
+    let mut t = two();
+    let from = pc(&t.lap).id;
+    t.lap.take_from(from, true);
+    on_desk(&t, "one");
+    play(&mut t.lap, QUEST);
+    ready_here(&mut t);
+    desk_sleeps(&mut t, Duration::from_millis(300));
+    let q = t.lap.before_play_question().unwrap();
+    assert!(q.busy && q.title.starts_with("Getting the saves") && q.answers == [("Play now".into(), Answer::Play)]);
+    t.lap.answer_before_play(&Answer::Play);
+    let quest = id(&t.lap, QUEST);
+    assert_eq!(t.lap.library.get(quest).unwrap().play_count, 1);
+    // It wakes, and says yes.
+    t.for_a_while(Duration::from_millis(500));
+    assert_eq!(has(&t.lap), None, "nothing comes while it runs");
+    t.lap.launcher.pretend_ended(quest);
+    assert!(t.until(|t| has(&t.lap).as_deref() == Some("one")), "{}", stands(&t.lap));
+}
+
+/// Play while saves that came by themselves wait for that word: the start waits too, instead of being refused.
+#[test]
+fn play_waits_for_saves_that_are_nearly_in_their_place() {
+    let mut t = two();
+    let (from, quest) = (pc(&t.lap).id, id(&t.lap, QUEST));
+    t.lap.take_from(from, true);
+    on_desk(&t, "one");
+    let pair = Pair { pc: from, here: quest, there: id(&t.desk, QUEST), one: false, by: By::News, again: 0 };
+    t.lap.sharing.exchanges.add(Todo::Get(pair));
+    ready_here(&mut t);
+    play(&mut t.lap, QUEST);
+    desk_sleeps(&mut t, Duration::from_millis(50));
+    assert!(t.lap.before_play_question().is_some_and(|q| q.busy && q.first() == Answer::Cancel));
+    assert_eq!(starts(&mut t.lap, QUEST), 0);
+    assert!(t.until(|t| t.lap.sharing.before_play.start.is_none()));
+    assert_eq!((starts(&mut t.lap, QUEST), has(&t.lap).as_deref()), (1, Some("one")));
+}
+
+/// The same with saves that the player clicked for, and the switch off: the game starts, and they stay away.
+#[test]
+fn a_start_ends_a_click_that_waits_for_the_other_pc() {
+    let mut t = Two::new(GAMES, GAMES);
+    can_start(&mut t.lap);
+    let (from, quest) = (pc(&t.lap).id, id(&t.lap, QUEST));
+    on_desk(&t, "one");
+    t.lap.get_saves(from, Which::Game(quest));
+    ready_here(&mut t);
+    play(&mut t.lap, QUEST);
+    assert_eq!(t.lap.library.get(quest).unwrap().play_count, 1);
+    t.for_a_while(Duration::from_millis(500));
+    assert_eq!(has(&t.lap), None);
+    assert_eq!(went(&t.lap), [(QUEST.to_string(), Went::Not("Close it on this PC first.".into()))]);
 }
 
 /// They come already as Play is pressed: the start waits for them, and that PC isn't said to be away.
