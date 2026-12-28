@@ -1171,10 +1171,14 @@ fn a_game_that_saved_since_doesnt_keep_the_others_half_restored() {
             continue;
         }
         put(&f.saves.join("two/b"), b"played");
+        let two = |all: BTreeMap<PathBuf, Vec<u8>>| -> Vec<_> {
+            all.into_iter().filter(|(p, _)| p.starts_with("two")).collect()
+        };
+        let left = two(snapshot(&f.saves));
         let r = recover(&f.journal, &|_| Ok(())).unwrap();
         assert!(r.settled && r.played_since && r.in_part && r.unknown.is_empty(), "{p:?} {r:?}");
         assert!(r.message().contains("others put back as they were"), "{}", r.message());
-        assert_eq!(fs::read(f.saves.join("two/b")).unwrap(), b"played");
+        assert_eq!(two(snapshot(&f.saves)), left, "{p:?}: also without a file the game went on without");
         let others = |all: BTreeMap<PathBuf, Vec<u8>>| -> Vec<_> {
             all.into_iter().filter(|(p, _)| !p.starts_with("two")).collect()
         };

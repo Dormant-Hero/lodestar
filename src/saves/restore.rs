@@ -689,12 +689,14 @@ fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Resul
                 for e in left {
                     match walk::kind_of(&e.aside) {
                         FsKind::Missing => {}
+                        // (There it would be one more file of the save the game went on without. The undo backup
+                        // has it.)
+                        _ if r.lost.is_none() && j.set(e).is_some() && is_held(e) => {}
                         _ if walk::kind_of(&e.dest) == FsKind::Missing
                             && put_back(&e.aside, &e.dest, &roots).is_ok() =>
                         {
                             r.put_back += 1
                         }
-                        // (There it would be one more file of the save. The undo backup has it.)
                         _ if j.set(e).is_some() && is_held(e) => {}
                         _ => match keep_aside(e, &roots) {
                             Some(kept) => r.unknown.push(kept),
