@@ -25,6 +25,8 @@ pub struct Backup {
     pub path: PathBuf,
     pub game: GameRef,
     pub created: i64,
+    /// What the clock said then (`Index::clock`), mostly the same.
+    pub clock: i64,
     pub kind: Kind,
     /// The zip's size on disk.
     pub size: u64,
@@ -114,6 +116,7 @@ impl Backup {
             path,
             game: idx.game.clone(),
             created: idx.created,
+            clock: idx.clock.unwrap_or(idx.created),
             kind: idx.kind,
             size,
             files: idx.files.len(),
@@ -816,10 +819,10 @@ const FROM_PCS_DAYS: i64 = 30;
 /// are old, and each week's newest stays (a run of bad saves can't push out the last good ones) as long as they all
 /// together are within `most`, the player's own limit.
 fn old_from_other_pcs(list: &[Backup], now: i64, most: Option<u64>) -> Vec<Backup> {
-    let week = |b: &Backup| b.created.div_euclid(7 * 86_400);
+    let week = |b: &Backup| b.clock.div_euclid(7 * 86_400);
     let ours: Vec<&Backup> = list.iter().filter(|b| b.may_go).collect();
     let goes = |(i, b): &(usize, &&Backup)| {
-        let old = now.saturating_sub(b.created) > FROM_PCS_DAYS * 86_400;
+        let old = now.saturating_sub(b.clock) > FROM_PCS_DAYS * 86_400;
         let so_far: u64 = ours[..=*i].iter().map(|b| b.size).sum();
         let spare = ours[..*i].iter().any(|x| week(x) == week(b)) || most.is_some_and(|m| so_far > m);
         *i >= FROM_PCS_KEPT && old && spare
@@ -834,7 +837,7 @@ pub const FROM_PCS_MOST: u64 = 5 * 1024 * 1024 * 1024;
 /// all but the last ones and each week's newest (also its newest without a folder that couldn't be read). By their
 /// order alone, whatever the clock says now.
 fn spare_from_other_pcs(list: &[Backup]) -> Vec<Backup> {
-    let week = |b: &Backup| b.created.div_euclid(7 * 86_400);
+    let week = |b: &Backup| b.clock.div_euclid(7 * 86_400);
     let ours: Vec<&Backup> = list.iter().filter(|b| b.may_go).collect();
     let newest = |i: usize, whole: bool| {
         !ours[..i].iter().any(|x| week(x) == week(ours[i]) && !(whole && x.partial)) && !(whole && ours[i].partial)
@@ -1686,6 +1689,28 @@ mod tests {
         enforce(&f.folder, None, &at_most(1), std::slice::from_ref(&made), 600 * DAY);
         assert_eq!(there(&all), [false, false, true, true, true, true, true]);
         assert!(made.exists() && same_week.exists());
+    }
+
+    /// The clock was far ahead once: all copies since are dated after that one, and yet each is of its own week.
+    #[test]
+    fn copies_dated_after_a_wrong_clock_keep_their_weeks() {
+        let f = folder();
+        let ahead = 40_000 * DAY;
+        let made: Vec<PathBuf> = (0..10).map(|n| copy(&f, ahead + n, Some(false))).collect();
+        let read = &list_all(&f.folder, &Split::default())[0];
+        let today = crate::model::now_unix();
+        assert!(read.iter().all(|b| b.created >= ahead && (today - 600..=today).contains(&b.clock)));
+        // One each week, the oldest last.
+        let weekly = |n: usize, b: &Backup| Backup { clock: (900 - 7 * n as i64) * DAY, ..b.clone() };
+        let list: Vec<Backup> = read.iter().enumerate().map(|(n, b)| weekly(n, b)).collect();
+        assert_eq!(spare_from_other_pcs(&list), []);
+        assert_eq!(old_from_other_pcs(&list, 901 * DAY, None), []);
+        // All of one week: the last five stay, and only the clock says which are old.
+        let same = |days: i64| list.iter().map(|b| Backup { clock: days * DAY, ..b.clone() }).collect::<Vec<_>>();
+        let of = |v: Vec<Backup>| v.into_iter().map(|b| b.path).collect::<Vec<_>>();
+        assert_eq!(of(spare_from_other_pcs(&same(900))), made[..5]);
+        assert_eq!(of(old_from_other_pcs(&same(900), 901 * DAY, None)).len(), 0);
+        assert_eq!(of(old_from_other_pcs(&same(900), 931 * DAY, None)).len(), 5);
     }
 
     #[test]

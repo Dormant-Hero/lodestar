@@ -175,6 +175,10 @@ pub struct Index {
     /// The copy kept when saves of another PC came (`received`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub other_pc: Option<OtherPc>,
+    /// What the clock said when it was made, if it is dated later than that: such a copy comes after the game's newest
+    /// backup, whatever the clock said then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<i64>,
 }
 
 /// The saves that were here when those of another PC were put in their place.
@@ -410,6 +414,7 @@ fn write_zip<W: Write + Seek>(w: W, plan: &Plan, about: &About) -> Result<Index,
         store_name: about.store_name.clone(),
         partial: about.partial,
         other_pc: about.other_pc.clone(),
+        clock: about.other_pc.as_ref().map(|_| crate::model::now_unix()).filter(|now| *now < plan.created),
     };
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     zip.start_file(README_NAME, opts).map_err(zerr)?;

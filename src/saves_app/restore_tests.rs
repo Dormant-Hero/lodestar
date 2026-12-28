@@ -274,6 +274,7 @@ fn an_earlier_backup_of_about_the_same_size_is_not_named() {
         path: path.into(),
         game: Default::default(),
         created,
+        clock: created,
         kind: Kind::AfterPlay,
         size: bytes,
         files: 1,
