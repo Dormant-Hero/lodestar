@@ -87,6 +87,33 @@ fn only_that_file_and_only_a_card() {
     assert_eq!(Guard::of(&rom).refuses(&file), Some(Refused::GameFile));
 }
 
+/// A card that is a folder: what is on it, and nothing beside it. A file there may be called anything.
+#[test]
+fn only_what_is_on_a_folder_card() {
+    let (h, e, file) = setup();
+    std::fs::remove_file(&file).unwrap();
+    foldercard::tests::card(&file, "q1", "r1");
+    let g = Guard::of(&e);
+    let on = |rel: &str| g.refuses(&write(&file.join(rel), b"x"));
+    for ok in ["_pcsx2_superblock", "BASLUS-12345QUEST/save", "BASLUS-12345QUEST/setup.ini", "BASLUS-12345QUEST/a.iso"]
+    {
+        assert_eq!(on(ok), None, "{ok}");
+    }
+    assert_eq!(on("BASLUS-12345QUEST/prod.keys"), Some(Refused::Private));
+    for no in ["notes.txt", "_pcsx2_deleted_BASLUS-1OLD/save", "../Mcd002.ps2/BASLUS-12345QUEST/save"] {
+        assert_eq!(on(no), Some(Refused::NotTheCard), "{no}");
+    }
+    assert_eq!(g.refuses(&file), Some(Refused::NotPlain), "not the folder itself as a file");
+    let game = file.join("BASLUS-12345QUEST/save");
+    let rom = crate::model::Game { emu: Some(EmuRef { rom: game.clone(), ..Default::default() }), ..h.game.clone() };
+    let e = EmuGame { roms: Some(Arc::new(Roms::of([&rom]))), ..e };
+    assert_eq!(Guard::of(&e).refuses(&game), Some(Refused::GameFile));
+    // … and then nothing of the card is backed up, rather than a part of it.
+    let mut found = crate::saves::walk::Found::default();
+    e.find(&e.saves(&[]), &[], &mut found);
+    assert!(found.roots.is_empty() && found.unread == [file.clone()], "{found:?}");
+}
+
 #[test]
 fn where_a_backup_goes() {
     let (h, e, file) = setup();
@@ -104,4 +131,17 @@ fn where_a_backup_goes() {
     assert!(s.place(&h.home.join("elsewhere"), &["Mcd001.ps2".into(), "x".into()], &[CORE.into()]).is_err());
     let none = EmuGame { reg: None, ..e };
     assert_eq!(none.saves(&[]).unplaced, Some(Unplaced::NotLooked));
+}
+
+/// A backup is of a card's file or of a card's folder, and nothing else is in it.
+#[test]
+fn which_kind_of_card_a_backup_is_of() {
+    let of = |files: &[&str]| Kept::of(Path::new("Mcd001.ps2"), &files.iter().map(PathBuf::from).collect::<Vec<_>>());
+    assert_eq!(of(&["Mcd001.ps2"]), Some(Kept::File));
+    let whole = ["Mcd001.ps2/_pcsx2_superblock", "Mcd001.ps2/BASLUS-12345QUEST/save"];
+    assert_eq!(of(&whole), Some(Kept::Folder));
+    for more in ["Mcd002.ps2", "Mcd002.ps2/BASLUS-12345QUEST/save", "Mcd001.ps2/notes.txt", "Mcd001.ps2"] {
+        assert_eq!(of(&[whole[0], whole[1], more]), None, "{more}");
+    }
+    assert_eq!((of(&[]), of(&["Mcd002.ps2"])), (None, None));
 }

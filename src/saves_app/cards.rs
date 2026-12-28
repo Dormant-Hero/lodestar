@@ -4,9 +4,10 @@
 
 use super::*;
 use crate::emulation::registry::{self, Registry};
+use crate::saves::archive::{FileRec, Index};
 use crate::saves::emu::pcsx2::{self, CardFile, On};
 use crate::saves::emu::ps2card::{self, Compared, Save};
-use crate::saves::emu::{Unplaced, card};
+use crate::saves::emu::{Unplaced, card, foldercard};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -23,7 +24,7 @@ pub struct Card {
     pub games: Vec<String>,
     /// … their numbers.
     serials: HashSet<String>,
-    /// When its file was last written (Unix seconds).
+    /// When it was last written (Unix seconds).
     written: Option<i64>,
 }
 
@@ -31,10 +32,6 @@ impl Card {
     /// There is something on it to back up. (One it was wiped on since isn't: its backups stay the newest.)
     fn to_back_up(&self) -> bool {
         matches!(&self.on, On::Saves(v) if ps2card::has_games(v))
-    }
-
-    fn is_folder(&self) -> bool {
-        matches!(self.on, On::Folder(_))
     }
 }
 
@@ -46,6 +43,8 @@ type Answer = Result<Changes, Blind>;
 enum Blind {
     Backup,
     Card,
+    /// The backup is of a card kept this way, the one here is kept the other way.
+    Other(card::Kept),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -60,6 +59,12 @@ struct Changes {
     same: bool,
     /// No game's saves are on it now.
     empty: bool,
+    /// Games would see the backup's card as one that isn't formatted.
+    unformatted: bool,
+    /// They see the card here as one now, and wouldn't then.
+    mends: bool,
+    /// The games whose saves in the backup look half written.
+    broken: Vec<String>,
     /// Each game in the backup, to be put back alone.
     games: Vec<InBackup>,
 }
@@ -73,6 +78,8 @@ pub struct InBackup {
     pub now: Now,
     /// The card has a save of it that isn't in the backup: that one stays.
     more: bool,
+    /// Its saves in the backup look half written.
+    broken: bool,
 }
 
 /// How a game's saves on the card are to those in the backup.
@@ -113,7 +120,7 @@ pub struct Question<'a> {
     pub text: String,
     /// The games to choose from, beside the whole card. Empty: there is no choice.
     pub of: &'a [InBackup],
-    /// What Restore puts back. None: that is still to be chosen, or looked up.
+    /// What Restore puts back. None: that is still to be chosen, or looked up, or it can't go back.
     pub pick: Option<Pick>,
 }
 
@@ -124,6 +131,8 @@ pub const WHOLE_CARD_HELP: &str = "Every game goes back";
 pub const WHAT: &str = "What do you want to restore?";
 /// Said while nothing is chosen.
 pub const CHOOSE: &str = "Choose one game, or the whole card";
+/// … and when there is nothing to choose, as the question says.
+pub const CANNOT: &str = "This backup can't go onto this card";
 
 #[derive(Default)]
 pub struct Cards {
@@ -154,21 +163,14 @@ pub fn is_card_id(id: GameId) -> bool {
 const NOT_MANY: &str = "Memory cards aren't restored here, as each holds many games' saves: pick one on the Save \
                         backups page to restore it.";
 /// Said over the cards on the Save backups page.
-pub const ABOUT: &str = "Each card holds many games' saves in one file, so it is backed up whole. From a backup you can \
-                         restore one game, or the whole card.";
+pub const ABOUT: &str = "Each card holds many games' saves, so it is backed up whole. From a backup you can restore one \
+                         game, or the whole card.";
 /// Said of a card with no game's saves on it.
 pub const NOTHING: &str = "No game has saves on it now.";
 
 /// Which games are on a card ([`AppState::card_games`]).
 pub fn on_line(games: &str) -> String {
     if games.starts_with("Lodestar") { format!("{games}.") } else { format!("Has saves of: {games}.") }
-}
-
-/// Said of the cards (`names`) that are kept as folders.
-pub fn folders_line(names: &[&str]) -> String {
-    let it = if names.len() == 1 { "it as a folder" } else { "them as folders" };
-    let names = names.join(", ");
-    format!("Not backed up: {names}. PCSX2 keeps {it}, and Lodestar can't back up that kind of card yet.")
 }
 
 /// "3 games and 1 memory card": what the Save backups page has backups of.
@@ -199,13 +201,18 @@ pub fn ask_line(name: &str, created: i64) -> String {
     format!("{name} goes back to the backup of {}.", crate::saves::store::when_in_text(created))
 }
 
-/// Said of backups (under `key`) whose card isn't here (any more). `can`: they can go onto another.
-pub fn not_here(key: &str, can: bool) -> String {
+/// Said of the backups `e` whose card isn't here (any more). `can`: they can go onto another.
+pub fn not_here(e: &BackedUp, can: bool) -> String {
     let here = "Lodestar finds no such card on this computer now.";
-    match card::file_name(key).filter(|_| !can) {
+    // (PCSX2 makes either kind, and one never goes onto the other.)
+    let kind = match e.latest() {
+        Some(b) if b.files > 1 => " that is a folder",
+        _ => " that is a file, not a folder",
+    };
+    match card::file_name(&e.key).filter(|_| !can) {
         Some(f) => format!(
-            "{here} To restore it, make a card called {f} in PCSX2, then open this page again. If a damaged {f} is \
-             there, move it away first."
+            "{here} To restore it, make a card called {f}{kind} in PCSX2, then open this page again. If a damaged {f} \
+             is there, move it away first."
         ),
         None => here.into(),
     }
@@ -213,6 +220,7 @@ pub fn not_here(key: &str, can: bool) -> String {
 
 /// In the question before a card is restored.
 const WHOLE: &str = "This puts the whole card back, with every game on it, not only one.";
+const MENDS: &str = "Games see the card here as one that isn't formatted. This puts that right.";
 const UNDO: &str = "The card as it is now is backed up first, so you can undo this.";
 
 /// Where a game that saves on memory cards has its saves.
@@ -222,8 +230,6 @@ pub enum OnCard {
     These(Vec<CardRef>),
     /// On one of these, as far as Lodestar can tell (none: nothing was saved on one yet).
     Some(Vec<CardRef>),
-    /// On a card that is kept as a folder.
-    Folder,
 }
 
 /// A card, as a game's page names it.
@@ -243,7 +249,6 @@ impl OnCard {
     pub fn cards(&self) -> &[CardRef] {
         match self {
             OnCard::These(v) | OnCard::Some(v) => v,
-            OnCard::Folder => &[],
         }
     }
 
@@ -253,11 +258,6 @@ impl OnCard {
             None => "not backed up yet".to_string(),
         };
         match self {
-            OnCard::Folder => {
-                "Its saves are on a memory card that PCSX2 keeps as a folder. Lodestar can't back those up \
-                               yet."
-                    .into()
-            }
             OnCard::Some(v) if v.is_empty() => {
                 "Games in PCSX2 save on its memory cards. Lodestar found no saves on one yet.".into()
             }
@@ -334,9 +334,9 @@ fn games_of(saves: &[Save], names: &HashMap<String, String>) -> Vec<(String, Vec
 }
 
 /// The games in a backup of the card, as they are to those on it now.
-fn in_backup(then: &[Save], now: &[Save], names: &HashMap<String, String>) -> Vec<InBackup> {
+fn in_backup(then: &Saved, now: &[Save], names: &HashMap<String, String>) -> Vec<InBackup> {
     let on_card = games_of(now, names);
-    let same = |f: &String| then.iter().find(|s| s.folder == *f) == now.iter().find(|s| s.folder == *f);
+    let same = |f: &String| then.saves.iter().find(|s| s.folder == *f) == now.iter().find(|s| s.folder == *f);
     let of = |(name, folders): (String, Vec<String>)| {
         let here = on_card.iter().find(|(n, _)| *n == name).map(|(_, f)| f.as_slice()).unwrap_or_default();
         let state = match here {
@@ -345,9 +345,10 @@ fn in_backup(then: &[Save], now: &[Save], names: &HashMap<String, String>) -> Ve
             _ => Now::Changed,
         };
         let more = here.iter().any(|f| !folders.contains(f));
-        InBackup { name, folders, now: state, more }
+        let broken = folders.iter().any(|f| then.damage.saves.contains(f));
+        InBackup { name, folders, now: state, more, broken }
     };
-    games_of(then, names).into_iter().map(of).collect()
+    games_of(&then.saves, names).into_iter().map(of).collect()
 }
 
 /// The cards here: reads PCSX2's settings and each card's list of saves.
@@ -355,11 +356,10 @@ fn look(reg: &Registry, titles: &Titles) -> Vec<Card> {
     let found = |c: CardFile| {
         let folders: Vec<&str> = match &c.on {
             On::Saves(v) => v.iter().flatten().map(|s| s.folder.as_str()).collect(),
-            On::Folder(v) => v.iter().map(String::as_str).collect(),
             On::Nothing => vec![],
         };
         let serials = folders.iter().filter_map(|f| ps2card::serial(f)).map(crate::emulation::romdb::norm_serial);
-        let written = std::fs::metadata(&c.path).and_then(|m| m.modified()).ok();
+        let written = card::written(&c.path);
         let written = written.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
         Card {
             written,
@@ -372,10 +372,39 @@ fn look(reg: &Registry, titles: &Titles) -> Vec<Card> {
     pcsx2::cards(reg).into_iter().map(found).collect()
 }
 
-/// The saves on the card in the backup at `path`.
-fn saves_in(path: &Path) -> Option<Vec<Save>> {
+/// The card in a backup.
+struct Saved {
+    kept: card::Kept,
+    saves: Vec<Save>,
+    /// What of it looks half written (known only of one that is a folder).
+    damage: foldercard::Damage,
+    /// It has the card's own first block.
+    block: bool,
+}
+
+/// The card in the backup at `path`, to go to `card`. None: which saves are on it can't be told.
+fn saved_in(path: &Path, card: &Path) -> Option<Saved> {
     let mut zip = crate::saves::archive::Reader::open(path).ok()?;
     let index = zip.index().ok()?;
+    if foldercard::in_backup(card, &index).is_some() {
+        let rel = |f: &FileRec| Some(Path::new(&f.rel).strip_prefix(card.file_name()?).ok()?.to_path_buf());
+        let files: Vec<(PathBuf, &FileRec)> = index.files.iter().filter_map(|f| Some((rel(f)?, f))).collect();
+        let saves = foldercard::saves(files.iter().map(|(rel, f)| (rel.as_path(), f.size, f.sha256.as_str())));
+        let read = |rel: &Path| {
+            let (_, f) = files.iter().find(|(r, f)| r == rel && f.size <= foldercard::MAX_NOTE)?;
+            let mut out = vec![];
+            zip.extract(f, &mut out).ok().map(|_| out)
+        };
+        let places: Vec<PathBuf> = files.iter().map(|(rel, _)| rel.clone()).collect();
+        let (damage, block) = (foldercard::damage(&places, read), foldercard::has_block(&places));
+        return Some(Saved { kept: card::Kept::Folder, saves, damage, block });
+    }
+    let saves = saves_in(&mut zip, &index)?;
+    Some(Saved { kept: card::Kept::File, saves, damage: Default::default(), block: true })
+}
+
+/// The saves on the card that is the one file of a backup.
+fn saves_in(zip: &mut crate::saves::archive::Reader, index: &Index) -> Option<Vec<Save>> {
     let [file] = index.files.as_slice() else { return None };
     if !ps2card::is_size(file.size) {
         return None;
@@ -391,8 +420,17 @@ fn saves_in(path: &Path) -> Option<Vec<Save>> {
 
 /// What a restore of `backup` over the card at `file` changes.
 fn changes(backup: &Path, file: &Path, titles: &Titles) -> Answer {
-    let then = saves_in(backup).ok_or(Blind::Backup)?;
+    let then = saved_in(backup, file).ok_or(Blind::Backup)?;
+    let here = card::Kept::here(file);
+    if here.is_some_and(|here| here != then.kept) {
+        return Err(Blind::Other(then.kept));
+    }
+    let folder = || {
+        let formatted = !foldercard::damage_here(file)?.card;
+        Ok::<_, std::io::Error>((foldercard::read(file)?, formatted))
+    };
     let (now, formatted) = match ps2card::read_file(file) {
+        _ if here == Some(card::Kept::Folder) => folder().map_err(|_| Blind::Card)?,
         Ok(ps2card::Card::Saves(v)) => (v.ok_or(Blind::Card)?, true),
         // (Only a whole card can go there.)
         Ok(ps2card::Card::Blank) => (vec![], false),
@@ -400,9 +438,13 @@ fn changes(backup: &Path, file: &Path, titles: &Titles) -> Answer {
         _ => return Err(Blind::Card),
     };
     // (Of both together: a game is called the same in the backup and on the card.)
-    let called = names_of(then.iter().chain(&now).map(|s| s.folder.as_str()), titles);
+    let called = names_of(then.saves.iter().chain(&now).map(|s| s.folder.as_str()), titles);
     let games = if formatted { in_backup(&then, &now, &called) } else { vec![] };
-    let same = then == now;
+    let Saved { saves: then, damage, block, .. } = then;
+    // (Without a first block in the backup, the one here stays.)
+    let unformatted = damage.card && (block || !formatted);
+    let mends = here.is_some() && !formatted && !unformatted;
+    let same = then == now && !mends;
     let empty = !now.iter().any(|s| !ps2card::is_system(&s.folder));
     let Compared { changed, new } = ps2card::compare(&then, &now);
     let gone = ps2card::compare(&now, &then).new;
@@ -414,7 +456,21 @@ fn changes(backup: &Path, file: &Path, titles: &Titles) -> Answer {
     let mut changed: Vec<String> = [names(&changed), more, less].concat();
     changed.sort_by_key(|n| n.to_lowercase());
     changed.dedup();
-    Ok(Changes { changed, new, back, same, empty, games })
+    let broken = then.iter().filter(|s| damage.saves.contains(&s.folder));
+    let broken = in_order(broken.filter_map(|s| called.get(&s.folder).cloned()));
+    Ok(Changes { changed, new, back, same, empty, games, unformatted, mends, broken })
+}
+
+/// How the card in the backup looks damaged. Empty: it doesn't.
+fn damage_line(c: &Changes) -> String {
+    let card = "This backup looks damaged: with the whole card put back, games would see an empty card that isn't \
+                formatted. One game's saves from it can still go onto a good card.";
+    let saves = |names: &str| format!("Saves in this backup look only half written: {names}.");
+    match (c.unformatted, c.broken.as_slice()) {
+        (true, _) => card.into(),
+        (_, []) => String::new(),
+        (_, broken) => saves(&broken.join(", ")),
+    }
 }
 
 /// What the question before a card is restored says. `c`: None while it is looked up.
@@ -428,10 +484,14 @@ fn question(c: Option<&Answer>) -> String {
                                      this backup, so it can't tell what changes."
             .to_string(),
         Some(Ok(Changes { empty: true, .. })) => {
-            return format!("{WHOLE}\n\nThere are no saves on the card here now.");
+            let damage = c.and_then(|c| c.as_ref().ok()).map(damage_line).unwrap_or_default();
+            let lines = [WHOLE, "There are no saves on the card here now.", &damage];
+            return lines.into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n\n");
         }
+        // (`card_question` says it, and nothing can be restored.)
+        Some(Err(Blind::Other(_))) => return String::new(),
         Some(Ok(Changes { same: true, .. })) => "Nothing on the card has changed since then.".into(),
-        Some(Ok(Changes { changed, new, back, .. })) => {
+        Some(Ok(Changes { changed, new, back, mends, .. })) => {
             // (Those to be gone are all named.)
             let lines = [
                 (
@@ -455,10 +515,12 @@ fn question(c: Option<&Answer>) -> String {
             ];
             let said = lines.into_iter().filter(|(v, ..)| !v.is_empty());
             let said = said.map(|(v, names, one, many)| format!("{}: {names}.", if v.len() == 1 { one } else { many }));
-            said.collect::<Vec<_>>().join("\n\n")
+            let mended = mends.then(|| MENDS.to_string());
+            mended.into_iter().chain(said).collect::<Vec<_>>().join("\n\n")
         }
     };
-    [WHOLE, &more, UNDO].into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n\n")
+    let damage = c.and_then(|c| c.as_ref().ok()).map(damage_line).unwrap_or_default();
+    [WHOLE, &more, &damage, UNDO].into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
 /// What the question before one game is put back says.
@@ -473,15 +535,25 @@ fn question_of_one(g: &InBackup, created: i64) -> String {
     };
     let more =
         if g.more { format!("A save of {name} on the card isn't in this backup. It stays.") } else { String::new() };
-    [first, state, more, UNDO.into()].into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n\n")
+    let broken = if g.broken {
+        format!("{name}'s saves in this backup look only half written. An older backup may have them whole.")
+    } else {
+        String::new()
+    };
+    [first, state, more, broken, UNDO.into()].into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
 #[cfg(test)]
 impl AppState {
     /// As if these games were known to be in this backup of a card, changed since.
     pub(crate) fn pretend_backup_of_card(&mut self, id: GameId, backup: &Path, games: &[&str]) {
-        let of =
-            |g: &&str| InBackup { name: g.to_string(), folders: vec![g.to_string()], now: Now::Changed, more: false };
+        let of = |g: &&str| InBackup {
+            name: g.to_string(),
+            folders: vec![g.to_string()],
+            now: Now::Changed,
+            more: false,
+            broken: false,
+        };
         let games = games.iter().map(of).collect();
         self.saves.cards.asked = Some((id, backup.to_path_buf(), Some(Ok(Changes { games, ..Default::default() }))));
         self.saves.cards.comparing = None;
@@ -521,7 +593,7 @@ impl AppState {
 
     /// The memory cards here, with or without something on them.
     pub(super) fn card_items(&self) -> impl Iterator<Item = &Game> {
-        self.saves.cards.all.iter().filter(|c| !c.is_folder()).map(|c| &c.game)
+        self.saves.cards.all.iter().map(|c| &c.game)
     }
 
     /// Those with something to back up.
@@ -542,11 +614,6 @@ impl AppState {
         // (Those that aren't here last.)
         cards.sort_by_cached_key(|c| (c.id.is_none(), c.name.to_lowercase()));
         (games, cards)
-    }
-
-    /// The names of the cards that are kept as folders, which aren't backed up.
-    pub fn folder_cards(&self) -> Vec<&str> {
-        self.saves.cards.all.iter().filter(|c| c.is_folder()).map(|c| c.game.name.as_str()).collect()
     }
 
     /// The memory cards with something on them and no backup yet.
@@ -704,10 +771,6 @@ impl AppState {
             return Some(OnCard::These(these));
         }
         let some: Vec<CardRef> = all.iter().filter(|c| c.to_back_up()).map(of).collect();
-        let folder = all.iter().filter(|c| c.is_folder());
-        if folder.clone().any(|c| has(&c)) || some.is_empty() && folder.count() > 0 {
-            return Some(OnCard::Folder);
-        }
         Some(OnCard::Some(some))
     }
 
@@ -750,6 +813,11 @@ impl AppState {
             let text = format!("Looking at which games are in the backup of {when}…");
             return Question { head: WHAT, text, of: &[], pick: None };
         };
+        if let Some(Err(Blind::Other(kept))) = self.saves.cards.asked.as_ref().and_then(|(_, _, a)| a.as_ref()) {
+            let file = self.card(id).and_then(|c| card::file(&c.game)?.file_name());
+            let text = kept.not_over(&file.unwrap_or_default().to_string_lossy());
+            return Question { head: ASK, text, of: &[], pick: None };
+        }
         let one = pick.and_then(Pick::game).and_then(|name| self.card_choice(id, backup, name));
         let name = self.card(id).map(|c| c.game.name.as_str()).unwrap_or_default();
         if let Some(g) = one {

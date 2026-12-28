@@ -114,7 +114,6 @@ impl DesktopUi {
         let pal = self.pal;
         let bold = self.fonts.bold.clone();
         let (entries, cards) = st.games_and_cards();
-        let folder_cards = !st.folder_cards().is_empty();
         let Some(page) = self.backups.as_mut() else { return };
         debug_hook(page, &entries, &cards, st);
         if page.sel.as_ref().is_none_or(|k| !entries.iter().chain(&cards).any(|e| &e.key == k)) {
@@ -139,7 +138,7 @@ impl DesktopUi {
                         });
                         ui.add_space(8.0);
                     });
-                } else if entries.is_empty() && cards.is_empty() && !folder_cards {
+                } else if entries.is_empty() && cards.is_empty() {
                     card(ui, &pal, |ui| {
                         empty_row(ui, "No backups yet. \"Back up all saves now\" makes the first ones.", false, &pal)
                     });
@@ -587,32 +586,21 @@ fn memory_cards(
     pal: &Pal,
     click: &mut Option<Click>,
 ) {
-    let folders = st.folder_cards();
-    let folders = (!folders.is_empty()).then(|| cards::folders_line(&folders));
-    if shown.is_empty() && folders.is_none() {
+    if shown.is_empty() {
         return;
     }
-    let say = |ui: &mut Ui, text: &str| {
-        ui.add(egui::Label::new(RichText::new(text).size(12.5).color(pal.dim)).wrap());
-        ui.add_space(4.0);
-    };
     group_title(ui, "MEMORY CARDS", pal);
     ui.add_space(2.0);
-    if !shown.is_empty() {
-        say(ui, cards::ABOUT);
-        card(ui, pal, |ui| {
-            for (i, e) in shown.iter().enumerate() {
-                if i > 0 {
-                    row_separator(ui, pal);
-                }
-                game_row(ui, st, page, e, busy, pal, click);
+    ui.add(egui::Label::new(RichText::new(cards::ABOUT).size(12.5).color(pal.dim)).wrap());
+    ui.add_space(4.0);
+    card(ui, pal, |ui| {
+        for (i, e) in shown.iter().enumerate() {
+            if i > 0 {
+                row_separator(ui, pal);
             }
-        });
-    }
-    if let Some(line) = folders {
-        ui.add_space(4.0);
-        say(ui, &line);
-    }
+            game_row(ui, st, page, e, busy, pal, click);
+        }
+    });
     ui.add_space(8.0);
     group_title(ui, "GAMES", pal);
     ui.add_space(4.0);
@@ -800,11 +788,8 @@ fn game_panel(
         (None, _) => {
             let can = !st.give_targets(&e.key).is_empty();
             let more = if can { " If you have it under another name, restore its saves to that game." } else { "" };
-            let line = if e.is_card() {
-                cards::not_here(&e.key, can)
-            } else {
-                format!("This game isn't in your library.{more}")
-            };
+            let line =
+                if e.is_card() { cards::not_here(e, can) } else { format!("This game isn't in your library.{more}") };
             let text = RichText::new(line).size(12.5).color(pal.dim);
             ui.add(egui::Label::new(text).wrap());
             if can {
@@ -1266,9 +1251,9 @@ fn ask(
     answer
 }
 
-/// Why Restore waits, while nothing of a memory card is picked.
+/// Why Restore waits, while nothing of a memory card is picked, or can be.
 pub(super) fn not_picked(q: Option<&Question>) -> Option<&'static str> {
-    q.is_some_and(|q| q.pick.is_none()).then_some(cards::CHOOSE)
+    q.filter(|q| q.pick.is_none()).map(|q| if q.of.is_empty() { cards::CANNOT } else { cards::CHOOSE })
 }
 
 /// The games in a card's backup and the whole card, one of which is picked. Some: another was.

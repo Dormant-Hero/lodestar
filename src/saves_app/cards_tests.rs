@@ -1,7 +1,7 @@
 //! Memory cards that many games save on, as `AppState` handles them. Made-up cards and games in a test home;
 //! no emulator is started.
 
-use super::cards::{Now, OnCard, Pick, WHAT, count_line, folders_line, is_card_id, names_of, not_here};
+use super::cards::{Now, OnCard, Pick, WHAT, count_line, is_card_id, names_of, not_here};
 use super::restore_tests::{World, put, world};
 use super::tests::settle;
 use super::*;
@@ -9,6 +9,7 @@ use crate::emulation::detect::InstallKind;
 use crate::emulation::registry::Registry;
 use crate::model::EmuRef;
 use crate::saves::emu::card;
+use crate::saves::emu::foldercard::tests::{card as folder_card, save as save_on};
 use crate::saves::emu::pcsx2::tests::pcsx2;
 use crate::saves::emu::ps2card::tests::{File, card as made_card};
 use crate::saves::rules::When;
@@ -343,10 +344,32 @@ fn a_game_page_says_which_card_has_its_saves() {
     assert_eq!(v.iter().map(|c| c.id).collect::<Vec<_>>(), [cards(&w)[0]], "it has no number: any may have them");
     // A card kept as a folder.
     std::fs::remove_file(w.home.join(CARDS).join("Mcd001.ps2")).unwrap();
-    put(&w.home.join(CARDS).join("Mcd001.ps2/_pcsx2_superblock"), b"x");
-    put(&w.home.join(CARDS).join("Mcd001.ps2/BASLUS-12345QUEST/save"), b"x");
+    folder_card(&w.home.join(CARDS).join("Mcd001.ps2"), "q1", "r1");
     looked(&mut w);
-    assert!(line(&mut w, 1).contains("keeps as a folder"));
+    assert!(line(&mut w, 1).starts_with("Its saves are on PCSX2 memory card 1, shared with 1 other game."));
+}
+
+#[test]
+fn a_card_kept_as_a_folder_is_backed_up_when_a_game_on_it_was_played() {
+    let mut w = setup(&[]);
+    let dir = w.home.join(CARDS).join("Mcd001.ps2");
+    folder_card(&dir, "q1", "r1");
+    looked(&mut w);
+    let id = cards(&w)[0];
+    assert_eq!(w.st.card_games(id, true).unwrap(), "Quest, Racer");
+    play(&mut w, 1);
+    assert_eq!(kinds(&mut w, id), [Kind::AfterPlay]);
+    // Only a save's own file changed, so the card's folder looks as it did.
+    put(&dir.join("BASLUS-12345QUEST/save"), b"q2");
+    play(&mut w, 1);
+    assert_eq!(kinds(&mut w, id).len(), 2);
+    play(&mut w, 1);
+    assert_eq!(kinds(&mut w, id).len(), 2, "nothing changed");
+    // Wiped: its backups stay the newest.
+    std::fs::remove_dir_all(dir.join("BASLUS-12345QUEST")).unwrap();
+    std::fs::remove_dir_all(dir.join("BESLES-54321RACER")).unwrap();
+    play(&mut w, 1);
+    assert_eq!(kinds(&mut w, id).len(), 2);
 }
 
 /// The same card in another install of PCSX2: its backups are found by the player's pick, and only a card with
@@ -370,8 +393,9 @@ fn backups_of_a_card_from_another_install() {
     assert_eq!(w.st.give_targets(&e.key), [ids[0]]);
     let said = w.st.given_note(ids[0], &e.latest().unwrap().path).unwrap();
     assert!(said.contains("name, ~/.config/PCSX2/memcards/Mcd001.ps2. It goes onto ~/.var/app/"), "{said}");
-    assert!(!not_here(&e.key, true).contains("make a card"));
-    assert!(not_here(&e.key, false).contains("make a card called Mcd001.ps2"));
+    assert!(!not_here(&e, true).contains("make a card"));
+    let said = not_here(&e, false);
+    assert!(said.contains("make a card called Mcd001.ps2 that is a file, not a folder"), "{said}");
     w.st.restore_to(ids[0], e.latest().unwrap().path.clone());
     settle(&mut w.st);
     assert!(std::fs::read(w.home.join(FLATPAK).join("Mcd001.ps2")).unwrap() == card_of(1, 1));
@@ -410,9 +434,6 @@ fn games_and_cards_are_counted_apart() {
     listed(&mut w);
     assert_eq!(line(&w), "1 memory card");
     assert_eq!(count_line(2, 1), "2 games and 1 memory card");
-    let one = folders_line(&["A"]);
-    assert!(one.contains("keeps it as a folder"), "{one}");
-    assert!(folders_line(&["A", "B"]).contains("A, B. PCSX2 keeps them as folders"));
     let failed = Outcome::Failed("disk".into());
     let all = [(1, "Quest".to_string(), failed.clone()), (id, "PCSX2 memory card 1".to_string(), failed.clone())];
     let said = summary(&[&failed, &failed], 0, 0, 2, &last_all(&all, |_| false));
@@ -592,4 +613,124 @@ fn a_blank_or_damaged_card_takes_only_the_whole_card() {
         assert!(q.of.is_empty() && q.pick == Some(Pick::Whole), "{}", q.text);
         assert_eq!(q.head, super::cards::ASK);
     }
+}
+
+/// A card kept as a folder, with one backup, and the place of the card.
+fn folder_backup() -> (World, GameId, PathBuf, PathBuf) {
+    let mut w = setup(&[]);
+    let dir = w.home.join(CARDS).join("Mcd001.ps2");
+    folder_card(&dir, "q1", "r1");
+    looked(&mut w);
+    let id = cards(&w)[0];
+    w.st.back_up_game_saves(id);
+    listed(&mut w);
+    let b = w.st.backups_of(id).remove(0).path;
+    (w, id, b, dir)
+}
+
+#[test]
+fn a_folder_cards_question_is_as_a_files() {
+    let (mut w, id, b, dir) = folder_backup();
+    let said = question(&mut w, id, &b);
+    assert!(said.contains("Nothing on the card has changed") && !said.contains("half written"), "{said}");
+    put(&dir.join("BASLUS-12345QUEST/save"), b"q2");
+    std::fs::remove_dir_all(dir.join("BESLES-54321RACER")).unwrap();
+    w.st.saves.newer = None;
+    save_on(&dir, "BASLUS-77777NEW", &[("save", "n")]);
+    let said = question(&mut w, id, &b);
+    assert!(said.contains("goes back too: Quest.") && said.contains("come back: Racer."), "{said}");
+    assert!(said.contains("gone from the card: BASLUS-77777NEW."), "{said}");
+    assert_eq!(w.st.newer_note(id, &b), None, "it doesn't stay beside the restored ones");
+    assert_eq!(choices(&w, id, &b), [("Quest".into(), Now::Changed), ("Racer".into(), Now::Gone)]);
+    w.st.restore_part(id, b.clone(), &Pick::Game("Racer".into()));
+    settle(&mut w.st);
+    let said = w.st.saves.restored.clone().unwrap().1.unwrap();
+    assert!(said.starts_with("Saves restored for Racer. Every other game"), "{said}");
+    question(&mut w, id, &b);
+    assert_eq!(choices(&w, id, &b), [("Quest".into(), Now::Changed), ("Racer".into(), Now::Same)]);
+    w.st.restore_part(id, b, &Pick::Whole);
+    settle(&mut w.st);
+    assert!(w.st.saves.restored.as_ref().unwrap().1.is_ok());
+    assert_eq!(std::fs::read(dir.join("BASLUS-12345QUEST/save")).unwrap(), b"q1");
+    assert!(!dir.join("BASLUS-77777NEW").exists());
+}
+
+/// A backup made of a card that was only half written says so, for the whole card and for the game.
+#[test]
+fn a_half_written_folder_card_is_told() {
+    let mut w = setup(&[]);
+    let dir = w.home.join(CARDS).join("Mcd001.ps2");
+    folder_card(&dir, "q1", "r1");
+    put(&dir.join("BASLUS-12345QUEST/_pcsx2_index"), b"$ROOT: {timeCr");
+    looked(&mut w);
+    let id = cards(&w)[0];
+    w.st.back_up_game_saves(id);
+    listed(&mut w);
+    let b = w.st.backups_of(id).remove(0).path;
+    let said = question(&mut w, id, &b);
+    assert!(said.contains("look only half written: Quest."), "{said}");
+    let of = |w: &World, name: &str| w.st.card_question(id, &b, 0, Some(&Pick::Game(name.into()))).text;
+    assert!(of(&w, "Quest").contains("look only half written") && !of(&w, "Racer").contains("half written"));
+    // Games would see an empty card.
+    put(&dir.join("_pcsx2_superblock"), b"");
+    w.st.back_up_game_saves(id);
+    listed(&mut w);
+    let bad = w.st.backups_of(id).into_iter().map(|b| b.path).find(|p| *p != b).unwrap();
+    let said = question(&mut w, id, &bad);
+    assert!(said.contains("This backup looks damaged"), "{said}");
+    // The card here is such a one: one game more on it would be of no use.
+    let q = w.st.card_question(id, &bad, 0, None);
+    assert!(q.of.is_empty() && q.pick == Some(Pick::Whole));
+}
+
+/// Games see a card without its first block, or with a broken one, as empty. The question goes by the one the card
+/// would have then.
+#[test]
+fn a_folder_card_without_its_first_block() {
+    let (mut w, id, whole, dir) = folder_backup();
+    let block = dir.join("_pcsx2_superblock");
+    let good = std::fs::read(&block).unwrap();
+    // The saves are the same, but the card is broken: the restore puts that right.
+    put(&block, b"");
+    let said = question(&mut w, id, &whole);
+    assert!(said.contains("This puts that right.") && !said.contains("Nothing on the card"), "{said}");
+    // A backup of a card without one says what games would see …
+    std::fs::remove_file(&block).unwrap();
+    w.st.back_up_game_saves(id);
+    listed(&mut w);
+    let without = w.st.backups_of(id).into_iter().map(|b| b.path).find(|p| *p != whole).unwrap();
+    w.st.saves.newer = None;
+    assert!(question(&mut w, id, &without).contains("This backup looks damaged"));
+    // … unless the card here has a good one, which stays.
+    put(&block, &good);
+    w.st.saves.newer = None;
+    let said = question(&mut w, id, &without);
+    assert!(!said.contains("looks damaged") && said.contains("Nothing on the card has changed"), "{said}");
+}
+
+#[test]
+fn what_to_do_without_a_folder_card() {
+    let (w, ..) = folder_backup();
+    let e = w.st.backed_up_games().remove(0);
+    let said = not_here(&e, false);
+    assert!(said.contains("make a card called Mcd001.ps2 that is a folder in PCSX2"), "{said}");
+}
+
+#[test]
+fn a_backup_of_a_card_kept_the_other_way_cant_be_restored() {
+    let (mut w, id, b, dir) = folder_backup();
+    std::fs::remove_dir_all(&dir).unwrap();
+    put(&dir, &card_of(1, 1));
+    w.st.count_newer(id, &b);
+    question(&mut w, id, &b);
+    for pick in [None, Some(&Pick::Whole), Some(&Pick::Game("Quest".into()))] {
+        let q = w.st.card_question(id, &b, 0, pick);
+        assert!(q.of.is_empty() && q.pick.is_none(), "{}", q.text);
+        assert!(q.text.contains("kept as a folder, and the card here is a file"), "{}", q.text);
+        assert!(q.text.contains("move or rename Mcd001.ps2"), "{}", q.text);
+    }
+    w.st.restore_part(id, b, &Pick::Whole);
+    settle(&mut w.st);
+    assert!(w.st.saves.restored.clone().unwrap().1.is_err());
+    assert!(std::fs::read(&dir).unwrap() == card_of(1, 1));
 }

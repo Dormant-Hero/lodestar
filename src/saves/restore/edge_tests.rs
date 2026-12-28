@@ -105,6 +105,7 @@ fn req<'a>(f: &'a F, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
         idle,
         now: 2_000,
         out: &[],
+        rest: None,
         other_pc: None,
     }
 }

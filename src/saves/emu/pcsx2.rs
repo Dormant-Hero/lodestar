@@ -1,5 +1,6 @@
 //! PCSX2's memory cards: which there are, by its settings and what is in its folder for them.
 
+use super::foldercard;
 use super::ps2card::{self, Card, Save};
 use crate::emulation::detect::Emulator;
 use crate::emulation::registry::Registry;
@@ -12,8 +13,6 @@ pub const ID: &str = "pcsx2";
 const MAX_FILE: u64 = 4 * 1024 * 1024;
 /// More files than this aren't looked at in one folder.
 const MAX_LISTED: usize = 1000;
-/// What a card kept as a folder has in it.
-const FOLDER_CARD: &str = "_pcsx2_superblock";
 
 /// Which card files its settings name. No other line is kept: they also hold a login.
 #[derive(Default)]
@@ -59,14 +58,12 @@ pub enum On {
     Saves(Option<Vec<Save>>),
     /// Nothing, or it isn't there (any more).
     Nothing,
-    /// It is a folder with a file for each save, which isn't backed up. Its saves' folders.
-    Folder(Vec<String>),
 }
 
 /// A memory card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardFile {
-    /// Links followed.
+    /// Its file, or its folder. Links followed.
     pub path: PathBuf,
     /// "PCSX2 memory card 1", "PCSX2 memory card (Quest)".
     pub name: String,
@@ -77,11 +74,8 @@ pub struct CardFile {
 fn look(path: &Path) -> Option<On> {
     let Ok(m) = std::fs::symlink_metadata(path) else { return Some(On::Nothing) };
     if m.is_dir() {
-        let folders = std::fs::read_dir(path).ok().filter(|_| path.join(FOLDER_CARD).is_file())?;
-        let names = folders.flatten().take(MAX_LISTED).filter(|e| e.file_type().is_ok_and(|t| t.is_dir()));
-        let mut names: Vec<String> = names.map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-        names.sort();
-        return Some(On::Folder(names));
+        // (Which saves are there. What is in them isn't read for that.)
+        return foldercard::is_card(path).then(|| On::Saves(foldercard::names(path).ok()));
     }
     if !m.is_file() {
         return None;

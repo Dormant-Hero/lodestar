@@ -569,3 +569,271 @@ fn a_game_that_saves_on_a_card_says_so_to_another_pc() {
     let (h, ..) = card_home();
     assert_eq!(gather(&h.info(), &h.env(), None, &[], 1).err(), Some(No::OnCard));
 }
+
+/// Quest and Racer on a card kept as a folder, in place of [`card_home`]'s.
+fn folder_card_home() -> (Home, GameInfo, PathBuf) {
+    let (h, info, dir) = card_home();
+    fs::remove_file(&dir).unwrap();
+    crate::saves::emu::foldercard::tests::card(&dir, "q1", "r1");
+    (h, info, dir)
+}
+
+fn back_up_card(h: &Home, card: &GameInfo) -> Outcome {
+    let got = job(h, Job::Backup { games: vec![card.clone()], kind: Kind::Manual, by_hand: true });
+    let of = |d| if let Done::BackedUp { mut results, .. } = d { Some(results.remove(0).2) } else { None };
+    got.into_iter().find_map(of).expect("a result")
+}
+
+fn card_backups(h: &Home, card: &GameInfo) -> Vec<store::Backup> {
+    store::list_game(&h.home.join("backups"), &card.game, &Default::default())
+}
+
+#[test]
+fn a_card_kept_as_a_folder_is_backed_up_whole_or_not_at_all() {
+    let (h, card, dir) = folder_card_home();
+    write(&dir.join("_pcsx2_deleted_BASLUS-1OLD/save"), b"gone");
+    write(&dir.join("notes.txt"), b"x");
+    assert!(matches!(back_up_card(&h, &card), Outcome::Made(_)));
+    let b = card_backups(&h, &card).remove(0).path;
+    let index = archive::verify(&b).unwrap();
+    let rels: Vec<&str> = index.files.iter().map(|f| f.rel.as_str()).collect();
+    assert_eq!(
+        rels,
+        [
+            "Mcd001.ps2/BADATA-SYSTEM/BXDATA-SYSTEM",
+            "Mcd001.ps2/BADATA-SYSTEM/_pcsx2_index",
+            "Mcd001.ps2/BASLUS-12345QUEST/_pcsx2_index",
+            "Mcd001.ps2/BASLUS-12345QUEST/icon.sys",
+            "Mcd001.ps2/BASLUS-12345QUEST/save",
+            "Mcd001.ps2/BESLES-54321RACER/_pcsx2_index",
+            "Mcd001.ps2/BESLES-54321RACER/save",
+            "Mcd001.ps2/_pcsx2_superblock",
+        ]
+    );
+    assert_eq!(index.roots.len(), 1);
+    assert_eq!(back_up_card(&h, &card), Outcome::Same);
+    // A link in it: nothing of the card, rather than a part.
+    write(&dir.join("BASLUS-12345QUEST/save"), b"q2");
+    std::os::unix::fs::symlink("/dev/null", dir.join("BASLUS-12345QUEST/link")).unwrap();
+    assert!(!matches!(back_up_card(&h, &card), Outcome::Made(_)));
+    assert_eq!(card_backups(&h, &card).len(), 1);
+    fs::remove_file(dir.join("BASLUS-12345QUEST/link")).unwrap();
+    assert!(matches!(back_up_card(&h, &card), Outcome::Made(_)));
+}
+
+/// Its files are read one after the other: one written meanwhile would make a card that never was.
+#[test]
+fn a_folder_card_written_to_while_it_is_copied_makes_no_backup() {
+    let (h, card, dir) = folder_card_home();
+    // `times`: how often a game saves right when a copy is made. (It is tried twice.)
+    let saves = |times: u8| {
+        let (new, mut n) = (dir.join("BASLUS-77777NEW"), 0);
+        BEFORE_WRITING.set(Some(Box::new(move || {
+            n += 1;
+            if n <= times {
+                write(&new.join(format!("save{n}")), b"x");
+            }
+        })));
+        let got = back_up_card(&h, &card);
+        BEFORE_WRITING.set(None);
+        got
+    };
+    assert_eq!(saves(2), Outcome::Failed("the memory card changed while it was copied".into()));
+    assert!(card_backups(&h, &card).is_empty());
+    fs::remove_file(dir.join("BASLUS-77777NEW/save1")).unwrap();
+    let got = saves(1);
+    assert!(matches!(got, Outcome::Made(_)), "{got:?}");
+    let index = archive::verify(&card_backups(&h, &card).remove(0).path).unwrap();
+    let new = index.files.iter().filter(|f| f.rel.starts_with("Mcd001.ps2/BASLUS-77777NEW/save"));
+    assert_eq!(new.count(), 2, "the second look has them all");
+}
+
+fn restore_card(h: &Home, card: &GameInfo, backup: &Path) -> Result<restore::Restored, String> {
+    let got = job(h, Job::Restore { game: card.clone(), backup: backup.into(), agreed: vec![] });
+    let of = |d| if let Done::Restored { result, .. } = d { Some(result) } else { None };
+    got.into_iter().find_map(of).expect("an answer")
+}
+
+use crate::saves::emu::foldercard::{list, sums, tests as made};
+
+/// The card is the backup's then: also what was saved since goes, and comes back with the copy made first.
+#[test]
+fn a_card_kept_as_a_folder_goes_back_whole() {
+    let (h, card, dir) = folder_card_home();
+    let beside = write(&dir.with_file_name("Mcd002.ps2"), b"another card");
+    let was = (sums(&dir).unwrap(), list(&dir).unwrap());
+    back_up_card(&h, &card);
+    let b = card_backups(&h, &card).remove(0).path;
+    // Quest saved on, Racer was deleted (as PCSX2 does it), two more were made.
+    made::save(&dir, made::QUEST, &[("icon.sys", "icon"), ("save", "q2"), ("more/deep", "x")]);
+    fs::rename(dir.join(made::RACER), dir.join(format!("_pcsx2_deleted_{}", made::RACER))).unwrap();
+    made::save(&dir, "BASLUS-77777NEW", &[("save", "n")]);
+    write(&dir.join("BASLUS-88888MORE/_pcsx2_meta/save"), b"x");
+    fs::create_dir_all(dir.join("BASLUS-88888MORE/empty")).unwrap();
+    write(&dir.join("notes.txt"), b"mine");
+    let since = sums(&dir).unwrap();
+    let r = restore_card(&h, &card, &b).unwrap();
+    assert_eq!((sums(&dir).unwrap(), list(&dir).unwrap()), was, "and no empty folder, which would be a broken save");
+    let deleted = dir.join(format!("_pcsx2_deleted_{}", made::RACER)).join("save");
+    assert_eq!((read(&deleted), read(&dir.join("notes.txt"))), ("r1".into(), "mine".into()));
+    assert_eq!(read(&beside), "another card");
+    assert_eq!(restore_card(&h, &card, &b).unwrap(), restore::Restored { same: true, ..Default::default() });
+    // The copy from before is a whole card too.
+    let undo = r.undo.expect("a copy");
+    restore_card(&h, &card, &undo).unwrap();
+    assert_eq!(sums(&dir).unwrap(), since);
+    // Gone altogether.
+    fs::remove_dir_all(&dir).unwrap();
+    restore_card(&h, &card, &b).unwrap();
+    assert_eq!(sums(&dir).unwrap(), was.0);
+}
+
+/// A backup of a card without its first block leaves the one here, and the copy made before is a whole card all the
+/// same. An empty save's folder goes also when nothing else is to do.
+#[test]
+fn the_copy_made_before_has_the_cards_first_block() {
+    let (h, card, dir) = folder_card_home();
+    let block = dir.join("_pcsx2_superblock");
+    fs::remove_file(&block).unwrap();
+    back_up_card(&h, &card);
+    let b = card_backups(&h, &card).remove(0).path;
+    write(&block, &made::superblock());
+    write(&dir.join(made::QUEST).join("save"), b"q2");
+    let undo = restore_card(&h, &card, &b).unwrap().undo.expect("a copy");
+    assert!(fs::read(&block).unwrap() == made::superblock());
+    let has = archive::verify(&undo).unwrap();
+    assert!(has.files.iter().any(|f| f.rel == "Mcd001.ps2/_pcsx2_superblock"));
+    fs::create_dir_all(dir.join("BASLUS-88888MORE/empty")).unwrap();
+    assert!(restore_card(&h, &card, &b).unwrap().same);
+    assert!(!dir.join("BASLUS-88888MORE").exists());
+}
+
+/// A restore was cut off and can't be finished yet, as a game runs: the card is part old and part new, so there is
+/// no backup of it meanwhile.
+#[test]
+fn a_card_half_restored_isnt_backed_up() {
+    let (h, card, dir) = folder_card_home();
+    back_up_card(&h, &card);
+    let b = card_backups(&h, &card).remove(0).path;
+    write(&dir.join(made::QUEST).join("save"), b"q2");
+    let journals = h.home.join("lodestar/data/save-backups");
+    restore::cut_off(&b, &h.home.join("backups"), &journals, &h.home);
+    let env = Env { data: h.home.join("lodestar/data"), ..h.env() };
+    let folder = h.home.join("other");
+    let mut made = vec![];
+    let mut now = || {
+        let (mut seen, mut unread) = (vec![], vec![]);
+        back_up_into(&card, &env, None, &folder, Kind::Manual, 1, &[], &mut made, &mut seen, &mut unread)
+    };
+    let got = now();
+    assert!(matches!(&got, Outcome::Failed(why) if why.contains("interrupted")), "{got:?}");
+    assert!(restore::recover(&journals, &|_| Ok(())).unwrap().settled);
+    assert!(matches!(now(), Outcome::Made(_)));
+}
+
+/// PCSX2 run by another file than the one Lodestar knows, and any program with one of the card's files open, also one
+/// the backup doesn't have: nothing goes back meanwhile.
+#[test]
+fn a_card_waits_for_whatever_may_write_to_it() {
+    let (h, card, dir) = folder_card_home();
+    back_up_card(&h, &card);
+    let b = card_backups(&h, &card).remove(0).path;
+    made::save(&dir, made::QUEST, &[("save", "q2")]);
+    let new = write(&dir.join("BASLUS-77777NEW/save"), b"n");
+    let was = sums(&dir).unwrap();
+    let exe = h.home.join("store/pcsx2-qt");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::copy("/bin/sleep", &exe).unwrap();
+    crate::test_support::chmod_exe(&exe);
+    let mut wrapped = std::process::Command::new(&exe);
+    wrapped.env("HOME", &h.home);
+    let mut other = std::process::Command::new("sleep");
+    other.stdin(fs::File::open(&new).unwrap());
+    for (mut c, what) in [(wrapped, "PCSX2"), (other, "a file of the card open")] {
+        let mut open = c.arg("60").spawn().unwrap();
+        let got = restore_card(&h, &card, &b);
+        open.kill().unwrap();
+        open.wait().unwrap();
+        assert!(got.as_ref().is_err_and(|e| e.contains("Close it first")), "{what}: {got:?}");
+        assert_eq!(sums(&dir).unwrap(), was, "{what}");
+    }
+    restore_card(&h, &card, &b).unwrap();
+}
+
+/// A card's file and a card's folder may have one name and place, and then one list of backups.
+#[test]
+fn a_card_of_one_kind_never_replaces_one_of_the_other() {
+    let (h, card, file) = card_home();
+    back_up_card(&h, &card);
+    let of_file = card_backups(&h, &card).remove(0).path;
+    let of_file = {
+        let to = of_file.with_file_name("2026-01-01_10-00-00.zip");
+        fs::rename(of_file, &to).unwrap();
+        to
+    };
+    fs::remove_file(&file).unwrap();
+    made::card(&file, "q1", "r1");
+    let was = sums(&file).unwrap();
+    let why = restore_card(&h, &card, &of_file).unwrap_err();
+    assert!(why.contains("kept as a file, and the card here is a folder"), "{why}");
+    assert_eq!(sums(&file).unwrap(), was);
+    back_up_card(&h, &card);
+    let of_folder = card_backups(&h, &card).remove(0).path;
+    assert_ne!(of_folder, of_file);
+    fs::remove_dir_all(&file).unwrap();
+    write(&file, &a_card(2));
+    let why = restore_card(&h, &card, &of_folder).unwrap_err();
+    assert!(why.contains("kept as a folder, and the card here is a file"), "{why}");
+    assert!(fs::read(&file).unwrap() == a_card(2));
+    // Moved away, as it says: either goes back.
+    fs::rename(&file, file.with_extension("old")).unwrap();
+    restore_card(&h, &card, &of_folder).unwrap();
+    assert_eq!(sums(&file).unwrap(), was);
+}
+
+/// Whatever is written to the card from the first look on: it is left as whoever wrote it left it, whole.
+#[test]
+fn a_folder_card_written_to_during_a_restore_is_left_alone() {
+    let (h, card, dir) = folder_card_home();
+    back_up_card(&h, &card);
+    let b = card_backups(&h, &card).remove(0).path;
+    let since = |dir: &Path| {
+        made::save(dir, made::QUEST, &[("icon.sys", "icon"), ("save", "q2")]);
+        made::save(dir, "BASLUS-77777NEW", &[("save", "n")]);
+    };
+    let mut stopped = 0;
+    for nth in 1.. {
+        since(&dir);
+        let was = sums(&dir).unwrap();
+        let (mut n, to) = (0, dir.join("BASLUS-99999LATE/save"));
+        WHEN_LOOKED.set(Some(Box::new(move || {
+            n += 1;
+            if n == nth {
+                write(&to, b"late");
+            }
+        })));
+        let got = restore_card(&h, &card, &b);
+        WHEN_LOOKED.set(None);
+        if !dir.join("BASLUS-99999LATE").exists() {
+            got.unwrap();
+            break;
+        }
+        assert!(got.unwrap_err().contains("written to just now"), "{nth}");
+        fs::remove_dir_all(dir.join("BASLUS-99999LATE")).unwrap();
+        assert_eq!(sums(&dir).unwrap(), was, "{nth}");
+        stopped += 1;
+    }
+    // Before the copy, before the swap, and before each of three files and after the last one.
+    assert!(stopped >= 6, "{stopped}");
+}
+
+#[test]
+fn a_folder_card_that_cant_be_read_is_not_replaced() {
+    let (h, card, dir) = folder_card_home();
+    back_up_card(&h, &card);
+    let b = card_backups(&h, &card).remove(0).path;
+    write(&dir.join("BASLUS-12345QUEST/save"), b"q2");
+    std::os::unix::fs::symlink("/dev/null", dir.join("BASLUS-12345QUEST/link")).unwrap();
+    assert!(restore_card(&h, &card, &b).unwrap_err().contains("can't be read"));
+    assert_eq!(read(&dir.join("BASLUS-12345QUEST/save")), "q2");
+}

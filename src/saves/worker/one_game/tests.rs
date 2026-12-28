@@ -9,7 +9,7 @@ use crate::saves::emu::ps2card::tests::{File, card as made_card};
 use crate::saves::emu::tests::{Home, home, write};
 use std::fs;
 
-const QUEST: &str = "BASLUS-12345QUEST";
+pub(super) const QUEST: &str = "BASLUS-12345QUEST";
 const RACER: &str = "BESLES-54321RACER";
 const SYSTEM: &str = "BADATA-SYSTEM";
 
@@ -20,21 +20,21 @@ fn card_of(quest: u8, racer: u8) -> Vec<u8> {
     made_card(8, true, &[(SYSTEM, system), (QUEST, &q), (RACER, &r)])
 }
 
-struct Setup {
-    h: Home,
-    file: PathBuf,
-    card: GameInfo,
+pub(super) struct Setup {
+    pub(super) h: Home,
+    pub(super) file: PathBuf,
+    pub(super) card: GameInfo,
     /// Of the first day.
-    backup: PathBuf,
+    pub(super) backup: PathBuf,
     keep: crate::saves::rules::Keep,
 }
 
 impl Setup {
-    fn folder(&self) -> PathBuf {
+    pub(super) fn folder(&self) -> PathBuf {
         self.h.home.join("backups")
     }
 
-    fn ctx(&self) -> Ctx {
+    pub(super) fn ctx(&self) -> Ctx {
         Ctx {
             folder: self.folder(),
             chosen: true,
@@ -51,14 +51,14 @@ impl Setup {
         }
     }
 
-    fn job(&self, job: Job, running: &[GameId]) -> Vec<Done> {
+    pub(super) fn job(&self, job: Job, running: &[GameId]) -> Vec<Done> {
         let got = std::cell::RefCell::new(vec![]);
         let running = Mutex::new(running.iter().copied().collect());
         do_job(&self.ctx(), job, &mut None, &running, &|d| got.borrow_mut().push(d), &|| false);
         got.into_inner()
     }
 
-    fn ask(&self) -> Ask {
+    pub(super) fn ask(&self) -> Ask {
         Ask {
             card: self.card.clone(),
             backup: self.backup.clone(),
@@ -67,17 +67,17 @@ impl Setup {
         }
     }
 
-    fn restore(&self, ask: Ask) -> Result<restore::Restored, String> {
+    pub(super) fn restore(&self, ask: Ask) -> Result<restore::Restored, String> {
         let got = self.job(Job::OneGame(Box::new(ask)), &[]);
         said(got)
     }
 
-    fn backups(&self) -> Vec<store::Backup> {
+    pub(super) fn backups(&self) -> Vec<store::Backup> {
         store::list_game(&self.folder(), &self.card.game, &Default::default())
     }
 
     /// What is left of the new card's own files.
-    fn left(&self) -> usize {
+    pub(super) fn left(&self) -> usize {
         let all = fs::read_dir(self.ctx().journal_dir()).unwrap().flatten();
         all.filter(|e| e.file_name().to_string_lossy().starts_with(MADE)).count()
     }
@@ -92,9 +92,17 @@ fn said(got: Vec<Done>) -> Result<restore::Restored, String> {
 
 /// A card backed up on the first day, and as `now` since.
 fn setup(now: &[u8]) -> Setup {
+    let s = setup_with(|file| drop(write(file, &card_of(1, 1))));
+    fs::write(&s.file, now).unwrap();
+    s
+}
+
+/// The card that `make` puts at the place it is given, backed up.
+pub(super) fn setup_with(make: impl Fn(&Path)) -> Setup {
     let mut h = home("sony_playstation2", "ps2/Quest.iso", &[]);
     h.reg.emulators = vec![pcsx2(InstallKind::Binary { path: h.home.join("bin/pcsx2-qt") }, "")];
-    let file = write(&h.home.join(".config/PCSX2/memcards/Mcd001.ps2"), &card_of(1, 1));
+    let file = h.home.join(".config/PCSX2/memcards/Mcd001.ps2");
+    make(&file);
     let c = CardFile { path: file.clone(), name: "PCSX2 memory card 1".into(), on: On::Nothing };
     let game = card::item(&c, &h.home);
     let mut info = GameInfo::of(&game, &Default::default());
@@ -111,12 +119,11 @@ fn setup(now: &[u8]) -> Setup {
     let made = s.backups().remove(0).path;
     s.backup = made.with_file_name("2026-01-01_10-00-00.zip");
     fs::rename(made, &s.backup).unwrap();
-    fs::write(&s.file, now).unwrap();
     s
 }
 
 /// `f` with how often it was called, at each look (see `AT_LOOKS`).
-fn at_looks(mut f: impl FnMut(usize) + 'static) {
+pub(super) fn at_looks(mut f: impl FnMut(usize) + 'static) {
     let mut n = 0;
     let each = move || {
         n += 1;

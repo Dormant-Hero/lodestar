@@ -1895,6 +1895,10 @@ impl AppState {
 
     /// What the question says of saves that will stay beside the restored ones, once counted.
     pub fn newer_note(&self, id: GameId, backup: &Path) -> Option<String> {
+        // (A memory card's question names the games: on one that is a folder, none of their files stay.)
+        if cards::is_card_id(id) {
+            return None;
+        }
         let (_, _, found) = self.saves.newer.as_ref().filter(|(i, b, _)| *i == id && b == backup)?;
         match found.as_ref()?.count {
             0 => None,
