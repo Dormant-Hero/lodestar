@@ -166,5 +166,65 @@ pub fn sfo_save_folder(sfo: &HashMap<String, String>) -> Option<String> {
     plain.then(|| name.to_string())
 }
 
+/// The product number of a Dreamcast game, as its disc has it ("T-12345N"): of a `.gdi`, or a `.cue` of a GD-ROM.
+/// Not of a `.chd`, which is compressed, nor of a `.cdi`. None too for a number that many discs have.
+pub fn dreamcast(rom: &Path) -> Option<String> {
+    let sheet = std::fs::metadata(rom).ok().filter(|m| m.is_file() && m.len() < 64 * 1024).map(|_| rom)?;
+    let text = crate::scan::util::read_text(sheet).ok()?;
+    let (track, at) = match names::ext(&rom.file_name()?.to_string_lossy()).as_str() {
+        "gdi" => gdi_game(&text)?,
+        "cue" => cue_game(&text)?,
+        _ => return None,
+    };
+    let head = read_at(&File::open(rom.parent()?.join(track)).ok()?, at, 0x4A)?;
+    let number = std::str::from_utf8(head.get(0x40..)?).ok().filter(|_| head.starts_with(b"SEGA SEGAKATANA "))?;
+    let number = number.trim_end().split('\0').next()?;
+    let plain = !number.is_empty() && number.bytes().all(|b| b.is_ascii_graphic() || b == b' ');
+    (plain && !matches!(number, "T0000" | "T0000M")).then(|| number.to_string())
+}
+
+/// The file with a GD-ROM's game in it (always track 3, from sector 45000), and where its first sector's text starts.
+fn gdi_game(text: &str) -> Option<(String, u64)> {
+    text.lines().skip(1).find_map(|line| {
+        // (Number, sector, kind, sector size, then the file, maybe in quotes, and where it starts in it.)
+        let mut rest = line.trim_start();
+        let mut word = || {
+            let (word, more) = rest.split_once(char::is_whitespace)?;
+            rest = more.trim_start();
+            Some(word)
+        };
+        let [number, sector, kind, size] = [word()?, word()?, word()?, word()?];
+        let (file, start) = match rest.strip_prefix('"') {
+            Some(quoted) => quoted.split_once('"')?,
+            None => rest.split_once(char::is_whitespace)?,
+        };
+        let game = number.parse() == Ok(3) && sector == "45000" && kind == "4";
+        let start: u64 = start.trim().parse().ok()?;
+        game.then_some((file.to_string(), start.checked_add(in_sector(size)?)?))
+    })
+}
+
+/// [`gdi_game`] of a cue sheet: the first track after the line that starts the disc's large area.
+fn cue_game(text: &str) -> Option<(String, u64)> {
+    let mut lines = text.lines().map(str::trim).skip_while(|l| !l.starts_with("REM HIGH-DENSITY")).skip(1);
+    let file = lines.next()?.strip_prefix("FILE ")?.trim_start();
+    let file = match file.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"')?.0,
+        None => file.split_once(char::is_whitespace)?.0,
+    };
+    let track = lines.next()?.strip_prefix("TRACK 03 MODE1/")?;
+    let at = in_sector(track)?;
+    (lines.next()? == "INDEX 01 00:00:00").then(|| (file.to_string(), at))
+}
+
+/// Where a sector of `size` bytes has its text.
+fn in_sector(size: &str) -> Option<u64> {
+    match size {
+        "2048" => Some(0),
+        "2352" => Some(16),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -178,3 +178,37 @@ fn a_param_sfo_names_the_save_folder() {
     assert_eq!(of(&[("TITLE_ID", "..")]), None);
     assert_eq!(of(&[("TITLE", "Game")]), None);
 }
+
+/// The first sector of a made-up Dreamcast game, as a file of whole sectors (2352) or of their text alone.
+fn dreamcast_track(number: &str, whole: bool) -> Vec<u8> {
+    let mut text = vec![b' '; 2048];
+    text[..16].copy_from_slice(b"SEGA SEGAKATANA ");
+    text[0x40..0x40 + number.len()].copy_from_slice(number.as_bytes());
+    let before = vec![0; if whole { 16 } else { 0 }];
+    [before, text, vec![0; if whole { 288 } else { 0 }]].concat()
+}
+
+#[test]
+fn a_dreamcast_disc_says_its_number() {
+    let t = tempfile::tempdir().unwrap();
+    let put = |name: &str, b: &[u8]| std::fs::write(t.path().join(name), b).unwrap();
+    let read = |name: &str| dreamcast(&t.path().join(name));
+    put("track01.bin", &dreamcast_track("WRONG", true));
+    put("track 03.bin", &dreamcast_track("T-12345N", true));
+    put("track03.iso", &[vec![7; 2048], dreamcast_track("MK 51000", false)].concat());
+    put("a.gdi", b"3\n1 0 4 2352 track01.bin 0\n 2 756 0 2352 track02.raw 0\n3 45000 4 2352 \"track 03.bin\" 0\n");
+    put("b.gdi", b"3\r\n1 0 4 2352 track01.bin 0\r\n2 756 0 2352 track02.raw 0\r\n3 45000 4 2048 track03.iso 2048\r\n");
+    assert_eq!((read("a.gdi"), read("b.gdi")), (Some("T-12345N".into()), Some("MK 51000".into())));
+    let first = "REM SINGLE-DENSITY AREA\nFILE \"track01.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n";
+    let game = "REM HIGH-DENSITY AREA\nFILE \"track 03.bin\" BINARY\n  TRACK 03 MODE1/2352\n    INDEX 01 00:00:00\n";
+    put("c.cue", format!("{first}{game}").as_bytes());
+    put("cd.cue", first.as_bytes());
+    assert_eq!((read("c.cue"), read("cd.cue")), (Some("T-12345N".into()), None));
+    // The number of discs without one of their own, one that is none, and no Dreamcast game.
+    for number in ["T0000", "T0000M", "", "T\u{7}1"] {
+        put("track 03.bin", &dreamcast_track(number, true));
+        assert_eq!(read("a.gdi"), None, "{number:?}");
+    }
+    put("track 03.bin", &[b' '; 2352]);
+    assert_eq!((read("a.gdi"), read("track 03.bin"), read("gone.gdi")), (None, None, None));
+}

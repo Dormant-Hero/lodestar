@@ -15,6 +15,7 @@ use std::sync::Arc;
 mod ares;
 pub mod card;
 pub mod cores;
+mod flycast;
 pub mod foldercard;
 pub mod guard;
 mod mame;

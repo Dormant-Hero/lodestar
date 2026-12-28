@@ -1,7 +1,7 @@
 //! What Lodestar knows of one emulator's saves. Each emulator has a file of its own beside this one, with a
 //! [`Saver`] in it and a line in [`ALL`]. One that isn't here is said not to be known yet: nothing is guessed.
 
-use super::{Saves, Unplaced, ares, mame, mednafen, mesen, n64, pcsx2, ppsspp, retroarch, snes9x, supermodel};
+use super::{Saves, Unplaced, ares, flycast, mame, mednafen, mesen, n64, pcsx2, ppsspp, retroarch, snes9x, supermodel};
 use crate::emulation::detect::{Emulator, Profile};
 use crate::emulation::registry::{self, BuildOpts, Registry};
 use crate::model::{EmuRef, Game, GameAction};
@@ -34,6 +34,7 @@ const ALL: &[Saver] = &[
     mednafen::SAVER,
     ares::SAVER,
     supermodel::SAVER,
+    flycast::SAVER,
     mame::SAVER,
     n64::MUPEN_SAVER,
     n64::RMG_SAVER,
