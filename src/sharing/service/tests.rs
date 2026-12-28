@@ -643,6 +643,28 @@ fn two_pcs_on_a_network_of_their_own() {
         let got = get(&Progress::default()).recv_timeout(Duration::from_secs(30)).unwrap().unwrap().unwrap();
         assert!(std::fs::read(&got.zip).unwrap() == bytes);
     }
+    // Word of new saves, and the question for them. (`TWO_PCS_WITH_OLDER`: the other PC runs an earlier Lodestar.)
+    let games = vec![(7, "ab".repeat(32))];
+    let older = std::env::var("TWO_PCS_WITH_OLDER").is_ok();
+    if shows || older {
+        assert!(until(|| s.inner.links.lock().has(&other, links::Kind::Asking)));
+        let expected = if older { Err(Not::Older) } else { Ok(()) };
+        let told = s.asker(other).news(games.clone());
+        assert_eq!(told.recv_timeout(Duration::from_secs(30)).unwrap(), expected);
+    } else {
+        let mut asked = None;
+        assert!(until(|| {
+            asked = s.next_question().map(|q| q.what);
+            asked.is_some()
+        }));
+        let Some(Asked::News { games: heard, reply }) = asked else { panic!("another question") };
+        assert_eq!(heard, games);
+        reply.send(Ok(())).unwrap();
+    }
+    if older {
+        let newer = s.asker(other).newer(7, None);
+        assert_eq!(newer.recv_timeout(Duration::from_secs(30)).unwrap(), Err(Not::Older));
+    }
     say("again");
     wait("done");
 }
