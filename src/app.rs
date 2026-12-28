@@ -291,6 +291,8 @@ pub struct AppState {
     pub saves: crate::saves_app::SavesState,
     /// OptiScaler per game (optiscaler_app.rs).
     pub optiscaler: crate::optiscaler_app::OptiState,
+    /// Windows games from itch, before they start with Proton for the first time (itch_app/ask.rs).
+    pub itch: crate::itch_app::ask::ItchState,
     /// RomM server: sync, test, downloads (romm_app.rs).
     pub romm: crate::romm_app::RommState,
     /// Lodestar's own updates (update_app.rs).
@@ -431,6 +433,7 @@ impl AppState {
             screens: Default::default(),
             saves: Default::default(),
             optiscaler: Default::default(),
+            itch: Default::default(),
             romm: Default::default(),
             update: Default::default(),
             welcome: Default::default(),
@@ -525,6 +528,10 @@ impl AppState {
         if play && !self.opti_launch_gate(id) {
             return;
         }
+        // A Windows game from itch, for the first time with Proton: its saves so far are the itch app's.
+        if play && action.is_none() && game.play_action().is_none() && !self.itch_launch_gate(id) {
+            return;
+        }
         if self.no_launch {
             log::warn!("screenshot run: not launching {what}");
             self.notify(format!("Launch skipped (screenshot run): {what}"));
@@ -561,6 +568,7 @@ impl AppState {
         let picks_screen = resolved.as_ref().is_ok_and(|r| crate::screens::user_picks_output(&r.program, &r.args));
         match resolved.and_then(|r| self.launcher.launch_planned(id, game.display_name(), &r, &plan)) {
             Ok(()) => {
+                self.itch_started(&game, action.is_some() || game.play_action().is_some());
                 // The game's screen and the covers while playing: Play only, not a game's
                 // other actions (a settings tool, a mod manager).
                 if play {
@@ -593,7 +601,8 @@ impl AppState {
                 if let Some(e) = auto {
                     self.set_edits(id, e);
                 }
-                self.notify(cloud_note.unwrap_or_else(|| format!("Starting {what}")));
+                let note = cloud_note.or_else(|| crate::itch_app::ask::back_with_app(&game));
+                self.notify(note.unwrap_or_else(|| format!("Starting {what}")));
             }
             Err(e) => self.notify_error(format!("Couldn't start {what}: {e:#}")),
         }
@@ -1006,8 +1015,15 @@ impl AppState {
         for ev in self.launcher.poll() {
             match ev {
                 LaunchEvent::Started { id } => self.game_started(id),
-                LaunchEvent::Exited { id, secs } => self.game_exited(id, secs),
-                LaunchEvent::Failed { id, error } => self.launch_failed(id, &error),
+                LaunchEvent::Exited { id, secs } => {
+                    self.game_exited(id, secs);
+                    self.itch_ended(id);
+                }
+                LaunchEvent::Failed { id, error } => {
+                    self.launch_failed(id, &error);
+                    self.itch.errored = Some(id);
+                }
+                LaunchEvent::EndedInError { id } => self.itch.errored = Some(id),
                 // Read through `Launcher::steam_step` for the Starting line.
                 LaunchEvent::Preparing { .. } => self.ctx.request_repaint(),
             }
@@ -1198,7 +1214,7 @@ impl AppState {
             && records_own_playtime(kind)
             && !failed
             && secs > 0
-            && self.db.add_playtime(id, secs).is_ok()
+            && self.count_playtime(id, secs).is_ok()
         {
             self.library.update(id, |g| g.playtime_secs += secs);
         }

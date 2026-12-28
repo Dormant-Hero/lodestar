@@ -71,6 +71,7 @@ mod action;
 mod adopt;
 mod base;
 mod cmdline;
+pub(crate) mod itch;
 mod launcher;
 mod spawn;
 
@@ -99,6 +100,11 @@ pub enum LaunchEvent {
     Failed {
         id: GameId,
         error: String,
+    },
+    /// It ran for a moment (at most [`track::EARLY`]) and its command ended with an error. Comes before `Exited`;
+    /// one that failed at once is `Failed` instead.
+    EndedInError {
+        id: GameId,
     },
     /// A Steam game that hasn't started yet: what Steam does for it now (None: nothing Lodestar
     /// can see, such as an update or a dialog). Sent when it changes.
@@ -399,6 +405,12 @@ fn resolve_game(
                     })
                 }
                 _ => None,
+            };
+            let linked = match (linked, spec) {
+                (None, Some(spec @ LaunchSpec::Command { .. })) if !custom && game.itch_with_proton() => {
+                    Some(itch::with_proton(game, spec, host, &mut link_notes)?)
+                }
+                (linked, _) => linked,
             };
             let mut r =
                 resolve_parts(linked.as_ref().or(spec), ov, game.source_launch_options.as_deref(), host, Some(&t))?;

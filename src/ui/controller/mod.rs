@@ -22,6 +22,7 @@ mod history;
 mod home;
 mod ingame;
 mod ingame_sys;
+mod itch;
 mod items;
 mod lists;
 mod look;
@@ -875,6 +876,8 @@ impl ControllerUi {
         match m.kind {
             MenuKind::Themes => self.end_theme_preview(st, false),
             MenuKind::SaveBackups(_) => st.close_saves_view(),
+            // (Closing the question starts nothing.)
+            MenuKind::ItchAsk(..) => st.itch_answer(crate::itch_app::ask::Answer::Cancel),
             _ => {}
         }
     }
@@ -1302,6 +1305,7 @@ impl ControllerUi {
         self.refresh_update(st, now);
         self.refresh_saves(st);
         self.refresh_optiscaler(st, now);
+        self.refresh_itch(st, now);
         self.follow_screens(st);
     }
 

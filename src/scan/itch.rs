@@ -4,10 +4,13 @@
 //! `~/.var/app/io.itch.itch/config/itch/db/butler.db` (Flatpak), opened read-only + immutable.
 //! Tables used: `caves` (one per install: id (uuid), game_id, installed_at, last_touched_at,
 //! seconds_run, verdict (JSON: basePath + candidates with flavor), install_location_id,
-//! install_folder_name), `games` (id, title, short_text, cover_url …), `install_locations` (id, path).
+//! install_folder_name, upload_id), `games` (id, title, short_text, cover_url …), `install_locations`
+//! (id, path), `uploads` (one per download: type, and `windows` / `linux` / `osx`: which of that system's
+//! computers it is for, "all", "386" or "amd64", empty for none).
 //! Columns are probed first, so schema drift degrades instead of failing.
 //! Art: itch keeps no predictable local copy of covers, so art is left to the metadata fetcher.
-//! Launch: `itch://caves/<cave id>/launch`.
+//! Launch: `itch://caves/<cave id>/launch`; a Windows game also with Proton, without the app, which is what
+//! Automatic takes (`ways`, `program`).
 //!
 //! CONTRACT: `pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>>` (see scan/mod.rs).
 
@@ -18,6 +21,9 @@ use anyhow::Context as _;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+pub mod program;
+mod ways;
+
 pub const FLATPAK_ID: &str = "io.itch.itch";
 
 pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
@@ -25,11 +31,13 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
         [ctx.config_home().join("itch/db/butler.db"), ctx.flatpak_app(FLATPAK_ID).join("config/itch/db/butler.db")];
     let mut out = vec![];
     let mut seen = HashSet::new();
+    let mut ways = ways::Ways::new(ctx);
     for db in dbs {
         if !db.is_file() {
             continue;
         }
-        for g in read_db(&db).with_context(|| format!("reading {}", db.display()))? {
+        ways.of_app(db.parent().and_then(Path::parent).unwrap_or(&db));
+        for g in read_db(&db, &mut ways).with_context(|| format!("reading {}", db.display()))? {
             if seen.insert(g.source_id.clone()) {
                 out.push(g);
             }
@@ -38,7 +46,7 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
     Ok(out)
 }
 
-fn read_db(path: &Path) -> anyhow::Result<Vec<ScannedGame>> {
+fn read_db(path: &Path, ways: &mut ways::Ways) -> anyhow::Result<Vec<ScannedGame>> {
     let conn = common::open_sqlite_ro(path)?;
     let caves = common::table_columns(&conn, "caves");
     let games = common::table_columns(&conn, "games");
@@ -62,8 +70,15 @@ fn read_db(path: &Path) -> anyhow::Result<Vec<ScannedGame>> {
     } else {
         ("", "NULL")
     };
+    let uploads = common::table_columns(&conn, "uploads");
+    let its_upload = uploads.contains("id") && caves.contains("upload_id");
+    let u = |col: &str| {
+        if its_upload && uploads.contains(col) { format!("u.{col}") } else { "NULL".into() }
+    };
+    let up_join = if its_upload { "LEFT JOIN uploads u ON u.id = c.upload_id" } else { "" };
     let sql = format!(
-        "SELECT c.id, g.title, {}, {}, {}, {}, {}, {}, {} FROM caves c JOIN games g ON g.id = c.game_id {loc_join}",
+        "SELECT c.id, g.title, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {} \
+         FROM caves c JOIN games g ON g.id = c.game_id {loc_join} {up_join}",
         c("seconds_run"),
         c("last_touched_at"),
         c("verdict"),
@@ -71,6 +86,13 @@ fn read_db(path: &Path) -> anyhow::Result<Vec<ScannedGame>> {
         loc_path,
         g("short_text"),
         c("installed_size"),
+        u("type"),
+        u("windows"),
+        u("linux"),
+        u("osx"),
+        c("settings"),
+        c("upload_id"),
+        c("build_id"),
     );
     let mut st = conn.prepare(&sql)?;
     let rows = st.query_map([], |r| {
@@ -84,13 +106,16 @@ fn read_db(path: &Path) -> anyhow::Result<Vec<ScannedGame>> {
             location: text(r, 6),
             short_text: text(r, 7),
             size: r.get::<_, Option<i64>>(8).ok().flatten(),
+            upload: Upload { kind: text(r, 9), windows: text(r, 10), linux: text(r, 11), osx: text(r, 12) },
+            settings: text(r, 13),
+            build: format!("{}:{}", text(r, 14), text(r, 15)),
         })
     })?;
     let mut out = vec![];
     for row in rows {
         match row {
             Ok(r) => {
-                if let Some(g) = r.into_game() {
+                if let Some(g) = r.into_game(ways) {
                     out.push(g);
                 }
             }
@@ -119,10 +144,45 @@ struct Row {
     location: String,
     short_text: String,
     size: Option<i64>,
+    upload: Upload,
+    /// What the player set for the game in the itch app (JSON).
+    settings: String,
+    /// The installed upload and build.
+    build: String,
+}
+
+/// The download a game was installed from, as its developer marked it on itch.io.
+struct Upload {
+    kind: String,
+    windows: String,
+    linux: String,
+    osx: String,
+}
+
+impl Upload {
+    /// The system it is for; one that is for several runs as the Linux game it also is.
+    fn platform(&self) -> Option<String> {
+        let marked = |s: &str| !s.is_empty() && s != "0";
+        let p = match self {
+            u if u.kind == "html" => "browser",
+            u if marked(&u.linux) => "linux",
+            u if marked(&u.windows) => "windows",
+            u if marked(&u.osx) => "mac",
+            _ => return None,
+        };
+        Some(p.into())
+    }
 }
 
 impl Row {
-    fn into_game(self) -> Option<ScannedGame> {
+    /// The download has the game for Linux too, which the itch app may be running.
+    fn also_linux(&self, verdict: &serde_json::Value) -> bool {
+        let found = verdict.get("candidates").and_then(|c| c.as_array()).map(Vec::as_slice).unwrap_or_default();
+        self.upload.platform().as_deref() == Some("linux")
+            || found.iter().any(|c| c.get("flavor").and_then(|f| f.as_str()) == Some("linux"))
+    }
+
+    fn into_game(self, ways: &mut ways::Ways) -> Option<ScannedGame> {
         if self.cave_id.is_empty() || self.title.is_empty() {
             return None;
         }
@@ -149,7 +209,12 @@ impl Row {
             .and_then(|c| c.first())
             .and_then(|c| c.get("flavor"))
             .and_then(|f| f.as_str())
-            .and_then(flavor_platform);
+            .and_then(flavor_platform)
+            // itch may have listed no program at all; the download still says what it is for.
+            .or_else(|| self.upload.platform());
+        if g.installed && g.platform.as_deref() == Some("windows") && !self.also_linux(&verdict) {
+            ways.add(&mut g, &verdict, &self.settings, self.build);
+        }
         Some(g)
     }
 }
@@ -157,7 +222,7 @@ impl Row {
 fn flavor_platform(f: &str) -> Option<String> {
     Some(
         match f {
-            "windows" | "script-windows" | "msi" => "windows",
+            "windows" | "windows-script" | "script-windows" | "msi" => "windows",
             "linux" | "script" | "jar" | "love" => "linux",
             "macos" | "app-macos" => "mac",
             "html" => "browser",
@@ -204,6 +269,68 @@ mod tests {
         assert_eq!(w.platform.as_deref(), Some("windows"));
         assert!(!w.installed, "folder missing");
         assert_eq!(w.install_dir, Some(home.join("Games/itch/windows-thing")));
+    }
+
+    #[test]
+    fn a_download_says_the_platform_where_itch_lists_no_program() {
+        let up = |kind: &str, windows: &str, linux: &str, osx: &str| Upload {
+            kind: kind.into(),
+            windows: windows.into(),
+            linux: linux.into(),
+            osx: osx.into(),
+        };
+        assert_eq!(up("default", "all", "", "").platform().as_deref(), Some("windows"));
+        assert_eq!(up("default", "amd64", "amd64", "all").platform().as_deref(), Some("linux"));
+        assert_eq!(up("default", "", "", "all").platform().as_deref(), Some("mac"));
+        assert_eq!(up("html", "", "", "").platform().as_deref(), Some("browser"));
+        assert_eq!(up("default", "", "0", "").platform(), None, "not marked");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let db = home.join(".config/itch/db/butler.db");
+        make_db(&db, home);
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let platform = || {
+            let games = scan(&ctx(home)).unwrap();
+            games.into_iter().find(|g| g.name == "Windows Thing").unwrap().platform
+        };
+        let verdict = |v: &str| conn.execute("UPDATE caves SET verdict = ?1 WHERE game_id = 12345", [v]).unwrap();
+        verdict(r#"{"totalSize":10,"candidates":null}"#);
+        assert_eq!(platform().as_deref(), Some("windows"), "from its download");
+        // What itch found in the folder comes first.
+        verdict(r#"{"candidates":[{"path":"thing","depth":1,"flavor":"linux"}]}"#);
+        assert_eq!(platform().as_deref(), Some("linux"));
+        // An earlier itch app without that table: read as before.
+        verdict(r#"{"candidates":null}"#);
+        conn.execute_batch("DROP TABLE uploads").unwrap();
+        assert_eq!(platform(), None);
+    }
+
+    /// Only a Windows game gets the choice of Proton: the itch app may be running the Linux one of two.
+    #[test]
+    fn a_download_that_is_for_linux_too_stays_with_the_app() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let db = home.join(".config/itch/db/butler.db");
+        make_db(&db, home);
+        std::fs::create_dir_all(home.join("Games/itch/windows-thing")).unwrap();
+        std::fs::write(home.join("Games/itch/windows-thing/thing.exe"), "MZ").unwrap();
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let ways = || {
+            let games = scan(&ctx(home)).unwrap();
+            games.into_iter().find(|g| g.name == "Windows Thing").unwrap().installs.len()
+        };
+        assert_eq!(ways(), 2);
+        let found = |more: &str| {
+            let v = format!(r#"{{"candidates":[{{"path":"thing.exe","flavor":"windows"}}{more}]}}"#);
+            conn.execute("UPDATE caves SET verdict = ?1 WHERE game_id = 12345", [v]).unwrap();
+        };
+        found(r#",{"path":"thing","flavor":"linux"}"#);
+        assert_eq!(ways(), 0);
+        found("");
+        assert_eq!(ways(), 2);
+        conn.execute_batch("UPDATE uploads SET linux = 'all'").unwrap();
+        assert_eq!(ways(), 0);
     }
 
     #[test]

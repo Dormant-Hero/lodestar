@@ -34,6 +34,7 @@ mod igdb;
 mod images;
 mod input;
 mod instance;
+mod itch_app;
 mod launch;
 mod launchtest;
 mod library;

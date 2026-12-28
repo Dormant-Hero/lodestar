@@ -320,7 +320,8 @@ pub(super) fn links_tab(ui: &mut Ui, st: &mut AppState, d: &mut EditDlg, pal: &P
 /// Which launcher Play uses, for a game more than one launcher has installed (an Epic game in
 /// Heroic and in Epic's own launcher). The folder follows the pick unless the user set their own.
 fn starts_with_row(ui: &mut Ui, d: &mut EditDlg, pal: &Pal) {
-    let auto = format!("Automatic ({})", d.installs[0].label());
+    let auto = Install::used(&d.installs, None, &d.itch).map(Install::label).unwrap_or_default();
+    let auto = format!("Automatic ({auto})");
     let current = d.launch_via.as_ref().and_then(|v| d.installs.iter().position(|i| i.via == *v));
     let mut pick: Option<Option<usize>> = None;
     form_row(ui, "Starts with", pal, |ui, w| {
@@ -331,7 +332,11 @@ fn starts_with_row(ui: &mut Ui, d: &mut EditDlg, pal: &Pal) {
                 if ui.selectable_label(current.is_none(), &auto).clicked() {
                     pick = Some(None);
                 }
+                let no_proton = d.itch_game().is_some_and(|i| i.held == Some(ItchHeld::NoProton));
                 for (n, i) in d.installs.iter().enumerate() {
+                    if no_proton && i.via == Install::PROTON && current != Some(n) {
+                        continue;
+                    }
                     if ui.selectable_label(current == Some(n), i.label()).clicked() {
                         pick = Some(Some(n));
                     }
@@ -341,7 +346,9 @@ fn starts_with_row(ui: &mut Ui, d: &mut EditDlg, pal: &Pal) {
     if let Some(p) = pick {
         d.pick_launcher(p);
     }
-    hint_text(ui, "More than one launcher has this game installed. Play starts it through this one.", pal);
+    if d.itch_game().is_none() {
+        hint_text(ui, "More than one launcher has this game installed. Play starts it through this one.", pal);
+    }
 }
 
 pub(super) fn install_tab(ui: &mut Ui, st: &mut AppState, d: &mut EditDlg, pal: &Pal) {
@@ -355,6 +362,7 @@ pub(super) fn install_tab(ui: &mut Ui, st: &mut AppState, d: &mut EditDlg, pal: 
     if d.installs.len() > 1 {
         starts_with_row(ui, d, pal);
     }
+    d.itch_rows(ui, st, pal);
     form_row(ui, "Folder", pal, |ui, w| {
         let bw = 78.0;
         let r = ui.add(te(
@@ -497,6 +505,7 @@ mod tests {
             install_dir: Some(dir.into()),
             launch: LaunchSpec::Url(url.into()),
             size_bytes: None,
+            itch: None,
         };
         g.installs = vec![
             install("heroic", "/g/heroic", "heroic://launch?appName=9&runner=legendary"),

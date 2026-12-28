@@ -69,6 +69,8 @@ pub fn run(db: &Db, config: &Config, o: &Opts) -> anyhow::Result<()> {
         );
     }
     crate::emu_app::apply_play_choice(&mut game, None);
+    // (Nobody can be asked about its saves here.)
+    game = crate::itch_app::ask::unasked(&game);
     let r = launch::resolve(&game)?;
     println!("kind:     {:?}", r.kind);
     println!("will run: {}", r.display);
@@ -108,6 +110,11 @@ pub fn run(db: &Db, config: &Config, o: &Opts) -> anyhow::Result<()> {
     let t0 = Instant::now();
     let stamp = |t: Instant| format!("[{:>6.1}s]", t.elapsed().as_secs_f32());
     l.launch(&game)?;
+    if game.itch_with_proton()
+        && let Some(e) = crate::itch_app::prefix_kept(&game)
+    {
+        db.set_edits(game.id, &e)?;
+    }
     println!("{} launched", stamp(t0));
     let mut started_at: Option<Instant> = None;
     let mut stop_sent = false;
@@ -123,6 +130,7 @@ pub fn run(db: &Db, config: &Config, o: &Opts) -> anyhow::Result<()> {
                     println!("{} EXITED after {secs}s of tracked play", stamp(t0));
                     return Ok(());
                 }
+                LaunchEvent::EndedInError { .. } => println!("its command ended with an error"),
                 LaunchEvent::Failed { error, .. } => {
                     println!("{} FAILED: {error}", stamp(t0));
                     return Ok(());

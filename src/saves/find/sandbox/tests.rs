@@ -94,6 +94,36 @@ impl Pc {
     }
 }
 
+/// The itch app's Linux game: in its Flatpak, or not.
+#[test]
+fn an_itch_games_folders_are_those_of_the_app_that_runs_it() {
+    let m = list(&LISTED);
+    for flatpak in [true, false] {
+        let p = pc(flatpak);
+        let its = p.home.join(".var/app/io.itch.itch");
+        let app = if flatpak { its.join("config") } else { p.home.join(".config") };
+        put(&app.join("itch/db/butler.db"), "db");
+        let g = GameInfo { itch: true, windows: Some(false), lutris_id: None, ..p.game(2) };
+        let (data, config) = (its.join("data/Valley"), its.join("config/Valley"));
+        put(&data.join("a.sav"), "1");
+        put(&config.join("b.sav"), "2");
+        let roots = |g: &GameInfo| locate(g, &p.env(), Some(&m)).found.roots.into_keys().collect::<Vec<_>>();
+        assert_eq!(roots(&g), if flatpak { vec![config.clone(), data.clone()] } else { vec![] });
+        // With both apps, the folder it is installed in tells.
+        put(&p.home.join(".config/itch/db/butler.db"), "db");
+        put(&its.join("config/itch/db/butler.db"), "db");
+        assert!(roots(&g).is_empty());
+        let there = GameInfo { install_dir: Some(its.join("config/itch/apps/valley")), ..g };
+        assert_eq!(roots(&there), [config, data]);
+        // The app's own folder (its logins are in it) is never a game's, whatever the list says.
+        for own in ["<xdgConfig>/itch", "<xdgConfig>/itch/*", "<xdgData>/wine", "<xdgData>/pki"] {
+            let l = locate(&there, &p.env(), Some(&list(&[own])));
+            let var = p.home.join(".var");
+            assert!(!l.found.roots.keys().any(|r| r.starts_with(&var)), "{own}: {:?}", l.found.roots);
+        }
+    }
+}
+
 /// Where each launcher's Flatpak has its games' data, config and home folder; what a game writes straight to
 /// `~/.config`.
 const PLACES: [[&str; 4]; 3] = [

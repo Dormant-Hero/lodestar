@@ -160,7 +160,7 @@ pub fn is_excluded_program(stem: &str) -> bool {
 }
 
 /// Folders never walked (lowercase names).
-fn skip_dir(name: &str, parent: &Path) -> bool {
+pub(super) fn skip_dir(name: &str, parent: &Path) -> bool {
     let l = name.to_lowercase();
     if l.starts_with('.') {
         return true;

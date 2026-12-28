@@ -119,6 +119,7 @@ pub(crate) fn merge_epic_launcher(out: &mut Vec<ScannedGame>, games: Vec<Scanned
                         install_dir: x.install_dir.clone(),
                         launch: x.launch.clone()?,
                         size_bytes: x.size_bytes,
+                        itch: None,
                     })
                 })
                 .collect();

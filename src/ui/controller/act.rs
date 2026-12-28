@@ -263,6 +263,10 @@ impl ControllerUi {
                 }
                 self.refresh_launch_menu(st, id, now);
             }
+            Act::StartsWith(id) => {
+                st.next_launch_via(id);
+                self.refresh_launch_menu(st, id, now);
+            }
             Act::ClearOverride(id) => {
                 st.set_launch_override(id, None);
                 self.refresh_launch_menu(st, id, now);
@@ -395,6 +399,10 @@ impl ControllerUi {
             Act::AskOptiOff(id) => self.ask_opti_off(id, now),
             Act::OptiOff(id) => self.opti_off(st, id),
             Act::OptiAnswer(a) => self.opti_answer(st, a),
+            Act::ItchAnswer(a) => {
+                self.menus.retain(|m| !matches!(m.kind, MenuKind::ItchAsk(..)));
+                st.itch_answer(a);
+            }
             Act::SavesWhenMenu(id) => self.open_saves_when(st, id, now),
             Act::SavesWhen(id, w) => self.pick_saves_when(st, id, w),
             Act::SavesKeepMenu(id) => self.open_saves_keep(st, id, now),
