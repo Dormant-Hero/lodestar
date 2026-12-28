@@ -482,6 +482,8 @@ pub enum Done {
         id: GameId,
         result: Result<usize, String>,
     },
+    /// [`Job::Learn`] made way for something else.
+    NotLearned(Box<learn::Play>),
     /// The games whose saves changed ([`Job::Changes`]), by key.
     Changes(Vec<String>),
     /// [`Job::Differs`].
@@ -760,13 +762,19 @@ fn do_job(
             let mut env = ctx.env();
             env.read_steam_cloud(play.game.steam_appid);
             // A game started, or the player asked for something: not this time.
-            let stop = || asked() || !running.lock().is_empty();
+            let stopped = std::cell::Cell::new(false);
+            let stop = || {
+                let now = asked() || !running.lock().is_empty();
+                stopped.set(stopped.get() || now);
+                now
+            };
             // Without the list, a game it knows would look like one it doesn't.
-            if let Some(m) = the_list(ctx, list)
-                && let Some(n) = learn::after_play(&play, &env, m, &ctx.journal_dir(), &stop)
-            {
+            let Some(m) = the_list(ctx, list) else { return };
+            match learn::after_play(&play, &env, m, &ctx.journal_dir(), &stop) {
                 // Not which folders.
-                log::info!("save backups: {}: {n} folders may hold its saves", play.game.game.name);
+                Some(n) => log::info!("save backups: {}: {n} folders may hold its saves", play.game.game.name),
+                None if stopped.get() => send(Done::NotLearned(play)),
+                None => {}
             }
         }
         Job::LearnEnd { games, until } => {

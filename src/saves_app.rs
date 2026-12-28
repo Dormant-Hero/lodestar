@@ -2212,6 +2212,7 @@ impl AppState {
             Done::ItchLooked { id, found } => self.itch_looked(id, found),
             Done::ItchCopied { id, result } => self.itch_copied(id, result),
             Done::Changes(keys) => self.saves_changed(keys),
+            Done::NotLearned(play) => self.learn_again(play),
             Done::Differs { id, yes, away } => {
                 self.saves.page_looked = Some(std::time::Instant::now());
                 if yes || self.page_saves(id).is_some_and(|v| v.away != away) {
