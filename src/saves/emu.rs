@@ -24,7 +24,7 @@ mod dolphin;
 mod duckstation;
 mod flycast;
 pub mod foldercard;
-mod gccard;
+pub mod gccard;
 pub mod guard;
 mod mame;
 mod mednafen;

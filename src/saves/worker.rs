@@ -1268,10 +1268,12 @@ impl Restoring<'_> {
             }
             busy_check(running, &watch)?;
             match &as_seen {
-                Some(holds) if !holds() && places.emu.as_ref().is_some_and(|e| e.is_card()) => {
-                    Err(one_game::CHANGED.into())
+                Some(holds) if !holds() => {
+                    Err(match game.emu.as_ref().and_then(|e| super::emu::card::maker_of(&e.game)) {
+                        Some(m) => one_game::changed(m),
+                        None => "The save folder here was changed just now. Try again.".into(),
+                    })
                 }
-                Some(holds) if !holds() => Err("The save folder here was changed just now. Try again.".into()),
                 _ => Ok(()),
             }
         };

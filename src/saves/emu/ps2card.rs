@@ -252,6 +252,15 @@ pub fn compare(then: &[Save], now: &[Save]) -> Compared {
     out
 }
 
+/// How one game goes back on a card.
+pub const ALONE: super::card::alone::Alone = super::card::alone::Alone {
+    put: put::put,
+    check: proof::check,
+    is_there: proof::is_there,
+    delete_in: "the console's own menu (Start BIOS in PCSX2)",
+    folders: true,
+};
+
 pub mod proof;
 pub mod put;
 

@@ -495,6 +495,62 @@ fn one_game_goes_back_and_the_others_stay_as_they_are() {
     assert!(said.contains("Quest's saves on PCSX2 memory card 1 are the same"), "{said}");
 }
 
+/// DuckStation's and Dolphin's cards ask the same, by the games' own names.
+#[test]
+fn one_game_goes_back_on_the_other_emulators_cards_too() {
+    use crate::saves::emu::{gccard, ps1card};
+    let ps1 = |quest: u8, racer: u8| {
+        ps1card::put::tests::made(&[("BASLUS-12345QUEST", &[1, 2], quest), ("BESLES-54321RACER", &[4], racer)])
+    };
+    let gc = |quest: u8, racer: u8| {
+        gccard::put::tests::made(&[("GTSE01", "quest", &[5, 6][..], quest), ("GOTP52", "racer", &[9], racer)])
+    };
+    type CardOf<'a> = &'a dyn Fn(u8, u8) -> Vec<u8>;
+    let both: [(&str, &str, &str, CardOf); 2] = [
+        ("duckstation", "sony_playstation", ".local/share/duckstation/memcards/shared_card_1.mcd", &ps1),
+        ("dolphin", "nintendo_gamecube", ".local/share/dolphin-emu/GC/MemoryCardA.USA.raw", &gc),
+    ];
+    for (def, platform, at, of) in both {
+        let mut w = setup(&[]);
+        for (g, serial) in w.st.library.games.iter_mut().zip(["GTSE01", "GOTP52"]) {
+            let e = g.emu.as_mut().unwrap();
+            e.platform = platform.into();
+            if def == "dolphin" {
+                e.serial = Some(serial.into());
+            }
+        }
+        put(&w.home.join(".config/dolphin-emu/Dolphin.ini"), b"[Core]\nSlotA = 1\n");
+        let file = w.home.join(at);
+        put(&file, &of(1, 1));
+        let emu = crate::emulation::detect::Emulator {
+            id: def.into(),
+            def: def.into(),
+            name: def.into(),
+            ..pcsx2(InstallKind::Binary { path: w.home.join("bin").join(def) }, "")
+        };
+        let reg = Registry { emulators: vec![emu], config: Default::default(), home: w.home.clone() };
+        w.st.saves.cards.emulators = Some(Arc::new(reg));
+        looked(&mut w);
+        let id = cards(&w)[0];
+        w.st.back_up_game_saves(id);
+        listed(&mut w);
+        let b = w.st.backups_of(id).remove(0).path;
+        put(&file, &of(5, 9));
+        question(&mut w, id, &b);
+        assert_eq!(choices(&w, id, &b), [("Quest".into(), Now::Changed), ("Racer".into(), Now::Changed)], "{def}");
+        let quest = Pick::Game("Quest".into());
+        let q = w.st.card_question(id, &b, 0, Some(&quest));
+        assert!(q.text.starts_with("Only Quest goes back") && q.pick.as_ref() == Some(&quest), "{def}: {}", q.text);
+        w.st.restore_part(id, b.clone(), &quest);
+        settle(&mut w.st);
+        let said = w.st.saves.restored.clone().unwrap().1.unwrap();
+        assert!(said.starts_with("Saves restored for Quest. Every other game on "), "{def}: {said}");
+        question(&mut w, id, &b);
+        assert_eq!(choices(&w, id, &b), [("Quest".into(), Now::Same), ("Racer".into(), Now::Changed)], "{def}");
+        assert!(kinds(&mut w, id).contains(&Kind::BeforeRestore));
+    }
+}
+
 /// A game with several saves goes back with all the backup has; one made since stays, and the question says so.
 #[test]
 fn a_save_made_since_stays_on_the_card() {

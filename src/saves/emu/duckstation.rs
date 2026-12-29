@@ -23,7 +23,7 @@ pub const CARDS: Maker = Maker {
     platform: "sony_playstation",
     database: "Sony - PlayStation",
     format: ps1card::FORMAT,
-    one_game: false,
+    one_game: Some(ps1card::ALONE),
     cards_of,
 };
 

@@ -1845,6 +1845,26 @@ fn a_gamecube_save_isnt_left_in_two_files() {
     assert!(!then.exists() && other.exists());
 }
 
+/// Dolphin's folder has every game's saves, a file each: a restore is of one game's only.
+#[test]
+fn other_games_gamecube_saves_in_the_folder_stay() {
+    let (h, dir) = in_dolphin();
+    let racer = |text: &str| [b"GOTE52", &gci("racer", text)[6..]].concat();
+    let (quest, other) = (dir.join("01-GTSE-data.gci"), dir.join("52-GOTE-racer.gci"));
+    write(&quest, &gci("data", "then"));
+    write(&other, &racer("then"));
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let b = newest(&h).path;
+    let index = archive::Reader::open(&b).unwrap().index().unwrap();
+    assert_eq!(index.files.iter().map(|f| f.rel.as_str()).collect::<Vec<_>>(), ["01-GTSE-data.gci"]);
+    write(&quest, &gci("data", "since"));
+    write(&other, &racer("since"));
+    let new = write(&dir.join("52-GOTE-more.gci"), &racer("new"));
+    restore_now(&h, b).unwrap();
+    assert_eq!(fs::read(&quest).unwrap(), gci("data", "then"));
+    assert_eq!((fs::read(&other).unwrap(), fs::read(&new).unwrap()), (racer("since"), racer("new")));
+}
+
 #[test]
 fn a_gamecube_save_left_out_stays_in_its_file() {
     let (mut h, dir) = in_dolphin();
