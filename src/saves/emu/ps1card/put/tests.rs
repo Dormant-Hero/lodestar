@@ -218,6 +218,14 @@ fn lost_blocks_stay() {
     }
     let new = proven(&here, &made(&[(QUEST, &[1, 2], 1)]), &[QUEST]);
     assert!(new[2 * FRAME..15 * FRAME] == here[2 * FRAME..15 * FRAME]);
+    // Whatever they say comes next: a block that is free, one of the game's, or nothing there is.
+    for (used, next) in [(0x52, 14), (0x52, 0), (0x52, 3), (0x53, 14), (0x53, 0), (0x52, 70)] {
+        let mut c = here.clone();
+        (c[3 * FRAME], c[3 * FRAME + 8], c[3 * FRAME + 9]) = (used, next, 0);
+        finish(&mut c, 3);
+        let new = proven(&c, &made(&[(QUEST, &[1, 2], 1)]), &[QUEST]);
+        assert!(new[2 * FRAME..15 * FRAME] == c[2 * FRAME..15 * FRAME]);
+    }
     let three = made(&[(QUEST, &[1, 2, 3], 1)]);
     assert_eq!(put(here, three, &names(&[QUEST])), Err(No::Room(BLOCK as u64)));
 }

@@ -4,7 +4,7 @@
 //! follow is a no.
 
 use crate::saves::emu::card::alone::Wrong;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const WHOLE: usize = 131_072;
 const EACH: usize = 8_192;
@@ -77,35 +77,23 @@ impl<'a> Saves<'a> {
             uses.push(of);
         }
         let of = |n: usize| uses[n - 1];
-        // Backwards: the block that leads to each.
-        let mut before: BTreeMap<usize, usize> = BTreeMap::new();
-        let mut leads: BTreeMap<usize, usize> = BTreeMap::new();
-        for n in (1..16).filter(|n| of(*n) != Use::Free) {
-            let l = line(card, n);
-            let to = usize::from(l[8]) + 256 * usize::from(l[9]);
-            if to == 0xffff {
-                // (A save that breaks off in its middle is found out below, when it is followed.)
-                continue;
-            }
-            let to = to + 1;
-            sure(of(n) != Use::End, "a last block that leads on")?;
-            // (One that no save leads to may say anything.)
-            let fits = to < 16 && matches!(of(to), Use::Within | Use::End);
-            sure(fits || of(n) == Use::Within, "a save leads to what isn't its own")?;
-            if fits {
-                sure(before.insert(to, n).is_none(), "a block with two owners")?;
-                leads.insert(n, to);
-            }
-        }
-        let mut all = BTreeMap::new();
+        let (mut all, mut owned) = (BTreeMap::new(), BTreeSet::new());
         for start in (1..16).filter(|n| of(*n) == Use::Start) {
-            let mut blocks = vec![start];
-            while let Some(to) = blocks.last().and_then(|n| leads.get(n)) {
-                sure(blocks.len() < 15, "a save longer than the card")?;
-                blocks.push(*to);
+            let (mut blocks, mut at) = (vec![start], start);
+            // (Only what a save leads to is followed. A block none leads to may say anything.)
+            loop {
+                let l = line(card, at);
+                let to = usize::from(l[8]) + 256 * usize::from(l[9]);
+                if to == 0xffff {
+                    break;
+                }
+                sure(of(at) != Use::End, "a last block that leads on")?;
+                at = to + 1;
+                sure(at < 16 && matches!(of(at), Use::Within | Use::End), "a save leads to what isn't its own")?;
+                sure(owned.insert(at), "a block with two owners")?;
+                blocks.push(at);
             }
-            let last = blocks[blocks.len() - 1];
-            sure(blocks.len() == 1 || of(last) == Use::End, "a save that breaks off")?;
+            sure(blocks.len() == 1 || of(at) == Use::End, "a save that breaks off")?;
             let name = line(card, start)[10..31].split(|b| *b == 0).next().unwrap_or(&[]).to_vec();
             all.insert(start, (name, blocks));
         }
