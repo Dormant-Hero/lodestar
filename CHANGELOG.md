@@ -28,6 +28,8 @@
   with made-up files so far, so it still needs testing with real ones. Where the number still can't be read, Lodestar says
   so as before.
 - When two copies of the same PS3, Wii, Wii U or Dreamcast game share a save, Lodestar tells you.
+- After a restore that was cut off, for example by a power cut, Lodestar now also waits for an emulator that was started by
+  a script or another program before it finishes the restore.
 
 ## 0.18.28 — 29 December 2026
 

@@ -303,6 +303,52 @@ fn everything_waits_while_a_wrapped_retroarch_is_open() {
     assert!(matches!(&timed[..], [Done::BackedUp { results, .. }] if results.is_empty()), "{timed:?}");
 }
 
+/// A restore that was cut off is finished only once RetroArch is closed, whatever file started it: the restore wrote down
+/// how it is called.
+#[test]
+fn an_interrupted_restore_waits_while_a_wrapped_retroarch_is_open() {
+    let h = quest();
+    back_up_now(&h, Kind::Manual);
+    let (b, save) = (newest(&h).path, h.ra.join("saves/mGBA/Quest.srm"));
+    fs::write(&save, b"new").unwrap();
+    let journals = h.home.join("lodestar/data/save-backups");
+    let journal = journals.join("restore-journal.json");
+    // What a restore writes down.
+    let (seen, at) = (std::rc::Rc::new(std::cell::RefCell::new(None)), journal.clone());
+    let into = seen.clone();
+    let read_it = move || {
+        let j = fs::read(&at).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+        into.replace_with(|had| j.map(|j| j["watch_names"].clone()).or(had.take()));
+    };
+    WHEN_LOOKED.set(Some(Box::new(read_it)));
+    restore_now(&h, b.clone()).unwrap();
+    WHEN_LOOKED.set(None);
+    let names = seen.take().expect("the journal was there");
+    assert_eq!(names, serde_json::json!(["retroarch"]));
+    // One that is cut off.
+    fs::write(&save, b"new").unwrap();
+    restore::cut_off(&b, &h.home.join("backups"), &journals, &h.home);
+    let mut j: serde_json::Value = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+    j["watch_names"] = names;
+    fs::write(&journal, serde_json::to_vec(&j).unwrap()).unwrap();
+    let exe = h.home.join("store/retroarch");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::copy("/bin/sleep", &exe).unwrap();
+    crate::test_support::chmod_exe(&exe);
+    let mut open = std::process::Command::new(&exe).arg("60").env("HOME", &h.home).spawn().unwrap();
+    let recovered = || {
+        let got = job(&h, Job::Look { game: h.info() });
+        got.into_iter().find_map(|d| if let Done::Recovered(r) = d { Some(r) } else { None }).expect("a recovery")
+    };
+    let waits = recovered();
+    let still = journal.exists();
+    open.kill().unwrap();
+    open.wait().unwrap();
+    assert!(waits.held.is_some_and(|w| w.contains("retroarch")) && !waits.settled && still);
+    assert!(recovered().settled && !journal.exists());
+    assert_eq!(read(&save), "new");
+}
+
 /// Restoring follows the same rules as for other games: only the file it replaces is copied
 /// first, what the backup doesn't have stays, and the page doesn't say "changed" of saves that are
 /// in a backup.

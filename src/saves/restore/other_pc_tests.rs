@@ -100,6 +100,7 @@ impl Fx {
             shared: &|_| false,
             fits_file: &|_| false,
             watch_dirs: vec![],
+            watch_names: vec![],
             steam_appid: None,
             windows: false,
             folder: &self.folder,

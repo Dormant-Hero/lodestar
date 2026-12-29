@@ -710,7 +710,9 @@ fn do_job(
     // anything may write them): not as a game starts, which may not be seen running yet.
     if needs_lock && !matches!(job, Job::LearnStart { .. }) {
         let idle = |w: &restore::Watched| {
-            busy_check(running, &Watch::of(&w.roots, w.dirs.clone(), w.steam_appid, &ctx.paths.home))
+            let mut watch = Watch::of(&w.roots, w.dirs.clone(), w.steam_appid, &ctx.paths.home);
+            watch.named = Named::of(w.names.clone(), &ctx.paths.home);
+            busy_check(running, &watch)
         };
         let dir = ctx.journal_dir();
         let but = if let Job::Finish { but } = &job { but.clone() } else { HashSet::new() };
@@ -1221,6 +1223,7 @@ impl Restoring<'_> {
             shared: &shared,
             fits_file: &fits_file,
             watch_dirs: dirs,
+            watch_names: watch.names(),
             steam_appid: game.steam_appid,
             windows: game.ignores_case(located.prefix.is_some()),
             folder: &ctx.folder,
@@ -2101,16 +2104,27 @@ pub struct Watch {
 #[derive(Clone, Debug)]
 pub struct Named {
     /// How their programs' names start, in lower case.
-    pub programs: Vec<&'static str>,
+    pub programs: Vec<String>,
     pub home: PathBuf,
+}
+
+impl Named {
+    /// None: there are no names to look for.
+    fn of(programs: Vec<String>, home: &Path) -> Option<Named> {
+        (!programs.is_empty()).then(|| Named { programs, home: home.to_path_buf() })
+    }
 }
 
 impl Watch {
     /// [`Watch::named`] for a game with these saves, when Lodestar knows its emulator's saves: a wrapper or a start
     /// script runs another file than the one Lodestar knows, and a Flatpak has no scope of its own without systemd.
     fn named(saves: &super::emu::Saves, home: &Path) -> Option<Named> {
-        let programs = saves.called.clone();
-        (!programs.is_empty()).then(|| Named { programs, home: home.to_path_buf() })
+        Named::of(saves.called.iter().map(|p| p.to_string()).collect(), home)
+    }
+
+    /// The names of [`Watch::named`].
+    fn names(&self) -> Vec<String> {
+        self.named.as_ref().map(|n| n.programs.clone()).unwrap_or_default()
     }
 
     pub fn of(roots: &[PathBuf], mut dirs: Vec<PathBuf>, steam_appid: Option<u64>, home: &Path) -> Watch {
@@ -2330,7 +2344,7 @@ mod tests {
     #[test]
     fn a_retroarch_or_wine_that_has_ended_is_not_seen() {
         let t = tempfile::tempdir().unwrap();
-        let named = Named { programs: vec!["retroarch"], home: t.path().into() };
+        let named = Named { programs: vec!["retroarch".into()], home: t.path().into() };
         let w = Watch { named: Some(named), default_prefix: Some(t.path().into()), ..Default::default() };
         for name in ["retroarch", "wineserver"] {
             let exe = t.path().join(name);
@@ -2371,7 +2385,7 @@ mod tests {
         };
         let home = PathBuf::from("/home/x");
         let w = Watch { dirs: vec!["/nix/store/a-with-cores/bin/retroarch".into()], ..Default::default() };
-        let named = Watch { named: Some(Named { programs: vec!["retroarch"], home }), ..w.clone() };
+        let named = Watch { named: Some(Named { programs: vec!["retroarch".into()], home }), ..w.clone() };
         for (n, comm, exe) in [
             ("wrapper", "retroarch", "/nix/store/b-bare/bin/retroarch"),
             ("wrapped", ".retroarch-wrap", "/nix/store/c/bin/.retroarch-wrapped"),
@@ -2389,7 +2403,7 @@ mod tests {
         // PCSX2, for its memory cards.
         let pcsx2 = mk("pcsx2", "AppRun", "/tmp/.mount_z/usr/bin/pcsx2-qt", "/home/x");
         assert_eq!(process_in(&pcsx2, &named), None);
-        let of = Named { programs: vec!["melonds", "pcsx2"], home: "/home/x".into() };
+        let of = Named { programs: vec!["melonds".into(), "pcsx2".into()], home: "/home/x".into() };
         assert_eq!(process_in(&pcsx2, &Watch { named: Some(of), ..w }).as_deref(), Some("AppRun"));
     }
 
