@@ -48,10 +48,26 @@ fn is_private(f: &File, p: &Path, path: &str, name: &str, size: u64) -> bool {
         "act.dat" => size == 4152,
         "work.bin" => size == 512,
         // (A Switch's firmware, and a PlayStation's BIOS whatever its checksum. `path`, as its folder counts too.)
-        _ if name.ends_with(".nca") || (name.starts_with("scph") && name.ends_with(".bin")) => true,
+        // (The firmware is a folder with such a name and a file `00`, or a file.)
+        _ if path.split('/').any(|n| n.to_lowercase().ends_with(".nca"))
+            || (name.starts_with("scph") && name.ends_with(".bin")) =>
+        {
+            true
+        }
         _ => a_keys_name(name) || (edat::is_one(path) && !is_data(f, path)),
     };
     of_a_console || (bios::could_be_one(name, size) && bios::identify_file(p).is_some())
+}
+
+/// Whether a game may have a folder of this name itself, though emulators do.
+fn may_be_a_games(name: &std::ffi::OsStr) -> bool {
+    ["nand", "mlc"].iter().any(|n| name.eq_ignore_ascii_case(n))
+}
+
+/// Whether the folder `p` has what a console's storage has: a Switch's, a Wii's, a 3DS's (whose folders are numbers).
+fn is_a_consoles(p: &Path) -> bool {
+    let has = |n: &&str| p.join(n).is_dir();
+    ["system", "title", "ticket", "shared1", "usr", "sys", "00000000000000000000000000000000"].iter().any(has)
 }
 
 impl PcGame {
@@ -92,7 +108,7 @@ impl PcGame {
                     given.keep(path, Why::Other);
                 } else if folder() || (!m.is_dir() && logins::by_name(&path)) {
                     given.keep(path, Why::Login);
-                } else if installed && !name.eq_ignore_ascii_case("nand") && !name.eq_ignore_ascii_case("mlc") {
+                } else if installed && (!may_be_a_games(&name) || is_a_consoles(&p)) {
                     given.keep(path, Why::Private);
                 } else if m.is_symlink() {
                     match std::fs::read_link(&p).ok().and_then(|to| to.to_str().map(str::to_string)) {
@@ -451,8 +467,10 @@ mod tests {
         let m = Made::new(&[
             "dev_flash/sys/x.sprx",
             "mlc01/usr/x",
-            "nand/system/x.nca",
-            "nand/map.dat",
+            "nand/system/x",
+            "title/0100.nca/00",
+            "vs0/app/x",
+            "maps/nand/map.dat",
             "scph1001.bin",
             "a/exdata/x.edat",
         ]);
@@ -460,8 +478,8 @@ mod tests {
         let g = m.given();
         assert!(kept(&g).iter().all(|k| k.1 == Why::Private));
         let stay: Vec<&str> = kept(&g).iter().map(|k| k.0).collect();
-        assert_eq!(stay, ["a/exdata/x.edat", "dev_flash", "mlc01", "nand/system/x.nca", "scph1001.bin"]);
-        assert_eq!(paths(&g), ["data/x.edat", "nand/map.dat"]);
+        assert_eq!(stay, ["a/exdata/x.edat", "dev_flash", "mlc01", "nand", "scph1001.bin", "title/0100.nca/00", "vs0"]);
+        assert_eq!(paths(&g), ["data/x.edat", "maps/nand/map.dat"]);
     }
 
     /// The other PC gets an empty one: some games don't make it themselves.

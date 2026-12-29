@@ -313,3 +313,16 @@ fn an_older_lodestar_shows_none() {
     let text = serde_json::to_string(&new).unwrap();
     assert_eq!(serde_json::from_str::<crate::sharing::games::Shown>(&text).unwrap(), new);
 }
+
+/// Python isn't copied, and to say "set its folder" would lead nowhere.
+#[test]
+fn a_game_another_program_runs_says_so() {
+    let mut t = both_allowed();
+    let main = put(&t.desk, "Games/Snake/main.py", b"import snake\n");
+    let launch = command(Path::new("/usr/bin/python3"), &[main.to_str().unwrap()]);
+    let g = game(&mut t.desk, Source::Manual, "snake", "Snake", launch, main.parent().unwrap());
+    assert_eq!(asked(&mut t, g), Err(Not::No(No::Another)));
+    // One that says itself what runs it is a script like any other.
+    fs::write(&main, b"#!/usr/bin/env python3\nimport snake\n").unwrap();
+    assert_eq!(asked(&mut t, g).map(|l| l.main).as_deref(), Ok("Snake/main.py"));
+}

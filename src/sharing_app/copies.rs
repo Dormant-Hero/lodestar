@@ -1122,6 +1122,9 @@ fn the_end_line(end: &End, pc: &str) -> String {
             Not::No(No::FolderShared) => format!("Another game is in the same folder on {pc}, so it can't be copied."),
             Not::No(No::FolderStore) => "It belongs to a store's launcher. Install it from there.".into(),
             Not::No(No::Java) => "Java games can't be copied yet.".into(),
+            Not::No(No::Another) => {
+                format!("Another program on {pc} runs it, and that one can't be copied. Install the game here instead.")
+            }
             Not::No(_) => format!("Its files on {pc} can't be copied."),
             Not::Room(need, free) => stop_line(&Stop::Room(*need, *free)),
             Not::Failed(e) => format!("It didn't work: {e}."),

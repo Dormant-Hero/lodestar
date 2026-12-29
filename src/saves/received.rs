@@ -72,6 +72,8 @@ pub enum No {
     FolderStore,
     /// A PC game that Java runs: starting those on another PC isn't known yet.
     Java,
+    /// … or another program that isn't a part of the game, like Python.
+    Another,
     Failed,
     /// (What a newer Lodestar says.)
     #[serde(other)]

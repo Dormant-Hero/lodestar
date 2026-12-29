@@ -171,11 +171,13 @@ impl Look {
         let around = Around { home: self.scan.home.clone(), never: saves.never, others: self.others.clone() };
         let kind = program_at(&program).map(|(kind, _)| kind);
         let kind = kind.or_else(|| is_a_script(&program).then_some(ProgramKind::Script));
+        // (`python3 /games/Quest/main.py`: no folder that is set makes a program of it.)
+        if kind.is_none() && program.is_file() {
+            return Err(Cant::Another);
+        }
         let alone = || around.file_of(&program).map(|program| (None, program));
         let folder = || around.folder_of(&self.name, &program, &known).map(|its| (Some(its.dir), its.program));
         let found = match (kind, &known) {
-            // (Gone, or something else that is no program.)
-            (None, _) if program.is_file() => Err(Unfit::Unclear),
             // An AppImage has all it needs in it, and lies in a folder with others.
             (Some(ProgramKind::AppImage), Known::Nothing) => alone(),
             (Some(ProgramKind::AppImage), Known::Launcher(_)) => folder().or_else(|_| alone()),

@@ -123,6 +123,7 @@ fn why(cant: Cant) -> No {
         Cant::Private => No::Private,
         Cant::Installed => No::Installed,
         Cant::Java => No::Java,
+        Cant::Another => No::Another,
         Cant::TooMany | Cant::Name | Cant::Failed => No::Failed,
         Cant::Unfit(unfit) => match unfit {
             Unfit::Gone => No::NotThere,

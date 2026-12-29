@@ -85,6 +85,8 @@ pub enum Cant {
     Unfit(Unfit),
     /// Java runs it.
     Java,
+    /// Another program runs it, which isn't a part of the game.
+    Another,
     /// What Lodestar itself changed in its folder can't be told.
     Failed,
 }
@@ -121,7 +123,21 @@ pub(super) fn time(m: &Metadata) -> i64 {
 }
 
 /// Folders emulators install games in: what is there belongs to that PC and its account.
-pub(super) const INSTALLED: &[&str] = &["dev_hdd0", "dev_flash", "ux0", "ur0", "nand", "mlc01", "mlc"];
+pub(super) const INSTALLED: &[&str] = &[
+    "dev_hdd0",
+    "dev_flash",
+    "dev_flash2",
+    "dev_flash3",
+    "ux0",
+    "ur0",
+    "vs0",
+    "os0",
+    "sa0",
+    "pd0",
+    "nand",
+    "mlc01",
+    "mlc",
+];
 /// … and those that hold what never leaves.
 const PRIVATE_FOLDERS: &[&str] = &["bios", "firmware", "keys", "licenses", "license", "exdata"];
 
