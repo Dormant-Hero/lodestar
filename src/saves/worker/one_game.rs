@@ -411,4 +411,6 @@ fn put_back(ctx: &Ctx, ask: &Ask, running: &Mutex<HashSet<GameId>>) -> Result<re
 mod folder;
 
 #[cfg(test)]
+mod other_cards_tests;
+#[cfg(test)]
 mod tests;
