@@ -123,8 +123,11 @@ fn what_cant_be_told_is_said() {
         h.reg.emulators[0].args = args.into();
         assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Arguments)), "{args}");
     }
-    h.reg.emulators[0].args = "-C Dolphin.Core.EnableCheats=True".into();
-    assert_eq!((h.found().len(), h.unplaced()), (2, None));
+    // (The last moves only Wii games' saves.)
+    for args in ["-C Dolphin.Core.EnableCheats=True", "-C Dolphin.General.NANDRootPath=/x"] {
+        h.reg.emulators[0].args = args.into();
+        assert_eq!((h.found().len(), h.unplaced()), (2, None), "{args}");
+    }
     set(&h, SETTINGS, "[Core]\nSlotA = 1\n");
     assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Card("Dolphin".into()))));
     set(&h, SETTINGS, "[Core]\nGCIFolderAPath = /gone/away/USA\n");
@@ -133,8 +136,9 @@ fn what_cant_be_told_is_said() {
     h.game.emu.as_mut().unwrap().serial = Some("GTSE".into());
     assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Number("Dolphin".into()))));
     let e = h.game.emu.as_mut().unwrap();
-    (e.serial, e.platform) = (Some("RTSE01".into()), "nintendo_wii".into());
-    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Emulator("Dolphin (Wii)".into()))));
+    (e.serial, e.platform) = (Some("GTSE01".into()), "arcade".into());
+    (h.game.edits.emulator, h.game.edits.emulator_profile) = (Some("dolphin".into()), Some("default".into()));
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Emulator("Dolphin".into()))));
 }
 
 #[test]
@@ -210,4 +214,69 @@ fn settings_that_cant_be_read_are_said() {
     for file in [".config/dolphin-emu/Dolphin.ini", ".local/share/dolphin-emu/GameSettings/GTS.ini"] {
         unread_settings_are_said(&h, file);
     }
+}
+
+/// The Wii game RTSE01.
+fn wii(rom: &str) -> Home {
+    let mut h = quest("RTSE01", native);
+    let e = h.game.emu.as_mut().unwrap();
+    (e.platform, e.rom) = ("nintendo_wii".into(), write(&h.home.join("roms/wii").join(rom), b"rom"));
+    h
+}
+
+/// Saves in a folder of the console's storage and much that isn't one; those that are.
+fn fill_wii(h: &Home, storage: &str, first: &str) -> Vec<String> {
+    // ("RTSE" in the numbers of its letters.)
+    let its = format!("{storage}/title/{first}/52545345");
+    let own = ["banner.bin", "nocopy/more.dat", "save__2f__1.bin"].map(|f| format!("{its}/data/{f}"));
+    let beside = [
+        format!("{its}/content/title.tmd"),
+        format!("{storage}/title/{first}/52545350/data/banner.bin"),
+        format!("{storage}/title/00010001/52545345/data/banner.bin"),
+        format!("{storage}/ticket/{first}/52545345.tik"),
+    ];
+    own.iter().chain(&beside).for_each(|f| drop(write(&h.home.join(f), b"save")));
+    own.to_vec()
+}
+
+const STORAGE: &str = ".local/share/dolphin-emu/Wii";
+
+#[test]
+fn a_wii_games_folder_is_found_by_its_code() {
+    for first in ["00010000", "00010004"] {
+        let h = wii("Quest.rvz");
+        assert_eq!((h.found(), h.unplaced()), (vec![], None), "known, and nothing saved yet");
+        let own = fill_wii(&h, STORAGE, first);
+        assert_eq!((h.found(), h.unplaced()), (own, None), "{first}");
+    }
+}
+
+#[test]
+fn a_wii_games_storage_can_be_moved() {
+    let mut h = wii("Quest.rvz");
+    fill_wii(&h, STORAGE, "00010000");
+    let mine = fill_wii(&h, "Saves/wii", "00010000");
+    set(&h, SETTINGS, "[General]\nNANDRootPath = ~/Saves/wii\n[Core]\nSlotA = 1\n");
+    assert_eq!((h.found(), h.unplaced()), (mine, None));
+    unread_settings_are_said(&h, SETTINGS);
+    set(&h, SETTINGS, "[General]\nNANDRootPath = /gone/wii\n");
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Away("Dolphin".into()))));
+    set(&h, SETTINGS, "");
+    for args in ["-u /x", "-C Dolphin.General.NANDRootPath=/x"] {
+        h.reg.emulators[0].args = args.into();
+        assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Arguments)), "{args}");
+    }
+    h.reg.emulators[0].args.clear();
+    let own = ["RTSE01", "RTS", "R", "RTSE01r2"].map(|n| format!(".local/share/dolphin-emu/GameSettings/{n}.ini"));
+    for file in &own {
+        set(&h, file, "[Dolphin.General]\nNANDRootPath = /x\n");
+        assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Emulator("Dolphin".into()))), "{file}");
+        set(&h, file, "[Core]\nSlotA = 1\n");
+        assert_eq!((h.found().len(), h.unplaced()), (3, None), "{file}");
+    }
+    set(&h, ".local/share/dolphin-emu/GameSettings/RTSP01.ini", "[Dolphin.General]\nNANDRootPath = /x\n");
+    set(&h, &own[0], "[Dolphin.General]\nNANDRootPath =\n");
+    assert_eq!((h.found().len(), h.unplaced()), (3, None), "another game's, and one that names none");
+    h.game.emu.as_mut().unwrap().serial = Some("RT".into());
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Number("Dolphin".into()))));
 }
