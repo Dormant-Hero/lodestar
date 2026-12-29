@@ -25,6 +25,8 @@ pub const GIVES_PC: &str = "Also PC games";
 pub const FORGET: &str = "Lodestar stops asking for it. What was copied stays on that drive.";
 /// What always stays behind.
 pub const STAYS: &str = "BIOS files, keys and store logins never leave a PC.";
+/// … when PC games are among them: of their logins it can't be said so surely.
+const STAYS_PC: &str = "BIOS files and console keys never leave a PC.";
 /// About the saves of a game that is copied.
 const SAVES: &str = "Saves aren't part of the copy. Once a game is here you can get them too, but not for every \
                          emulator yet. If a game keeps its save inside its own file, that comes along.";
@@ -33,7 +35,7 @@ const SAVES: &str = "Saves aren't part of the copy. Once a game is here you can 
 const PC_SAVES: &str = "Saves aren't part of the copy. Once the game is here you can get them too.";
 /// How far Lodestar can tell that there is no login among the files of a PC game.
 const LOGINS: &str =
-    "Lodestar looks for logins in names and settings files. It can't see one that a game hides elsewhere.";
+    "Logins that Lodestar finds by name or in settings files stay there. It can't see one that is hidden elsewhere.";
 
 /// How much the picked games are together. None: that PC doesn't know a game's size.
 pub fn picked_line(sizes: impl Iterator<Item = Option<u64>>) -> String {
@@ -342,7 +344,7 @@ pub fn needs_line(found: &Found) -> Option<String> {
 /// What there is to say of all that is looked at together.
 pub fn notes(look: &Look) -> Vec<&'static str> {
     let any = |pc: bool| look.plans.iter().any(|p| p.found.as_ref().is_ok_and(|f| f.pc == pc));
-    let mut all = vec![if any(false) { SAVES } else { PC_SAVES }, STAYS];
+    let mut all = vec![if any(false) { SAVES } else { PC_SAVES }, if any(true) { STAYS_PC } else { STAYS }];
     all.extend(any(true).then_some(LOGINS));
     all
 }
