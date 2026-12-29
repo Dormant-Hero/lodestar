@@ -1083,6 +1083,39 @@ fn an_added_folder_doesnt_hold_back_the_saves_beside_it() {
     assert_eq!(read(&all.join("TEST99999A/PARAM.SFO")), "then");
 }
 
+/// Whose folder an added one is in is said too, where the number may be another user's since.
+#[test]
+fn an_added_folder_that_is_another_users_now_is_said() {
+    for (def, platform, user, file) in [
+        ("vita3k", "sony_vita", "ux0/user/00", "user.xml"),
+        ("rpcs3", "sony_playstation3", "dev_hdd0/home/00000001", "localusername"),
+    ] {
+        let mut h = home(platform, "x/Quest.rom", &[]);
+        h.install(def, def, InstallKind::Binary { path: h.home.join("bin/emulator") });
+        h.game.source_id = "quest".into();
+        let user = h.home.join(user);
+        let name = |n: &str| {
+            let text = if def == "vita3k" { format!("<user id=\"00\" name=\"{n}\"/>") } else { n.to_string() };
+            write(&user.join(file), text.as_bytes());
+        };
+        let save = write(&user.join("savedata/TEST12345/a"), b"then");
+        name("Eve");
+        h.own = vec![save.parent().unwrap().to_path_buf()];
+        assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)), "{def}");
+        let index = archive::read_index(&newest(&h).path).unwrap();
+        fs::write(&save, b"since").unwrap();
+        let said = || {
+            let places = find::places(&h.info(), &h.env(), None);
+            users_said(&places, &index, &index.roots, &[])
+        };
+        assert_eq!(said(), Vec::<String>::new(), "{def}");
+        name("Adam");
+        let said = said();
+        assert!(said.len() == 1 && said[0].starts_with("The saves of Eve (user 0"), "{def}: {said:?}");
+        assert!(said[0].contains("go to Adam (user 0"), "{def}: {said:?}");
+    }
+}
+
 /// A backup of one emulator's saves isn't put where another's are.
 #[test]
 fn a_restore_names_the_emulator_the_saves_were_made_with() {
