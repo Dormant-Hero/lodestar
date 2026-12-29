@@ -4204,3 +4204,53 @@ fn saves_are_got_from_another_pc_with_a_few_clicks() {
     click_at(&mut other, &mut t.lap, drawn_at(&page, "Not now").expect("a no"));
     assert!(drawn_at(&shown(&mut other, &mut t.lap), "Desktop wants to send its saves").is_none());
 }
+
+/// Settings → Share between PCs → Games on <PC>: pick, read what would come, and only then copy.
+#[test]
+fn a_game_is_copied_from_another_pc_with_a_few_clicks() {
+    use crate::sharing_app::games::tests::{QUEST, rom_here};
+    use crate::sharing_app::saves::tests::{GAMES, Two, pc};
+    let mut t = Two::new(GAMES, GAMES);
+    rom_here(&mut t.desk, QUEST, "sony_playstation", &["ps1/q.chd"]);
+    rom_here(&mut t.lap, "Another", "sony_playstation", &["psx/a.chd"]);
+    let (desk, lap) = (pc(&t.lap).id, pc(&t.desk).id);
+    let shown = |ui: &mut DesktopUi, st: &mut AppState| {
+        frame_with(ui, st, vec![]);
+        frame_with(ui, st, vec![])
+    };
+    // Off for each PC at first, and said to need testing.
+    let mut other = DesktopUi::new();
+    other.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
+    let page = shown(&mut other, &mut t.desk);
+    assert!(drawn_at(&page, crate::sharing_app::games_page::GIVES).is_some() && !pc(&t.desk).gives);
+    t.desk.give_games_to(lap, true);
+    let mut ui = DesktopUi::new();
+    ui.push(Action::GamesOn(desk));
+    shown(&mut ui, &mut t.lap);
+    assert!(t.until(|t| t.lap.sharing.copies.has_games(desk)));
+    let page = shown(&mut ui, &mut t.lap);
+    for text in ["Games on Desktop", crate::sharing_app::games_page::COPY_NOTE, "Experimental", QUEST] {
+        assert!(drawn_at(&page, text).is_some(), "{text}");
+    }
+    // (Those that are here already are left out, and counted.)
+    assert!(drawn_at(&page, "On this PC").is_none());
+    assert!(page.iter().any(|(_, g)| g.text().starts_with("Also those that are here (")));
+    let tick = drawn_at(&page, "Copy").expect("the box");
+    let page = click_at(&mut ui, &mut t.lap, tick);
+    assert_eq!(drawn_at(&page, "Copy"), Some(tick), "the list stays where it is");
+    click_at(&mut ui, &mut t.lap, drawn_at(&page, "Copy these (1)").expect("the button"));
+    assert!(t.until(|t| t.lap.sharing.copies.look.as_ref().is_some_and(|l| !l.looking())));
+    let page = shown(&mut ui, &mut t.lap);
+    for text in ["Copy these?", "Show the files", crate::sharing_app::games_page::STAYS] {
+        assert!(drawn_at(&page, text).is_some(), "{text}");
+    }
+    let there = t.lap.paths.home.join("roms/psx/q.chd");
+    assert!(!there.exists(), "nothing before the player said so");
+    click_at(&mut ui, &mut t.lap, drawn_at(&page, "Copy").expect("the button"));
+    assert!(t.until(|t| t.lap.sharing.copies.done.len() == 1));
+    assert!(there.is_file());
+    let page = shown(&mut ui, &mut t.lap);
+    assert!(drawn_at(&page, "Made-up Quest 2 is copied").is_some());
+    click_at(&mut ui, &mut t.lap, drawn_at(&page, "OK").expect("the button"));
+    assert!(t.lap.sharing.copies.done.is_empty());
+}

@@ -529,7 +529,14 @@ impl DesktopUi {
     /// Settings pages that need more than a tab: settings-emulation-…, settings-hidden…,
     /// romm-…, settings-missing.
     fn debug_open_settings(&mut self, st: &mut AppState, what: &str, id: GameId) -> bool {
-        if let Some(rest) = what.strip_prefix("settings-emulation-") {
+        if let Some(rest) = what.strip_prefix("settings-games-on") {
+            // settings-games-on[:copies]: the games of the first paired PC, with made-up copies under way.
+            let Some(pc) = st.sharing.pcs.first().map(|p| p.id) else { return true };
+            if rest == ":copies" {
+                crate::sharing_app::copies::pretend(&mut st.sharing.copies, pc);
+            }
+            self.push(Action::GamesOn(pc));
+        } else if let Some(rest) = what.strip_prefix("settings-emulation-") {
             let mut d = settings::SettingsDlg::new(settings::Tab::Emulation);
             d.emu = emulation_ui::EmuPage::debug(rest);
             self.dlg.settings = Some(d);

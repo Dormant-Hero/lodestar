@@ -278,6 +278,37 @@ impl Copies {
     }
 }
 
+/// Screenshot runs (`LODESTAR_DESKTOP_OPEN=settings-games-on:copies`): made-up copies from the PC `pc`, one of each kind.
+/// None of them is on the drive. (Once that PC's games are known, a copy belongs to the game of that name.)
+pub(crate) fn pretend(c: &mut Copies, pc: i64) {
+    let there = match c.shelves.get(&pc) {
+        Some(Shelf::Here(games)) => games.clone(),
+        _ => vec![],
+    };
+    let row = |n: usize, name: &str, size: u64, stands: Stands| {
+        let game = there.iter().find(|g| g.told.name == name).map_or(-1 - n as GameId, |g| g.told.id);
+        let about = About { pc, game, name: name.into(), into: "/".into(), main: "x".into(), rom: true };
+        let id = format!("made-up-{n}");
+        Row { stands, ..Row::new(id, about, size << 20, false) }
+    };
+    let taken = Stands::Stuck(End::Here(Stop::Taken("Star Garden (USA).sfc".into())));
+    c.rows = vec![
+        row(1, "Long Road", 650, Stands::Next),
+        row(2, "Made-up Quest", 8, Stands::Next),
+        row(3, "Cloud Racer", 32, Stands::Next),
+        row(4, "Star Garden", 2, taken),
+    ];
+    (c.rows[2].paused, c.rows[2].got) = (true, Some(12 << 20));
+    let (keep, ended) = bounded(1);
+    // (Its thread never ends.)
+    std::mem::forget(keep);
+    let control = Control::default();
+    control.at((280 << 20, 650 << 20));
+    c.now = Some(Running { id: c.rows[0].id.clone(), control, ended });
+    let main = PathBuf::from("/home/you/ROMs/gba/Little Island (Europe).gba");
+    c.done = vec![Done { pc, game: -9, name: "Little Island".into(), main, saves: false }];
+}
+
 /// Something that takes a while, on a thread of its own; `wake` when it is done.
 fn aside<T: Send + 'static>(ctx: &egui::Context, f: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
     let (tx, rx) = bounded(1);

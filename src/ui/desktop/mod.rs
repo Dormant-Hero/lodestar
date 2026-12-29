@@ -52,6 +52,7 @@ mod saves_ui;
 mod score;
 mod scroll;
 mod settings;
+mod shared_games;
 mod shared_saves;
 mod sources_ui;
 mod stats;

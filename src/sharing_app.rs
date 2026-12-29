@@ -22,7 +22,6 @@ pub mod by_itself;
 // (Until the pages that use them are there.)
 #[allow(dead_code)]
 pub mod copies;
-#[allow(dead_code)]
 pub mod games;
 #[allow(dead_code)]
 pub mod games_page;

@@ -310,6 +310,11 @@ impl DesktopUi {
                     self.push(Action::TopBarSettings);
                 }
             });
+            for pc in st.pcs_with_games() {
+                if ui.button(format!("Games on {}…", pc.name)).clicked() {
+                    self.push(Action::GamesOn(pc.id));
+                }
+            }
             if ui.button("Settings…").clicked() {
                 self.push(Action::Settings(Tab::General));
             }

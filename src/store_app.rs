@@ -404,6 +404,12 @@ impl AppState {
         }
     }
 
+    /// The page of a game in Steam that the library here doesn't have: Steam installs it from there, when it may.
+    pub(crate) fn open_in_steam(&mut self, appid: u32, name: &str) {
+        let action = StoreAction::Steam(crate::steam_owned::steam_page_uri(appid));
+        self.run_store_plan(Plan { action, message: format!("Opening {name} in Steam") });
+    }
+
     pub fn can_uninstall(&self, id: GameId) -> bool {
         self.library.get(id).is_some_and(|g| uninstall_plan(g).is_some() && self.addon_ready(g))
     }

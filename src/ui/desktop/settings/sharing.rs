@@ -7,11 +7,15 @@ use crate::db::sharing::PairedPc;
 use crate::sharing::pair::{Side, clean_name};
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
 use crate::sharing_app::by_itself::{BY_ITSELF, KEEP, asks_first, by_itself_note, takes_note};
+use crate::sharing_app::games_page::{FORGET, GIVES, gives_note, unread_line};
 use crate::sharing_app::saves::{Answered, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
     BLOCKED, COPY, EXPERIMENTAL_NOTE, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
 };
-use crate::ui::desktop::emulation_ui::{ChipTone, card, empty_row, experimental_tag, row, row_separator, tone};
+use crate::ui::desktop::emulation_ui::{
+    ChipTone, card, empty_row, experimental_tag, plural, row, row_separator, row_tagged, tone,
+};
+use crate::ui::desktop::shared_games::{self, GamesPage};
 use crate::ui::desktop::shared_saves::question;
 use std::net::{IpAddr, SocketAddr};
 
@@ -28,6 +32,8 @@ pub(crate) struct SharingPage {
     wrong: Option<String>,
     /// Remove was clicked for this PC once: it asks.
     removing: Option<i64>,
+    /// The games of a PC, when that page is open.
+    pub games: Option<GamesPage>,
     /// This PC's name while it is typed.
     name: Option<String>,
 }
@@ -53,12 +59,26 @@ enum Do {
     StopGetting(i64),
     /// Saves go to and from this PC without a click, or not.
     ByItself(i64, bool),
+    /// It may copy games from here, or not.
+    Gives(i64, bool),
+    Games(i64),
+    /// A half copy of a PC that was removed goes.
+    DropCopy(String),
+    ForgetCopy(String),
     /// To its new saves: get them, and always.
     NewSaves(PairedPc, bool, bool),
     KeepRunning,
 }
 
 pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> bool {
+    if let Some(games) = &mut d.sharing.games {
+        let (back, go) = shared_games::page(ui, st, games, pal);
+        if back || go.is_some() {
+            d.sharing.games = None;
+        }
+        d.tab = go.unwrap_or(d.tab);
+        return false;
+    }
     let all_open = d.all_open;
     let p = &mut d.sharing;
     let mut act = None;
@@ -96,6 +116,22 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         for pc in &st.sharing.pcs {
             act = pc_row(ui, p, pc, &status, pal).or(act.take());
             act = saves_with(ui, st, pc, &status, pal).or(act.take());
+            act = games_with(ui, st, pc, pal).or(act.take());
+            row_separator(ui, pal);
+        }
+        if let Some(line) = unread_line(st.sharing.copies.unread) {
+            rows::warning(ui, pal, &line);
+            row_separator(ui, pal);
+        }
+        for l in &st.sharing.copies.left_over {
+            row(ui, pal, &l.name, &[(l.line(), pal.dim)], |ui| {
+                if ui.button("Remove what was copied").clicked() {
+                    act = Some(Do::DropCopy(l.id.clone()));
+                }
+                if l.may_be_forgotten() && ui.button("Forget it").on_hover_text(FORGET).clicked() {
+                    act = Some(Do::ForgetCopy(l.id.clone()));
+                }
+            });
             row_separator(ui, pal);
         }
         if let Some(note) = st.could_keep_running() {
@@ -281,6 +317,36 @@ fn saves_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, status: &Status, pal: &
             if ui.button("Always get them").clicked() {
                 act = Some(Do::AlwaysGet(pc.id));
             }
+        });
+    }
+    act
+}
+
+/// Copying games: from it, and to it when that is switched on.
+fn games_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, pal: &Pal) -> Option<Do> {
+    let mut act = None;
+    let says = format!("See what {} has, and copy it here.", pc.name);
+    row_tagged(ui, pal, "Games", Some(crate::saves::EXPERIMENTAL), &[(says, pal.dim)], |ui| {
+        if ui.button(format!("Games on {}…", pc.name)).clicked() {
+            act = Some(Do::Games(pc.id));
+        }
+    });
+    let mut on = pc.gives;
+    if switch_row(ui, GIVES, &gives_note(&pc.name), &mut on, pal) {
+        act = Some(Do::Gives(pc.id, on));
+    }
+    let last = st.sharing.given.lock().get(&pc.id).filter(|_| pc.gives).cloned();
+    if let Some(last) = last {
+        let title = format!("Last asked for: {} ({})", last.name, plural(last.files.len(), "file", "files"));
+        egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 14, top: 0, bottom: 8 }).show(ui, |ui| {
+            egui::CollapsingHeader::new(RichText::new(title).size(12.5).color(pal.dim))
+                .id_salt(("ls_last_given", pc.id))
+                .show(ui, |ui| {
+                    for (path, size) in last.files.iter().take(200) {
+                        let line = format!("{path}  ({})", crate::saves::size_label(*size));
+                        ui.add(egui::Label::new(RichText::new(line).size(12.5).color(pal.dim)).wrap());
+                    }
+                });
         });
     }
     act
@@ -482,6 +548,10 @@ fn do_it(st: &mut AppState, p: &mut SharingPage, act: Option<Do>) -> bool {
         Some(Do::StopGetting(pc)) => st.stop_getting_saves(pc),
         Some(Do::ByItself(pc, on)) => st.share_by_itself(pc, on),
         Some(Do::NewSaves(pc, get, always)) => st.answer_new_saves(&pc, get, always),
+        Some(Do::Gives(pc, on)) => st.give_games_to(pc, on),
+        Some(Do::Games(pc)) => p.games = Some(GamesPage::new(pc)),
+        Some(Do::DropCopy(id)) => st.drop_copy(&id),
+        Some(Do::ForgetCopy(id)) => st.forget_copy(&id),
         Some(Do::KeepRunning) => st.keep_running(),
     }
     false
