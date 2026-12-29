@@ -402,6 +402,33 @@ fn an_added_folder_that_is_anothers_now_is_said() {
     }
 }
 
+/// Ryujinx under each of the names it has: nothing is put back while it is open, then only its `0`.
+#[test]
+fn a_restore_waits_while_ryujinx_is_open() {
+    let (h, dir) = ryujinx_played();
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h).path;
+    let (save, copy, notes) = (dir.join("0/progress.bin"), dir.join("1/progress.bin"), dir.join("ExtraData0"));
+    for f in [&save, &copy] {
+        fs::write(f, b"new").unwrap();
+    }
+    for name in ["Ryujinx", ".Ryujinx-wrapped", "ryujinx", "Ryujinx.Ava"] {
+        let exe = h.home.join("store").join(name);
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::copy("/bin/sleep", &exe).unwrap();
+        crate::test_support::chmod_exe(&exe);
+        let mut open = std::process::Command::new(&exe).arg("60").env("HOME", &h.home).spawn().unwrap();
+        let refused = restore_now(&h, b.clone());
+        open.kill().unwrap();
+        open.wait().unwrap();
+        assert!(refused.unwrap_err().contains("Close it first"), "{name}");
+        assert_eq!(read(&save), "new", "{name}");
+    }
+    let r = restore_now(&h, b).unwrap();
+    assert!(r.undo.is_some(), "the save it replaced");
+    assert_eq!([&save, &copy, &notes].map(|f| read(f)), ["save", "new", "notes"]);
+}
+
 /// Restoring follows the same rules as for other games: only the file it replaces is copied
 /// first, what the backup doesn't have stays, and the page doesn't say "changed" of saves that are
 /// in a backup.
