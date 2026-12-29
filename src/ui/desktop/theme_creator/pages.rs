@@ -531,18 +531,24 @@ fn fonts(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
             }
         });
     }
-    ui.horizontal(|ui| {
+    let taken = ui.horizontal(|ui| {
         let id = egui::Id::unique("ls_creator_newfont");
         let mut n: String = ui.data(|m| m.get_temp(id)).unwrap_or_default();
         if widgets::line(ui, &mut n, "another name, like “medium”", 200.0).changed() {
             ui.data_mut(|m| m.insert_temp(id, n.clone()));
         }
         let clean = n.trim().to_lowercase().replace(' ', "_");
-        if ui.add_enabled(!clean.is_empty(), egui::Button::new("＋ Add a font name")).clicked() {
-            set = Some((clean, Some("system:sans-medium".into())));
+        let taken = names.iter().any(|(name, _)| *name == clean) || doc.file.fonts.unread.contains(&clean);
+        if ui.add_enabled(!clean.is_empty() && !taken, egui::Button::new("＋ Add a font name")).clicked() {
+            set = Some((clean.clone(), Some("system:sans-medium".into())));
             ui.data_mut(|m| m.remove::<String>(id));
         }
+        taken.then_some(clean)
     });
+    if let Some(name) = taken.inner {
+        let text = format!("Another font is called “{name}”.");
+        ui.label(RichText::new(text).size(12.0).color(pal.danger));
+    }
     if let Some((n, v)) = set {
         doc.change("Change a font", |f| set_font(&mut f.fonts, &n, v));
     }

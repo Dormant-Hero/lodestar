@@ -31,6 +31,7 @@
 - After you rename a variant, your next changes go to it under its new name. They used to make a second variant with the
   old name. Undo and redo keep to the right variant too, and a new variant you undid no longer comes back with the next
   change.
+- Adding a font under a name that is in use no longer replaces that font. The creator says that the name is taken.
 
 ## 0.18.28 — 29 December 2026
 

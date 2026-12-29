@@ -281,3 +281,25 @@ fn of_two_variants_alike_none_is_guessed() {
     assert_eq!(variant("Variant2").follow(&two, &read(["Variant", "Zed"])), Some(variant("Zed")));
     assert_eq!(variant("Variant").follow(&two, &read(["Variant", "Zed"])), Some(variant("Variant")));
 }
+
+#[test]
+fn a_new_font_cant_take_the_name_of_another() {
+    let mut page = Frames::new(Page::Fonts);
+    let fonts = |page: &Frames| page.d.doc.as_ref().expect("a theme").file.fonts.clone();
+    page.d.doc.as_mut().expect("a theme").change("Set up", |f| {
+        set_font(&mut f.fonts, "title", Some("fonts/title.ttf".into()));
+        set_font(&mut f.fonts, "very_light", Some("fonts/light.ttf".into()));
+    });
+    let before = fonts(&page);
+    let mut typed = "another name, like “medium”";
+    for (name, taken) in [("Title", "title"), ("BOLD", "bold"), (" Very light ", "very_light")] {
+        page.type_name(typed, name);
+        page.click("＋ Add a font name");
+        assert_eq!(fonts(&page), before, "{name}");
+        assert!(page.shows(&format!("Another font is called “{taken}”.")), "{name}");
+        typed = name;
+    }
+    page.type_name(typed, "medium");
+    page.click("＋ Add a font name");
+    assert_eq!(fonts(&page).extra.keys().collect::<Vec<_>>(), ["medium", "very_light"]);
+}
