@@ -8,6 +8,7 @@ use crate::emulation::detect::InstallKind;
 use crate::emulation::registry::{self, Registry};
 use crate::emulation::{platforms, roms};
 use crate::model::{ActionKind, EmuRef, Game, GameAction, GameId};
+use crate::scan::emulation::identify::{disc_number, is_chd, title_id};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -58,13 +59,15 @@ pub struct EmuGame {
     /// Every game file of the library. None: not given, and then nothing passes the last check.
     pub roms: Option<Arc<guard::Roms>>,
     /// The library's other games with a game file of the same name, or the same number ([`Alike`]): they may use the
-    /// same save.
+    /// same save. Of a game whose number only its file has, every one that may have the same.
     pub alike: Vec<Arc<Game>>,
 }
 
 /// The library's emulated games by the names of their game files, without the endings (lower case), and by number.
 pub struct Alike<'a> {
     by_name: HashMap<String, Vec<&'a Game>>,
+    /// Those whose saves go by a number, by console, and whether that is only in their file.
+    by_console: HashMap<&'a str, Vec<(&'a Game, bool)>>,
     /// Those asked for so far, one copy of each.
     copies: RefCell<HashMap<GameId, Arc<Game>>>,
 }
@@ -82,6 +85,26 @@ fn stems(g: &Game) -> HashSet<String> {
     roms::list(g).into_iter().filter_map(stem).chain(number.filter(|n| !n.ends_with('/'))).collect()
 }
 
+/// The game's saves go by a number the library doesn't have, or knows by the name of the file alone.
+fn number_in_file(g: &Game) -> bool {
+    g.emu.as_ref().is_some_and(|e| match e.platform.as_str() {
+        "sega_dreamcast" => true,
+        "sony_psp" => roms::list(g).iter().any(|r| is_chd(&r.path)),
+        _ => false,
+    })
+}
+
+/// The numbers of the game's discs, read from its files where the library doesn't have them.
+fn numbers(g: &Game) -> HashSet<String> {
+    let Some(e) = &g.emu else { return HashSet::new() };
+    let files = || roms::list(g).into_iter().map(|r| r.path).chain(e.files.iter().cloned());
+    match e.platform.as_str() {
+        "sega_dreamcast" => files().filter_map(|f| title_id::dreamcast(&f)).collect(),
+        "sony_psp" => files().filter(|f| is_chd(f)).filter_map(|f| disc_number(&f)).chain(e.serial.clone()).collect(),
+        _ => HashSet::new(),
+    }
+}
+
 impl<'a> Alike<'a> {
     pub fn of(games: &'a [Game]) -> Alike<'a> {
         let mut by_name: HashMap<String, Vec<&Game>> = HashMap::new();
@@ -90,13 +113,22 @@ impl<'a> Alike<'a> {
                 by_name.entry(s).or_default().push(g);
             }
         }
-        Alike { by_name, copies: Default::default() }
+        let mut by_console: HashMap<&str, Vec<_>> = HashMap::new();
+        for (g, e) in games.iter().filter_map(|g| Some((g, g.emu.as_ref()?))) {
+            if ["sega_dreamcast", "sony_psp"].contains(&e.platform.as_str()) {
+                by_console.entry(&e.platform).or_default().push((g, number_in_file(g)));
+            }
+        }
+        Alike { by_name, by_console, copies: Default::default() }
     }
 
-    /// The others named like `g`, each once.
+    /// The others named like `g`, or that may have its number, each once. Nothing is read.
     pub fn others(&self, g: &Game) -> Vec<Arc<Game>> {
         let mut seen = HashSet::from([g.id]);
         let all = stems(g).into_iter().filter_map(|s| self.by_name.get(&s)).flatten();
+        let its = number_in_file(g);
+        let console = g.emu.as_ref().and_then(|e| self.by_console.get(e.platform.as_str())).into_iter().flatten();
+        let all = all.chain(console.filter(|(_, theirs)| its || *theirs).map(|(o, _)| o));
         let mut copies = self.copies.borrow_mut();
         let copy = |o: &&Game| copies.entry(o.id).or_insert_with(|| Arc::new((*o).clone())).clone();
         all.filter(|o| seen.insert(o.id)).map(copy).collect()
@@ -437,7 +469,9 @@ impl EmuGame {
         if !saves.told.iter().any(|t| t.loose) {
             return;
         }
-        let theirs: Vec<Told> = self.alike.iter().flat_map(|g| self.saves_of(g).told).collect();
+        let mine = stems(&self.game);
+        let named = self.alike.iter().filter(|g| !stems(g).is_disjoint(&mine));
+        let theirs: Vec<Told> = named.flat_map(|g| self.saves_of(g).told).collect();
         let (not, its): (Vec<Told>, _) =
             std::mem::take(&mut saves.told).into_iter().partition(|t| t.loose && theirs.contains(t));
         saves.told = its;
@@ -452,6 +486,11 @@ impl EmuGame {
         if files.is_empty() {
             return None;
         }
+        // (Another disc is only read when nothing else tells.)
+        let (named, numbered) = (stems(&self.game), std::cell::LazyCell::new(|| numbers(&self.game)));
+        let may = |g: &&Arc<Game>| {
+            !stems(g).is_disjoint(&named) || (!numbered.is_empty() && !numbers(g).is_disjoint(&numbered))
+        };
         let uses = |g: &&Arc<Game>| {
             let its = self.saves_of(g);
             its.files.iter().any(|f| files.contains(&f.dir.join(&f.file)))
@@ -462,7 +501,7 @@ impl EmuGame {
             let console = g.emu.as_ref().and_then(|e| platforms::by_id(&e.platform)).map_or("", |p| p.name);
             if console.is_empty() { g.display_name().into() } else { format!("{} ({console})", g.display_name()) }
         };
-        let mut others: Vec<String> = self.alike.iter().filter(uses).map(name).collect();
+        let mut others: Vec<String> = self.alike.iter().filter(may).filter(uses).map(name).collect();
         others.sort();
         let others: Vec<&str> = others.iter().map(String::as_str).collect();
         (!others.is_empty()).then(|| {

@@ -1,5 +1,5 @@
-use super::super::Unplaced;
 use super::super::tests::{Home, home, write};
+use super::super::{Alike, Unplaced};
 use crate::emulation::detect::InstallKind;
 use crate::scan::emulation::identify::chd;
 use std::path::Path;
@@ -131,4 +131,33 @@ fn a_chd_says_its_number_too() {
     write(&h.home.join("roms/dc/Quest.chd"), &chd::made::dreamcast("T 12345"));
     let own = cards(&h, DATA);
     assert_eq!((h.found(), h.unplaced()), (own, None));
+}
+
+/// Two copies of one game, whatever their files are called and packed as: only the discs say so.
+#[test]
+fn a_card_two_copies_of_a_game_share_is_said() {
+    let mut h = disc(native);
+    let save = h.home.join(&cards(&h, DATA)[0]);
+    let mut games = vec![h.game.clone()];
+    for (name, number) in [("Translated", "T 12345"), ("Racer", "T 54321"), ("Homebrew", "T0000")] {
+        let mut g = h.game.clone();
+        (g.id, g.name) = (h.game.id + games.len() as i64, name.into());
+        g.emu.as_mut().unwrap().rom = write(&h.home.join(format!("roms/dc/{name}.chd")), &chd::made::dreamcast(number));
+        games.push(g);
+    }
+    let mut elsewhere = games[1].clone();
+    (elsewhere.id, elsewhere.name) = (h.game.id + 9, "Elsewhere".into());
+    let e = elsewhere.emu.as_mut().unwrap();
+    (e.platform, e.rom) = ("sony_playstation".into(), h.home.join("roms/psx/Elsewhere.chd"));
+    games.push(elsewhere);
+    for (g, other) in [(0, "Translated"), (1, "Quest")] {
+        h.game = games[g].clone();
+        h.alike = Alike::of(&games).others(&h.game).iter().map(|g| (**g).clone()).collect();
+        assert_eq!(h.alike.len(), 3, "every other one of this console may be");
+        let said = h.emu().shared_note(std::slice::from_ref(&save)).unwrap();
+        assert!(said.contains(&format!("with {other} (")), "{said}");
+    }
+    h.game = games[2].clone();
+    h.alike = Alike::of(&games).others(&h.game).iter().map(|g| (**g).clone()).collect();
+    assert_eq!(h.emu().shared_note(&[save]), None);
 }

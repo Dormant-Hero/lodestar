@@ -7,6 +7,7 @@
   the file for Dreamcast games in Flycast, PlayStation games in DuckStation and PSP games in PPSSPP. This has only been tried
   with made-up files so far, so it still needs testing with real ones. Where the number still can't be read, Lodestar says
   so as before.
+- When two Dreamcast games in your library have the same number and so share a save, Lodestar tells you.
 
 ## 0.18.28 — 29 December 2026
 
