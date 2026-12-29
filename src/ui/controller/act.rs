@@ -440,6 +440,16 @@ impl ControllerUi {
             Act::BackupsPageMenu => self.open_backups_page(st, now),
             Act::BackupsGame(key) => self.open_backups_game(st, key, now),
             Act::BackupContents(path) => self.open_backup_contents(st, path, now),
+            Act::AskRemoveBackup(path) => self.ask_remove_backup(st, &path, now),
+            Act::RemoveBackup => self.remove_backup(st),
+            Act::MoveBackups(yes) => {
+                if yes {
+                    st.move_backups()
+                } else {
+                    st.leave_backups()
+                }
+                self.refresh_save_backups(st);
+            }
             Act::GivePick(key) => self.open_give_pick(st, key, now),
             Act::TakeBack(key) => self.take_back(st, &key),
             Act::RestorePickMenu => self.open_restore_pick(st, now),

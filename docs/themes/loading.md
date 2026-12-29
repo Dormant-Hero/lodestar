@@ -83,7 +83,7 @@ and keeps in its own data folder. A theme claims one with `[theme] id`:
 
 ```toml
 [theme]
-id = "marko.night-shelf.k3v9qa"   # <author>.<name>.<tag>, written once by the creator
+id = "robin.night-shelf.k3v9qa"   # <author>.<name>.<tag>, written once by the creator
 ```
 
 - Use `a–z`, `0–9`, `.`, `_` and `-`, at most 96 characters. `lodestar.`, `playnite.` and `dir.` are Lodestar's
@@ -97,7 +97,7 @@ id = "marko.night-shelf.k3v9qa"   # <author>.<name>.<tag>, written once by the c
 ```toml
 [theme]
 name = "Night Shelf"
-author = "Marko"
+author = "Robin"
 version = "1.0.0"                 # major.minor.patch
 license = "CC-BY-4.0"
 summary = "Big covers on a dark wall"

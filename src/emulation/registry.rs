@@ -1517,7 +1517,7 @@ fn steam_share(reg: &Registry, emu: &Emulator, profile: &Profile, e: &EmuRef) ->
         return Ok(None);
     }
     let dir = grant_dir(reg, e, &launch_file(profile, e));
-    // Whole folder names: /home/marko2 isn't in /home/marko.
+    // Whole folder names: /home/robin2 isn't in /home/robin.
     if !dir.is_absolute() || dir.starts_with(&reg.home) {
         return Ok(None);
     }

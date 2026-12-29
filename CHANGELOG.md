@@ -23,6 +23,17 @@
   - This has only been tried with made-up games so far, so it still needs testing.
 - Games from other stores, games installed inside a Wine or Proton folder, and Java games can't be copied yet.
 
+### Save backups
+- **Remove a backup you don't need any more**, on the game's page, on the Save backups page, in Settings and in controller
+  mode: open what it holds, then choose Remove this backup. Lodestar asks first, and says when it is the only backup left,
+  or when other games' saves are in it too. A backup that is being restored, or that an interrupted restore still needs,
+  can't be removed.
+- **Move your backups to a new folder.** When you change the backup folder, Lodestar now asks whether the earlier backups
+  should go there too. All of them are copied and checked first, and only then are the old ones removed. If it is
+  interrupted, every backup is still in one of the two folders, and you can go on or leave the rest where it is.
+- **Memory cards**: however few backups you keep, the last backup with a game's saves on the card now stays. Before,
+  the backups of a new or emptied card could push out the only ones that still had an older game's saves.
+
 ### Fixes
 - **Windows games you add yourself start without umu too.** With only a Proton installed, a new game ended with an error
   because its Windows folder wasn't there yet.

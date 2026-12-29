@@ -26,7 +26,7 @@ fn system() -> System {
         lines: vec![("Linux".into(), "Test OS".into())],
         user: Some("planteduser".into()),
         host: Some("planted-host".into()),
-        accounts: vec!["1412031950".into(), "76561199372297678".into()],
+        accounts: vec!["1234567890".into(), "76561199194833618".into()],
     }
 }
 
@@ -70,8 +70,8 @@ fn no_planted_secret_reaches_the_report() {
         "INFO  lodestar: on planted-host as planteduser, mail planted@example.org",
         r"INFO  lodestar: wine C:\users\PlantedUser\AppData",
         "INFO  lodestar::addon: example: user PlantedAddonUser",
-        "INFO  lodestar::scan::steam: steam: library of account 1412031950 (userdata/1412031950/config)",
-        "INFO  lodestar::ach: profile 76561199372297678 has 3 games",
+        "INFO  lodestar::scan::steam: steam: library of account 1234567890 (userdata/1234567890/config)",
+        "INFO  lodestar::ach: profile 76561199194833618 has 3 games",
         // What the privacy check found getting through, once.
         "INFO  lodestar::ach: RetroAchievements: https://ra.org/API/x.php?g=1&u=00003PLANTEDULID0000000000&a=1: HTTP 500",
         "INFO  lodestar::ach: RetroAchievements: https://ra.org/API/x.php?g=1&u=PlantedOldName: HTTP 500",
@@ -91,7 +91,7 @@ fn no_planted_secret_reaches_the_report() {
         "INFO  lodestar::net: X-Api-Key:PlantedHeaderKey",
         "INFO  lodestar::net: redirect https://x.org/login?next=%2Fapi%3Fkey%3DPlantedEncodedKey%26a%3D1",
         "INFO  lodestar::launch: -epicusername=\"Planted Name\" -epicuserid=PlantedEpicId -epiclocale=en",
-        "INFO  lodestar::steam: user [U:1:1412031950] signed in",
+        "INFO  lodestar::steam: user [U:1:1234567890] signed in",
         "INFO  lodestar::net: GET https://x.org/a?email=planted%40example.org file:%2Fhome%2Fplanteduser%2FGames",
         "INFO  lodestar::net: {\"path\":\"\\/home\\/planteduser\\/Games\"}",
         "INFO  lodestar::addon: example: PlantedAddonLabel",
@@ -110,7 +110,7 @@ fn no_planted_secret_reaches_the_report() {
     let text = build(&inp, &sys, &masker(&inp, &sys));
     for (i, line) in text.lines().enumerate() {
         assert!(!line.to_lowercase().contains("planted"), "line {i} leaks: {line}");
-        assert!(!line.contains("1412031950") && !line.contains("76561199372297678"), "line {i} leaks: {line}");
+        assert!(!line.contains("1234567890") && !line.contains("76561199194833618"), "line {i} leaks: {line}");
         assert!(!line.contains("00003") && !line.contains("203.0.113.5"), "line {i} leaks: {line}");
     }
     // What should be there, is.
@@ -252,6 +252,6 @@ fn only_credential_environment_values_are_masked() {
     assert!(!credential_var("TOKENIZERS_PARALLELISM", "false"));
     assert!(!credential_var("GNOME_KEYRING_PID", "1834"));
     assert!(!credential_var("SSH_AUTH_SOCK", "/run/user/1000/ssh"));
-    assert!(!credential_var("USERNAME", "marko"));
+    assert!(!credential_var("USERNAME", "robin"));
     assert!(!credential_var("HOTKEY_MODE", "something"));
 }

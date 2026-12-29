@@ -33,6 +33,13 @@ pub struct Save {
     pub(super) files: Vec<(String, u32, [u8; 8])>,
 }
 
+impl Save {
+    /// The size of its files together.
+    pub fn bytes(&self) -> u64 {
+        self.files.iter().map(|f| u64::from(f.1)).sum()
+    }
+}
+
 /// The number of the game a folder on a card is of ("SLUS-12345"). None: it is named another way.
 pub fn serial(folder: &str) -> Option<&str> {
     let s = folder.get(2..12)?;

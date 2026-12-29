@@ -424,6 +424,7 @@ impl ControllerUi {
              backups.",
         );
         v.extend(away.into_iter().flatten());
+        v.extend(super::backups::moving_items(st));
         v.push(Item::info("Backups", text));
         // Every game's backups: the newest ten here, all on the Save backups page.
         let games = st.backed_up_games();
@@ -538,7 +539,11 @@ impl ControllerUi {
 
     /// Per frame: the menus showing save backups follow the backup thread's answers (and a
     /// game starting or closing).
-    pub(super) fn refresh_saves(&mut self, st: &AppState) {
+    pub(super) fn refresh_saves(&mut self, st: &mut AppState) {
+        // (However the question was closed.)
+        if st.remove_question().is_some() && !self.menus.iter().any(|m| m.kind == MenuKind::RemoveBackup) {
+            st.keep_asked();
+        }
         let shows = |k: &MenuKind| {
             matches!(
                 k,
@@ -551,6 +556,7 @@ impl ControllerUi {
                     | MenuKind::BackupsPage
                     | MenuKind::BackupsGame(_)
                     | MenuKind::BackupContents(_)
+                    | MenuKind::RemoveBackup
                     | MenuKind::RestorePick
                     | MenuKind::GivePick
             )
@@ -584,7 +590,7 @@ impl ControllerUi {
                 s.contents.len(),
                 s.contents.values().filter(|r| !matches!(r, Err(w) if w.is_empty())).count(),
             ),
-            (&s.notice, &s.newer, st.offers_found()),
+            (&s.notice, &s.newer, st.offers_found(), st.remove_question(), st.moving_says()),
             (st.config.save_backups.enabled, &st.config.save_backups.cloud_sources),
             &s.cloud_counts,
             st.launcher.active_games(),
