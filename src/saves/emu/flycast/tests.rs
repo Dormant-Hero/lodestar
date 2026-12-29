@@ -1,6 +1,7 @@
 use super::super::Unplaced;
 use super::super::tests::{Home, home, write};
 use crate::emulation::detect::InstallKind;
+use crate::scan::emulation::identify::chd;
 use std::path::Path;
 
 const DATA: &str = ".local/share/flycast";
@@ -122,4 +123,12 @@ fn the_card_that_is_there_tells_when_nothing_is_set() {
     assert_eq!(h.found(), usual, "still read from the usual folder");
     let moved = cards(&h, "cards");
     assert_eq!(h.found(), moved);
+}
+
+#[test]
+fn a_chd_says_its_number_too() {
+    let h = quest("sega_dreamcast", "dc/Quest.chd", native);
+    write(&h.home.join("roms/dc/Quest.chd"), &chd::made::dreamcast("T 12345"));
+    let own = cards(&h, DATA);
+    assert_eq!((h.found(), h.unplaced()), (own, None));
 }

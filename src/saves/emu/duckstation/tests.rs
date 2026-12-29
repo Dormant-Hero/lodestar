@@ -2,6 +2,7 @@ use super::super::ps1card::tests::card;
 use super::super::tests::{Home, home, unread_settings_are_said, write};
 use super::*;
 use crate::emulation::detect::InstallKind;
+use crate::scan::emulation::identify::chd;
 
 fn quest(rom: &str, kind: impl Fn(&Path) -> InstallKind) -> Home {
     let mut h = home("sony_playstation", rom, &[]);
@@ -202,4 +203,22 @@ fn settings_that_cant_be_read_are_said() {
     for file in ["settings.ini", "gamesettings/SLUS-12345.ini"] {
         unread_settings_are_said(&h, &format!("{OWN}/{file}"));
     }
+}
+
+#[test]
+fn a_chd_says_its_number() {
+    let mut h = quest("psx/Quest.chd", native);
+    let own = fill(&h, &format!("{OWN}/memcards"));
+    write(&h.home.join("roms/psx/Quest.chd"), &chd::made::playstation("SLUS-12345"));
+    // (Guessed by its file's name, or not at all.)
+    for serial in [None, Some("SLUS-54321".to_string())] {
+        h.game.emu.as_mut().unwrap().serial = serial;
+        assert_eq!((h.found(), h.unplaced()), (own.clone(), None));
+    }
+    // One of two discs in a list of them.
+    let disc = h.home.join("roms/psx/Quest.chd");
+    let e = h.game.emu.as_mut().unwrap();
+    (e.serial, e.files) = (None, vec![disc]);
+    e.rom = write(&h.home.join("roms/psx/Quest.m3u"), b"Quest.chd\n");
+    assert_eq!((h.found(), h.unplaced()), (own, None));
 }

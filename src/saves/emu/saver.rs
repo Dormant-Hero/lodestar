@@ -8,6 +8,7 @@ use super::{
 use crate::emulation::detect::{Emulator, Profile};
 use crate::emulation::registry::{self, BuildOpts, Registry};
 use crate::model::{EmuRef, Game, GameAction};
+use crate::scan::emulation::identify::{disc_number, is_chd};
 use std::path::{Path, PathBuf};
 
 /// One emulator.
@@ -137,13 +138,15 @@ impl Way<'_> {
     }
 
     /// The number of the game this way starts, as its file has it ("ULUS-12345"). Only a file the library hasn't
-    /// read yet (another ROM of the game) is opened for it.
+    /// read (a `.chd`, another ROM of the game) is opened for it.
     pub fn number(&self) -> Option<String> {
         let scanned = self.game.emu.as_ref().filter(|e| e.rom == self.e.rom);
-        self.e.serial.clone().or_else(|| scanned?.serial.clone()).or_else(|| {
-            let size = std::fs::metadata(&self.e.rom).ok().filter(|m| m.is_file() && scanned.is_none())?.len();
-            crate::scan::emulation::identify::probe_file(&self.e.rom, size).serial
-        })
+        let inside = |look: bool| look.then(|| disc_number(&self.e.rom))?;
+        // (The number the library has for a `.chd` goes by the file's name alone.)
+        inside(is_chd(&self.e.rom))
+            .or_else(|| self.e.serial.clone())
+            .or_else(|| scanned?.serial.clone())
+            .or_else(|| inside(scanned.is_none()))
     }
 
     /// [`settings`] of one of the emulator's files. Err: it is there, but can't be read.

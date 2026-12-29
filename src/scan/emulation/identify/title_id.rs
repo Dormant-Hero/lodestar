@@ -4,7 +4,7 @@
 //!
 //! None: the file doesn't say. Nothing is guessed then.
 
-use super::{gc_wii_header, names, pfs0_title_id, read_at, u32be, u32le, u64be, u64le, wiiu_tmd};
+use super::{chd, gc_wii_header, is_chd, names, pfs0_title_id, read_at, u32be, u32le, u64be, u64le, wiiu_tmd};
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;
@@ -167,9 +167,15 @@ pub fn sfo_save_folder(sfo: &HashMap<String, String>) -> Option<String> {
     plain.then(|| name.to_string())
 }
 
-/// The product number of a Dreamcast game, as its disc has it ("T-12345N"): of a `.gdi`, or a `.cue` of a GD-ROM.
-/// Not of a `.chd`, which is compressed, nor of a `.cdi`. None too for a number that many discs have.
+/// The product number of a Dreamcast game, as its disc has it ("T-12345N"): of a `.gdi`, or a `.cue` or `.chd` of a
+/// GD-ROM. Not of a `.cdi`. None too for a number that many discs have.
 pub fn dreamcast(rom: &Path) -> Option<String> {
+    if is_chd(rom) {
+        return match chd::number(rom)? {
+            chd::Number::Dreamcast(n) => Some(n),
+            chd::Number::Sony(_) => None,
+        };
+    }
     let sheet = std::fs::metadata(rom).ok().filter(|m| m.is_file() && m.len() < 64 * 1024).map(|_| rom)?;
     let text = crate::scan::util::read_text(sheet).ok()?;
     let (track, at) = match names::ext(&rom.file_name()?.to_string_lossy()).as_str() {

@@ -1,5 +1,13 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Save backups
+- **Games kept as .chd files are backed up in more emulators (experimental).** Lodestar now reads a game's number from inside
+  the file for Dreamcast games in Flycast, PlayStation games in DuckStation and PSP games in PPSSPP. This has only been tried
+  with made-up files so far, so it still needs testing with real ones. Where the number still can't be read, Lodestar says
+  so as before.
+
 ## 0.18.28 — 29 December 2026
 
 ### Saves that go between your PCs by themselves (experimental)

@@ -19,8 +19,6 @@ use std::path::{Path, PathBuf};
 #[allow(dead_code)]
 pub mod title_id;
 
-// (Used by the save backups next.)
-#[allow(dead_code)]
 pub mod chd;
 
 /// Largest file the CRC is computed for.
@@ -378,6 +376,23 @@ fn crc_file(f: &File, head: &[u8], ext: &str, size: u64) -> (Option<u32>, Option
         off += buf.len() as u64;
     }
     (Some(full.finalize()), (skip > 0 || swap).then(|| alt.finalize()))
+}
+
+/// A compressed disc image that the library's scan doesn't look into.
+pub fn is_chd(file: &Path) -> bool {
+    file.extension().is_some_and(|x| x.eq_ignore_ascii_case("chd"))
+}
+
+/// The number of the game on a disc ("SLUS-12345"), in a `.chd` too.
+pub fn disc_number(file: &Path) -> Option<String> {
+    if is_chd(file) {
+        return match chd::number(file)? {
+            chd::Number::Sony(n) => Some(n),
+            chd::Number::Dreamcast(_) => None,
+        };
+    }
+    let size = std::fs::metadata(file).ok().filter(|m| m.is_file())?.len();
+    probe_file(file, size).serial
 }
 
 /// N64 header normalised to big-endian (.z64) order.

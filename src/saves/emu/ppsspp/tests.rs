@@ -1,6 +1,7 @@
 use super::super::tests::{Home, home, write};
 use super::*;
 use crate::emulation::detect::InstallKind;
+use crate::scan::emulation::identify::chd;
 use std::path::Path;
 
 fn quest(kind: impl Fn(&Path) -> InstallKind) -> Home {
@@ -73,4 +74,16 @@ fn a_save_state_loaded_at_the_start_is_said() {
     assert_eq!(notes(&h), 0, "the game's own setting");
     h.reg.emulators[0].args = "--state=/x.ppst".into();
     assert_eq!(notes(&h), 1);
+}
+
+#[test]
+fn a_chd_says_its_number() {
+    let mut h = quest(native);
+    let own = fill(&h, ".config/ppsspp");
+    h.game.emu.as_mut().unwrap().rom = write(&h.home.join("roms/psp/Quest.chd"), &chd::made::psp("TEST-12345"));
+    // (Guessed by its file's name, or not at all.)
+    for serial in [None, Some("TEST-54321".to_string())] {
+        h.game.emu.as_mut().unwrap().serial = serial;
+        assert_eq!((h.found(), h.unplaced()), (own.clone(), None));
+    }
 }
