@@ -39,6 +39,7 @@ pub mod saver;
 mod shadps4;
 mod snes9x;
 mod supermodel;
+pub mod twins;
 pub mod users;
 mod vita3k;
 pub mod whole;
