@@ -187,11 +187,13 @@ impl PcGame {
         let why = match open(&p) {
             Err(_) => Some(Why::Unread),
             Ok(f) if is_private(&f, &p, &path, &name, m.len()) => Some(Why::Private),
-            Ok(f) if logins::is_read(&path, m.len()) => match logins::holds_one(&f, m.len()) {
-                Ok(false) => None,
-                Ok(true) => Some(Why::Login),
-                Err(_) => Some(Why::Unread),
-            },
+            Ok(f) if logins::is_read(&path, m.len()) => {
+                match logins::holds_one(&f, m.len(), logins::has_texts(&path)) {
+                    Ok(false) => None,
+                    Ok(true) => Some(Why::Login),
+                    Err(_) => Some(Why::Unread),
+                }
+            }
             Ok(_) => None,
         };
         if let Some(why) = why {

@@ -461,7 +461,7 @@ impl Reader {
             }
             if self.given.base.is_some()
                 && logins::is_read(&e.path, whole)
-                && logins::holds_one(&opened, whole).unwrap_or(true)
+                && logins::holds_one(&opened, whole, logins::has_texts(&e.path)).unwrap_or(true)
             {
                 return Err(NoPiece::Changed);
             }
