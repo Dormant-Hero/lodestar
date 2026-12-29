@@ -411,7 +411,7 @@ mod tests {
 
     #[test]
     fn a_prefix_further_in_refuses_the_game() {
-        for inside in ["wine/drive_c/x", "a/b/pfx/x"] {
+        for inside in ["wine/drive_c/x", "a/b/pfx/drive_c/x"] {
             let m = Made::new(&[inside]);
             assert_eq!(m.game.files(), Err(Cant::Unfit(Unfit::Prefix)), "{inside}");
         }

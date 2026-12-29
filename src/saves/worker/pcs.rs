@@ -259,7 +259,9 @@ pub fn its_saves(ctx: &Ctx, env: &Env, g: &GameInfo) -> ItsSaves {
     let m = manifest::load(&ctx.paths.cache_dir);
     let l = find::locate(g, env, m.as_ref());
     let mut out = ItsSaves::default();
-    out.never.extend(env.never.iter().chain(&env.steam_roots).chain(&env.steam_libraries).cloned());
+    out.never.extend(env.never.iter().chain(&env.steam_roots).cloned());
+    // (A library may be a whole drive, with other games beside it.)
+    out.never.extend(env.steam_libraries.iter().map(|l| l.join("steamapps")));
     out.never.extend(env.heroic.iter().chain(&env.epic).cloned());
     // (Only what the game came with is no save.)
     if l.shipped {

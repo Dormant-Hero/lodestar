@@ -237,8 +237,13 @@ pub(crate) fn program_key(l: &LaunchSpec) -> Option<ProgKey> {
 /// A folder specific enough that two programs in it are the same game (not `~`, `~/Games`,
 /// `Downloads`, a prefix's `drive_c` / `Program Files` …).
 pub(crate) fn specific_dir(p: &Path) -> bool {
+    p.components().count() >= 4 && !is_for_many(p)
+}
+
+/// Whether a folder of this name holds many games or programs, wherever it is.
+pub(crate) fn is_for_many(p: &Path) -> bool {
     let Some(name) = p.file_name().and_then(|s| s.to_str()) else {
-        return false;
+        return true;
     };
     let n = norm_name(name);
     const BROAD: &[&str] = &[
@@ -268,7 +273,7 @@ pub(crate) fn specific_dir(p: &Path) -> bool {
         "prefixes",
         "default",
     ];
-    p.components().count() >= 4 && !BROAD.contains(&n.as_str())
+    BROAD.contains(&n.as_str())
 }
 
 fn strip_slash(p: &Path) -> PathBuf {
