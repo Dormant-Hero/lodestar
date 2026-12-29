@@ -1,6 +1,7 @@
 use super::super::tests::{Home, home, unread_settings_are_said, write};
 use super::*;
 use crate::saves::archive::{FileRec, Index, RootRec, WholeRec};
+use crate::saves::emu::guard::{Guard, Refused};
 
 const TITLE: u64 = 0x0100_ABCD_0001_2000;
 const DATA: &str = ".config/Ryujinx";
@@ -182,6 +183,30 @@ fn a_save_never_goes_to_another_user_or_part() {
     assert_eq!(renamed.map_err(|e| e.to_string()), ok(), "only the name was changed");
     h.off = vec![dir.join("0000000000000001/0")];
     assert_eq!(aim(&h, first).map_err(|e| e.to_string()), ok(), "left out: nothing is written there");
+}
+
+#[test]
+fn the_index_is_never_backed_up_even_when_the_player_adds_it() {
+    let mut h = quest(native);
+    let file = has(&h, DATA, &[(FIRST, 1, TITLE, 1)]);
+    let own = save(&h, DATA, 1, "0");
+    h.own = vec![file.clone()];
+    assert_eq!(h.found(), [own]);
+    let refused = Guard::of(&h.emu(), &h.emu().saves(&h.own)).refuses(&file);
+    assert_eq!(refused, Some(Refused::SystemFolder));
+}
+
+#[test]
+fn a_file_the_player_adds_isnt_taken_from_a_numbered_folder() {
+    let mut h = quest(native);
+    let own = save(&h, DATA, 3, "0");
+    let notes = h.home.join(DATA).join("bis/user/save/0000000000000003/ExtraData0");
+    h.own = vec![h.home.join(&own), notes];
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Unlisted("Ryujinx".into()))));
+    has(&h, DATA, &[(FIRST, 1, TITLE + 0x1_0000, 3)]);
+    assert_eq!(h.found(), [""; 0], "another game's");
+    has(&h, DATA, &[(FIRST, 1, TITLE, 3)]);
+    assert_eq!(h.found(), [own], "the game's own");
 }
 
 /// The player says which folder is the game's: only one Ryujinx's own list doesn't give to another.
