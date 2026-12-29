@@ -1152,7 +1152,11 @@ impl Restoring<'_> {
         });
         // A memory card that is a folder becomes the backup's, and so does a folder that is one save.
         let card = places.emu.as_ref().and_then(|e| e.card_path());
-        let skip: Vec<PathBuf> = game.off.iter().chain(&env.never).cloned().collect();
+        let mut skip: Vec<PathBuf> = game.off.iter().chain(&env.never).cloned().collect();
+        if let (Some(saves), Ok(at)) = (&places.emu, &now_at) {
+            let to = |f: &archive::FileRec| Some(Path::new(&at.get(f.root)?.path).join(archive::plain_rel(&f.rel)?));
+            skip.extend(saves.others_inside(&index.files.iter().filter_map(to).collect::<Vec<_>>()));
+        }
         let together = match (card.as_deref(), &places.emu, &guard, &now_at) {
             (Some(c), ..) => whole_card(c, index),
             (None, Some(saves), Some(guard), Ok(at)) => whole_folders(saves, guard, &skip, at, index, &env.home),

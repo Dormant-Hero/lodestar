@@ -4,7 +4,7 @@
 //!
 //! (The places are those in each emulator's own file beside this one.)
 
-use super::{SaveSet, Unplaced, rpcs3};
+use super::{SaveSet, Unplaced, rpcs3, vita3k};
 use crate::emulation::{detect::Emulator, roots};
 use crate::saves::walk::{self, Pattern};
 use std::path::{Path, PathBuf};
@@ -72,6 +72,8 @@ pub struct Its {
     core: &'static str,
     /// The folder its settings name in place of the start of that path, whatever it is called, with `{n}/{id}` in it.
     under: Option<PathBuf>,
+    /// What it calls the user of a folder, by that and its number, where a new user may have the number later.
+    called: Option<fn(&Path, &str) -> String>,
 }
 
 /// What is right in [`Its::under`], with how many parts are the game's own.
@@ -81,7 +83,12 @@ impl Its {
     pub fn new(kind: Kind, core: &'static str, emu: &Emulator, home: &Path) -> Its {
         // (None for the other emulators.)
         let under = roots::saves::shadps4_before(emu, home).map(|f| super::real(&f.path));
-        Its { kind, core, under }
+        let called: Option<fn(&Path, &str) -> String> = match emu.def.as_str() {
+            "rpcs3" => Some(rpcs3::called),
+            "vita3k" => Some(vita3k::called),
+            _ => None,
+        };
+        Its { kind, core, under, called }
     }
 }
 
@@ -162,24 +169,28 @@ impl Its {
     /// `files`: the names of the game's files, without their endings. None: it can't be told to be one game's.
     fn set(&self, chosen: &Path, dir: &Path, files: &[String]) -> Option<SaveSet> {
         let parts = |p: &Path| p.iter().map(|p| Some(p.to_str()?.to_string())).collect::<Option<Vec<String>>>();
-        let (at, chosen) = (parts(dir)?, parts(chosen)?);
+        let (at, picked) = (parts(dir)?, parts(chosen)?);
         let fits = |parts: &[String], ends: &str| {
             let ends: Vec<&str> = ends.split('/').collect();
             let last = parts.len().checked_sub(ends.len()).map(|n| &parts[n..]);
             last.is_some_and(|last| ends.iter().zip(last).all(|(like, name)| is(like, name, files)))
         };
         // (Where a link leads, the folders around the game's own may have other names.)
-        let same = |own: usize| chosen.len() >= own && at.ends_with(&chosen[chosen.len() - own..]);
-        let kind = self.kind.ends.iter().find(|(ends, own)| fits(&at, ends) || (same(*own) && fits(&chosen, ends)));
+        let same = |own: usize| picked.len() >= own && at.ends_with(&picked[picked.len() - own..]);
+        let kind = self.kind.ends.iter().find(|(ends, own)| fits(&at, ends) || (same(*own) && fits(&picked, ends)));
         let under = || dir.ancestors().nth(2).is_some_and(|d| Some(d) == self.under.as_deref()) && fits(&at, UNDER.0);
         let own = kind.map(|(_, own)| *own).or_else(|| under().then_some(UNDER.1))?;
         let (base, names) = at.split_at(at.len() - own);
+        // The folder of the user it is in: `{n}/savedata/…`.
+        let place = kind.map(|(ends, _)| if fits(&at, ends) { dir } else { chosen });
+        let user = place.and_then(|p| p.ancestors().nth(2));
+        let who = self.called.zip(user).and_then(|(called, u)| Some(called(u, u.file_name()?.to_str()?)));
         // (None has a character that means something in a pattern: `is`.)
         Some(SaveSet {
             pattern: Pattern::new(base.iter().collect::<PathBuf>(), &names.join("/"), false),
             core: self.core,
-            who: String::new(),
-            reused: false,
+            reused: who.is_some(),
+            who: who.unwrap_or_default(),
             added: true,
         })
     }
@@ -244,8 +255,8 @@ pub struct Sorted {
     pub not_its: Vec<(PathBuf, String)>,
     /// Those that may be, but without [`EVERY_SAVE`]: only a backup that has it tells.
     pub hollow: Vec<SaveSet>,
-    /// One holds all of what Lodestar found by itself in it, and more.
-    pub around: bool,
+    /// What Lodestar found by itself that is in one of them, which stands for it now.
+    pub inside: Vec<SaveSet>,
 }
 
 /// Of the player's own `folders` (as they chose them, and with links followed), those that are a save of a game of one
@@ -257,14 +268,15 @@ pub fn sort(folders: &[(PathBuf, PathBuf)], kinds: &[Its], files: &[String], set
         match (its, kinds.first()) {
             (Some((k, set)), _) => {
                 let hollow = k.hollow(dir);
-                let found = sets.len();
-                sets.retain(|s| hollow || !s.is_in(dir));
-                out.around |= sets.len() < found;
+                if !hollow {
+                    out.inside.extend(sets.extract_if(.., |s| s.is_in(dir)));
+                }
                 if sets.iter().any(|s| s.pattern.meets(dir)) {
                 } else if hollow {
                     let why = format!(
                         "there is no \"{EVERY_SAVE}\" in this folder, which every save has, so it isn't backed up. You \
-                         can still restore a backup of it."
+                         can still restore a backup of it. If it isn't one of this game's saves, choose {} instead.",
+                        k.kind.said
                     );
                     out.not_its.push((dir.clone(), why));
                     out.hollow.push(set);

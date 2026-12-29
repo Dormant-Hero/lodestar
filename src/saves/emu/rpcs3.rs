@@ -74,7 +74,7 @@ fn others(dir: &Path) -> bool {
 }
 
 /// A user, by name too: RPCS3 gives a new user the number of one that was deleted.
-fn called(dir: &Path, number: &str) -> String {
+pub fn called(dir: &Path, number: &str) -> String {
     let name = roots::saves::if_there(&dir.join("localusername")).unwrap_or_default();
     // (As many letters as RPCS3 shows.)
     let name: String = name.trim().chars().filter(|c| !c.is_control()).take(16).collect();
