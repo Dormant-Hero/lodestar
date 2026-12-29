@@ -92,7 +92,7 @@ fn the_players_own_folder_and_a_games_own_settings_count() {
     let own = ".local/share/dolphin-emu/GameSettings";
     set(&h, &format!("{own}/G.ini"), "[Core]\nGCIFolderAPath =\n");
     assert_eq!(h.found(), usual);
-    set(&h, &format!("{own}/GTSE01.ini"), "[Main.Core]\nGCIFolderAPathOverride = ~/Saves/exact\n");
+    set(&h, &format!("{own}/GTSE01.ini"), "[Dolphin.Core]\nGCIFolderAPathOverride = ~/Saves/exact\n");
     assert_eq!(h.found(), exact);
     // Both slots.
     set(&h, &format!("{own}/GTSE01.ini"), "[Core]\nSlotB = 8\n");
@@ -100,6 +100,19 @@ fn the_players_own_folder_and_a_games_own_settings_count() {
     assert_eq!((h.found(), h.unplaced()), (both, None));
     set(&h, &format!("{own}/GTSE01.ini"), "[Core]\nSlotA = 255\n");
     assert_eq!((h.found(), h.unplaced()), (vec![], None), "it can't save at all");
+    // One for a revision of the disc counts over them all, for that one.
+    let one = format!("{own}/GTSE01r1.ini");
+    set(&h, &one, "[Dolphin.Core]\nSlotA = 1\n");
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Emulator("Dolphin".into()))));
+    // (What it says is so anyway.)
+    set(&h, &format!("{own}/GTSE01.ini"), "");
+    std::fs::remove_file(h.home.join(own).join("G.ini")).unwrap();
+    set(&h, SETTINGS, "[Core]\nSlotB = 255\n");
+    set(&h, &one, "[Core]\nCPUThread = True\nSlotA = 8\nSlotB = 255\nGCIFolderAPath =\n");
+    assert_eq!((h.found().len(), h.unplaced()), (2, None));
+    // The other slot alone.
+    set(&h, &one, "[Core]\nSlotB = 8\n");
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Emulator("Dolphin".into()))));
 }
 
 #[test]
