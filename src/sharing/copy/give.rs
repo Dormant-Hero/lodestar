@@ -54,6 +54,8 @@ pub enum Why {
     Save,
     /// A console's key, licence or BIOS file.
     Private,
+    /// A mod's that Lodestar put there, changed since: the other PC gets the game without it.
+    Mod,
     /// It leads out of the game's folder, or another drive begins there.
     Elsewhere,
     /// It can't be read.

@@ -93,10 +93,20 @@ impl Store {
     }
 }
 
-/// The files below `dir` (its real path) that are there now as Lodestar put them, whichever game it did that for, and
-/// what it keeps of each one it replaced. A file that is another by now is the game's own again. Err: a record can't
-/// be read.
-pub fn ours_in(data_dir: &Path, dir: &Path) -> Result<HashMap<PathBuf, Option<PathBuf>>, String> {
+/// What a file in a game's folder is to Lodestar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ours {
+    /// Lodestar put it there.
+    Added,
+    /// … and something else changed it since, like a newer version of the mod.
+    AddedAndChanged,
+    /// … in place of the game's own, which is kept here.
+    Replaced(PathBuf),
+}
+
+/// The files below `dir` (its real path) that Lodestar put there, whichever game it did that for. One it replaced that
+/// is another by now is the game's own again. Err: a record can't be read.
+pub fn ours_in(data_dir: &Path, dir: &Path) -> Result<HashMap<PathBuf, Ours>, String> {
     let below = |p: &Path| -> Result<Vec<PathBuf>, String> {
         match std::fs::read_dir(p) {
             Ok(all) => Ok(all.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()),
@@ -115,10 +125,13 @@ pub fn ours_in(data_dir: &Path, dir: &Path) -> Result<HashMap<PathBuf, Option<Pa
                     continue;
                 }
                 let is_it = || apply::sha_file(&at).is_some_and(|sha| sha == e.new.sha256);
-                if (e.editable && e.action == Action::Added) || is_it() {
-                    let kept = e.backup.as_ref().map(|b| store.backups_dir().join(b));
-                    ours.insert(at, kept);
-                }
+                let its = match (e.action, &e.backup) {
+                    (Action::Added, _) if e.editable || is_it() => Ours::Added,
+                    (Action::Added, _) => Ours::AddedAndChanged,
+                    (Action::Replaced, Some(b)) if is_it() => Ours::Replaced(store.backups_dir().join(b)),
+                    (Action::Replaced, _) => continue,
+                };
+                ours.insert(at, its);
             }
         }
     }

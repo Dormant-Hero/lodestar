@@ -10,6 +10,7 @@ use super::list::{Entry, MOST_ENTRIES, What, a_keys_name, fits, leading_out};
 use super::{edat, logins};
 use crate::addgame::{is_a_script, program_at};
 use crate::emulation::bios;
+use crate::game_files::Ours;
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, Metadata};
 use std::io::{self, Read};
@@ -26,8 +27,8 @@ pub struct PcGame {
     pub saves: HashSet<PathBuf>,
     /// … that may be.
     pub maybe_saves: HashSet<PathBuf>,
-    /// What Lodestar put into the folder: in place of which of the game's own, if there was one.
-    pub ours: HashMap<PathBuf, Option<PathBuf>>,
+    /// What Lodestar put into the folder.
+    pub ours: HashMap<PathBuf, Ours>,
 }
 
 fn open(p: &Path) -> io::Result<File> {
@@ -134,8 +135,12 @@ impl PcGame {
     fn add(&self, given: &mut Given, p: PathBuf, path: String, m: &Metadata) -> Result<(), Cant> {
         match self.ours.get(&p) {
             None => {}
-            Some(None) => return Ok(()),
-            Some(Some(its)) => {
+            Some(Ours::Added) => return Ok(()),
+            Some(Ours::AddedAndChanged) => {
+                given.keep(path, Why::Mod);
+                return Ok(());
+            }
+            Some(Ours::Replaced(its)) => {
                 // (Where it is kept no game or launcher writes. It is looked at like any other.)
                 return match std::fs::symlink_metadata(its) {
                     Ok(m) if m.is_file() => self.look(given, its.clone(), path, &m),
@@ -400,18 +405,22 @@ mod tests {
 
     #[test]
     fn what_lodestar_changed_goes_as_it_was() {
-        let mut m = Made::new(&["dxgi.dll", "OptiScaler.ini", "new/ours.dll", "nvngx.dll"]);
+        let mut m = Made::new(&["dxgi.dll", "OptiScaler.ini", "new/ours.dll", "nvngx.dll", "winmm.dll"]);
         let backup = m.t.path().join("backup");
         std::fs::write(&backup, "the game's own").unwrap();
         m.game.ours = [
-            (m.at("dxgi.dll"), Some(backup.clone())),
-            (m.at("OptiScaler.ini"), None),
-            (m.at("new/ours.dll"), None),
-            (m.at("nvngx.dll"), Some(m.t.path().join("gone"))),
+            (m.at("dxgi.dll"), Ours::Replaced(backup.clone())),
+            (m.at("OptiScaler.ini"), Ours::Added),
+            (m.at("new/ours.dll"), Ours::Added),
+            (m.at("winmm.dll"), Ours::AddedAndChanged),
+            (m.at("nvngx.dll"), Ours::Replaced(m.t.path().join("gone"))),
         ]
         .into();
         let g = m.given();
-        assert_eq!((paths(&g), kept(&g)), (vec!["dxgi.dll"], vec![("nvngx.dll", Why::Unread)]));
+        assert_eq!(
+            (paths(&g), kept(&g)),
+            (vec!["dxgi.dll"], vec![("nvngx.dll", Why::Unread), ("winmm.dll", Why::Mod)])
+        );
         let at = g.entries.iter().position(|e| e.path == "Quest/dxgi.dll").unwrap();
         assert_eq!(Reader::new(Arc::new(g)).read(at, 0, 14).unwrap(), b"the game's own");
     }
