@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::emulation::detect::InstallKind;
-use crate::saves::emu::tests::{Home, home, madeup_home, told_home, write};
+use crate::saves::emu::tests::{
+    Home, home, madeup_home, ryujinx_added, ryujinx_forgets, ryujinx_now, ryujinx_played, told_home, write,
+};
 use std::fs;
 
 fn quest() -> Home {
@@ -348,6 +350,83 @@ fn an_interrupted_restore_waits_while_a_wrapped_retroarch_is_open() {
     assert!(waits.held.is_some_and(|w| w.contains("retroarch")) && !waits.settled && still);
     assert!(recovered().settled && !journal.exists());
     assert_eq!(read(&save), "new");
+}
+
+/// The same files in the same folder, but another user's now: the older backup can't go back, so it isn't theirs.
+#[test]
+fn a_folder_that_is_another_users_now_is_backed_up_anew() {
+    let (h, _) = ryujinx_played();
+    let made = |kind: Kind| back_up_now(&h, kind);
+    assert!(matches!(made(Kind::Manual), Outcome::Made(_)));
+    assert!(matches!(made(Kind::Manual), Outcome::Same));
+    let first = newest(&h).path;
+    ryujinx_now(&h, true);
+    assert_ne!(view(&h).changed, Some(false), "the page doesn't say that it is backed up");
+    assert!(matches!(made(Kind::Timed), Outcome::Made(_)));
+    assert!(matches!(made(Kind::Timed), Outcome::Same));
+    assert!(matches!(made(Kind::Manual), Outcome::Same));
+    let why = restore_now(&h, first).unwrap_err();
+    assert!(why.contains("those of Eve (user 55667788)."), "{why}");
+    assert!(restore_now(&h, newest(&h).path).unwrap().same);
+}
+
+/// A folder the player added is another user's now, or another game's: it says why nothing is put back, and what is
+/// there now doesn't go into this game's backups when it is another game's.
+#[test]
+fn an_added_folder_that_is_anothers_now_is_said() {
+    for eves in [true, false] {
+        let h = ryujinx_added();
+        assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+        let first = newest(&h).path;
+        let save = h.own[0].join("progress.bin");
+        fs::write(&save, b"theirs").unwrap();
+        ryujinx_now(&h, eves);
+        let why = restore_now(&h, first.clone()).unwrap_err();
+        let whose = if eves { "Eve (user 55667788), game 0100ABCD00012000" } else { "game 0100ABCD00022000" };
+        assert!(why.contains("uses for other saves now") && why.contains(whose), "{why}");
+        assert_eq!(read(&save), "theirs");
+        if !eves {
+            // (Also after a backup from when Ryujinx's list was lost.)
+            ryujinx_forgets(&h);
+            assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+            ryujinx_now(&h, false);
+        }
+        let first = newest(&h).path;
+        let again = back_up_now(&h, Kind::Manual);
+        match &again {
+            Outcome::Made(_) => assert!(eves),
+            Outcome::Failed(why) => assert!(!eves && why.contains("another game"), "{why}"),
+            _ => panic!("{again:?}"),
+        }
+        assert_eq!(newest(&h).path == first, !eves);
+    }
+}
+
+/// Ryujinx under each of the names it has: nothing is put back while it is open, then only its `0`.
+#[test]
+fn a_restore_waits_while_ryujinx_is_open() {
+    let (h, dir) = ryujinx_played();
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h).path;
+    let (save, copy, notes) = (dir.join("0/progress.bin"), dir.join("1/progress.bin"), dir.join("ExtraData0"));
+    for f in [&save, &copy] {
+        fs::write(f, b"new").unwrap();
+    }
+    for name in ["Ryujinx", ".Ryujinx-wrapped", "ryujinx", "Ryujinx.Ava"] {
+        let exe = h.home.join("store").join(name);
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::copy("/bin/sleep", &exe).unwrap();
+        crate::test_support::chmod_exe(&exe);
+        let mut open = std::process::Command::new(&exe).arg("60").env("HOME", &h.home).spawn().unwrap();
+        let refused = restore_now(&h, b.clone());
+        open.kill().unwrap();
+        open.wait().unwrap();
+        assert!(refused.unwrap_err().contains("Close it first"), "{name}");
+        assert_eq!(read(&save), "new", "{name}");
+    }
+    let r = restore_now(&h, b).unwrap();
+    assert!(r.undo.is_some(), "the save it replaced");
+    assert_eq!([&save, &copy, &notes].map(|f| read(f)), ["save", "new", "notes"]);
 }
 
 /// Restoring follows the same rules as for other games: only the file it replaces is copied

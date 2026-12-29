@@ -1,3 +1,6 @@
+pub(crate) use super::ryujinx::tests::{
+    added as ryujinx_added, forgets as ryujinx_forgets, now as ryujinx_now, played as ryujinx_played,
+};
 use super::*;
 use crate::emulation::detect::{Emulator, InstallKind};
 use crate::model::GameRom;

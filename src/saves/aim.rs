@@ -283,14 +283,22 @@ fn aim_emulated(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) ->
             index.files.iter().filter(|f| f.root == i).filter_map(|f| plain_rel(&f.rel)).collect();
         let here = then(r);
         let saves = places.emu.as_ref().ok_or_else(|| Error::NotAllowed(here.clone()))?;
-        let to = saves.place(&here, &files, &index.cores).map_err(|why| {
+        let unplaced = |why: String| {
             Error::Unplaced(format!(
                 "Lodestar can't tell where {}'s saves from {} go now. {why} You can also put them back by hand: the \
                  backup is a zip file.",
                 g.game.name,
                 here.display()
             ))
-        })?;
+        };
+        let to = saves.place(&here, &files, &index.cores).map_err(unplaced)?;
+        for w in index.whole.iter().filter(|w| w.root == i) {
+            let dir = to.join(plain_rel(&w.rel).ok_or_else(|| Error::NotAllowed(to.clone()))?);
+            let off = g.off.iter().any(|o| dir.starts_with(o));
+            if let Some(why) = super::emu::users::anothers(saves, w, &dir).filter(|_| !off) {
+                return Err(unplaced(why));
+            }
+        }
         // (As for a backup: in a folder of the player's own, nothing is left out. But for a save that is a folder.)
         let own = |p: &Path| g.own.iter().any(|o| p.starts_with(super::emu::real(o)));
         let (whole, single): (Vec<PathBuf>, Vec<PathBuf>) =

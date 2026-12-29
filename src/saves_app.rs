@@ -1667,6 +1667,7 @@ impl AppState {
     /// What a game page's Saves section says first about this game (`page_view`, else what the
     /// backup folder's list knows while it looks).
     pub fn save_status(&self, id: GameId) -> Option<SaveStatus> {
+        use crate::saves::emu::Unplaced;
         let g = self.saves_game(id)?;
         if no_rom(g) {
             return Some(SaveStatus::NoRom);
@@ -1698,13 +1699,13 @@ impl AppState {
         let own = !self.own_save_folders(id).is_empty();
         // (Whatever its other actions saved, or its backups hold: what Play uses isn't backed up.)
         match &v.unplaced {
-            Some(crate::saves::emu::Unplaced::NotLooked) => return Some(SaveStatus::Looking),
-            Some(crate::saves::emu::Unplaced::Card(_)) if !own => {
+            Some(Unplaced::NotLooked) => return Some(SaveStatus::Looking),
+            Some(Unplaced::Card(_)) if !own => {
                 return Some(self.on_card(g).map_or(SaveStatus::Looking, SaveStatus::OnCard));
             }
             // (So it is for every game that has saved nothing yet: only what else is known is said then.)
-            Some(crate::saves::emu::Unplaced::OtherNames(_)) if latest.is_some_and(|b| !b.settings) => {}
-            Some(crate::saves::emu::Unplaced::OtherNames(_)) if !own && never_played(g) => {
+            Some(Unplaced::OtherNames(_) | Unplaced::Unlisted(_)) if latest.is_some_and(|b| !b.settings) => {}
+            Some(Unplaced::OtherNames(_) | Unplaced::Unlisted(_)) if !own && never_played(g) => {
                 return Some(SaveStatus::NotPlayed);
             }
             Some(why) if !own => return Some(SaveStatus::Unplaced(why.clone())),

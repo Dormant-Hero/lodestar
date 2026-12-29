@@ -1,5 +1,14 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Save backups
+- **Ryujinx games (experimental)** are backed up and restored too, with the saves of every user Ryujinx knows. This has
+  only been tried with made-up games so far, so it still needs testing with real ones.
+  - Ryujinx keeps each save in a numbered folder. A backup goes back only while that number is still for the same game and
+    user. On another PC, or after Ryujinx was set up anew, the numbers mostly differ. Lodestar says so then.
+  - If you added single files of a Ryujinx save by hand before, add the save's folder instead. Lodestar says which one.
+
 ## 0.18.29 — 29 December 2026
 
 ### Copying games between your PCs (experimental)

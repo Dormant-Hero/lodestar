@@ -11,6 +11,7 @@
 //! Reading never uses an entry's name as a path: restore takes the index's relative paths, which
 //! must be plain (`plain_rel`), and checks every byte against the index's hash.
 
+use super::emu::users;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Seek, Write};
@@ -253,7 +254,7 @@ impl Index {
         self.files.iter().map(|f| f.size).sum()
     }
 
-    /// Same folders and the same files with the same contents.
+    /// Same folders, not known to be other users' now, and the same files with the same contents.
     pub fn same_saves(&self, other: &Index) -> bool {
         let set = |i: &Index| {
             let mut v: Vec<(String, String, String)> = i
@@ -278,7 +279,10 @@ impl Index {
             v.sort();
             v
         };
-        roots(self) == roots(other) && set(self) == set(other) && whole(self) == whole(other)
+        roots(self) == roots(other)
+            && set(self) == set(other)
+            && whole(self) == whole(other)
+            && users::same_owners(&users::owners(self), &users::owners(other))
     }
 
     /// The destination of a file: its root joined with its (checked) relative path.

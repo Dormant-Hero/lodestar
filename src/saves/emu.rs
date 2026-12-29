@@ -39,6 +39,7 @@ pub mod ps1card;
 pub mod ps2card;
 pub mod retroarch;
 mod rpcs3;
+mod ryujinx;
 pub mod saver;
 mod shadps4;
 mod snes9x;
@@ -183,6 +184,16 @@ pub enum Unplaced {
     Profile(String),
     /// The emulator (its name) keeps the game's saves in another kind of folder now than then.
     Moved(String),
+    /// The emulator (its name) numbers its save folders, and the one these are of isn't the game's now.
+    Renumbered(String),
+    /// The emulator (its name) has saves that its own list of them doesn't have, and none of the game's in it.
+    Unlisted(String),
+    /// These are of a folder the emulator (its name) uses only when it was closed while it saved.
+    HalfSaved(String),
+    /// Saves of the game are of a user the emulator (its name) doesn't know any more, and could bring back.
+    LostUser(String),
+    /// The emulator's (its name) own list of its saves can't be read, or isn't as it should be.
+    Unread(String),
     /// The player's own arguments, launch options, working folder or program may put its saves elsewhere.
     Arguments,
     /// The save folder of the emulator's settings isn't there: its name. RetroArch would use its usual one,
@@ -233,6 +244,27 @@ impl Unplaced {
             Unplaced::Moved(e) => format!(
                 "{e} keeps this game's saves in another kind of folder now, and doesn't read the one these are of."
             ),
+            Unplaced::Renumbered(e) => format!(
+                "{e} numbers its save folders, and one that these saves were in isn't used for this game now. Start the \
+                 game once in {e} and try again. If that doesn't help, the game has other numbers now, and Lodestar \
+                 can't put them back yet."
+            ),
+            Unplaced::Unlisted(e) => format!(
+                "{e} has saves that its own list of saves doesn't name, so Lodestar can't tell whether some are this \
+                 game's."
+            ),
+            Unplaced::HalfSaved(e) => format!(
+                "These saves were backed up after {e} had stopped while it saved, from a folder it doesn't use now. \
+                 Lodestar can't put them back by itself."
+            ),
+            Unplaced::LostUser(e) => format!(
+                "{e} has saves of this game from a user it doesn't know any more, and Lodestar can't back those up or \
+                 put them back. To get that user back, choose \"Recover Lost Accounts\" in {e}'s user profiles."
+            ),
+            Unplaced::Unread(e) => format!(
+                "{e}'s own list of saves can't be read, or isn't as Lodestar knows it, so Lodestar can't tell which are \
+                 this game's."
+            ),
             Unplaced::Arguments => {
                 "This game starts with arguments, launch options, a working folder or a program of its own that may \
                  change where it saves, so Lodestar can't tell where."
@@ -271,6 +303,8 @@ pub struct SaveSet {
     reused: bool,
     /// It is one folder the player added ([`added`]): a backup goes back there, and nothing else to it.
     added: bool,
+    /// The folder is this user's for good, for the game with this number: what a backup has of another never goes in.
+    for_good: Option<String>,
 }
 
 impl SaveSet {
@@ -284,6 +318,7 @@ impl SaveSet {
             who: String::new(),
             reused: false,
             added: false,
+            for_good: None,
         })
     }
 
@@ -295,6 +330,12 @@ impl SaveSet {
     /// … whose folder may be another's later ([`users::others`]).
     pub fn reused(self) -> SaveSet {
         SaveSet { reused: true, ..self }
+    }
+
+    /// … whose folder is never another's, nor of another game than the one with this number, unless the emulator is set
+    /// up anew ([`users::anothers`]).
+    pub fn for_good(self, game: String) -> SaveSet {
+        SaveSet { for_good: Some(game), ..self }
     }
 
     pub fn dir(&self) -> &PathBuf {
@@ -674,7 +715,7 @@ impl EmuGame {
                         Some(s) => {
                             add = added::of(s.id, &e.platform);
                             if let added::Add::Folder(kind) = add {
-                                out.kinds.push(added::Its::new(kind, s.name, &emu, &reg.home));
+                                out.kinds.push(added::Its::new(kind, s.name, &emu, &reg.home, &e.rom));
                             }
                             out.called.push(s.program);
                             (s.place)(&way, &mut out)

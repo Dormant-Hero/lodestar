@@ -180,6 +180,9 @@ pub struct Guard {
     roms: Option<Arc<Roms>>,
     /// Firmware and keys: nothing below them.
     closed: Vec<PathBuf>,
+    /// Folders of saves that are only numbered: nothing below them but what is the game's now ([`Guard::sets`]). A
+    /// number may be another game's later.
+    numbered: Vec<PathBuf>,
     /// BIOS folders: nothing right in them. The player can choose any folder for these, so one
     /// inside it may be for saves.
     bios: Vec<PathBuf>,
@@ -202,9 +205,14 @@ impl Guard {
                 system_folders(e, reg, &mut closed, &mut bios);
             }
         }
+        let numbered = g.reg.iter().flat_map(|reg| {
+            let ryujinx = reg.emulators.iter().filter(|e| e.def == "ryujinx");
+            ryujinx.filter_map(move |e| Some(super::real(&roots::user_dir(e, &reg.home)?.path.join("bis/user/save"))))
+        });
+        let numbered = numbered.collect();
         let (card, maker) = (card::file(&g.game).map(Path::to_path_buf), card::maker_of(&g.game));
         let n64 = g.console() == "nintendo_64";
-        Guard { roms: g.roms.clone(), closed, bios, n64, card, maker, sets: saves.sets.clone() }
+        Guard { roms: g.roms.clone(), closed, numbered, bios, n64, card, maker, sets: saves.sets.clone() }
     }
 
     /// The most bytes `file` may have.
@@ -248,7 +256,10 @@ impl Guard {
         let real = file.parent().and_then(|d| std::fs::canonicalize(d).ok());
         let inside = |d: &PathBuf| file.starts_with(d) || real.as_ref().is_some_and(|r| r.starts_with(d));
         let right_in = |d: &PathBuf| file.parent() == Some(d) || real.as_ref() == Some(d);
-        if self.closed.iter().any(inside) || self.bios.iter().any(right_in) {
+        if self.closed.iter().any(inside)
+            || self.bios.iter().any(right_in)
+            || !in_set && self.numbered.iter().any(inside)
+        {
             return Some(Refused::SystemFolder);
         }
         let another = |card: &PathBuf| {
@@ -310,6 +321,10 @@ fn system_folders(e: &Emulator, reg: &Registry, closed: &mut Vec<PathBuf>, bios_
         "eden" | "citron" | "sudachi" | "ryujinx" => {
             closed.extend(real(bios::bios_dir(e, &reg.home)));
             closed.extend(real(bios::switch_firmware_dir(e, &reg.home)));
+            // (With the list of whose each save is: an old one would lose every game's saves.)
+            if let Some(user) = roots::user_dir(e, &reg.home).filter(|_| e.def == "ryujinx") {
+                closed.push(super::real(&user.path.join("bis/system")));
+            }
         }
         "rpcs3" => closed.extend(real(roots::rpcs3_dev_flash(e, &reg.home))),
         "duckstation" | "pcsx2" | "mednafen" => bios_in.extend(real(bios::bios_dir(e, &reg.home))),

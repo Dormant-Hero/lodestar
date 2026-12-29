@@ -4,7 +4,8 @@
 //!
 //! (The places are those in each emulator's own file beside this one.)
 
-use super::{SaveSet, Unplaced, rpcs3, vita3k};
+use super::users::UNLISTED;
+use super::{SaveSet, Unplaced, rpcs3, ryujinx, vita3k};
 use crate::emulation::{detect::Emulator, roots};
 use crate::saves::walk::{self, Pattern};
 use std::path::{Path, PathBuf};
@@ -28,7 +29,7 @@ pub enum Add {
 #[derive(Clone, Copy, Debug)]
 pub struct Kind {
     /// How its path ends, and how many parts of that are the game's own. A part is a glob, or one of `{8}` (so many
-    /// hexadecimal digits), `{n}` (a number), `{id}` ("TEST12345"), `{save}` (any name a console gives a save) and
+    /// hexadecimal digits), `{number}` (16 of them, in lower case), `{n}` (a number), `{id}` ("TEST12345"), `{save}` (any name a console gives a save) and
     /// `{file}` (the name of the game's file).
     ends: &'static [(&'static str, usize)],
     /// In plain words, after "Choose".
@@ -63,6 +64,10 @@ const WII: Kind = Kind {
     ends: &[("title/0001000[0145]/{8}/data", 2)],
     said: "the folder \"data\" inside the one named after the game's number (in \"title\")",
 };
+const RYUJINX: Kind = Kind {
+    ends: &[("bis/user/save/{number}/0", 2)],
+    said: "the folder \"0\" inside the numbered one with this game's save (in \"bis/user/save\")",
+};
 const MAME: Kind = Kind { ends: &[("nvram/{file}", 1)], said: "the folder named like the game's file (in \"nvram\")" };
 
 /// The [`Kind`] of one of the game's emulators.
@@ -74,13 +79,15 @@ pub struct Its {
     under: Option<PathBuf>,
     /// What it calls the user of a folder, by that and its number, where a new user may have the number later.
     called: Option<fn(&Path, &str) -> String>,
+    /// The game's file, where the emulator has a list of whose each save folder is ([`ryujinx::chosen`]).
+    listed: Option<PathBuf>,
 }
 
 /// What is right in [`Its::under`], with how many parts are the game's own.
 const UNDER: (&str, usize) = ("{n}/{id}", 1);
 
 impl Its {
-    pub fn new(kind: Kind, core: &'static str, emu: &Emulator, home: &Path) -> Its {
+    pub fn new(kind: Kind, core: &'static str, emu: &Emulator, home: &Path, rom: &Path) -> Its {
         // (None for the other emulators.)
         let under = roots::saves::shadps4_before(emu, home).map(|f| super::real(&f.path));
         let called: Option<fn(&Path, &str) -> String> = match emu.def.as_str() {
@@ -88,7 +95,8 @@ impl Its {
             "vita3k" => Some(vita3k::called),
             _ => None,
         };
-        Its { kind, core, under, called }
+        let listed = (emu.def == ryujinx::SAVER.id).then(|| rom.to_path_buf());
+        Its { kind, core, under, called, listed }
     }
 }
 
@@ -98,6 +106,7 @@ pub fn of(def: &str, platform: &str) -> Add {
         "retroarch" => Add::Named,
         "azahar" | "lime3ds" | "citra" => Add::Folder(AZAHAR),
         "eden" | "citron" | "sudachi" => Add::Folder(YUZU),
+        "ryujinx" => Add::Folder(RYUJINX),
         "shadps4" => Add::Folder(SHADPS4),
         "vita3k" => Add::Folder(VITA3K),
         "rpcs3" => Add::Folder(RPCS3),
@@ -144,13 +153,21 @@ pub fn hint(why: &Unplaced, add: Add) -> Option<Hint> {
         | Unplaced::Shared(_)
         | Unplaced::Profile(_)
         | Unplaced::Moved(_)
+        | Unplaced::Renumbered(_)
+        | Unplaced::HalfSaved(_)
+        | Unplaced::LostUser(_)
+        | Unplaced::Unread(_)
         | Unplaced::Packed(_)
         | Unplaced::Away(_) => None,
         Unplaced::OtherNames(_) => Some(Hint { text: String::new(), file: false }),
         Unplaced::Namesake(_) => Some(Hint { text: String::new(), file: true }),
         Unplaced::NoEmulator | Unplaced::Core(_) => unsure(),
         Unplaced::Emulator(e) if e.ends_with(rpcs3::CLASSICS) => unsure(),
-        Unplaced::Emulator(_) | Unplaced::Number(_) | Unplaced::Settings(_) | Unplaced::Arguments => match add {
+        Unplaced::Emulator(_)
+        | Unplaced::Number(_)
+        | Unplaced::Unlisted(_)
+        | Unplaced::Settings(_)
+        | Unplaced::Arguments => match add {
             Add::Named => {
                 let text = "Choose the folder with its saves with \"Add folder…\": Lodestar takes the files in it that are \
                             named like the game.";
@@ -165,9 +182,10 @@ pub fn hint(why: &Unplaced, add: Add) -> Option<Hint> {
 }
 
 impl Its {
-    /// The game's save `dir` is, a folder the player added (links in it followed; `chosen` with them), there or not.
-    /// `files`: the names of the game's files, without their endings. None: it can't be told to be one game's.
-    fn set(&self, chosen: &Path, dir: &Path, files: &[String]) -> Option<SaveSet> {
+    /// How many parts at the end of `dir`, a folder the player added (links in it followed; `chosen` with them), there or
+    /// not, are the game's own. `files`: the names of the game's files, without their endings. None: it can't be told to
+    /// be one game's. With that which of the two paths ends as it should.
+    fn own<'a>(&self, chosen: &'a Path, dir: &'a Path, files: &[String]) -> Option<(usize, Option<&'a Path>)> {
         let parts = |p: &Path| p.iter().map(|p| Some(p.to_str()?.to_string())).collect::<Option<Vec<String>>>();
         let (at, picked) = (parts(dir)?, parts(chosen)?);
         let fits = |parts: &[String], ends: &str| {
@@ -179,20 +197,48 @@ impl Its {
         let same = |own: usize| picked.len() >= own && at.ends_with(&picked[picked.len() - own..]);
         let kind = self.kind.ends.iter().find(|(ends, own)| fits(&at, ends) || (same(*own) && fits(&picked, ends)));
         let under = || dir.ancestors().nth(2).is_some_and(|d| Some(d) == self.under.as_deref()) && fits(&at, UNDER.0);
-        let own = kind.map(|(_, own)| *own).or_else(|| under().then_some(UNDER.1))?;
-        let (base, names) = at.split_at(at.len() - own);
+        let told = kind.map(|(ends, own)| (*own, Some(if fits(&at, ends) { dir } else { chosen })));
+        told.or_else(|| under().then_some((UNDER.1, None)))
+    }
+
+    /// The game's save `dir` is, [`Its::own`] as this. None: it isn't one, or is another's.
+    fn set(&self, chosen: &Path, dir: &Path, files: &[String]) -> Option<SaveSet> {
+        let (own, place) = self.own(chosen, dir, files)?;
+        // (Where the save folders are a link, the list is beside that. Two that say different things tell nothing.)
+        let by_list = |rom: &PathBuf| {
+            if ryujinx::one_list(chosen, dir) {
+                return ryujinx::chosen(chosen, rom);
+            }
+            let [a, b] = [chosen, dir].map(|d| ryujinx::chosen(d, rom));
+            let (a, b) = (a?, b?);
+            if a.0 == UNLISTED { Some(b) } else { (a == b || b.0 == UNLISTED).then_some(a) }
+        };
         // The folder of the user it is in: `{n}/savedata/…`.
-        let place = kind.map(|(ends, _)| if fits(&at, ends) { dir } else { chosen });
         let user = place.and_then(|p| p.ancestors().nth(2));
-        let who = self.called.zip(user).and_then(|(called, u)| Some(called(u, u.file_name()?.to_str()?)));
+        let by_folder = || self.called.zip(user).and_then(|(called, u)| Some(called(u, u.file_name()?.to_str()?)));
+        let (who, for_good) = match &self.listed {
+            Some(rom) => by_list(rom).map(|(who, game)| (Some(who), Some(game)))?,
+            None => (by_folder(), None),
+        };
+        let at = dir.iter().map(|p| p.to_str()).collect::<Option<Vec<&str>>>()?;
+        let (base, names) = at.split_at(at.len() - own);
         // (None has a character that means something in a pattern: `is`.)
         Some(SaveSet {
             pattern: Pattern::new(base.iter().collect::<PathBuf>(), &names.join("/"), false),
             core: self.core,
-            reused: who.is_some(),
+            reused: who.is_some() && for_good.is_none(),
             who: who.unwrap_or_default(),
             added: true,
+            for_good,
         })
+    }
+
+    /// What to say of a folder that isn't [`Its::set`].
+    fn refused(&self, chosen: &Path, dir: &Path, files: &[String]) -> String {
+        match self.listed {
+            Some(_) if self.own(chosen, dir, files).is_some() => ryujinx::NOT_ITS.into(),
+            _ => self.kind.refused(),
+        }
     }
 
     /// Any folder may be where `dir` is, a save's own: what the console writes with every save is missing there. (One
@@ -220,6 +266,7 @@ fn is(like: &str, name: &str, files: &[String]) -> bool {
     match like {
         "{n}" => super::named::is_number(name),
         "{id}" => is_id(name),
+        "{number}" => name.len() == 16 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
         "{save}" => plain(name) && !name.is_empty(),
         // (With a number after it when the machine has another BIOS.)
         "{file}" => {
@@ -285,7 +332,7 @@ pub fn sort(folders: &[(PathBuf, PathBuf)], kinds: &[Its], files: &[String], set
                 }
             }
             (None, Some(k)) if dir.is_dir() && !sets.iter().any(|s| s.folder_of(dir).is_some()) => {
-                out.not_its.push((dir.clone(), k.kind.refused()));
+                out.not_its.push((dir.clone(), k.refused(chosen, dir, files)));
             }
             _ => {}
         }
