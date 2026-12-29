@@ -14,6 +14,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 mod ares;
+mod azahar;
 pub mod card;
 pub mod cores;
 mod flycast;
