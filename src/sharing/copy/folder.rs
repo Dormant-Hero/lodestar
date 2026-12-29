@@ -82,6 +82,8 @@ const MORE_BIN_DIRS: &[&str] = &[
     "bin_x86",
     "windows",
 ];
+/// What the name of such a folder begins with, whatever build it is for: `x64_dx12`, `Win64_Shipping`, `linux-x86`.
+const BUILDS: &[&str] = &["bin", "win", "windows", "linux", "lin", "x", "amd"];
 /// Folders that may be a part of a game too, with the rest beside them.
 const PARTS: &[&str] = &[
     "client",
@@ -96,6 +98,49 @@ const PARTS: &[&str] = &[
     "program",
     "exe",
     "main",
+    "data",
+    "retail",
+    "builds",
+];
+/// Words that a game's name may begin with, and that are what people call folders of their own.
+const COMMON: &[&str] = &[
+    "archive",
+    "collection",
+    "disk",
+    "drive",
+    "family",
+    "files",
+    "home",
+    "media",
+    "misc",
+    "movie",
+    "movies",
+    "music",
+    "personal",
+    "photo",
+    "photos",
+    "private",
+    "school",
+    "secret",
+    "share",
+    "shared",
+    "storage",
+    "stuff",
+    "work",
+];
+/// What is put behind a game's name in its folder's.
+const ADDED: &[&str] = &["gog", "goty", "linux", "windows", "win", "game", "portable"];
+/// What only a home folder or a Windows user's has in it.
+const OF_A_PERSON: &[&str] = &[
+    ".ssh",
+    ".gnupg",
+    ".bashrc",
+    ".bash_history",
+    ".mozilla",
+    "NTUSER.DAT",
+    "ntuser.dat",
+    "AppData",
+    "Application Data",
 ];
 /// Folders for many things, besides those Lodestar knows of when a game is added.
 const FOR_MANY: &[&str] = &[
@@ -117,6 +162,7 @@ const FOR_MANY: &[&str] = &[
     "temp",
     "tmp",
     "my games",
+    "users",
     "steamlibrary",
     "spiele",
     "jeux",
@@ -137,6 +183,8 @@ const FOR_MANY: &[&str] = &[
     "遊戲",
     "게임",
 ];
+/// So far above its program a folder called like the game is looked for.
+const HIGHEST: usize = 4;
 const USERS: &[&str] = &[
     "xdg-desktop",
     "xdg-documents",
@@ -157,7 +205,108 @@ fn is_bin(p: &Path) -> bool {
     // (Whatever a build for another system is called: `Binaries/WinGDK`.)
     BIN_DIRS.contains(&name.as_str())
         || MORE_BIN_DIRS.contains(&name.as_str())
-        || p.parent().is_some_and(|above| name_of(above) == "binaries")
+        || p.parent().is_some_and(|above| ["bin", "binaries"].contains(&name_of(above).as_str()))
+        || is_a_build(&name)
+}
+
+/// Whether a folder of this name (lower case) has a build in it: `bin_dx11`, `win64eos`, `x86-64-v3`.
+fn is_a_build(name: &str) -> bool {
+    match &words(name)[..] {
+        [first] => first == "bin",
+        // (`X Rebirth` and `Win That War` are games.)
+        [first, next, ..] => {
+            BUILDS.contains(&first.as_str())
+                && (first == "bin" || first.starts_with("lin") || next.starts_with(|c: char| c.is_ascii_digit()))
+        }
+        [] => false,
+    }
+}
+
+/// The words of a name, lower case: `TheWitcher3_GOG` has four.
+fn words(name: &str) -> Vec<String> {
+    let mut all: Vec<String> = vec![];
+    let mut last = None::<char>;
+    for c in name.chars().filter(|c| !matches!(c, '\'' | '\u{2019}')) {
+        if !c.is_alphanumeric() {
+            last = None;
+            continue;
+        }
+        let same = last.is_some_and(|l| l.is_numeric() == c.is_numeric() && !(l.is_lowercase() && c.is_uppercase()));
+        if !same {
+            all.push(String::new());
+        }
+        if let Some(word) = all.last_mut() {
+            word.extend(c.to_lowercase());
+        }
+        last = Some(c);
+    }
+    all
+}
+
+/// Whether some of `words`, one after another, are `whole` together: from which on, and how many.
+fn run(words: &[String], whole: &str) -> Option<(usize, usize)> {
+    (0..words.len()).find_map(|from| {
+        let mut rest = whole;
+        let n = words[from..].iter().take_while(|w| {
+            rest.strip_prefix(w.as_str()).is_some_and(|r| {
+                rest = r;
+                true
+            })
+        });
+        let n = n.count();
+        (n > 0 && rest.is_empty()).then_some((from, n))
+    })
+}
+
+/// Whether a folder of the name `dir` is called like the game `game`: the same, with something added (`Quest v1.2`),
+/// shortened (`The Witcher 3`, `KCD2`), but never by a part of a word.
+fn called_like(dir: &str, game: &str) -> bool {
+    let (mut d, g) = (words(dir), words(game));
+    let whole = g.concat();
+    // (What shops and packers put behind a name, but for a game that is called so.)
+    while d.len() > 1 && d.concat() != whole && d.last().is_some_and(|w| ADDED.contains(&w.as_str())) {
+        d.pop();
+    }
+    let its = d.concat();
+    if its.is_empty() || whole.is_empty() {
+        return false;
+    }
+    if its == whole {
+        return true;
+    }
+    let lower = dir.to_lowercase();
+    let says_nothing = |n: &str| [PARTS, COMMON, FOR_MANY, BIN_DIRS, MORE_BIN_DIRS].iter().any(|l| l.contains(&n));
+    if says_nothing(&lower) || says_nothing(&its) || is_a_build(&lower) {
+        return false;
+    }
+    let first = usize::from(g.len() > 1 && ["the", "a", "an"].contains(&g[0].as_str()));
+    let size = |s: &str| s.chars().count();
+    // (Not three letters somewhere in the name of something else.)
+    let holds = |whole: &str| match run(&d, whole) {
+        Some((0, _)) => size(whole) >= 3,
+        Some(_) => size(whole) >= 6,
+        None => size(whole) >= 6 && its.starts_with(whole),
+    };
+    if holds(&whole) || holds(&g[first..].concat()) {
+        return true;
+    }
+    let short = match run(&g, &its) {
+        Some((from, n)) if from <= first => n > 1 || size(&its) >= 4,
+        Some((_, n)) => n > 1 || size(&its) >= 6,
+        None => false,
+    };
+    // (Its first letters: a number stays one.)
+    let letter = |w: &String| match w.as_str() {
+        "ii" => "2".into(),
+        "iii" => "3".into(),
+        "iv" => "4".into(),
+        "v" => "5".into(),
+        "vi" => "6".into(),
+        "vii" => "7".into(),
+        w if w.starts_with(char::is_numeric) => w.to_string(),
+        w => w.chars().take(1).collect(),
+    };
+    short || (size(&its) >= 3 && g.len() >= 3 && its == g.iter().map(letter).collect::<String>())
 }
 
 /// `p` as it is on most systems: where the system itself is read-only, `/home` and others lead into `/var`.
@@ -222,35 +371,60 @@ impl Around {
         ways(&self.home).iter().map(|h| as_usual(h)).collect()
     }
 
-    /// Whether the folder `d` (links followed) can't be one game's, by its place.
-    fn wide(&self, d: &Path) -> bool {
+    /// Whether the folder `d` (links followed) can't be the game `name`, by its place.
+    fn wide(&self, d: &Path, name: &str) -> bool {
         // (The names are the desktop's language's.)
         let users = USERS.iter().filter_map(|n| xdg_user_dir(&self.home, n));
-        if users.flat_map(|u| ways(&u)).any(|u| u == d) || is_a_drive(d) {
+        if users.flat_map(|u| ways(&u)).any(|u| u.starts_with(d)) || is_a_drive(d) {
             return true;
         }
+        if OF_A_PERSON.iter().any(|n| d.join(n).symlink_metadata().is_ok())
+            || (d.join(".config").is_dir() && [".cache", ".local"].iter().any(|n| d.join(n).is_dir()))
+            || d.parent().is_some_and(|above| name_of(above) == "users")
+        {
+            return true;
+        }
+        // (A game may be called `Home`, but not where a drive or a person has a folder of that name.)
+        let its_name = norm_name(&name_of(d)) == norm_name(name)
+            && d.components().count() >= 4
+            && d.parent().is_some_and(|above| !is_a_drive(above) && !self.homes().contains(&as_usual(above)));
         let d = &*as_usual(d);
+        let homes = self.homes();
+        // (Another person's, or a drive's trash.)
+        let elsewhere = !homes.iter().any(|h| d.starts_with(h));
+        if elsewhere && !homes.iter().any(|h| h.starts_with(d)) && !d.iter().all(shows) {
+            return true;
+        }
         // (Behind a link the home folder is another one.)
-        self.homes().iter().any(|home| {
+        homes.iter().any(|home| {
             too_broad(d, home)
                 // What doesn't show there is settings and programs' data, but for one folder that is for games.
                 || d.strip_prefix(home).is_ok_and(|way| {
                     let hidden = way.iter().any(|n| n.as_encoded_bytes().starts_with(b"."));
                     hidden && !way.strip_prefix(".local/share/games").is_ok_and(|w| w.iter().next().is_some_and(shows))
                 })
-        }) || !may_be_one(d)
+        }) || !(may_be_one(d) || its_name)
             || !d.file_name().is_some_and(shows)
     }
 
-    /// Whether only the player can say that `d` is the game `name`, all of it and nothing else: a folder right in the
-    /// home folder, or one with a name like `Client`. One called like the game is.
-    fn is_doubtful(&self, d: &Path, name: &str) -> bool {
-        let (its, game) = (norm_name(&name_of(d)), norm_name(name));
-        if its.len() >= 3 && game.len() >= 3 && (its.contains(&game) || game.contains(&its)) {
-            return false;
+    /// The folder of the game `name`, by what the folders `program` is in are called. None: only the player can say.
+    fn by_name(&self, name: &str, program: &Path) -> Option<PathBuf> {
+        let stem = program.file_stem().unwrap_or_default().to_string_lossy();
+        let its = |d: &&Path| {
+            let dir = d.file_name().unwrap_or_default().to_string_lossy();
+            called_like(&dir, name) || (dir.chars().count() >= 5 && called_like(&dir, &stem))
+        };
+        let base = above_programs(program);
+        if its(&&*base) {
+            return Some(base);
         }
-        let d = &*as_usual(d);
-        PARTS.contains(&name_of(d).as_str()) || self.homes().iter().any(|h| d.parent() == Some(h))
+        // (`Linux Tycoon`, whose name is a program folder's. Not beside an Unreal game's `Engine`: it needs that.)
+        let below = program.ancestors().skip(1).take_while(|d| *d != base);
+        if let Some(d) = below.filter(|_| !base.join("Engine").is_dir()).find(its) {
+            return Some(d.to_path_buf());
+        }
+        // (`BioShock 2/SP/Builds/Binaries`.)
+        base.ancestors().skip(1).take(HIGHEST).find(its).map(Path::to_path_buf)
     }
 
     /// Why `dir` (links followed) isn't to be copied for the game `name` with this `program`.
@@ -268,7 +442,7 @@ impl Around {
         if self.others.iter().any(|o| o.store && in_a_stores(o)) {
             return Some(Unfit::Store);
         }
-        if self.wide(dir) {
+        if self.wide(dir, name) {
             return Some(Unfit::Wide);
         }
         let never = self.never.iter().flat_map(|n| ways(n));
@@ -301,22 +475,25 @@ impl Around {
         }
         let holds = |d: &PathBuf| program.starts_with(d) && program != **d;
         let real = |d: &Path| d.canonicalize().ok().filter(|d| holds(d));
+        // (Why it can't be copied says more than that nobody knows.)
+        let unclear = || self.refuses(&above_programs(&program), &program, name).unwrap_or(Unfit::Unclear);
         let dir = match known {
             Known::Set(dir) => real(dir).ok_or(Unfit::Unclear)?,
-            // (The outermost it has, if that is fine.)
+            // (The outermost it has that is called like the game: a launcher may only know the folder the program is in,
+            // or one that holds more.)
             Known::Launcher(dirs) => {
-                // (Some only know the folder the program is in.)
                 let mut dirs: Vec<PathBuf> = dirs.iter().filter_map(|d| real(d)).collect();
-                dirs.push(above_programs(&program));
                 dirs.sort_by_key(|d| d.components().count());
-                let fits = |d: &PathBuf| self.refuses(d, &program, name).is_none();
-                dirs.iter().find(|d| fits(d)).cloned().unwrap_or_else(|| above_programs(&program))
+                let its = |d: &PathBuf| {
+                    called_like(&d.file_name().unwrap_or_default().to_string_lossy(), name)
+                        && self.refuses(d, &program, name).is_none()
+                };
+                dirs.into_iter().find(its).or_else(|| self.by_name(name, &program)).ok_or_else(unclear)?
             }
-            Known::Nothing => above_programs(&program),
+            Known::Nothing => self.by_name(name, &program).ok_or_else(unclear)?,
         };
         match self.refuses(&dir, &program, name) {
             Some(no) => Err(no),
-            None if !matches!(known, Known::Set(_)) && self.is_doubtful(&dir, name) => Err(Unfit::Unclear),
             None => Ok(Its { dir, program }),
         }
     }
@@ -367,7 +544,7 @@ mod tests {
 
     impl Pc {
         fn new(files: &[&str]) -> Pc {
-            let t = tempfile::tempdir().unwrap();
+            let t = tempfile::Builder::new().prefix("pc").tempdir().unwrap();
             let home = t.path().canonicalize().unwrap().join("home/me");
             std::fs::create_dir_all(&home).unwrap();
             let pc = Pc { t, around: Around { home, ..Default::default() } };
@@ -404,11 +581,11 @@ mod tests {
             ("Games/Quest/bin/x64/quest.exe", "Games/Quest"),
             ("Games/Quest/Binaries/Win64/quest.exe", "Games/Quest"),
             ("Games/Quest/Binaries/WinGDK/quest.exe", "Games/Quest"),
-            ("Games/Unreal/Quest/Binaries/Linux/Quest", "Games/Unreal"),
+            ("Games/QuestGame/Quest/Binaries/Linux/Quest", "Games/QuestGame"),
             (".local/share/games/Quest/quest", ".local/share/games/Quest"),
         ];
         let pc = Pc::new(&programs.map(|p| p.0));
-        pc.file("Games/Unreal/Engine/x");
+        pc.file("Games/QuestGame/Engine/x");
         for (program, dir) in programs {
             assert_eq!(pc.of(program, NOTHING).as_deref(), Ok(dir), "{program}");
         }
@@ -452,7 +629,8 @@ mod tests {
     /// They are called otherwise in other languages, and the desktop says how.
     #[test]
     fn the_users_folders_are_known_in_every_language() {
-        let pc = Pc::new(&["Téléchargements/quest", "disk/Bilder/quest", "Quest/quest", "Zeug/quest", "Zeug/Q/quest"]);
+        let pc =
+            Pc::new(&["Téléchargements/quest", "disk/Bilder/quest", "Quest/quest", "Zeug/quest", "Zeug/Quest/quest"]);
         pc.file(".config/user-dirs.dirs");
         let says = "XDG_DOWNLOAD_DIR=\"$HOME/Téléchargements\"\nXDG_PICTURES_DIR=\"$HOME/disk/Bilder\"\n";
         std::fs::write(pc.at(".config/user-dirs.dirs"), says).unwrap();
@@ -466,7 +644,7 @@ mod tests {
         assert_eq!(pc.of("Zeug/quest", NOTHING), Err(Unfit::Unclear));
         assert_eq!(pc.of("Zeug/quest", &Known::Launcher(vec![pc.at("Zeug")])), Err(Unfit::Unclear));
         assert_eq!(pc.of("Zeug/quest", &Known::Set(pc.at("Zeug"))).as_deref(), Ok("Zeug"));
-        assert_eq!(pc.of("Zeug/Q/quest", NOTHING).as_deref(), Ok("Zeug/Q"));
+        assert_eq!(pc.of("Zeug/Quest/quest", NOTHING).as_deref(), Ok("Zeug/Quest"));
     }
 
     #[test]
@@ -484,7 +662,7 @@ mod tests {
     /// Where the system is read-only, `/home` leads to `/var/home`: nothing below `/var` is a game's otherwise.
     #[test]
     fn a_home_folder_elsewhere_changes_nothing() {
-        assert_eq!(as_usual(Path::new("/var/home/me/Games/Q")), Path::new("/home/me/Games/Q"));
+        assert_eq!(as_usual(Path::new("/var/home/me/Games/Quest")), Path::new("/home/me/Games/Quest"));
         assert_eq!(as_usual(Path::new("/var/lib/x")), Path::new("/var/lib/x"));
         assert_eq!(as_usual(Path::new("/var/homes/x")), Path::new("/var/homes/x"));
         let around = |home: &str| Around { home: home.into(), ..Default::default() };
@@ -499,22 +677,27 @@ mod tests {
             assert!(!may_be_one(Path::new(many)), "{many}");
         }
         // The home folder is a link itself.
-        let mut pc = Pc::new(&["Games/Q/quest", "Downloads/quest"]);
+        let mut pc = Pc::new(&["Games/Quest/quest", "Downloads/quest"]);
         let link = pc.t.path().canonicalize().unwrap().join("home/link");
         symlink(&pc.around.home, &link).unwrap();
         let real = std::mem::replace(&mut pc.around.home, link);
         let its = |p: &str| pc.around.folder_of("Quest", &pc.at(p), NOTHING).map(|i| i.dir);
-        assert_eq!(its("Games/Q/quest"), Ok(real.join("Games/Q")));
+        assert_eq!(its("Games/Quest/quest"), Ok(real.join("Games/Quest")));
         assert_eq!(its("Downloads/quest"), Err(Unfit::Wide));
     }
 
     /// Bottles only knows the program's own folder, and so may Lutris.
     #[test]
     fn a_launchers_folder_may_be_the_programs() {
-        let pc = Pc::new(&["Games/Q/bin/x64/quest.exe", "Games/U/Quest/Binaries/Win64/quest.exe", "Games/U/Engine/x"]);
-        for (program, dir) in
-            [("Games/Q/bin/x64/quest.exe", "Games/Q"), ("Games/U/Quest/Binaries/Win64/quest.exe", "Games/U")]
-        {
+        let pc = Pc::new(&[
+            "Games/Quest/bin/x64/quest.exe",
+            "Games/QuestGame/Quest/Binaries/Win64/quest.exe",
+            "Games/QuestGame/Engine/x",
+        ]);
+        for (program, dir) in [
+            ("Games/Quest/bin/x64/quest.exe", "Games/Quest"),
+            ("Games/QuestGame/Quest/Binaries/Win64/quest.exe", "Games/QuestGame"),
+        ] {
             let its = pc.at(program).parent().unwrap().to_path_buf();
             let two = vec![its.clone(), its.parent().unwrap().to_path_buf()];
             for known in [Known::Launcher(vec![]), Known::Launcher(vec![its]), Known::Launcher(two)] {
@@ -553,37 +736,43 @@ mod tests {
 
     #[test]
     fn a_folder_with_another_game_in_it_is_refused() {
-        let mut pc = Pc::new(&["Games/Q/quest", "Games/Q/more/other", "Games/All/Q/quest", "Games/All/o"]);
-        assert_eq!(pc.of("Games/Q/quest", NOTHING).as_deref(), Ok("Games/Q"));
-        pc.other("Other", "Games/Q/more", false);
-        assert_eq!(pc.of("Games/Q/quest", NOTHING), Err(Unfit::Shared));
+        let mut pc = Pc::new(&["Games/Quest/quest", "Games/Quest/more/other", "Games/All/Quest/quest", "Games/All/o"]);
+        assert_eq!(pc.of("Games/Quest/quest", NOTHING).as_deref(), Ok("Games/Quest"));
+        pc.other("Other", "Games/Quest/more", false);
+        assert_eq!(pc.of("Games/Quest/quest", NOTHING), Err(Unfit::Shared));
         // The game itself, a second time; and one in a folder above.
         pc.around.others.clear();
-        pc.other("Quest", "Games/Q", false);
-        pc.other("By another name", "Games/Q/quest", false);
+        pc.other("Quest", "Games/Quest", false);
+        pc.other("By another name", "Games/Quest/quest", false);
         pc.other("All", "Games/All", false);
-        assert_eq!(pc.of("Games/Q/quest", NOTHING).as_deref(), Ok("Games/Q"));
-        assert_eq!(pc.of("Games/All/Q/quest", NOTHING).as_deref(), Ok("Games/All/Q"));
+        assert_eq!(pc.of("Games/Quest/quest", NOTHING).as_deref(), Ok("Games/Quest"));
+        assert_eq!(pc.of("Games/All/Quest/quest", NOTHING).as_deref(), Ok("Games/All/Quest"));
     }
 
     #[test]
     fn a_stores_game_added_by_hand_is_refused() {
-        let mut pc = Pc::new(&["Games/Q/bin/quest", "Games/R/r"]);
-        pc.other("Quest", "Games/Q", true);
-        assert_eq!(pc.of("Games/Q/bin/quest", NOTHING), Err(Unfit::Store));
-        assert_eq!(pc.of("Games/Q/bin/quest", &Known::Set(pc.at("Games/Q/bin"))), Err(Unfit::Store));
+        let mut pc = Pc::new(&["Games/Quest/bin/quest", "Games/Quest 2/r"]);
+        pc.other("Quest", "Games/Quest", true);
+        assert_eq!(pc.of("Games/Quest/bin/quest", NOTHING), Err(Unfit::Store));
+        assert_eq!(pc.of("Games/Quest/bin/quest", &Known::Set(pc.at("Games/Quest/bin"))), Err(Unfit::Store));
         // (A store's game without a real folder says nothing of the others.)
         pc.other("Odd", "Games", true);
-        assert_eq!(pc.of("Games/R/r", NOTHING).as_deref(), Ok("Games/R"));
+        assert_eq!(pc.of("Games/Quest 2/r", NOTHING).as_deref(), Ok("Games/Quest 2"));
     }
 
     #[test]
     fn prefixes_and_what_is_never_to_go_are_refused() {
-        let mut pc =
-            Pc::new(&["Games/Q/quest.exe", "Games/Q/drive_c/x", "Games/P/pfx/drive_c/x", "Games/P/g/quest.exe"]);
-        assert_eq!(pc.of("Games/Q/quest.exe", NOTHING), Err(Unfit::Prefix));
+        let mut pc = Pc::new(&[
+            "Games/Quest/quest.exe",
+            "Games/Quest/drive_c/x",
+            "Games/P/pfx/drive_c/x",
+            "Games/P/g/quest.exe",
+        ]);
+        assert_eq!(pc.of("Games/Quest/quest.exe", NOTHING), Err(Unfit::Prefix));
         assert_eq!(pc.of("Games/P/g/quest.exe", NOTHING), Err(Unfit::Prefix));
-        for (program, never) in [("Games/B/b", "Games/B/backups"), ("Games/L/data/b", "Games/L")] {
+        for (program, never) in
+            [("Games/Quest B/b", "Games/Quest B/backups"), ("Games/Quest L/data/b", "Games/Quest L")]
+        {
             pc.file(program);
             assert!(pc.of(program, NOTHING).is_ok());
             pc.around.never = vec![pc.at(never)];
@@ -594,9 +783,9 @@ mod tests {
     /// A folder that is only called like one of Wine's.
     #[test]
     fn effects_are_no_prefix() {
-        let pc = Pc::new(&["Games/Q/quest", "Games/Q/pfx/fire.dds"]);
-        assert_eq!(pc.of("Games/Q/quest", NOTHING).as_deref(), Ok("Games/Q"));
-        assert!(!is_a_prefix(&pc.at("Games/Q")));
+        let pc = Pc::new(&["Games/Quest/quest", "Games/Quest/pfx/fire.dds"]);
+        assert_eq!(pc.of("Games/Quest/quest", NOTHING).as_deref(), Ok("Games/Quest"));
+        assert!(!is_a_prefix(&pc.at("Games/Quest")));
     }
 
     #[test]
@@ -606,11 +795,156 @@ mod tests {
         assert_eq!(pc.of(program, &Known::Set(pc.at("Games/Q"))).as_deref(), Ok("Games/Q"));
         assert_eq!(pc.of(program, &Known::Set(pc.at("Games/R"))), Err(Unfit::Unclear));
         let dirs = |d: &[&str]| Known::Launcher(d.iter().map(|d| pc.at(d)).collect());
-        assert_eq!(pc.of(program, &dirs(&["Games/Q/Client", "Games/Q", "Games"])).as_deref(), Ok("Games/Q"));
+        // (No folder of a launcher's counts without the game's name: it may only be a part.)
+        assert_eq!(pc.of(program, &dirs(&["Games/Q/Client", "Games/Q", "Games"])), Err(Unfit::Unclear));
+        pc.file("Games/Quest/Quest Data/Client/quest.exe");
+        let known = dirs(&["Games/Quest/Quest Data", "Games/Quest", "Games"]);
+        assert_eq!(pc.of("Games/Quest/Quest Data/Client/quest.exe", &known).as_deref(), Ok("Games/Quest"));
         assert_eq!(pc.of(program, &dirs(&["Games", "Games/R"])), Err(Unfit::Unclear));
         assert_eq!(pc.of("Games/Q/gone.exe", NOTHING), Err(Unfit::Gone));
         assert_eq!(pc.of("Games/Q/Client", NOTHING), Err(Unfit::Gone));
         assert_eq!(pc.around.folder_of("Quest", Path::new("quest"), NOTHING), Err(Unfit::Unclear));
+    }
+
+    #[test]
+    fn a_folder_is_called_like_the_game_by_whole_words() {
+        for (dir, game) in [
+            ("Quest", "Quest"),
+            ("quest", "Quest™"),
+            ("Quest v1.2", "Quest"),
+            ("quest-linux-1.4", "Quest"),
+            ("TheWitcher3_GOG", "The Witcher 3: Wild Hunt"),
+            ("The Witcher 3", "The Witcher 3: Wild Hunt"),
+            ("Witcher 3", "The Witcher 3: Wild Hunt"),
+            ("Skyrim", "The Elder Scrolls V: Skyrim"),
+            ("KCD2", "Kingdom Come: Deliverance II"),
+            ("Baldurs Gate 3", "Baldur's Gate 3"),
+            ("HollowKnightSilksong", "Hollow Knight: Silksong"),
+            ("stardewvalley", "Stardew Valley"),
+            ("Home", "Home"),
+            ("Red", "Red"),
+            ("Quest_linux", "Quest"),
+            ("Big Game", "Big Game"),
+        ] {
+            assert!(called_like(dir, game), "{dir} for {game}");
+        }
+        for (dir, game) in [
+            ("old", "Gold Rush"),
+            ("dev", "Devil May Cry"),
+            ("art", "Heart of Darkness"),
+            ("shared", "Red"),
+            ("app", "Happy Wheels"),
+            ("Game", "Endgame"),
+            ("Game", "The Game of Life"),
+            ("dist", "Distance"),
+            ("build", "Building Dreams"),
+            ("Build", "Build a Farm"),
+            ("Home", "Home Sweet Home"),
+            ("Photos", "Photos of Us"),
+            ("Dokumente", "Quest"),
+            ("Old Games", "Gold Rush"),
+            ("home_linux", "Home Sweet Home"),
+            ("Robin", "Quest"),
+            ("bin", "Bin Diver"),
+            ("linux-x64", "Linux Tycoon"),
+            ("", "Quest"),
+            ("Quest", ""),
+            ("---", "!!!"),
+        ] {
+            assert!(!called_like(dir, game), "{dir} for {game}");
+        }
+    }
+
+    /// Whatever the folder for a build is called, the game isn't cut down to it.
+    #[test]
+    fn a_game_isnt_cut_down_to_its_programs() {
+        for way in [
+            "bin/x64_dx12",
+            "bin/linux-x86",
+            "Bin/Win64MasterMasterGogPGO",
+            "Base/Binaries/Win64EOS",
+            "SP/Builds/Binaries",
+            "linux-x64",
+            "Win64_Shipping",
+            "retail",
+            "lib/py3-linux-x86_64",
+        ] {
+            let pc = Pc::new(&[&format!("Games/Quest/{way}/quest"), &format!("Games/Q/{way}/quest")]);
+            assert_eq!(pc.of(&format!("Games/Quest/{way}/quest"), NOTHING).as_deref(), Ok("Games/Quest"), "{way}");
+            assert_eq!(pc.of(&format!("Games/Q/{way}/quest"), NOTHING), Err(Unfit::Unclear), "{way}");
+        }
+    }
+
+    /// Whoever unpacked a game among their own things never meant to give those.
+    #[test]
+    fn the_players_own_things_dont_go_with_a_game() {
+        let own = [
+            "Dokumente",
+            "Bilder",
+            "Téléchargements",
+            "PC Games",
+            "Epic Games",
+            "Emulation",
+            "oldhome",
+            "USB/Stuff",
+            "Kram/Linux",
+        ];
+        let pc = Pc::new(&own.map(|d| format!("disk/{d}/quest.exe")).each_ref().map(|d| &**d));
+        for d in own {
+            assert_eq!(pc.of(&format!("disk/{d}/quest.exe"), NOTHING), Err(Unfit::Unclear), "{d}");
+        }
+        for d in ["Documents/Tax", "Downloads/new", "Pictures/x"] {
+            pc.file(&format!("{d}/quest.exe"));
+            assert_eq!(pc.of(&format!("{d}/quest.exe"), NOTHING), Err(Unfit::Unclear), "{d}");
+        }
+        // Not even by the player's word: a person's folder, and what holds the desktop's own.
+        for (d, has) in [
+            ("disk/win/Users", "Robin/x"),
+            ("disk/win/Users/Robin", "x"),
+            ("disk/a", ".ssh/config"),
+            ("disk/b", "NTUSER.DAT"),
+            ("disk/c", "AppData/x"),
+            ("disk/d", ".bashrc"),
+            ("disk/me", "Pictures/x"),
+        ] {
+            let program = format!("{d}/quest.exe");
+            pc.file(&program);
+            pc.file(&format!("{d}/{has}"));
+            pc.file(".config/user-dirs.dirs");
+            let says = "XDG_PICTURES_DIR=\"$HOME/disk/me/Pictures\"\n";
+            std::fs::write(pc.at(".config/user-dirs.dirs"), says).unwrap();
+            for known in [Known::Nothing, Known::Set(pc.at(d)), Known::Launcher(vec![pc.at(d)])] {
+                assert_eq!(pc.of(&program, &known), Err(Unfit::Wide), "{d}");
+            }
+        }
+    }
+
+    /// Another person's, on the same PC.
+    #[test]
+    fn hidden_folders_elsewhere_are_refused() {
+        let pc = Pc::new(&["../you/.config/Quest/quest", "../you/Games/Quest/quest"]);
+        let hidden = "../you/.config/Quest";
+        for known in [Known::Nothing, Known::Set(pc.at(hidden))] {
+            assert_eq!(pc.of(&format!("{hidden}/quest"), &known), Err(Unfit::Wide));
+        }
+        assert!(pc.of("../you/Games/Quest/quest", NOTHING).is_ok());
+    }
+
+    #[test]
+    fn a_game_may_be_called_like_a_folder_for_many() {
+        let pc = Pc::new(&["Games/Home/home", "Games/Spill/spill", "Games/Linux Tycoon/lt", "Spill/spill"]);
+        for (name, program) in
+            [("Home", "Games/Home/home"), ("Spill", "Games/Spill/spill"), ("Linux Tycoon", "Games/Linux Tycoon/lt")]
+        {
+            let dir = pc.at(program).parent().unwrap().to_path_buf();
+            for known in [Known::Nothing, Known::Set(dir.clone())] {
+                let its = pc.around.folder_of(name, &pc.at(program), &known);
+                assert_eq!(its.map(|i| i.dir), Ok(dir.clone()), "{name}");
+            }
+        }
+        // (Right in the home folder it is the folder for many.)
+        let its = pc.around.folder_of("Spill", &pc.at("Spill/spill"), &Known::Set(pc.at("Spill")));
+        assert_eq!(its, Err(Unfit::Wide));
     }
 
     #[test]

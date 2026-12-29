@@ -63,9 +63,9 @@ fn a_pc_game_says_why_it_cant_be_copied() {
         let new = crate::edit_app::NewGame { name: name.into(), launch: Some(launch), platform, ..Default::default() };
         t.desk.add_game(new).unwrap()
     };
-    let linux = add("Linux game", "Games/A/a", "linux", false);
-    add("Windows game", "Games/B/b.exe", "windows", false);
-    add("Java game", "Games/C/c.jar", "linux", true);
+    let linux = add("Linux game", "Games/Linux game/a", "linux", false);
+    add("Windows game", "Games/Windows game/b.exe", "windows", false);
+    add("Java game", "Games/Java game/c.jar", "linux", true);
     add("In Steam", "lib/steamapps/common/D/d", "linux", false);
     t.desk.give_games_to(lap, true);
     let rows = |t: &mut Two| {
