@@ -8,7 +8,7 @@ use super::card::{CardFile, Maker, On};
 use super::gccard;
 use super::ps2card::Card;
 use super::saver::{Saver, Way, settings};
-use super::{By, Saves, Told, Unplaced, real};
+use super::{By, Saves, Told, Unplaced, named, real};
 use crate::emulation::detect::Emulator;
 use crate::emulation::roots;
 use std::io::Read;
@@ -57,7 +57,7 @@ fn cards_of(emu: &Emulator, home: &Path) -> Vec<CardFile> {
             paths.push(general.1.clone());
         }
         for file in own.iter().filter(|p| p.extension().is_some_and(|e| e == "ini")) {
-            let ([k1, p1], [k2, p2]) = (of(file, "Core"), of(file, "Main.Core"));
+            let ([k1, p1], [k2, p2]) = (of(file, "Core"), of(file, "Dolphin.Core"));
             let path = p1.or(p2).map(unquoted).filter(|p| !p.is_empty()).or_else(|| general.1.clone());
             if k1.or(k2).or_else(|| general.0.clone()).as_deref() == Some(CARD_FILE) && !paths.contains(&path) {
                 paths.push(path);
@@ -159,9 +159,10 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
     let user = roots::user_dir(way.emu, &way.reg.home).ok_or_else(unknown)?.path;
     let config = roots::config_dir(way.emu, &way.reg.home).ok_or_else(unknown)?.path;
     let mut shared = false;
-    for slot in ["A", "B"] {
-        let [kind, folder, exact] = set_for(way, &user, &config, &id, slot)?;
-        match kind.as_deref().unwrap_or(if slot == "A" { CARD_FOLDER } else { NOTHING }) {
+    // (Both are read first: with one that can't be told, neither is taken for all there is.)
+    let slots = [("A", set_for(way, &user, &config, &id, "A")?), ("B", set_for(way, &user, &config, &id, "B")?)];
+    for (slot, [kind, folder, exact]) in slots {
+        match kind.as_deref().unwrap_or(usual_in(slot)) {
             CARD_FILE => shared = true,
             CARD_FOLDER => folders(way, out, &user.join(format!("GC/{{}}/Card {slot}")), folder, exact, &id[..4])?,
             _ => {}
@@ -178,22 +179,49 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
 const LOADS_STATE: &str = "This game starts with an argument that has Dolphin load a save state, which can bring back \
                            other progress than the restored saves. To start from them, take that argument out first.";
 
+/// The files with a game's own settings, the more exact first.
+fn own_settings(user: &Path, id: &str) -> [PathBuf; 3] {
+    [id, &id[..3], &id[..1]].map(|n| user.join("GameSettings").join(format!("{n}.ini")))
+}
+
+/// … and those for one revision of the disc each ("GAME01r1.ini"), which count over these. Which one it is isn't read.
+fn of_revisions(user: &Path, id: &str) -> Vec<PathBuf> {
+    let all = std::fs::read_dir(user.join("GameSettings")).into_iter().flatten().flatten();
+    let is = |n: &str| n.strip_prefix(id).and_then(|n| n.strip_prefix('r')).is_some_and(|n| n.ends_with(".ini"));
+    all.filter(|e| is(&e.file_name().to_string_lossy())).map(|e| e.path()).collect()
+}
+
 /// What is in the slot, and its folder, with and without one for each region in it. A game's own settings count over
 /// the general ones, the more exact file over the other.
 fn set_for(way: &Way, user: &Path, config: &Path, id: &str, slot: &str) -> Result<[Option<String>; 3], Unplaced> {
     let keys = [format!("Slot{slot}"), format!("GCIFolder{slot}Path"), format!("GCIFolder{slot}PathOverride")];
-    let own = [id, &id[..3], &id[..1]].map(|n| user.join("GameSettings").join(format!("{n}.ini")));
+    let wanted = |section| std::array::from_fn::<_, 3, _>(|i| (section, keys[i].as_str()));
+    let own = own_settings(user, id);
     let mut out = [const { None }; 3];
-    // (`[Main.Core]` is the same section in a game's file.)
-    let files = own.iter().flat_map(|f| [(f.clone(), "Core"), (f.clone(), "Main.Core")]);
+    // (`[Dolphin.Core]` is the same section in a game's file.)
+    let files = own.iter().flat_map(|f| [(f.clone(), "Core"), (f.clone(), "Dolphin.Core")]);
     for (file, section) in files.chain([(config.join("Dolphin.ini"), "Core")]) {
-        let there = way.settings(&file, std::array::from_fn::<_, 3, _>(|i| (section, keys[i].as_str())))?;
+        let there = way.settings(&file, wanted(section))?;
         for (o, v) in out.iter_mut().zip(there) {
             *o = o.take().or(v);
         }
     }
     // (An empty one is as if it weren't set.)
-    Ok(out.map(|v| v.map(unquoted).filter(|v| !v.is_empty())))
+    let out = out.map(|v| v.map(unquoted).filter(|v| !v.is_empty()));
+    // One for a revision that says something else: it can't be told whether the game is that one.
+    let is = |i: usize| out[i].as_deref().unwrap_or(if i == 0 { usual_in(slot) } else { "" });
+    for (file, section) in of_revisions(user, id).iter().flat_map(|f| [(f, "Core"), (f, "Dolphin.Core")]) {
+        let there = way.settings(file, wanted(section))?;
+        if there.into_iter().enumerate().any(|(i, v)| v.map(unquoted).is_some_and(|v| v != is(i))) {
+            return Err(named::unknown(way));
+        }
+    }
+    Ok(out)
+}
+
+/// What is in a slot that no settings name.
+fn usual_in(slot: &str) -> &'static str {
+    if slot == "A" { CARD_FOLDER } else { NOTHING }
 }
 
 /// The folder of a slot: `usual` with the region for `{}`, or the player's own.
