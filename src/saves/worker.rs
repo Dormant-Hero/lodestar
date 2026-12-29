@@ -1177,7 +1177,9 @@ impl Restoring<'_> {
         if let (Some(saves), Ok(at)) = (&places.emu, &now_at) {
             let to = |f: &archive::FileRec| Some(Path::new(&at.get(f.root)?.path).join(archive::plain_rel(&f.rel)?));
             skip.extend(saves.others_inside(&index.files.iter().filter_map(to).collect::<Vec<_>>()));
-            skip.extend(left.iter().filter(|l| l.why == super::aim::Why::NotAdded).map(|l| l.at.clone()));
+            skip.extend(
+                left.iter().filter(|l| matches!(l.why, super::aim::Why::NotAdded { .. })).map(|l| l.at.clone()),
+            );
         }
         let together = match (card.as_deref(), &places.emu, &guard, &now_at) {
             (Some(c), ..) => whole_card(c, index),
@@ -1221,7 +1223,9 @@ impl Restoring<'_> {
             let roots = now_at.clone()?;
             // An emulated game: never over a ROM, BIOS file or key, whatever the backup says.
             if let Some(guard) = &guard {
-                guard.allows_restore(&roots, &i.files)?;
+                // (Only what is put back.)
+                let goes = |f: &&archive::FileRec| !left.iter().any(|l| l.has(f.root, &f.rel));
+                guard.allows_restore(&roots, &i.files.iter().filter(goes).cloned().collect::<Vec<_>>())?;
             }
             Ok(restore::Placed { roots, left: left.clone() })
         };

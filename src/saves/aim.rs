@@ -73,7 +73,18 @@ pub enum Why {
     /// It is another copy's of the game now, which looks after it.
     Copy(find::copies::Whose),
     /// A folder that is one save, and isn't among the game's now: the player took it off again.
-    NotAdded,
+    /// `there`: it is still where it was.
+    NotAdded { there: bool },
+}
+
+const BY_HAND: &str = "You can put them back by hand: the backup is a zip file.";
+
+impl Left {
+    /// The backup's file `rel` in its folder `root` isn't put back.
+    pub fn has(&self, root: usize, rel: &str) -> bool {
+        let one = |files: &BTreeSet<PathBuf>| plain_rel(rel).is_some_and(|r| files.contains(&r));
+        self.root == root && self.files.as_ref().is_none_or(one)
+    }
 }
 
 impl Why {
@@ -84,7 +95,11 @@ impl Why {
             Why::Copy(w) => {
                 format!("The saves in {at} won't be put back: they are those of {} of this game.", w.copy())
             }
-            Why::NotAdded => format!(
+            Why::NotAdded { there: false } => format!(
+                "The saves in {at} won't be put back: that folder isn't there now, and isn't one of this game's save \
+                 folders. {BY_HAND}"
+            ),
+            Why::NotAdded { there: true } => format!(
                 "The saves in {at} won't be put back: that isn't one of this game's save folders now. To restore them too, \
                  add it first (Advanced → Add folder…)."
             ),
@@ -99,7 +114,11 @@ impl Why {
                 "The saves in {at} weren't put back: they are those of {} of this game. Restore them there.",
                 w.copy()
             ),
-            Why::NotAdded => format!(
+            Why::NotAdded { there: false } => format!(
+                "The saves in {at} weren't put back: that folder isn't there now, and isn't one of this game's save \
+                 folders. {BY_HAND}"
+            ),
+            Why::NotAdded { there: true } => format!(
                 "The saves in {at} weren't put back: that isn't one of this game's save folders now. To restore them, add \
                  it (Advanced → Add folder…), then restore again."
             ),
@@ -325,7 +344,8 @@ fn aim_emulated(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) ->
         }
         for (_, dir, its, _) in off_list {
             files.retain(|f| !its.contains(f));
-            let why = if g.off.iter().any(|o| dir.starts_with(o)) { Why::LeftOut } else { Why::NotAdded };
+            let off = g.off.iter().any(|o| dir.starts_with(o));
+            let why = if off { Why::LeftOut } else { Why::NotAdded { there: dir.is_dir() } };
             left.push(Left { root: i, files: Some(its.clone()), at: dir.clone(), why });
         }
         let (real, some) = (super::emu::real(&here), left.iter().any(|l| l.root == i));

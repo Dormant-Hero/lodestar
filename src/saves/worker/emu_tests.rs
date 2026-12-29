@@ -1247,7 +1247,7 @@ fn an_added_folder_that_was_taken_off_doesnt_hold_back_the_others() {
             let r = restore_now(&h, b.clone()).unwrap();
             assert_eq!((read(&save("TEST99999A")), read(&save("TEST88888A"))), ("then".into(), "since".into()));
             assert_eq!(read(&two.join("more")), "since", "{def}");
-            assert_eq!(r.left, [(two.clone(), crate::saves::aim::Why::NotAdded)], "{def} {serial:?}");
+            assert_eq!(r.left, [(two.clone(), crate::saves::aim::Why::NotAdded { there: true })], "{def} {serial:?}");
             // Neither is on the list: nothing is changed, and that is why.
             h.own = vec![];
             let why = restore_now(&h, b.clone()).unwrap_err();
@@ -1259,6 +1259,50 @@ fn an_added_folder_that_was_taken_off_doesnt_hold_back_the_others() {
             assert_eq!((read(&save("TEST88888A")), two.join("more").exists()), ("then".into(), false), "{def}");
         }
     }
+}
+
+/// The same in Ryujinx, whose numbered folders are nothing to put saves in unless they are known as the game's.
+#[test]
+fn a_ryujinx_folder_that_was_taken_off_doesnt_hold_back_the_other() {
+    let mut h = home("nintendo_switch", "x/Quest.nsp", &[]);
+    h.install("ryujinx", "Ryujinx", InstallKind::Binary { path: h.home.join("bin/ryujinx") });
+    h.game.source_id = "quest".into();
+    let all = h.home.join(".config/Ryujinx/bis/user/save");
+    let two = ["0000000000000001/0", "0000000000000002/0"].map(|n| all.join(n));
+    let set = |to: &str| two.iter().for_each(|d| drop(write(&d.join("save"), to.as_bytes())));
+    set("then");
+    h.own = two.to_vec();
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let b = newest(&h).path;
+    set("since");
+    h.own.pop();
+    assert_eq!(restore_now(&h, b).unwrap().left.len(), 1);
+    assert_eq!(two.map(|d| read(&d.join("save"))), ["then", "since"]);
+}
+
+/// The emulator's folder moved, and the added one with it: the backup's place for that isn't there to be added.
+#[test]
+fn an_added_folder_that_moved_away_is_said_to_be_gone() {
+    let mut h = home("sony_playstation3", "x/Quest.rom", &[]);
+    h.install("rpcs3", "RPCS3", InstallKind::Binary { path: h.home.join("bin/rpcs3") });
+    h.game.emu.as_mut().unwrap().serial = Some("TEST-12345".into());
+    let (old, new) = (h.home.join(".config/rpcs3/dev_hdd0"), h.home.join("drive"));
+    const ALL: &str = "home/00000001/savedata";
+    for d in ["TEST12345A", "TEST99999A"] {
+        write(&old.join(ALL).join(d).join("PARAM.SFO"), b"then");
+    }
+    h.own = vec![old.join(ALL).join("TEST99999A")];
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let b = newest(&h).path;
+    fs::rename(&old, &new).unwrap();
+    let yml = format!("$(EmulatorDir): \"\"\n/dev_hdd0/: {}/\n", new.display());
+    write(&h.home.join(".config/rpcs3/vfs.yml"), yml.as_bytes());
+    h.own = vec![new.join(ALL).join("TEST99999A")];
+    let left = restore_now(&h, b).unwrap().left;
+    assert_eq!(left, [(old.join(ALL).join("TEST99999A"), crate::saves::aim::Why::NotAdded { there: false })]);
+    let line = left[0].1.line("there");
+    assert!(line.contains("by hand") && !line.contains("Add folder"), "{line}");
+    assert!(!old.exists());
 }
 
 /// A game that was started from a desktop shortcut runs in a program of its own: nothing is restored until it ends.
