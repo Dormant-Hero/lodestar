@@ -6,8 +6,10 @@
 //! Nothing is given up by itself: what stands in the way is said, and the player decides.
 
 use super::games_page::needs;
+use super::saves::Which;
 use crate::app::AppState;
 use crate::config::RomFolder;
+use crate::db::sharing::PairedPc;
 use crate::emulation::platforms;
 use crate::model::{GameId, now_unix};
 use crate::romm::download::{Target, console_folder_name, covered, pick_target};
@@ -149,6 +151,8 @@ pub struct Done {
     pub game: GameId,
     pub name: String,
     pub main: PathBuf,
+    /// The player asked for its saves.
+    pub saves: bool,
 }
 
 /// A half copy of a PC that isn't paired any more.
@@ -226,6 +230,9 @@ pub struct Copies {
     pub look: Option<Look>,
     pub done: Vec<Done>,
     pub failed: Vec<Failed>,
+    /// Copied games whose saves the player wants, and the PCs they were asked for: [`AppState::saves_line`].
+    saves_of: Vec<(i64, GameId)>,
+    saves_asked: HashSet<i64>,
     /// Games are here that the library doesn't have yet, and when they were looked for last.
     unseen: bool,
     scanned: Option<Instant>,
@@ -462,6 +469,71 @@ impl AppState {
         }
     }
 
+    /// The game `game` of the PC `pc` was copied: get its saves too, as soon as that can be.
+    pub(crate) fn saves_of_copied(&mut self, pc: i64, game: GameId) {
+        let c = &mut self.sharing.copies;
+        c.done.iter_mut().filter(|d| (d.pc, d.game) == (pc, game)).for_each(|d| d.saves = true);
+        if !c.saves_of.contains(&(pc, game)) {
+            c.saves_of.push((pc, game));
+        }
+        self.ctx().request_repaint();
+    }
+
+    /// Why the saves the player wants of games from `pc` can't be asked for yet; true: the player has to do something.
+    fn saves_wait(&self, pc: &PairedPc) -> Option<(String, bool)> {
+        if self.sharing_needs_backups() {
+            let how = "Turn on save backups to get the saves: they keep what is replaced.";
+            return Some((how.into(), true));
+        }
+        let why = match () {
+            // (Before the library has the game, nothing here is like the one there.)
+            _ if self.scan.running || self.sharing.copies.unseen => {
+                "The saves come as soon as the game is in your library.".into()
+            }
+            _ if !self.connected_to(pc.id) => format!("The saves come once {} is connected.", pc.name),
+            _ if self.sharing.exchanges.busy(pc.id) => "The saves come after those that are on their way.".into(),
+            _ => return None,
+        };
+        Some((why, false))
+    }
+
+    fn get_wanted_saves(&mut self) {
+        let wanted = |s: &Self, pc: i64| s.sharing.copies.saves_of.iter().any(|w| w.0 == pc);
+        let ready = |p: &&PairedPc| wanted(self, p.id) && self.saves_wait(p).is_none();
+        let Some(pc) = self.sharing.pcs.iter().find(ready).map(|p| p.id) else { return };
+        // (All in one go: what comes of it is told together.)
+        let c = &mut self.sharing.copies;
+        let games = c.saves_of.extract_if(.., |w| w.0 == pc).map(|w| w.1).collect();
+        c.saves_asked.insert(pc);
+        self.get_saves(pc, Which::Offered(games));
+    }
+
+    /// How it is with the saves of games that were copied from `pc`; true: something is in the way.
+    pub(crate) fn saves_line(&self, pc: &PairedPc) -> Option<(String, bool)> {
+        let c = &self.sharing.copies;
+        if c.saves_of.iter().any(|w| w.0 == pc.id) {
+            return self.saves_wait(pc);
+        }
+        let (mut line, warns) = super::saves::exchange_line(self, pc).filter(|_| c.saves_asked.contains(&pc.id))?;
+        for (name, why) in super::saves::exchange_misses(self, pc.id) {
+            line += &format!(" {name}: {why}");
+        }
+        if self.sharing.exchanges.asks(pc.id) {
+            line += " The question is on the page Share between PCs.";
+        }
+        Some((line, warns))
+    }
+
+    /// Nothing more comes of it, so the player may put the line away.
+    pub(crate) fn saves_are_over(&self, pc: i64) -> bool {
+        let c = &self.sharing.copies;
+        c.saves_asked.contains(&pc) && !c.saves_of.iter().any(|w| w.0 == pc) && !self.sharing.exchanges.busy(pc)
+    }
+
+    pub(crate) fn saves_seen(&mut self, pc: i64) {
+        self.sharing.copies.saves_asked.remove(&pc);
+    }
+
     fn copy_is_gone(&mut self, id: &str) {
         if let Err(e) = self.db.forget_copy(id) {
             log::warn!("sharing: {e:#}");
@@ -482,6 +554,7 @@ impl AppState {
         c.rows.retain(|r| !gone(r));
         c.open.take_if(|o| !here.contains(&o.about().pc));
         c.done.retain(|d| here.contains(&d.pc));
+        c.saves_of.retain(|w| here.contains(&w.0));
         c.failed.retain(|f| here.contains(&f.pc));
         c.look.take_if(|l| !here.contains(&l.pc));
     }
@@ -650,7 +723,7 @@ impl AppState {
         let mut name = left.unwrap_or_else(|| "The game".into());
         if let Some(about) = c.row(id).map(|r| r.about.clone()) {
             name = about.name.clone();
-            c.done.push(Done { pc: about.pc, game: about.game, name: about.name, main });
+            c.done.push(Done { pc: about.pc, game: about.game, name: about.name, main, saves: false });
         }
         self.copy_is_gone(id);
         if let Some(dir) = add {
@@ -664,6 +737,7 @@ impl AppState {
         self.read_copies();
         self.finish_copying();
         self.poll_page();
+        self.get_wanted_saves();
         let plays = !self.launcher.active_games().is_empty();
         if let Some(n) = &self.sharing.copies.now {
             if plays {

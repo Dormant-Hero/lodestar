@@ -409,6 +409,39 @@ fn a_copy_paused_half_way_goes_on_from_there() {
     t.no_trace();
 }
 
+/// The saves of games that were copied are asked for once that can be, together, and what came of it is said.
+#[test]
+fn the_saves_of_copied_games_are_asked_for_when_they_can_be() {
+    let (mut t, quest) = two();
+    t.copy(quest);
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    let desk = pc(&t.lap);
+    assert_eq!(t.lap.saves_line(&desk), None);
+    let says = |t: &Two| t.lap.saves_line(&desk).unwrap();
+    let wait = |t: &mut Two| {
+        let n = std::cell::Cell::new(0);
+        t.until(|_| n.replace(n.get() + 1) > 5);
+        assert!(!t.lap.sharing.exchanges.busy(desk.id) && !t.lap.saves_are_over(desk.id));
+    };
+    t.lap.scan.running = true;
+    t.lap.saves_of_copied(desk.id, quest);
+    // (The other one is here, but its saves were wanted too.)
+    t.lap.saves_of_copied(desk.id, id(&t.desk, "Racer"));
+    // The player is done with the row: the wish stays.
+    t.lap.sharing.copies.done.clear();
+    wait(&mut t);
+    assert!(says(&t).0.contains("as soon as the game is in your library"));
+    t.lap.scan.running = false;
+    t.lap.config.save_backups.enabled = false;
+    wait(&mut t);
+    assert!(says(&t).0.starts_with("Turn on save backups") && says(&t).1);
+    t.lap.config.save_backups.enabled = true;
+    assert!(t.until(|t| t.lap.saves_are_over(desk.id)));
+    assert!(copies(&t).saves_of.is_empty() && !says(&t).0.is_empty());
+    t.lap.saves_seen(desk.id);
+    assert_eq!(t.lap.saves_line(&desk), None);
+}
+
 #[test]
 fn a_percentage_never_says_more_than_there_is() {
     assert_eq!([percent(0, 0), percent(1, 3), percent(5, 5), percent(u64::MAX, u64::MAX)], [0, 33, 100, 100]);

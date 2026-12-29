@@ -230,6 +230,11 @@ impl Exchanges {
             || self.todo.iter().any(|t| t.pair().pc == pc && t.pair().by != By::News)
     }
 
+    /// Whether the player has a question to answer about saves of that PC.
+    pub fn asks(&self, pc: i64) -> bool {
+        self.open.iter().any(|o| o.pc() == pc)
+    }
+
     /// Where everything stands, for a test that failed.
     #[cfg(test)]
     pub(super) fn stands(&self) -> String {
