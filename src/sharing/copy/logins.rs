@@ -68,11 +68,13 @@ const TEXTS: &[&str] = &[
     "text",
     "texts",
 ];
-/// … also when they are only called by the language: `de.json`, `pt-BR.yml`.
+/// … also when they are only called by the language: `de.json`, `pt-BR.yml`. (Without those that are words: `id`, `it`.)
 const LANGUAGES: &[&str] = &[
-    "ar", "bg", "ca", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "he", "hr", "hu", "id", "it", "ja", "ko",
-    "lt", "lv", "nb", "nl", "no", "pl", "pt", "ro", "ru", "sk", "sl", "sr", "sv", "th", "tr", "uk", "vi", "zh",
+    "ar", "bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "he", "hr", "hu", "ja", "ko", "lt", "lv", "nb",
+    "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sr", "sv", "th", "tr", "uk", "vi", "zh",
 ];
+/// What a file with texts ends in, when only its own name says that it is one.
+const TEXTS_IN: &[&str] = &["json", "xml", "yml", "yaml", "properties", "ini", "plist", "strings"];
 /// A password in other languages: a field of a menu, not somebody's.
 const PASSWORDS: &[&str] = &[
     "password",
@@ -111,17 +113,10 @@ const PASSWORDS: &[&str] = &[
     "סיסמה",
     "كلمة",
 ];
-/// What a name begins with that says something of a password, and doesn't hold it.
+/// The first word of a name that says something of a password, and doesn't hold it: `wrongPassword`.
 const SAYS: &[&str] = &[
-    "ui",
-    "menu",
     "label",
     "lbl",
-    "text",
-    "txt",
-    "msg",
-    "message",
-    "str",
     "title",
     "hint",
     "error",
@@ -135,8 +130,6 @@ const SAYS: &[&str] = &[
     "change",
     "show",
     "hide",
-    "confirm",
-    "repeat",
     "missing",
 ];
 /// What the field of a login's object is called that has it, when it isn't the first.
@@ -229,16 +222,22 @@ fn is_monos(path: &str) -> bool {
         && its(&format!("etc/mono/{versions}/{name}"))
 }
 
-/// Whether the file at `path` has a game's texts, in which a password is only ever spoken of.
+/// Whether the file at `path` (its place in the game, whose folder comes first) has the game's texts, in which a
+/// password is only ever spoken of.
 pub fn has_texts(path: &str) -> bool {
     let path = path.to_lowercase();
+    // (A game may be called `Lost in Translation` itself.)
+    let Some((_, path)) = path.split_once('/') else { return false };
     let mut parts = path.rsplit('/');
     let name = parts.next().unwrap_or_default();
-    let words: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    let its = words.split_last().map_or(&[][..], |(_, before)| before);
-    its.iter().any(|w| TEXTS.contains(w))
-        || its.first().is_some_and(|w| LANGUAGES.contains(w) && its.len() <= 2)
-        || parts.take(3).any(|f| f.split(|c: char| !c.is_alphanumeric()).any(|w| TEXTS.contains(&w)))
+    let words = |n: &str| n.split(|c: char| !c.is_alphanumeric()).map(str::to_string).collect::<Vec<_>>();
+    let is_one = |w: &String| TEXTS.contains(&w.as_str());
+    let by_its_name = name.rsplit_once('.').is_some_and(|(stem, ending)| {
+        let w = words(stem);
+        let of_a_language = LANGUAGES.contains(&w[0].as_str()) && w[1..].iter().all(|w| w.len() == 2) && w.len() <= 2;
+        TEXTS_IN.contains(&ending) && (of_a_language || w.iter().any(is_one))
+    });
+    by_its_name || parts.take(3).any(|f| words(f).iter().any(is_one))
 }
 
 /// Whether what is in the file at `path` is to be looked at.
@@ -392,7 +391,8 @@ fn found(text: &[u8], part: Part) -> bool {
         if one_at(text, i..end, behind, *kind, part) {
             return true;
         }
-        i = end + behind;
+        // (`cookieSecret`: the word that comes next may begin with what was taken for the end of this one.)
+        i += word.len();
     }
     false
 }
@@ -452,7 +452,8 @@ fn one_at(text: &[u8], word: std::ops::Range<usize>, behind: usize, kind: Word, 
     let attribute = before.ends_with(b"=\"") || before.ends_with(b"='");
     let line = command_of(before);
     // (`rcon_password x`: with no sign between them only where a name can't be a word of a text.)
-    let by_blank = line == Some(true) || (line.is_some() && (begin < from || text[begin..end].contains(&b'_')));
+    let of_a_server = |n: &[u8]| n.starts_with(b"rcon") || n.starts_with(b"sv");
+    let by_blank = line == Some(true) || (line.is_some() && (of_a_server(&name) || text[begin..end].contains(&b'_')));
     if value_before(before).is_some_and(|v| looks_like_one(&without_escapes(&String::from_utf8_lossy(v)))) {
         return true;
     }
@@ -479,12 +480,15 @@ fn one_at(text: &[u8], word: std::ops::Range<usize>, behind: usize, kind: Word, 
     {
         return kind == Word::Password || rest_of_line(&text[end..]).len() > 3 * LOGIN;
     }
-    // (What a field of a menu is called: `"password": "Your password:"`.)
-    let speaks = PASSWORDS.iter().any(|p| lower.contains(p)) && !lower.contains(|c: char| c.is_ascii_digit());
-    let says = SAYS.iter().any(|s| name.starts_with(s.as_bytes()));
-    // (An object or a list there is a form's, or where something is drawn.)
-    let opens = matches!(text[end..].iter().find(|b| !b"\"':= \t\r\n".contains(b)), Some(b'{'));
-    let is_text = part.texts || speaks || says || opens || is_a_remark(before);
+    // (What a field of a menu is called: `"password": "Your password:"`, and in other languages.)
+    let bare = lower.trim_matches(|c: char| !c.is_alphanumeric());
+    let speaks =
+        PASSWORDS.contains(&bare) || (lower.contains("password") && !lower.contains(|c: char| c.is_ascii_digit()));
+    let says = SAYS.contains(&&*first_word(&text[begin..word.end]));
+    // (An object there is a form's, or where something is drawn, unless it has the field for one.)
+    let sign = text[end..].iter().position(|b| !b"\"':= \t\r\n".contains(b)).map_or(text.len(), |n| end + n);
+    let opens = text.get(sign) == Some(&b'{') && field_of(text, sign + 1).is_none();
+    let is_text = part.texts || speaks || says || opens;
     // (In a large file only a setting that has its line for itself.)
     let own_line = || line.is_some() && text[end..].trim_ascii_start().starts_with(b"=");
     // (With nothing around it a remark may follow, or another setting.)
@@ -492,11 +496,10 @@ fn one_at(text: &[u8], word: std::ops::Range<usize>, behind: usize, kind: Word, 
     looks_like_one(value) || looks_like_one(first) || (kind == Word::Password && !is_text && (part.small || own_line()))
 }
 
-/// Whether the line that `before` ends in is a remark, as a sample in a server's settings is.
-fn is_a_remark(before: &[u8]) -> bool {
-    let line = before[before.len().saturating_sub(NAME)..].rsplit(|b| matches!(b, b'\r' | b'\n')).next();
-    let line = line.unwrap_or_default().trim_ascii_start();
-    [&b"#"[..], b";", b"//"].iter().any(|r| line.starts_with(r))
+/// The first word of a name, lower case: `wrongPassword`, `reset_password`.
+fn first_word(name: &[u8]) -> String {
+    let rest = name.iter().skip(1).take_while(|b| b.is_ascii_lowercase());
+    String::from_utf8_lossy(&name[..name.len().min(1 + rest.count())]).to_lowercase()
 }
 
 /// The value of a pair whose name comes behind it: `<add value="…" key="token"/>`.
@@ -655,7 +658,12 @@ fn value_after(rest: &[u8], tag: bool, attribute: bool, by_blank: bool, line: bo
             let quoted = quote(at);
             let name = rest[at..].iter().take(NAME).position(|b| *b == b':');
             let first = at + name.filter(|_| quoted > 0)? + 1;
-            at = field_of(rest, at).unwrap_or(first);
+            // (The first one, when it looks like a login, else the one that is called so.)
+            let own = &rest[first + blank(&rest[first..], true)..];
+            let own = own.strip_prefix(b"\"").unwrap_or(own);
+            let len = own.iter().take(VALUE).take_while(|b| !b"\"\\,}".contains(b)).count();
+            let is_it = looks_like_one(&String::from_utf8_lossy(&own[..len]));
+            at = field_of(rest, at).filter(|_| !is_it).unwrap_or(first);
             at += blank(&rest[at..], true);
         }
     }
@@ -665,13 +673,14 @@ fn value_after(rest: &[u8], tag: bool, attribute: bool, by_blank: bool, line: bo
     } else {
         at += quote(at);
     }
+    let bytes = after(at, b"@ByteArray(");
     for scheme in [&b"<![CDATA["[..], b"@ByteArray(", b"bearer ", b"basic ", b"token ", b"oauth ", b"bot "] {
         if after(at, scheme) {
             at += scheme.len();
         }
     }
     let value = &rest[at..];
-    let ends = |b: &u8| b"\"'\r\n<>,;}])&".contains(b);
+    let ends = |b: &u8| b"\"'\r\n<>,;}]&".contains(b) || (bytes && *b == b')');
     let len = value.iter().take(VALUE).position(ends);
     Some((&value[..len.unwrap_or(value.len().min(VALUE))], len.is_some() || value.len() >= VALUE))
 }
@@ -800,7 +809,9 @@ fn is_random(piece: &[u8]) -> bool {
     let numbers = piece.split(|b| !b.is_ascii_digit()).filter(|n| !n.is_empty()).count();
     // (Only letters: a language has more vowels than chance.)
     let vowels = piece.iter().filter(|b| b"aeiouAEIOU".contains(b)).count();
-    let no_words = piece.len() >= 24 && piece.iter().all(u8::is_ascii_alphabetic) && vowels * 100 < piece.len() * 27;
+    let letters = piece.iter().filter(|b| b.is_ascii_alphabetic()).count();
+    let few = vowels * 100 < letters * 27;
+    let no_words = few && (piece.len() >= 24 || (numbers == 1 && piece.len() >= LOGIN));
     // Words are longer than what chance puts together. (Below three on average: of 20 random letters and digits 94 in a
     // hundred are, of 43 more than 97; of 1,300 names of files of this length none.)
     words * 3 > piece.len() || (one_case && (numbers > 1 || no_words))
@@ -878,6 +889,11 @@ mod tests {
                 ("a.ini", format!("twitch_stream_key={v}\nx=1")),
                 ("a.json", format!("{{\"oauth\": \"{v}\"}}")),
                 ("a.json", format!("{{\"sessionTicket\": \"{v}\"}}")),
+                ("a.json", format!("{{\"cookieSecret\": \"{v}\"}}")),
+                ("a.json", format!("{{\"ticketSession\": \"{v}\"}}")),
+                ("a.json", format!("{{\"accessTokenSecret\": \"{v}\"}}")),
+                ("a.json", format!("{{\"session\": {{\"id\": \"{v}\", \"value\": 1}}}}")),
+                ("a.ini", format!("# token={v}")),
                 ("a.json", format!("{{\"credentials\": \"{v}\"}}")),
                 ("a.ini", format!("jwt={v}")),
                 ("a.json", format!("{{\"Authorization\": \"token {v}\"}}")),
@@ -890,7 +906,7 @@ mod tests {
                 ("a.reg", format!("\"auth_token_h41252\"=\"{v}\"")),
                 ("a.ini", format!("token2={v}")),
                 ("a.ini", format!("url=https://{v}:@code.example/x.git")),
-                ("lang/de.json", format!("{{\"token\": \"{v}\"}}")),
+                ("Q/lang/de.json", format!("{{\"token\": \"{v}\"}}")),
             ] {
                 assert!(holds(path, text.as_bytes()), "{text}");
                 // … and as Windows writes text.
@@ -956,8 +972,9 @@ mod tests {
             "secret=thehiddenpassagebelowthelighthouse",
             "{\"password\": {\"x\": 10, \"y\": 4}}",
             "{\"password\": {\"type\": \"string\"}}",
-            "#password=p@55w0rd*",
-            "  ; password = cat",
+            "# password: your password",
+            "; password =",
+            "mypassword reset",
             "password=Passwort",
             "UI_servers_password = \"Kennwort\"",
             "forgotPassword=Forgot it?",
@@ -989,6 +1006,17 @@ mod tests {
             "exec x; rcon_password \"cat\"",
             "rcon_password cat; exec x",
             "passphrase: my cat",
+            "stream_password: cat",
+            "StreamPassword: cat",
+            "txtPassword: cat",
+            "confirm_password: cat",
+            "ui.server.password: cat",
+            "password: enclave",
+            "password: )cat",
+            "{\"password\": {\"value\": \"cat\"}}",
+            "{\"password\": {\"expires\": 1, \"value\": \"cat\"}}",
+            "#password: cat",
+            "; password: cat",
             "password2: cat",
         ] {
             assert!(holds("a.cfg", text.as_bytes()), "{text}");
@@ -1021,6 +1049,18 @@ mod tests {
         ] {
             assert!(has_texts(path) && !holds(path, b"{\"password\": \"Bitte eingeben\"}\npassword=Geheim"), "{path}");
         }
+        for path in [
+            "Text Adventure/server.cfg",
+            "Lost in Translation/a.ini",
+            "Q/id.json",
+            "Q/it.ini",
+            "Q/no_steam.ini",
+            "Q/messages.cfg",
+            "Q/text.txt",
+            "de.json",
+        ] {
+            assert!(!has_texts(path), "{path}");
+        }
         for path in ["Q/server.cfg", "Q/config/context.json", "Q/it_works/settings.json", "Q/user.config", "Q/de"] {
             assert!(!has_texts(path), "{path}");
         }
@@ -1037,6 +1077,8 @@ mod tests {
     #[test]
     fn a_long_login_may_be_all_letters() {
         assert!(holds("a.ini", b"token=qzxkvbtrwpmsdhfgjlcnytrbvkxwqzpdmsfghtrw"));
+        // (A number in one place only.)
+        assert!(holds("a.ini", b"secret=JBSWY3DPEHPKXTQM") && holds("a.ini", b"token=kqzxwtr7bnmplvdc"));
     }
 
     /// Wherever the pieces of a large file end, and with nothing taken for the end of a name or a value.
