@@ -40,9 +40,14 @@
   would change. If a Vita3K user's number belongs to someone else now, Lodestar names both. If a user from the backup isn't
   in the emulator any more, nothing is restored and Lodestar says why. This has only been tried with made-up games so far,
   so it still needs testing with real ones.
+- **RPCS3, Cemu and Wii games in Dolphin (experimental).** The saves of every user or account in RPCS3 and Cemu are backed up
+  and restored together. Some PS3 games save under another edition's number: Lodestar says so when it can't tell, and you
+  can add the save folder yourself. The same goes for Wii U disc images (.wud and .wux), which don't say which game they are.
+  Some PS3 games also keep progress in the data they install, which isn't backed up. This has only been tried with made-up
+  games so far, so it still needs testing with real ones.
 - Some Switch and 3DS game files don't say which game they are, for example compressed 3DS games. For those you can add the
   save folder yourself.
-- When two copies of the same PSP, PS Vita, PS4, 3DS or Switch game share a save, Lodestar tells you.
+- When two copies of the same PSP, PS Vita, PS3, PS4, 3DS, Switch, Wii or Wii U game share a save, Lodestar tells you.
 
 ### Fixes
 - A damaged Switch game file could close Lodestar while it looked for games. It is passed over now.
