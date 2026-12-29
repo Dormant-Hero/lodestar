@@ -188,6 +188,22 @@ fn a_pc_game_comes_with_its_links_and_programs() {
     p.nothing_remembered();
 }
 
+/// A drive without links or programs is told of before the first byte, and an emulated game doesn't need them.
+#[test]
+fn a_drive_that_cant_hold_a_pc_game_is_said() {
+    for (keeps, stop) in [((false, true), Stop::NoLinks), ((true, false), Stop::NoPrograms)] {
+        drives::KEEPS.set(keeps);
+        let p = pc_game();
+        assert_eq!(p.start().err(), Some(stop));
+        assert_eq!(tree(&p.roms()), p.before());
+        p.nothing_remembered();
+        let p = quest();
+        p.all_of_it(p.start().unwrap());
+        assert_eq!(tree(&p.roms()), p.done());
+    }
+    drives::KEEPS.set((true, true));
+}
+
 /// Its folder has to be a new one, also when that is empty or came while the game was copied. Its own unfinished one
 /// is no other: the copy goes on.
 #[test]

@@ -50,6 +50,10 @@ pub enum Stop {
     LongName(String),
     /// … nor a file as large as this one.
     LargeFile(String),
+    /// The drive can't hold links,
+    NoLinks,
+    /// … or nothing on it can be started.
+    NoPrograms,
     /// Linux is too old to keep the copy in its folder.
     OldLinux,
     /// The folder it goes into isn't there: a drive that isn't plugged in.
@@ -225,6 +229,24 @@ fn holds(stage: &Dir, list: &List) -> Result<(), Stop> {
             return Err(Stop::LongName(list.longest().1.to_string()));
         }
         other => drop(other.map_err(failed)?),
+    }
+    let any = |f: fn(&What) -> bool| list.entries().iter().any(|e| f(&e.what));
+    let name = plain.as_ref();
+    if any(|w| matches!(w, What::File { program: true, .. })) {
+        drop(stage.create(name, true).map_err(failed)?);
+        let starts = stage.starts(name).map_err(failed)?;
+        stage.remove_file(name).map_err(failed)?;
+        if !starts {
+            return Err(Stop::NoPrograms);
+        }
+    }
+    if any(|w| matches!(w, What::Link(_))) {
+        match stage.link(".", name) {
+            Err(e) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::ENOTSUP | libc::ENOSYS)) => {
+                return Err(Stop::NoLinks);
+            }
+            other => other.and_then(|()| stage.remove_file(name)).map_err(failed)?,
+        }
     }
     let most = stage.largest_file();
     match list.entries().iter().find(|e| e.size() > most) {

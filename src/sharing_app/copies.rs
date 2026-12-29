@@ -1013,6 +1013,8 @@ fn stop_line(stop: &Stop) -> String {
         Stop::Special(what) => format!("The drive can't hold a file called {what}. Choose a folder on another drive."),
         Stop::LongName(what) => format!("The name {what} is too long for the drive. Choose a folder on another drive."),
         Stop::LargeFile(what) => format!("{what} is too large for the drive. Choose a folder on another drive."),
+        Stop::NoLinks => "The drive can't hold the links the game needs. Choose a folder on another drive.".into(),
+        Stop::NoPrograms => "Nothing on that drive can be started. Choose a folder on another drive.".into(),
         Stop::OldLinux => "Copying games needs a newer Linux than this PC has.".into(),
         Stop::NoFolder(at) => format!("{} can't be reached. Is its drive plugged in?", at.display()),
         Stop::Odd(_) => "The other PC names files that aren't a game's. Nothing is copied.".into(),
