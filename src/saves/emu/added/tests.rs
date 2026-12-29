@@ -46,6 +46,22 @@ fn folders() -> Vec<(&'static str, &'static str, String, Vec<String>)> {
             vec![new.clone(), format!("{new}/{USER}"), its.clone(), format!("{its}/1")],
         ));
     }
+    all.push((
+        "ryujinx",
+        "nintendo_switch",
+        "bis/user/save/0000000000000001/0".into(),
+        around(
+            "bis",
+            &[
+                "",
+                "/user",
+                "/user/save",
+                "/user/save/0000000000000001",
+                "/user/save/0000000000000001/1",
+                "/user/save/000000000000001F/0",
+            ],
+        ),
+    ));
     let users = "home/1000/savedata";
     all.push((
         "shadps4",
@@ -239,6 +255,11 @@ fn every() -> Vec<Unplaced> {
         Settings(e()),
         Profile(e()),
         Moved(e()),
+        Renumbered(e()),
+        Unlisted(e()),
+        HalfSaved(e()),
+        LostUser(e()),
+        Unread(e()),
         Arguments,
         Away(e()),
     ];
@@ -247,6 +268,7 @@ fn every() -> Vec<Unplaced> {
             NotLooked | NoEmulator | Arguments => {}
             Emulator(_) | Core(_) | Shared(_) | Card(_) | Number(_) | OtherNames(_) | Namesake(_) => {}
             Packed(_) | Settings(_) | Profile(_) | Moved(_) | Away(_) => {}
+            Renumbered(_) | Unlisted(_) | HalfSaved(_) | LostUser(_) | Unread(_) => {}
         }
     }
     all

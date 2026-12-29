@@ -3,7 +3,7 @@
 
 use super::{
     Saves, Unplaced, ares, azahar, cemu, dolphin, duckstation, flycast, mame, mednafen, melonds, mesen, mgba, n64,
-    pcsx2, ppsspp, retroarch, rpcs3, shadps4, snes9x, supermodel, vita3k, yuzu,
+    pcsx2, ppsspp, retroarch, rpcs3, ryujinx, shadps4, snes9x, supermodel, vita3k, yuzu,
 };
 use crate::emulation::detect::{Emulator, Profile};
 use crate::emulation::registry::{self, BuildOpts, Registry};
@@ -57,6 +57,7 @@ const ALL: &[Saver] = &[
     yuzu::SUDACHI,
     rpcs3::SAVER,
     cemu::SAVER,
+    ryujinx::SAVER,
 ];
 
 /// The emulator with this id.
