@@ -3,6 +3,7 @@
 //! Only what the library lists for the game leaves this PC, and never a BIOS file, firmware, a key or a licence.
 //! The other PC asks for a piece of a file by its place in the list, never by a path.
 
+use super::edat;
 use super::list::{Entry, MOST_ENTRIES, What, never_named};
 use crate::emulation::{bios, platforms};
 use crate::model::EmuRef;
@@ -41,10 +42,31 @@ pub enum Cant {
     Installed,
 }
 
-/// BIOS files, firmware, keys and licences: by the name, or by what is in it.
-fn never(path: &Path) -> bool {
-    let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_lowercase()) else { return true };
-    never_named(&name) || bios::identify_file(path).is_some()
+/// BIOS files, firmware, keys and licences: by the name, or by what is in it. `path`: its place in the game.
+fn never(p: &Path, path: &str) -> bool {
+    let Some(name) = p.file_name().map(|n| n.to_string_lossy().to_lowercase()) else { return true };
+    never_named(&name)
+        || (edat::is_one(path) && !open(p).is_ok_and(|f| is_data(&f, path)))
+        || bios::identify_file(p).is_some()
+}
+
+/// (Not a pipe that took its place: opening one could wait for ever.)
+fn open(p: &Path) -> io::Result<File> {
+    std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(p)
+}
+
+/// Whether the `.edat` file `f` may go. One that can't be read may not.
+pub(super) fn is_data(f: &File, path: &str) -> bool {
+    let (mut head, mut n) = ([0; edat::HEAD], 0);
+    while n < head.len() {
+        match f.read_at(&mut head[n..], n as u64) {
+            Ok(0) => break,
+            Ok(more) => n += more,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return false,
+        }
+    }
+    edat::is_data(path, &head[..n])
 }
 
 fn time(m: &Metadata) -> i64 {
@@ -301,7 +323,7 @@ impl Given {
     }
 
     fn add_file(&mut self, p: &Path, path: String, m: &Metadata) -> Result<(), Cant> {
-        if !m.is_file() || never(p) {
+        if !m.is_file() || never(p, &path) {
             self.leave(p);
             return Ok(());
         }
@@ -372,9 +394,12 @@ impl Reader {
             return Err(NoPiece::Odd);
         }
         if self.open.as_ref().is_none_or(|(n, _)| *n != file) {
-            // (Not a pipe that took its place: opening one could wait for ever.)
-            let opened = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(at);
-            self.open = Some((file, opened.map_err(|_| NoPiece::Changed)?));
+            let opened = open(at).map_err(|_| NoPiece::Changed)?;
+            // (It may be another file by now, though it looks the same: the next list leaves it out.)
+            if edat::is_one(&e.path) && !is_data(&opened, &e.path) {
+                return Err(NoPiece::Changed);
+            }
+            self.open = Some((file, opened));
         }
         let read = |f: &File| -> io::Result<Option<Vec<u8>>> {
             let same = || f.metadata().map(|m| m.is_file() && (m.len(), time(&m)) == (whole, when));
@@ -396,6 +421,7 @@ impl Reader {
 
 #[cfg(test)]
 pub(in crate::sharing) mod tests {
+    use super::super::edat::tests::made_up;
     use super::super::list::List;
     use super::*;
 
@@ -455,7 +481,6 @@ pub(in crate::sharing) mod tests {
             "Title.KEYS",
             "game.rap",
             "x.rif",
-            "y.edat",
             "act.dat",
             "boot9.bin",
             "neogeo.zip",
@@ -471,6 +496,36 @@ pub(in crate::sharing) mod tests {
         assert_eq!(Given::rom(&game(t.path(), "neogeo.zip", &[]), t.path(), &[]), Err(Cant::Private));
         assert!(private.iter().all(|n| never_named(&n.to_lowercase())));
         assert!(!["game.nsp", "game.ini", "video.cfg", "keys"].iter().any(|n| never_named(n)));
+    }
+
+    /// A PS3 game's `.edat` files: by what is in them, when the list is made and once more when they are read.
+    #[test]
+    fn an_edat_goes_unless_it_needs_a_licence() {
+        let t = roms(&["Q/PS3_GAME/USRDIR/EBOOT.BIN", "Q/PS3_GAME/USRDIR/plain.edat", "Q/a.rap", "Q/tiny.edat"]);
+        let put = |f: &str, b: &[u8]| std::fs::write(t.path().join("Q").join(f), b).unwrap();
+        let (free, licensed) = (made_up(3, "XX0000"), made_up(2, "XX0000"));
+        put("free.EDAT", &free);
+        put("licensed.edat", &licensed);
+        put("program.edat", &[b"SCE\0", &[0; 200][..]].concat());
+        put("tiny.edat", b"NPD\0");
+        // (Whatever is in it.)
+        put("a.rap", &free);
+        let given = || Given::rom(&game(t.path(), "Q", &[]), t.path(), &[]).unwrap();
+        let g = given();
+        let free_one = g.entries.iter().position(|e| e.path == "Q/free.EDAT").unwrap();
+        assert!(paths(&g).contains(&"Q/PS3_GAME/USRDIR/plain.edat"));
+        assert_eq!(g.entries.len(), 3);
+        assert_eq!(g.left, ["a.rap", "licensed.edat", "program.edat", "tiny.edat"]);
+        assert_eq!(super::super::list::only_a_rom(&g.entries), Ok(()));
+        // Another one in its place, with the same size and time.
+        let at = t.path().join("Q/free.EDAT");
+        let then = std::fs::metadata(&at).unwrap().modified().unwrap();
+        let g = Arc::new(g);
+        assert_eq!(Reader::new(g.clone()).read(free_one, 0, free.len()).unwrap(), free);
+        put("free.EDAT", &licensed);
+        File::options().write(true).open(&at).unwrap().set_modified(then).unwrap();
+        assert_eq!(Reader::new(g).read(free_one, 0, free.len()), Err(NoPiece::Changed));
+        assert!(given().left.contains(&"free.EDAT".to_string()));
     }
 
     /// A playlist can name any file: only those in the folders of the player's games go.

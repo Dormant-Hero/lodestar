@@ -1,6 +1,7 @@
 //! What a game consists of, as the other PC says it, and the check of that before the first byte is asked for.
 //! None of it is trusted: one entry that isn't as it should be refuses the whole game.
 
+use super::edat;
 use crate::emulation::bios;
 use crate::saves::emu::guard;
 use serde::{Deserialize, Serialize};
@@ -138,11 +139,12 @@ const SETTINGS: &[&str] = &["cfg", "ini", "toml", "opt"];
 const LICENCES: &[&str] = &["tik", "dkey", "pup"];
 const LICENCE_FILES: &[&str] = &["cetk", "work.bin", "cert.bin"];
 
-/// Keys, licences, firmware and BIOS files by their name (lower case): they never leave a PC, and none is taken.
+/// Keys, licences, firmware and BIOS files by their name (lower case): they never leave a PC, and none is taken. (Not a
+/// PS3 game's `.edat`: [`edat`] tells those apart.)
 pub fn never_named(name: &str) -> bool {
     let ending = name.rsplit_once('.').map_or("", |(_, e)| e);
     guard::PRIVATE.contains(&name)
-        || (guard::PRIVATE_ENDINGS.contains(&ending) && !SETTINGS.contains(&ending))
+        || (guard::PRIVATE_ENDINGS.contains(&ending) && !SETTINGS.contains(&ending) && ending != "edat")
         || LICENCES.contains(&ending)
         || LICENCE_FILES.contains(&name)
         || bios::table().any(|b| !b.file.is_empty() && b.base_name().eq_ignore_ascii_case(name))
@@ -151,9 +153,9 @@ pub fn never_named(name: &str) -> bool {
 /// Whether there is only what an emulated game may consist of. (Before [`List::check`], as it is quick.)
 pub fn only_a_rom(entries: &[Entry]) -> Result<(), Odd> {
     let fits = |e: &Entry| match e.what {
-        What::File { program, .. } => {
+        What::File { program, size, .. } => {
             let name = e.path.rsplit('/').next().unwrap_or_default().to_lowercase();
-            !program && !never_named(&name)
+            !program && !never_named(&name) && (!edat::is_one(&e.path) || edat::may_be(&e.path, size))
         }
         What::Folder => true,
         What::Link(_) => false,
@@ -246,10 +248,6 @@ impl List {
     /// What it takes on a drive besides the bytes.
     pub fn around(&self) -> u64 {
         EACH * (self.entries.len() + self.folders.len()) as u64
-    }
-
-    pub fn into_entries(self) -> Vec<Entry> {
-        self.entries
     }
 
     pub fn bytes(&self) -> u64 {
@@ -437,6 +435,9 @@ pub(super) mod tests {
         for bad in [link("l", "a"), program, file("x/prod.keys", 1), file("NeoGeo.zip", 1), file("PS3UPDAT.PUP", 1)] {
             assert_eq!(only_a_rom(&[file("a", 1), folder("b"), bad.clone()]), Err(Odd::NotARom(bad.path)));
         }
-        assert_eq!(only_a_rom(&[file("a", 1), folder("b")]), Ok(()));
+        for bad in [file("a.rap", 500), file("exdata/a.edat", 500), file("a.edat", 0), file("a.edat", 3)] {
+            assert_eq!(only_a_rom(std::slice::from_ref(&bad)), Err(Odd::NotARom(bad.path)));
+        }
+        assert_eq!(only_a_rom(&[file("a", 1), folder("b"), file("b/a.edat", 500)]), Ok(()));
     }
 }

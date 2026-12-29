@@ -14,6 +14,8 @@
 
 use super::beneath::drives::cut_here;
 use super::beneath::{Dir, Kind};
+use super::edat;
+use super::give::is_data;
 use super::journal::{About, Blocks, Hash, Journal, Phase};
 use super::list::{Entry, List, OURS, Odd, What, marks_a_game, only_a_rom};
 use sha2::{Digest, Sha256};
@@ -672,7 +674,7 @@ impl Copy {
     fn complete(&mut self) -> Result<(), Stop> {
         self.open = None;
         self.times.clear();
-        let mut lost = HashSet::new();
+        let (mut lost, mut licensed) = (HashSet::new(), None);
         for (n, e) in self.list.entries().iter().enumerate() {
             let path = Path::new(&e.path);
             match &e.what {
@@ -683,6 +685,9 @@ impl Copy {
                         file.set_len(*size).map_err(failed)?;
                     } else if there < *size {
                         lost.insert(n);
+                    } else if self.about().rom && edat::is_one(&e.path) && !is_data(&file, &e.path) {
+                        // (The other PC looks at it too, but it isn't trusted.)
+                        licensed.get_or_insert((n, e.path.clone()));
                     }
                     // (Best effort: a time the drive can't hold is no reason to do without the game.)
                     if let Some(t) = u64::try_from(*time).ok().map(Duration::from_nanos) {
@@ -697,6 +702,10 @@ impl Copy {
                 What::Folder => drop(self.stage.make_dirs(path).map_err(failed)?),
                 What::Link(_) => {}
             }
+        }
+        if let Some((n, path)) = licensed {
+            self.lose(|m| m == n);
+            return Err(Stop::Odd(Odd::NotARom(path)));
         }
         if !lost.is_empty() {
             self.lose(|n| lost.contains(&n));
