@@ -230,6 +230,11 @@ impl Exchanges {
             || self.todo.iter().any(|t| t.pair().pc == pc && t.pair().by != By::News)
     }
 
+    /// Whether the player has a question to answer about saves of that PC.
+    pub fn asks(&self, pc: i64) -> bool {
+        self.open.iter().any(|o| o.pc() == pc)
+    }
+
     /// Where everything stands, for a test that failed.
     #[cfg(test)]
     pub(super) fn stands(&self) -> String {
@@ -491,7 +496,7 @@ fn why_not(no: No, pc: Option<&str>) -> String {
         No::Busy => format!("Its saves are being changed on {on} right now. Try again in a moment."),
         No::ByHand => format!("On {on}, saves only go by hand."),
         No::Failed => format!("Its saves on {on} couldn't be prepared."),
-        No::Other => format!("{on} doesn't send them. Update Lodestar on both PCs."),
+        No::Other | No::Installed | No::Private => format!("{on} doesn't send them. Update Lodestar on both PCs."),
     }
 }
 
@@ -556,7 +561,7 @@ pub struct Shown {
 /// At most this many names in a sentence.
 const NAMES: usize = 6;
 
-pub(super) fn some_names(names: &[String]) -> String {
+pub(crate) fn some_names(names: &[String]) -> String {
     let shown = names.iter().take(NAMES).cloned().collect::<Vec<_>>().join(", ");
     if names.len() > NAMES { format!("{shown} and {} more", names.len() - NAMES) } else { shown }
 }
@@ -928,10 +933,10 @@ impl AppState {
                 };
                 let _ = reply.send(Err(no));
             }
-            // (No game is given yet, and so none is asked for: the page for it comes next.)
-            Asked::Files { reply, .. } => {
-                let _ = reply.send(Err(No::Off));
+            Asked::Installed { reply } => {
+                let _ = reply.send(self.games_to_show(&pc));
             }
+            Asked::Files { game, reply } => self.give_files(&pc, game, reply),
             Asked::News { games, reply } => {
                 let _ = reply.send(self.heard_news(&pc, games));
             }

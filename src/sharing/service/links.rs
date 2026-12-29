@@ -6,7 +6,7 @@
 //! opens one of each when both are missing ([`Way`]).
 
 use super::super::copy::list::Entry;
-use super::super::games::Told;
+use super::super::games::{Shown, Told};
 use super::super::identity::PublicKey;
 use super::super::link::{self, HangUp, Link};
 use super::super::pair::clean_name;
@@ -89,8 +89,15 @@ pub(super) enum Request {
         #[serde(default)]
         known: Option<String>,
     },
-    /// What files does `game` have? It is to be copied.
-    Files { game: GameId },
+    /// What games are installed there, from the one at this place on? They may be copied.
+    Installed { from: usize },
+    /// What files does `game` have? `now`: to copy them right away, which waits while a game runs there. Else the
+    /// player only looks.
+    Files {
+        game: GameId,
+        #[serde(default)]
+        now: bool,
+    },
     /// … the rest of that list, from the file at this place on.
     More { list: String, from: usize },
     /// `size` bytes of a file of that list, from `from` on.
@@ -122,6 +129,10 @@ pub(super) enum Answer {
     Same,
     /// Others: these.
     Now(State),
+    Installed {
+        games: Vec<Shown>,
+        more: bool,
+    },
     /// `list`: a name for exactly this list, on this connection. `left`: the names of files that aren't told of, as
     /// they never leave a PC.
     Files {
@@ -379,7 +390,9 @@ fn run(slot: Slot, link: Link, key: PublicKey, kind: Kind) {
     let done = std::thread::Builder::new().name(name.into()).spawn(move || {
         let end = match jobs {
             Some(jobs) => ask(link, &jobs),
-            None => answer(link, Answering { inner: &slot.inner, from: key, told: vec![], lists: vec![] }),
+            None => {
+                answer(link, Answering { inner: &slot.inner, from: key, told: vec![], shown: vec![], lists: vec![] })
+            }
         };
         if let Err(e) = end {
             log::debug!("sharing: a connection ended: {e}");

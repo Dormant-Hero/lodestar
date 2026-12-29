@@ -45,7 +45,6 @@ pub enum Layout {
 
 impl Layout {
     /// The console id ("" for a "sub-folders are consoles" folder).
-    #[cfg(test)]
     pub fn map_id(&self) -> &'static str {
         match self {
             Layout::Consoles => "",

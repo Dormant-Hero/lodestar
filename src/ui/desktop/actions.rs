@@ -103,6 +103,8 @@ pub(crate) enum Action {
     Settings(settings::Tab),
     /// Settings at one section ("<page>.<section>"), opened for this visit.
     SettingsAt(settings::Tab, &'static str),
+    /// Settings → Share between PCs → the games of this paired PC.
+    GamesOn(i64),
     /// The Add-ons window on a page.
     Addons(addons::Section),
     /// The Add-ons window with an add-on's "Switch on?" prompt open.
@@ -394,6 +396,12 @@ impl DesktopUi {
                 self.apply(ctx, st, Action::Settings(settings::Tab::Appearance));
                 if let Some(d) = &mut self.dlg.settings {
                     d.to_topbar = true;
+                }
+            }
+            Action::GamesOn(pc) => {
+                self.apply(ctx, st, Action::Settings(settings::Tab::Sharing));
+                if let Some(d) = &mut self.dlg.settings {
+                    d.sharing.games = Some(super::shared_games::GamesPage::new(pc));
                 }
             }
             Action::SettingsAt(tab, section) => {

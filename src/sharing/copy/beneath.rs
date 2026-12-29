@@ -22,15 +22,6 @@ pub enum Kind {
     Other,
 }
 
-impl Kind {
-    pub fn number(self) -> Option<u64> {
-        match self {
-            Kind::File { number, .. } | Kind::Folder { number } | Kind::Link { number } => Some(number),
-            Kind::Other => None,
-        }
-    }
-}
-
 fn odd() -> io::Error {
     io::Error::from_raw_os_error(libc::EINVAL)
 }

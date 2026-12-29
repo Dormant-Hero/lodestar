@@ -578,7 +578,7 @@ impl Worker {
 }
 
 /// This thread works only while nothing else wants the processor or the drive.
-fn give_way() {
+pub(crate) fn give_way() {
     /// `ioprio_set`: this thread; the idle class.
     const WHO_PROCESS: libc::c_int = 1;
     const IDLE: libc::c_int = 3 << 13;

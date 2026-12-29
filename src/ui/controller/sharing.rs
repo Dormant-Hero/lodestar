@@ -223,7 +223,9 @@ fn sharing_items(st: &AppState, command: Option<String>) -> Vec<Item> {
         let line = pc_line(pc, Some(&status)).0;
         v.push(Item::value(&pc.name, line, act(SharingAct::AskRemove(pc.id))).with_help("A: remove this PC"));
         saves_items(st, pc, &status, None, &mut v);
+        shared_games::of_pc(st, pc, &mut v);
     }
+    shared_games::left_over(st, &mut v);
     if let Some(note) = st.could_keep_running() {
         v.push(Item::action(KEEP, act(SharingAct::KeepRunning)).with_help(note));
     }

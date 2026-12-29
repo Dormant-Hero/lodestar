@@ -43,6 +43,15 @@ pub struct Rom {
     pub region: Option<String>,
 }
 
+/// A game that PC has installed, for the page that copies games.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shown {
+    pub told: Told,
+    /// Bytes, when it is known there.
+    #[serde(default)]
+    pub size: Option<u64>,
+}
+
 /// What a game here is on the other PC.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Match {

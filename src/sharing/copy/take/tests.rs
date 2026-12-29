@@ -1,4 +1,5 @@
 use super::super::beneath::drives::{self, CUT};
+use super::super::edat::tests::made_up;
 use super::super::journal::FULL;
 use super::super::list::tests::{file, folder, link};
 use super::*;
@@ -1068,4 +1069,27 @@ fn a_folder_that_games_share_keeps_the_other_games_files() {
     same(&p, others);
     before.insert("updates/dlc/b.nsp".into(), "the player's".into());
     assert_eq!(tree(&p.roms()), before);
+}
+
+/// The other PC shows what is in such a file only by sending it: it is looked at before the game gets to its place.
+#[test]
+fn an_edat_that_needs_a_licence_isnt_taken() {
+    let (free, licensed) = (made_up(3, "XX0000"), made_up(2, "XX0000"));
+    let p = Place::new(vec![file("Q/a.edat", free.len() as u64), file("Q/EBOOT.BIN", 9)], "Q");
+    let before = tree(&p.roms());
+    let mut c = Copy::start(&p.data(), About { rom: true, ..p.about() }, p.entries()).unwrap();
+    let feed = |c: &mut Copy, edat: &[u8]| {
+        while let Some(w) = c.next() {
+            let from = w.from as usize;
+            let bytes = if w.file == 0 { &edat[from..from + w.size] } else { &b"the game!"[..] };
+            c.put(w, bytes).unwrap();
+        }
+    };
+    feed(&mut c, &licensed);
+    assert_eq!(c.finish(), Err(Stop::Odd(Odd::NotARom("Q/a.edat".into()))));
+    assert!(!p.roms().join("Q").exists() && before.keys().all(|f| p.roms().join(f).exists()));
+    // Tried again, it is asked for anew.
+    assert_eq!(c.next().map(|w| (w.file, w.from)), Some((0, 0)));
+    feed(&mut c, &free);
+    assert_eq!(std::fs::read(c.finish().unwrap().join("a.edat")).unwrap(), free);
 }

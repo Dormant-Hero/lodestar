@@ -51,7 +51,7 @@ impl Control {
         self.0.fewer.store(true, Ordering::Relaxed);
     }
 
-    fn at(&self, (bytes, of): (u64, u64)) {
+    pub fn at(&self, (bytes, of): (u64, u64)) {
         self.0.bytes.store(bytes, Ordering::Relaxed);
         self.0.of.store(of, Ordering::Relaxed);
     }
@@ -104,7 +104,7 @@ impl There {
 
 impl Source for There {
     fn files(&self) -> Result<Listed, End> {
-        self.wait(&self.asker.game_files(self.game))
+        self.wait(&self.asker.files_to_copy(self.game))
     }
 
     fn piece(&self, list: &str, w: Want) -> Result<Option<Vec<u8>>, End> {

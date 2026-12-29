@@ -7,11 +7,13 @@
 use super::super::copy::give::{Given, NoPiece, Reader};
 use super::super::copy::list::{Entry, MOST_ENTRIES};
 use super::super::find::new_announced_name;
+use super::super::games::Shown;
 use super::super::link::Link;
+use super::super::pair::clean_text;
 use super::super::wire;
 use super::links::{Answer, HELLO, Request};
-use super::saves::{Answered, Answering, Asked, Asker, LIST, LIST_PIECE, PIECE, STALLED, WAIT_MOST};
-use super::saves::{answer_of, refusal, send};
+use super::saves::{Answered, Answering, Asked, Asker, LIST, PIECE, STALLED, WAIT_MOST};
+use super::saves::{answer_of, refusal, send, some, whole};
 use crate::model::GameId;
 use crate::saves::received::No;
 use std::io::{Read, Write};
@@ -37,12 +39,51 @@ pub struct Listed {
     pub left: Vec<String>,
 }
 
+/// The longest name of a game or a file that is shown.
+const LONGEST: usize = 200;
+
+/// A name as the other PC tells of it, as one short line.
+fn fit_to_show(name: &str) -> String {
+    clean_text(name, LONGEST).unwrap_or_else(|| "(no name)".into())
+}
+
+fn to_show(mut s: Shown) -> Shown {
+    s.told.name = fit_to_show(&s.told.name);
+    if let Some(r) = &mut s.told.rom {
+        r.console = fit_to_show(&r.console);
+    }
+    s
+}
+
 impl Asker {
-    /// The files of `game` there.
+    /// The games installed there, if this PC may copy them.
+    pub fn installed(&self) -> Answered<Vec<Shown>> {
+        self.ask(|link| {
+            whole(
+                link,
+                |from| Request::Installed { from },
+                |a| match a {
+                    Answer::Installed { games, more } => Ok((games.into_iter().map(to_show).collect(), more)),
+                    other => Err(Box::new(other)),
+                },
+            )
+        })
+    }
+
+    /// The files of `game` there, for the player to see.
     pub fn game_files(&self, game: GameId) -> Answered<Listed> {
+        self.files(game, false)
+    }
+
+    /// … to copy them now: `No::Running` while a game runs there, before that PC looks for a file.
+    pub fn files_to_copy(&self, game: GameId) -> Answered<Listed> {
+        self.files(game, true)
+    }
+
+    fn files(&self, game: GameId, now: bool) -> Answered<Listed> {
         self.ask(move |link| {
             let (mut all, mut text) = (Listed::default(), 0);
-            send(link, &Request::Files { game })?;
+            send(link, &Request::Files { game, now })?;
             loop {
                 match answer_of(link, WAIT_MOST)? {
                     Ok(Answer::Files { list, entries, main, left, more }) => {
@@ -52,7 +93,8 @@ impl Asker {
                         if all.entries.len() > MOST_ENTRIES || text > MOST_TEXT {
                             return Err(wire::Error::Unknown);
                         }
-                        (all.list, all.main, all.left) = (list, main, left);
+                        (all.list, all.main) = (list, main);
+                        all.left = left.iter().map(|n| fit_to_show(n)).collect();
                         if !more || none {
                             return Ok(Ok(all));
                         }
@@ -89,11 +131,30 @@ impl Answering<'_> {
         self.inner.gives.lock().contains(&self.from)
     }
 
+    /// The games that are installed, from the one at `from` on.
+    pub fn installed(&mut self, link: &mut Link, from: usize) -> Result<Answer, wire::Error> {
+        if self.may_have_games() && from == 0 {
+            match self.app(link, |reply| Asked::Installed { reply })?.unwrap_or(Err(No::Failed)) {
+                Ok(shown) => self.shown = shown,
+                Err(no) => return Ok(Answer::No(no)),
+            }
+        }
+        if !self.may_have_games() {
+            self.shown.clear();
+            return Ok(Answer::No(No::Off));
+        }
+        let (games, more) = some(&self.shown, from);
+        Ok(Answer::Installed { games, more })
+    }
+
     /// The files of `game`, as many as go in one message.
-    pub fn files(&mut self, link: &mut Link, game: GameId) -> Result<Answer, wire::Error> {
+    pub fn files(&mut self, link: &mut Link, game: GameId, now: bool) -> Result<Answer, wire::Error> {
         if !self.may_have_games() {
             self.lists.clear();
             return Ok(Answer::No(No::Off));
+        }
+        if now && self.inner.playing.load(Ordering::Relaxed) {
+            return Ok(Answer::No(No::Running));
         }
         let given = match self.app(link, |reply| Asked::Files { game, reply })?.unwrap_or(Err(No::Failed)) {
             Ok(given) => given,
@@ -157,27 +218,14 @@ impl Answering<'_> {
 }
 
 fn some_files(list: &str, given: &Given, from: usize) -> Answer {
-    let (mut entries, mut size) = (vec![], 0);
-    for e in given.entries.iter().skip(from) {
-        size += serde_json::to_vec(e).map_or(0, |v| v.len());
-        if size > LIST_PIECE && !entries.is_empty() {
-            break;
-        }
-        entries.push(e.clone());
-    }
+    let (entries, more) = some(&given.entries, from);
     // (Many names only say that there are many.)
     let mut room = LIST / 4;
     let left = given.left.iter().take_while(|n| {
         room = room.saturating_sub(n.len() + 8);
         room > 0
     });
-    Answer::Files {
-        list: list.into(),
-        more: from + entries.len() < given.entries.len(),
-        entries,
-        main: given.main.clone(),
-        left: left.cloned().collect(),
-    }
+    Answer::Files { list: list.into(), more, entries, main: given.main.clone(), left: left.cloned().collect() }
 }
 
 #[cfg(test)]

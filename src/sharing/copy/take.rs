@@ -14,6 +14,8 @@
 
 use super::beneath::drives::cut_here;
 use super::beneath::{Dir, Kind};
+use super::edat;
+use super::give::is_data;
 use super::journal::{About, Blocks, Hash, Journal, Phase};
 use super::list::{Entry, List, OURS, Odd, What, marks_a_game, only_a_rom};
 use sha2::{Digest, Sha256};
@@ -27,7 +29,7 @@ use std::time::{Duration, SystemTime};
 /// How much is asked for at a time: saves for another game go in between.
 pub const BLOCK: u64 = if cfg!(test) { 16 } else { 8 << 20 };
 /// Room left on the drive, and what putting a game in its place takes.
-const MARGIN: u64 = 1 << 30;
+pub const MARGIN: u64 = 1 << 30;
 const PLACING: u64 = 64 << 20;
 /// So far apart two times may be and still be the same one (FAT counts in steps of two seconds).
 const ABOUT_THEN: u64 = 2_000_000_000;
@@ -147,6 +149,11 @@ fn room(into: &Path, need: u64) -> Result<(), Stop> {
         Some(free) if free < need => Err(Stop::Room(need, free)),
         _ => Ok(()),
     }
+}
+
+/// Whether a game could be copied, as far as the list the other PC told of says.
+pub fn could_be(entries: &[Entry], main: &str) -> Result<(), Stop> {
+    checked(entries.to_vec(), main, true).map(drop)
 }
 
 fn checked(entries: Vec<Entry>, main: &str, rom: bool) -> Result<List, Stop> {
@@ -672,7 +679,7 @@ impl Copy {
     fn complete(&mut self) -> Result<(), Stop> {
         self.open = None;
         self.times.clear();
-        let mut lost = HashSet::new();
+        let (mut lost, mut licensed) = (HashSet::new(), None);
         for (n, e) in self.list.entries().iter().enumerate() {
             let path = Path::new(&e.path);
             match &e.what {
@@ -683,6 +690,9 @@ impl Copy {
                         file.set_len(*size).map_err(failed)?;
                     } else if there < *size {
                         lost.insert(n);
+                    } else if self.about().rom && edat::is_one(&e.path) && !is_data(&file, &e.path) {
+                        // (The other PC looks at it too, but it isn't trusted.)
+                        licensed.get_or_insert((n, e.path.clone()));
                     }
                     // (Best effort: a time the drive can't hold is no reason to do without the game.)
                     if let Some(t) = u64::try_from(*time).ok().map(Duration::from_nanos) {
@@ -697,6 +707,10 @@ impl Copy {
                 What::Folder => drop(self.stage.make_dirs(path).map_err(failed)?),
                 What::Link(_) => {}
             }
+        }
+        if let Some((n, path)) = licensed {
+            self.lose(|m| m == n);
+            return Err(Stop::Odd(Odd::NotARom(path)));
         }
         if !lost.is_empty() {
             self.lose(|n| lost.contains(&n));

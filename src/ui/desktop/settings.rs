@@ -139,7 +139,7 @@ pub(crate) struct SettingsDlg {
     /// Save backups page state.
     pub(super) saves: saves::SavesPage,
     /// Share between PCs page state.
-    sharing: sharing::SharingPage,
+    pub(super) sharing: sharing::SharingPage,
     /// Appearance: scroll to the Sidebar block once (opened from the sidebar's right-click menu).
     pub(super) to_sidebar: bool,
     /// Appearance: scroll to the Top bar block once (opened from the top bar's right-click menu).

@@ -8,6 +8,7 @@ use super::super::saves::Not;
 use super::super::tests::{at, connected, home, id, start, until};
 use super::super::{PublicKey, Service, links};
 use super::*;
+use crate::sharing::games::{Rom, Told};
 use crate::sharing::service::Question;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -57,6 +58,10 @@ impl Two {
                         let _ = reply.send(given.map(Arc::new).map_err(|_| No::NotThere));
                     }
                     Some(Question { what: Asked::Games { reply }, .. }) => drop(reply.send(vec![])),
+                    Some(Question { what: Asked::Installed { reply }, .. }) => {
+                        asked.fetch_add(1, Ordering::Relaxed);
+                        drop(reply.send(Ok((0..MANY).map(shown).collect())));
+                    }
                     Some(Question { what: Asked::Files { reply, .. }, .. }) => drop(reply.send(Err(No::NotThere))),
                     _ => std::thread::sleep(Duration::from_millis(2)),
                 }
@@ -80,6 +85,10 @@ impl Two {
 
     fn files(&self, game: GameId) -> Result<Listed, Not> {
         self.lap.asker(self.keys.1).game_files(game).recv().unwrap_or(Err(Not::Connected))
+    }
+
+    fn shown(&self) -> Result<Vec<Shown>, Not> {
+        self.lap.asker(self.keys.1).installed().recv().unwrap_or(Err(Not::Connected))
     }
 
     fn piece(&self, l: &str, file: usize, from: u64, size: usize) -> Result<Option<Vec<u8>>, Not> {
@@ -111,6 +120,22 @@ impl Drop for Two {
     }
 }
 
+/// More than go in one message.
+const MANY: GameId = 3_000;
+
+fn shown(id: GameId) -> Shown {
+    let name = format!("{id:0200}");
+    let told = Told { id, name, source: "steam".into(), store_id: None, installed: true, version: None, rom: None };
+    Shown { told, size: Some(id as u64) }
+}
+
+#[test]
+fn the_games_that_are_installed_there_are_told() {
+    let t = Two::new(FILES);
+    assert_eq!(t.shown().unwrap(), (0..MANY).map(shown).collect::<Vec<_>>());
+    assert_eq!(t.asked.load(Ordering::Relaxed), 1);
+}
+
 const FILES: &[&str] = &["quest.cue", "tracks/one, a little longer than a block.bin", "tracks/two.bin"];
 
 #[test]
@@ -129,6 +154,7 @@ fn a_pc_that_may_not_have_games_gets_none() {
     t.gives(false);
     let no = Err(Not::No(No::Off));
     assert_eq!(t.files(QUEST), no);
+    assert_eq!(t.shown(), Err(Not::No(No::Off)));
     assert_eq!(t.piece("", 0, 0, 1), Err(Not::No(No::Off)));
     assert_eq!(t.asked.load(Ordering::Relaxed), 0);
     // Switched off half way: the next piece isn't sent, nor when it is on again without the files being told anew.
@@ -144,6 +170,18 @@ fn a_pc_that_may_not_have_games_gets_none() {
     assert_eq!(t.piece(l, 0, 0, 5), Err(Not::No(No::NotThere)));
     t.desk.remove(t.keys.0);
     assert!(t.desk.inner.gives.lock().is_empty(), "a removed PC may have none either");
+}
+
+/// Names go on the page as one short line, whatever that PC calls its games.
+#[test]
+fn what_a_pc_tells_of_is_fit_to_be_shown() {
+    let mut s = shown(1);
+    s.told.name = format!("Quest\n\u{202e}is here{}", "!".repeat(5000));
+    s.told.rom = Some(Rom { console: "x\0y".into(), crc: None, serial: None, region: None });
+    let s = to_show(s);
+    assert!(s.told.name.starts_with("Quest is here!!") && s.told.name.chars().count() == LONGEST, "{}", s.told.name);
+    assert_eq!(s.told.rom.unwrap().console, "xy");
+    assert_eq!(fit_to_show("\u{200b}\n"), "(no name)");
 }
 
 #[test]
@@ -164,6 +202,8 @@ fn a_game_that_is_played_there_holds_the_copy_up() {
     let (mut c, there) = (t.copy(), t.there());
     t.desk.set_playing(true);
     assert_eq!(run(&mut c, &there, &there.control), Err(End::There(Not::No(No::Running))));
+    assert_eq!(t.asked.load(Ordering::Relaxed), 1, "it didn't even look for the files (once before, for `copy`)");
+    assert!(t.files(QUEST).is_ok(), "the player may look");
     t.desk.set_playing(false);
     assert!(run(&mut c, &there, &there.control).is_ok());
     t.is_here(FILES);

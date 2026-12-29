@@ -1,5 +1,21 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Copying games between your PCs (experimental)
+- **Copy emulated games from one of your PCs to the other.** Settings → Share between PCs has "Games on" and your other PC's name.
+  It shows what that PC has installed. Pick games, see which files would come and where they go, then copy them.
+- **It is off until you allow it.** On the PC that has the games, turn on "Let it copy games" for the other PC. That page
+  also shows which files the other PC asked for last.
+- Copying waits while you play on either PC and goes on after a lost connection or a restart. You can pause it, or remove
+  what was copied so far.
+- A file that is on your PC already is never replaced. If a name is taken, the game isn't copied and Lodestar says why.
+- BIOS files, keys and licences stay where they are. The page names the files that stay behind, and a game may not start
+  without them.
+- Steam games can be installed with Steam from the same list. Steam can take their files from your other PC by itself.
+- Games from other stores and Windows games can't be copied yet.
+- This has only been tried with made-up games so far, so it still needs testing.
+
 ## 0.18.28 — 29 December 2026
 
 ### Saves that go between your PCs by themselves (experimental)

@@ -15,8 +15,6 @@
 //! connection is rustls', the exchange behind the code is the `spake2` crate's, and what ties the
 //! two together uses ring's HKDF and HMAC.
 
-// (Nothing asks for a copy yet: the page for it comes next.)
-#[allow(dead_code)]
 pub mod copy;
 pub mod find;
 pub mod firewall;
