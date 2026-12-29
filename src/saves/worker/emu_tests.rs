@@ -1167,6 +1167,11 @@ fn an_added_folders_accounts_dont_cost_each_other_their_saves() {
     // (Said before, but not of an account without saves.)
     let stay = |h: &Home, b: &Path| said_before(h, b).iter().any(|l| l.contains("stay as they are"));
     assert!(stay(&h, &b));
+    // (Not one Lodestar doesn't know as an account's: the folder goes back whole but for the others.)
+    let old = write(&user.join("80000005/game.sav"), b"deleted");
+    let said = said_before(&h, &b).into_iter().find(|l| l.contains("stay as they are")).unwrap();
+    assert!(said.contains("/80000002.") && !said.contains("80000005"), "{said}");
+    fs::remove_dir_all(old.parent().unwrap()).unwrap();
     fs::rename(&second, h.home.join("away")).unwrap();
     assert!(!stay(&h, &b));
     fs::rename(h.home.join("away"), &second).unwrap();

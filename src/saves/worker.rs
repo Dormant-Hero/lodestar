@@ -907,7 +907,7 @@ fn do_job(
                     found.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
                     if !idx.whole.is_empty() {
                         found.emulated.push(WHOLE_FOLDER.into());
-                        let of = |e| users::stay(e, &idx, &roots, &game.off);
+                        let of = |e| users::stay(e, &idx, &roots, &game.off, &env.home);
                         found.emulated.extend(places.emu.as_ref().and_then(of));
                     }
                     found.emulated.extend(users_said(&places, &idx, &roots, &game.off));
