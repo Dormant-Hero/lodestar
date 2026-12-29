@@ -13,7 +13,14 @@
 - BIOS files, keys and licences stay where they are. The page names the files that stay behind, and a game may not start
   without them.
 - Steam games can be installed with Steam from the same list. Steam can take their files from your other PC by itself.
-- Games from other stores and Windows games can't be copied yet.
+- **Linux games can be copied too**, if you turn on "Also PC games" for the other PC. It is a switch of its own and off at
+  first. It works for games you added yourself and for Linux games of Lutris that are in a folder of their own.
+  - Before you copy one, the page names its programs, the files that stay behind and why, and what may be a save.
+  - Files that may hold a login stay on their PC. Lodestar looks for logins in names and settings files, but can't see one
+    that a game hides elsewhere.
+  - The game goes into a folder of its own in Games in your home folder, or where you choose. Nothing starts until you press
+    Play.
+- Games from other stores, Windows games and Java games can't be copied yet.
 - This has only been tried with made-up games so far, so it still needs testing.
 
 ### Save backups
