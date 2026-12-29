@@ -17,7 +17,7 @@ use super::beneath::{Dir, Kind};
 use super::edat;
 use super::give::is_data;
 use super::journal::{About, Blocks, Hash, Journal, Phase};
-use super::list::{Entry, List, OURS, Odd, What, marks_a_game, only_a_rom};
+use super::list::{Entry, List, OURS, Odd, What, marks_a_game, only_a_pc_game, only_a_rom};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
@@ -169,6 +169,8 @@ pub fn could_be(entries: &[Entry], main: &str) -> Result<(), Stop> {
 fn checked(entries: Vec<Entry>, main: &str, rom: bool) -> Result<List, Stop> {
     if rom {
         only_a_rom(&entries).map_err(Stop::Odd)?;
+    } else {
+        only_a_pc_game(&entries).map_err(Stop::Odd)?;
     }
     let list = List::check(entries).map_err(Stop::Odd)?;
     let there = |e: &Entry| e.path == main && matches!(e.what, What::File { .. });

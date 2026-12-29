@@ -1,7 +1,7 @@
 //! What a game consists of, as the other PC says it, and the check of that before the first byte is asked for.
 //! None of it is trusted: one entry that isn't as it should be refuses the whole game.
 
-use super::edat;
+use super::{edat, logins};
 use crate::emulation::bios;
 use crate::saves::emu::guard;
 use serde::{Deserialize, Serialize};
@@ -71,6 +71,8 @@ pub enum Odd {
     Link(String),
     /// Nothing an emulated game consists of: a link, a program, a key, a BIOS file.
     NotARom(String),
+    /// Something of a PC game that never leaves a PC: a login, a key.
+    Private(String),
     /// A PC game is one folder with everything in it: there is more, no folder, or one that doesn't show.
     NotAFolder,
 }
@@ -183,6 +185,20 @@ pub fn only_a_rom(entries: &[Entry]) -> Result<(), Odd> {
     };
     entries.iter().find(|e| !fits(e)).map_or(Ok(()), |e| Err(Odd::NotARom(e.path.clone())))
 }
+
+/// Whether nothing in the list of a PC game is one of those that stay, by its name. (What is in a file only the PC that
+/// has it can tell before it is sent.)
+pub fn only_a_pc_game(entries: &[Entry]) -> Result<(), Odd> {
+    let stays = |e: &&Entry| {
+        let name = e.path.rsplit('/').next().unwrap_or_default().to_lowercase();
+        let file = matches!(e.what, What::File { .. });
+        (file && logins::by_name(&e.path)) || (file && a_keys_name(&name) && !MAY_BE_A_GAMES.contains(&name.as_str()))
+    };
+    entries.iter().find(stays).map_or(Ok(()), |e| Err(Odd::Private(e.path.clone())))
+}
+
+/// Names of keys and licences that a PC game may well use, for its keyboard or a scene: what is in them decides.
+pub const MAY_BE_A_GAMES: &[&str] = &["keys.txt", "act.dat", "work.bin"];
 
 /// Whether the scan takes a folder for a game or an update because of this name in it (`folder_game` in
 /// `scan/emulation/walk.rs`).

@@ -248,8 +248,11 @@ fn a_pc_game_is_one_folder_with_a_program_in_it() {
     let odd = |o| Some(Stop::Odd(o));
     assert_eq!(start(vec![file("a", 1)], "a"), odd(Odd::NotAFolder));
     assert_eq!(start(vec![file("Q/a", 1), file("b", 1)], "Q/a"), odd(Odd::NotAFolder));
+    for private in ["Q/.env", "Q/.ssh/id", "Q/cookies.sqlite", "Q/x/prod.keys"] {
+        assert_eq!(start(vec![file("Q/a", 1), file(private, 1)], "Q/a"), odd(Odd::Private(private.into())));
+    }
     assert_eq!(start(vec![file("Q/a", 1), link("l", "Q/a")], "Q/a"), odd(Odd::NotAFolder));
-    assert_eq!(start(vec![file(".ssh/a", 1)], ".ssh/a"), odd(Odd::NotAFolder));
+    assert_eq!(start(vec![file(".Q/a", 1)], ".Q/a"), odd(Odd::NotAFolder));
     // What starts it is a file of the game.
     for main in ["Q", "Q/b", "Q/l", ""] {
         assert_eq!(start(vec![file("Q/a", 1), link("Q/l", "a")], main), odd(Odd::Path(main.into())));
