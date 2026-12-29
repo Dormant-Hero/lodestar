@@ -41,7 +41,6 @@ impl AppState {
     }
 
     /// … PC games too, or not any more.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the page for it comes with the first games it is for"))]
     pub(crate) fn give_pc_games_to(&mut self, pc: i64, on: bool) {
         if let Err(e) = self.db.give_pc_games_to(pc, on) {
             self.notify_error(format!("Couldn't keep that: {e:#}"));
@@ -123,6 +122,8 @@ fn why(cant: Cant) -> No {
         Cant::Gone => No::NotThere,
         Cant::Private => No::Private,
         Cant::Installed => No::Installed,
+        Cant::Java => No::Java,
+        Cant::Another => No::Another,
         Cant::TooMany | Cant::Name | Cant::Failed => No::Failed,
         Cant::Unfit(unfit) => match unfit {
             Unfit::Gone => No::NotThere,
@@ -157,6 +158,6 @@ fn console_folder(e: &EmuRef, roots: &[Root]) -> PathBuf {
     way.filter(|a| named(a)).last().map_or_else(beside, |a| a.to_path_buf())
 }
 
-mod pc;
+pub(super) mod pc;
 #[cfg(test)]
 pub(crate) mod tests;

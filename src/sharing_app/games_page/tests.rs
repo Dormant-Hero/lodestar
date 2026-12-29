@@ -44,10 +44,52 @@ fn each_game_says_what_can_be_done_with_it() {
     assert_eq!(of("Theirs").can, Can::SteamPage(20), "Steam knows whether the account has it");
     assert_eq!(of("On both").can, Can::Here);
     assert_eq!(of("Made-up Quest").can, Can::Here);
-    assert_eq!(of("Racer").can, Can::Not("Copying these comes later.".into()));
+    assert!(matches!(&of("Racer").can, Can::Not(how) if how.contains("the same way as there")));
     assert!(rows.iter().all(|r| r.game.told.name != "Not installed there"));
     let names: Vec<_> = rows.iter().map(|r| r.game.told.name.to_lowercase()).collect();
     assert!(names.is_sorted());
+}
+
+/// By the library alone, and by what the player said or copied before.
+#[test]
+fn a_pc_game_says_why_it_cant_be_copied() {
+    let mut t = Two::new(GAMES, GAMES);
+    let (desk, lap) = (pc(&t.lap), pc(&t.desk).id);
+    let mut add = |name: &str, path: &str, platform: &str, jar: bool| {
+        let program = t.desk.paths.home.join(path).to_string_lossy().into_owned();
+        let (program, args) = if jar { ("java".into(), vec!["-jar".into(), program]) } else { (program, vec![]) };
+        let launch = crate::model::LaunchSpec::Command { program, args, cwd: None, env: vec![] };
+        let platform = Some(platform.to_string());
+        let new = crate::edit_app::NewGame { name: name.into(), launch: Some(launch), platform, ..Default::default() };
+        t.desk.add_game(new).unwrap()
+    };
+    let linux = add("Linux game", "Games/Linux game/a", "linux", false);
+    add("Windows game", "Games/Windows game/b.exe", "windows", false);
+    add("Java game", "Games/Java game/c.jar", "linux", true);
+    add("In Steam", "lib/steamapps/common/D/d", "linux", false);
+    t.desk.give_games_to(lap, true);
+    let rows = |t: &mut Two| {
+        t.lap.look_at_games(desk.id);
+        assert!(t.until(|t| t.lap.sharing.copies.has_games(desk.id)));
+        t.lap.games_on(desk.id).unwrap()
+    };
+    let can = |rows: &[OnPage], name: &str| rows.iter().find(|r| r.game.told.name == name).unwrap().can.clone();
+    let not = |can: Can| if let Can::Not(why) = can { why } else { panic!("{can:?}") };
+    let off = rows(&mut t);
+    assert!(not(can(&off, "Linux game")).contains("doesn't let this PC copy PC games"));
+    assert!(t.lap.pc_games_off_line(&desk).unwrap().contains(GIVES_PC));
+    t.desk.give_pc_games_to(lap, true);
+    let on = rows(&mut t);
+    assert_eq!((can(&on, "Linux game"), t.lap.pc_games_off_line(&desk)), (Can::Copy, None));
+    for all in [&off, &on] {
+        assert!(not(can(all, "Windows game")).contains("Windows games comes later"));
+    }
+    assert_eq!(not(can(&on, "Java game")), "Java games can't be copied yet.");
+    assert!(not(can(&on, "In Steam")).contains("store's launcher"));
+    // The player said which one here it is.
+    let here = super::super::saves::tests::id(&t.lap, "Cards");
+    t.lap.pick_game(desk.id, here, Some((linux, "Linux game")));
+    assert_eq!(can(&rows(&mut t), "Linux game"), Can::Here);
 }
 
 fn found(sizes: &[u64], left: &[&str], free: Option<u64>) -> Found {
@@ -57,7 +99,7 @@ fn found(sizes: &[u64], left: &[&str], free: Option<u64>) -> Found {
     };
     let left = left.iter().map(|l| l.to_string()).collect();
     let listed = Listed { entries: sizes.iter().enumerate().map(file).collect(), left, ..Default::default() };
-    Found { listed, into: "/home/me/ROMs/psx".into(), free, needs: None }
+    Found { listed, pc: false, into: "/home/me/ROMs/psx".into(), free, needs: None }
 }
 
 #[test]
@@ -93,4 +135,35 @@ fn the_picked_games_are_added_up_as_far_as_known() {
     assert!(line(&[Some(5 << 20), Some(3 << 20)]).starts_with("Picked: about 8"));
     assert!(line(&[Some(5 << 20), None]).starts_with("Picked: more than 5"));
     assert!(line(&[Some(u64::MAX), Some(9)]).starts_with("Picked: about"), "a made-up size");
+}
+
+#[test]
+fn what_stays_of_a_pc_game_and_its_programs_are_named() {
+    use crate::sharing::copy::give::Kept;
+    let mut f = found(&[], &[], None);
+    f.pc = true;
+    f.into = "/home/me/Games".into();
+    let file = |path: &str, program| Entry { path: path.into(), what: What::File { size: 1 << 20, time: 0, program } };
+    f.listed.entries = vec![file("Quest/a.pak", false), file("Quest/tool", true), file("Quest/bin/quest", true)];
+    f.listed.main = "Quest/bin/quest".into();
+    assert!(found_line(&f, "/home/me".as_ref()).ends_with("into ~/Games/Quest"));
+    assert!(stays_lines(&f, "Desktop").is_empty());
+    let line = programs_line(&f, "Desktop").unwrap();
+    assert!(line.starts_with("Has 2 programs from Desktop: quest, tool. They can do anything you can."), "{line}");
+    let kept = |path: &str, why| Kept { path: format!("Quest/{path}"), why };
+    f.listed.kept = vec![kept("saves/1.sav", Why::Save), kept("net.ini", Why::Login), kept("fw.bin", Why::Private)];
+    f.listed.maybe_saves = vec!["Quest/user.dat".into()];
+    (f.listed.unnamed, f.listed.options) = (3, true);
+    let lines = stays_lines(&f, "Desktop");
+    let warns: Vec<bool> = lines.iter().map(|l| l.1).collect();
+    assert_eq!(warns, [true, true, false, false, true, false]);
+    let all: Vec<&str> = lines.iter().map(|l| l.0.as_str()).collect();
+    assert_eq!(all[0], "Stays on Desktop, as it may hold a login: net.ini.");
+    assert!(all[1].contains("fw.bin") && all[1].ends_with("The game may not start without it."), "{}", all[1]);
+    assert_eq!(all[2], "Its saves stay on Desktop: saves/1.sav.");
+    assert_eq!(all[3], "Comes along, but may be a save: user.dat.");
+    assert!(all[4].starts_with("3 more files") && all[5].contains("options on Desktop"));
+    assert_eq!(needs_line(&f), None);
+    f.needs = Some("It is made for another kind of processor (riscv64)".into());
+    assert!(needs_line(&f).unwrap().ends_with("but it probably won't start here."));
 }

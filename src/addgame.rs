@@ -42,7 +42,9 @@ pub mod programs;
 mod tests;
 
 pub use detect::{default_prefix, flatpak_apps, norm_name, proton_for_prefix, proton_versions, windows_launch};
-pub(crate) use detect::{default_prefix_in, find_umu, is_a_script, program_at, windows_launch_with};
+pub(crate) use detect::{
+    default_prefix_in, detect_program_in, find_umu, is_a_script, is_generic, made_for, program_at, windows_launch_with,
+};
 pub use import::prefix_of;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -408,7 +410,7 @@ fn merge_edits(into: &UserEdits, from: &UserEdits) -> UserEdits {
         return into.clone();
     };
     for (k, v) in b {
-        if matches!(k.as_str(), "install_dir" | "installed" | "install_size") {
+        if matches!(k.as_str(), "install_dir" | "folder_chosen" | "installed" | "install_size") {
             continue;
         }
         let default = d.get(&k);

@@ -2,7 +2,8 @@
 //!
 //! By the name, and in settings files by what is in them: a name that ends in one of a few words, and after it a value
 //! that looks like a login. Games keep maps, texts and tables in the same kinds of files ("secret": "door_3"), so the
-//! rule was counted on 68 installed games before it was fixed. A login a game hides elsewhere isn't seen.
+//! rule was counted on 72 installed games: of 5,795 files that are read, 2 stay. A login a game hides elsewhere isn't
+//! seen.
 
 use std::fs::File;
 use std::io;
@@ -28,6 +29,8 @@ const SETTINGS: &[&str] = &[
     "conf",
     "config",
     "json",
+    "jsonc",
+    "json5",
     "xml",
     "yaml",
     "yml",
@@ -43,6 +46,94 @@ const SETTINGS: &[&str] = &[
 ];
 /// What a copy of a file is called, after its own ending.
 const COPIES: &[&str] = &["bak", "old", "orig", "backup", "tmp", "save"];
+/// Folders and files with a game's texts in many languages …
+const TEXTS: &[&str] = &[
+    "lang",
+    "langs",
+    "language",
+    "languages",
+    "locale",
+    "locales",
+    "localization",
+    "localisation",
+    "localizations",
+    "i18n",
+    "l10n",
+    "nls",
+    "translation",
+    "translations",
+    "translate",
+    "strings",
+    "messages",
+    "text",
+    "texts",
+];
+/// … also when they are only called by the language: `de.json`, `pt-BR.yml`. (Without those that are words: `id`, `it`.)
+const LANGUAGES: &[&str] = &[
+    "ar", "bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "he", "hr", "hu", "ja", "ko", "lt", "lv", "nb",
+    "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sr", "sv", "th", "tr", "uk", "vi", "zh",
+];
+/// What a file with texts ends in, when only its own name says that it is one.
+const TEXTS_IN: &[&str] = &["json", "xml", "yml", "yaml", "properties", "ini", "plist", "strings"];
+/// A password in other languages: a field of a menu, not somebody's.
+const PASSWORDS: &[&str] = &[
+    "password",
+    "passwort",
+    "kennwort",
+    "contraseña",
+    "clave",
+    "mot de passe",
+    "senha",
+    "palavra-passe",
+    "parola",
+    "wachtwoord",
+    "lösenord",
+    "adgangskode",
+    "passord",
+    "salasana",
+    "hasło",
+    "heslo",
+    "jelszó",
+    "lozinka",
+    "geslo",
+    "şifre",
+    "пароль",
+    "парола",
+    "лозинка",
+    "κωδικός",
+    "パスワード",
+    "暗証番号",
+    "密码",
+    "密碼",
+    "口令",
+    "비밀번호",
+    "암호",
+    "mật khẩu",
+    "รหัสผ่าน",
+    "סיסמה",
+    "كلمة",
+];
+/// The first word of a name that says something of a password, and doesn't hold it: `wrongPassword`.
+const SAYS: &[&str] = &[
+    "label",
+    "lbl",
+    "title",
+    "hint",
+    "error",
+    "err",
+    "wrong",
+    "forgot",
+    "invalid",
+    "incorrect",
+    "enter",
+    "reset",
+    "change",
+    "show",
+    "hide",
+    "missing",
+];
+/// What the field of a login's object is called that has it, when it isn't the first.
+const FIELDS: &[&[u8]] = &[b"access", b"refresh", b"value", b"secret", b"string", b"jwt", b"raw", b"content"];
 /// What keys are in, besides settings files and those without an ending.
 const KEYS: &[&str] =
     &["pem", "key", "ppk", "asc", "gpg", "p8", "pk8", "txt", "crt", "cer", "der", "pfx", "p12", "kdbx"];
@@ -86,11 +177,25 @@ fn ending(name: &str) -> &str {
     name.rsplit_once('.').map_or("", |(_, e)| e)
 }
 
+/// A file's name (lower case) without what a copy of it has behind: `game.log.1`, `settings.json.bak`.
+fn without_copies(name: &str) -> &str {
+    let mut name = name.trim_end_matches('~');
+    while let Some((before, last)) = name.rsplit_once('.')
+        && !before.is_empty()
+        && (COPIES.contains(&last)
+            || (last.starts_with(|c: char| c.is_ascii_digit())
+                && last.bytes().all(|b| b.is_ascii_digit() || b"-_".contains(&b))))
+    {
+        name = before;
+    }
+    name
+}
+
 /// Whether the file at `path` (its place in the game) stays, by its name alone.
 pub fn by_name(path: &str) -> bool {
     let path = path.to_lowercase();
     let mut parts = path.rsplit('/');
-    let name = parts.next().unwrap_or_default();
+    let name = without_copies(parts.next().unwrap_or_default());
     // (Steam's old sign of a PC it knows: `ssfn` and a number.)
     let steams = name.strip_prefix("ssfn").is_some_and(|n| n.len() > 8 && n.bytes().all(|b| b.is_ascii_digit()));
     NAMES.contains(&name)
@@ -117,16 +222,33 @@ fn is_monos(path: &str) -> bool {
         && its(&format!("etc/mono/{versions}/{name}"))
 }
 
+/// Whether the file at `path` (its place in the game, whose folder comes first) has the game's texts, in which a
+/// password is only ever spoken of.
+pub fn has_texts(path: &str) -> bool {
+    let path = path.to_lowercase();
+    // (A game may be called `Lost in Translation` itself.)
+    let Some((_, path)) = path.split_once('/') else { return false };
+    let mut parts = path.rsplit('/');
+    let name = parts.next().unwrap_or_default();
+    let words = |n: &str| n.split(|c: char| !c.is_alphanumeric()).map(str::to_string).collect::<Vec<_>>();
+    let is_one = |w: &String| TEXTS.contains(&w.as_str());
+    let by_its_name = name.rsplit_once('.').is_some_and(|(stem, ending)| {
+        let w = words(stem);
+        let of_a_language = LANGUAGES.contains(&w[0].as_str()) && w[1..].iter().all(|w| w.len() == 2) && w.len() <= 2;
+        TEXTS_IN.contains(&ending) && (of_a_language || w.iter().any(is_one))
+    });
+    by_its_name || parts.take(3).any(|f| words(f).iter().any(is_one))
+}
+
 /// Whether what is in the file at `path` is to be looked at.
 pub fn is_read(path: &str, size: u64) -> bool {
-    let mut name = path.rsplit('/').next().unwrap_or(path).trim_end_matches('~').to_lowercase();
-    while let Some((before, last)) = name.rsplit_once('.')
-        && !before.is_empty()
-        && COPIES.contains(&last)
-    {
-        name = before.to_string();
+    let lower = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+    let name = without_copies(&lower);
+    // (Epic's part of a game reads it: what is in there is the game's own, the same for everybody who has it.)
+    if name == "epiconlineservicesconfig.json" {
+        return false;
     }
-    let ending = ending(&name);
+    let ending = ending(name);
     if SETTINGS.contains(&ending) {
         return !is_monos(path);
     }
@@ -136,8 +258,8 @@ pub fn is_read(path: &str, size: u64) -> bool {
 }
 
 /// Whether a file that [`is_read`] says yes to holds a login or a private key. One that is too large to be
-/// read counts as one.
-pub fn holds_one(f: &File, size: u64) -> io::Result<bool> {
+/// read counts as one. `texts`: see [`has_texts`].
+pub fn holds_one(f: &File, size: u64, texts: bool) -> io::Result<bool> {
     if size > MOST {
         return Ok(true);
     }
@@ -173,7 +295,7 @@ pub fn holds_one(f: &File, size: u64) -> io::Result<bool> {
         }
         // (Text of Windows has a zero after each letter.)
         let text: Vec<u8> = buf.iter().copied().filter(|b| *b != 0).collect();
-        if found(&text, Part { first: at == n as u64, last, small: size <= SMALL }) {
+        if found(&text, Part { first: at == n as u64, last, small: size <= SMALL, texts }) {
             return Ok(true);
         }
         if last {
@@ -191,6 +313,9 @@ fn is_a_container(head: &[u8]) -> bool {
     head.starts_with(&[0x03, 0xd9, 0xa2, 0x9a])
         || (head.starts_with(&[0x30, 0x82]) && head.get(4..).is_some_and(key))
         || (head.starts_with(&[0x30, 0x81]) && head.get(3..).is_some_and(key))
+        // (Those of elliptic curves are short.)
+        || (head.first() == Some(&0x30)
+            && [&[2, 1, 1, 4][..], &[2, 1, 0, 0x30]].iter().any(|k| head.get(2..6) == Some(*k)))
 }
 
 /// Which part of a file is looked at.
@@ -199,6 +324,7 @@ struct Part {
     first: bool,
     last: bool,
     small: bool,
+    texts: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -209,17 +335,25 @@ enum Word {
     Key,
 }
 
-const KEY_NAMES: &[&[u8]] = &[b"apikey", b"accesskey", b"privatekey", b"secretkey", b"authkey"];
+const KEY_NAMES: &[&[u8]] = &[b"apikey", b"accesskey", b"privatekey", b"secretkey", b"authkey", b"streamkey"];
 
 const WORDS: &[(&[u8], Word)] = &[
     (b"password", Word::Password),
     (b"passwd", Word::Password),
     (b"pwd", Word::Password),
+    (b"passphrase", Word::Password),
     (b"pass", Word::Other),
     (b"authorization", Word::Other),
     (b"token", Word::Other),
     (b"secret", Word::Other),
     (b"session", Word::Other),
+    (b"auth", Word::Other),
+    (b"jwt", Word::Other),
+    (b"bearer", Word::Other),
+    (b"ticket", Word::Other),
+    (b"credential", Word::Other),
+    (b"cookie", Word::Other),
+    (b"steamaccount", Word::Other),
     (b"key", Word::Key),
 ];
 
@@ -230,12 +364,12 @@ fn found(text: &[u8], part: Part) -> bool {
     let mut i = 0;
     while i < text.len() {
         // (Each word begins with one of these.)
-        if !matches!(text[i] | 0x20, b'p' | b't' | b's' | b'k' | b'a' | b':') {
+        if !matches!(text[i] | 0x20, b'p' | b't' | b's' | b'k' | b'a' | b'j' | b'b' | b'c' | b':') {
             i += 1;
             continue;
         }
         if text[i] == b':' {
-            if is_in_an_address(&text[i..]) {
+            if is_in_an_address(&text[i..]) || is_a_webhook(&text[i..]) {
                 return true;
             }
             i += 1;
@@ -250,13 +384,15 @@ fn found(text: &[u8], part: Part) -> bool {
         end += match *word {
             b"session" => more(&text[end..], &[b"id", b"key"]),
             b"secret" => more(&text[end..], &[b"key"]).max(one_more(&text[end..])),
-            b"token" => one_more(&text[end..]),
+            b"token" | b"ticket" | b"credential" | b"cookie" => one_more(&text[end..]),
             _ => 0,
         };
-        if one_at(text, i, end, *kind, part) {
+        let behind = a_number(&text[end..]);
+        if one_at(text, i..end, behind, *kind, part) {
             return true;
         }
-        i = end;
+        // (`cookieSecret`: the word that comes next may begin with what was taken for the end of this one.)
+        i += word.len();
     }
     false
 }
@@ -264,6 +400,16 @@ fn found(text: &[u8], part: Part) -> bool {
 /// `tokens`, a list of them.
 fn one_more(rest: &[u8]) -> usize {
     usize::from(rest.first().is_some_and(|b| b.eq_ignore_ascii_case(&b's')))
+}
+
+/// `token2`, and what Unity puts behind a name in the registry: `token_h41252`.
+fn a_number(rest: &[u8]) -> usize {
+    let digits = |r: &[u8]| r.iter().take_while(|b| b.is_ascii_digit()).count();
+    let own = Some(digits(rest)).filter(|n| *n <= 2).unwrap_or(0);
+    own + match rest[own..].strip_prefix(b"_h").map(digits) {
+        Some(n @ 3..) => n + 2,
+        _ => 0,
+    }
 }
 
 /// `session_id`, `sessionKey`.
@@ -281,8 +427,9 @@ fn in_a_name(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b"_-.".contains(&b)
 }
 
-/// The word at `from..end` ends a name, and what comes after it is a login.
-fn one_at(text: &[u8], from: usize, end: usize, kind: Word, part: Part) -> bool {
+/// The word at `word` ends a name, but for a number so long as `behind`, and what comes after it is a login.
+fn one_at(text: &[u8], word: std::ops::Range<usize>, behind: usize, kind: Word, part: Part) -> bool {
+    let (from, end) = (word.start, word.end + behind);
     if text.get(end).is_some_and(|b| in_a_name(*b)) {
         return false;
     }
@@ -294,7 +441,7 @@ fn one_at(text: &[u8], from: usize, end: usize, kind: Word, part: Part) -> bool 
     if begin == 0 && !part.first {
         return false;
     }
-    let name: Vec<u8> = text[begin..end].iter().filter(|b| b.is_ascii_alphanumeric()).copied().collect();
+    let name: Vec<u8> = text[begin..word.end].iter().filter(|b| b.is_ascii_alphanumeric()).copied().collect();
     let name = name.to_ascii_lowercase();
     // .NET's sign of who made a library.
     if name.ends_with(b"publickeytoken") || (kind == Word::Key && !KEY_NAMES.iter().any(|k| name.ends_with(k))) {
@@ -305,7 +452,11 @@ fn one_at(text: &[u8], from: usize, end: usize, kind: Word, part: Part) -> bool 
     let attribute = before.ends_with(b"=\"") || before.ends_with(b"='");
     let line = command_of(before);
     // (`rcon_password x`: with no sign between them only where a name can't be a word of a text.)
-    let by_blank = line == Some(true) || (line.is_some() && text[begin..end].contains(&b'_'));
+    let of_a_server = |n: &[u8]| n.starts_with(b"rcon") || n.starts_with(b"sv");
+    let by_blank = line == Some(true) || (line.is_some() && (of_a_server(&name) || text[begin..end].contains(&b'_')));
+    if value_before(before).is_some_and(|v| looks_like_one(&without_escapes(&String::from_utf8_lossy(v)))) {
+        return true;
+    }
     let Some((value, whole)) = value_after(&text[end..], tag, attribute, by_blank, line.is_some()) else {
         return false;
     };
@@ -329,18 +480,53 @@ fn one_at(text: &[u8], from: usize, end: usize, kind: Word, part: Part) -> bool 
     {
         return kind == Word::Password || rest_of_line(&text[end..]).len() > 3 * LOGIN;
     }
-    // (What a field of a menu is called: `"password": "Your password:"`.)
-    let is_text = lower.contains("password") && !lower.contains(|c: char| c.is_ascii_digit());
+    // (What a field of a menu is called: `"password": "Your password:"`, and in other languages.)
+    let bare = lower.trim_matches(|c: char| !c.is_alphanumeric());
+    let speaks =
+        PASSWORDS.contains(&bare) || (lower.contains("password") && !lower.contains(|c: char| c.is_ascii_digit()));
+    let says = SAYS.contains(&&*first_word(&text[begin..word.end]));
+    // (An object there is a form's, or where something is drawn, unless it has the field for one.)
+    let sign = text[end..].iter().position(|b| !b"\"':= \t\r\n".contains(b)).map_or(text.len(), |n| end + n);
+    let opens = text.get(sign) == Some(&b'{') && field_of(text, sign + 1).is_none();
+    let is_text = part.texts || speaks || says || opens;
     // (In a large file only a setting that has its line for itself.)
     let own_line = || line.is_some() && text[end..].trim_ascii_start().starts_with(b"=");
-    looks_like_one(value) || (kind == Word::Password && !is_text && (part.small || own_line()))
+    // (With nothing around it a remark may follow, or another setting.)
+    let first = value.split_ascii_whitespace().next().unwrap_or_default();
+    looks_like_one(value) || looks_like_one(first) || (kind == Word::Password && !is_text && (part.small || own_line()))
+}
+
+/// The first word of a name, lower case: `wrongPassword`, `reset_password`.
+fn first_word(name: &[u8]) -> String {
+    let rest = name.iter().skip(1).take_while(|b| b.is_ascii_lowercase());
+    String::from_utf8_lossy(&name[..name.len().min(1 + rest.count())]).to_lowercase()
+}
+
+/// The value of a pair whose name comes behind it: `<add value="…" key="token"/>`.
+fn value_before(before: &[u8]) -> Option<&[u8]> {
+    let quoted = before.strip_suffix(b"\"").or_else(|| before.strip_suffix(b"'"))?;
+    let named = quoted.trim_ascii_end();
+    if !named.ends_with(b"=") && !named.ends_with(b":") {
+        return None;
+    }
+    let near = &named[named.len().saturating_sub(VALUE + 100)..];
+    let own = &near[near.iter().rposition(|b| b"<{".contains(b))? + 1..];
+    let at = own.windows(5).position(|w| w.eq_ignore_ascii_case(b"value"))? + 5;
+    let sign = own[at..].iter().position(|b| !b"\"' \t\r\n".contains(b))? + at;
+    if !b":=".contains(&own[sign]) {
+        return None;
+    }
+    let value = own[sign + 1..].trim_ascii_start();
+    let quote = *value.first().filter(|b| b"\"'".contains(b))?;
+    let value = &value[1..];
+    Some(&value[..value.iter().position(|b| *b == quote)?])
 }
 
 /// Whether the name that comes after `before` begins its line: Some(true) after a game's own word for setting it
 /// (`seta rconPassword "x"`), Some(false) with nothing in front.
 fn command_of(before: &[u8]) -> Option<bool> {
     let from = before.len().saturating_sub(20);
-    let line = before[from..].iter().rposition(|b| matches!(b, b'\r' | b'\n'));
+    let line = before[from..].iter().rposition(|b| matches!(b, b'\r' | b'\n' | b';'));
     if line.is_none() && from > 0 {
         return None;
     }
@@ -415,14 +601,10 @@ fn value_after(rest: &[u8], tag: bool, attribute: bool, by_blank: bool, line: bo
             at += inside;
             lines = true;
         } else if quoted > 0 && rest.get(at) == Some(&b',') {
-            // `"name": "token", "value": "value"`
-            at += 1;
-            at += blank(&rest[at..], true);
-            at += quote(at);
-            if !after(at, b"value") {
-                return None;
-            }
-            at += 5;
+            // `"name": "token", "value": "value"`, with a word or two between them
+            let own = &rest[at..rest.len().min(at + 200)];
+            let own = &own[..own.iter().position(|b| matches!(b, b'{' | b'}')).unwrap_or(own.len())];
+            at += own.windows(6).position(|w| b"\"'".contains(&w[0]) && w[1..].eq_ignore_ascii_case(b"value"))? + 6;
             at += quote(at);
             at += blank(&rest[at..], true);
             if rest.get(at) != Some(&b':') {
@@ -475,7 +657,13 @@ fn value_after(rest: &[u8], tag: bool, attribute: bool, by_blank: bool, line: bo
         if *open == b'{' {
             let quoted = quote(at);
             let name = rest[at..].iter().take(NAME).position(|b| *b == b':');
-            at += name.filter(|_| quoted > 0)? + 1;
+            let first = at + name.filter(|_| quoted > 0)? + 1;
+            // (The first one, when it looks like a login, else the one that is called so.)
+            let own = &rest[first + blank(&rest[first..], true)..];
+            let own = own.strip_prefix(b"\"").unwrap_or(own);
+            let len = own.iter().take(VALUE).take_while(|b| !b"\"\\,}".contains(b)).count();
+            let is_it = looks_like_one(&String::from_utf8_lossy(&own[..len]));
+            at = field_of(rest, at).filter(|_| !is_it).unwrap_or(first);
             at += blank(&rest[at..], true);
         }
     }
@@ -485,15 +673,29 @@ fn value_after(rest: &[u8], tag: bool, attribute: bool, by_blank: bool, line: bo
     } else {
         at += quote(at);
     }
-    for scheme in [&b"bearer "[..], b"basic "] {
+    let bytes = after(at, b"@ByteArray(");
+    for scheme in [&b"<![CDATA["[..], b"@ByteArray(", b"bearer ", b"basic ", b"token ", b"oauth ", b"bot "] {
         if after(at, scheme) {
             at += scheme.len();
         }
     }
     let value = &rest[at..];
-    let ends = |b: &u8| b"\"'\r\n<>,;}]&".contains(b);
+    let ends = |b: &u8| b"\"'\r\n<>,;}]&".contains(b) || (bytes && *b == b')');
     let len = value.iter().take(VALUE).position(ends);
     Some((&value[..len.unwrap_or(value.len().min(VALUE))], len.is_some() || value.len() >= VALUE))
+}
+
+/// Where the value of the field begins that has the login, in an object that begins at `at`: `{"expires": 1, "access": "…"}`.
+fn field_of(rest: &[u8], at: usize) -> Option<usize> {
+    let own = &rest[at..rest.len().min(at + VALUE)];
+    let own = &own[..own.iter().position(|b| *b == b'}').unwrap_or(own.len())];
+    (0..own.len()).filter(|i| own[*i] == b'"').find_map(|i| {
+        let name = own[i + 1..].split(|b| !b.is_ascii_alphabetic()).next().unwrap_or_default();
+        let behind = i + 1 + name.len();
+        let sign = own[behind..].iter().position(|b| !b"\\\" \t\r\n".contains(b))? + behind;
+        let is = own[sign] == b':' && FIELDS.iter().any(|f| name.eq_ignore_ascii_case(f));
+        is.then_some(at + sign + 1)
+    })
 }
 
 /// Where a tag's content begins, from inside of it on: after its other attributes, and after a tag that only says that
@@ -516,7 +718,12 @@ fn is_one_word(rest: &[u8]) -> bool {
     let line = rest_of_line(rest).trim_ascii();
     let end = line.iter().position(|b| b.is_ascii_whitespace()).unwrap_or(line.len());
     let more = line[end..].trim_ascii_start();
-    end > 0 && (more.is_empty() || more.starts_with(b"//") || more.starts_with(b"#") || more.starts_with(b";"))
+    end > 0
+        && (more.is_empty()
+            || line[..end].ends_with(b";")
+            || more.starts_with(b"//")
+            || more.starts_with(b"#")
+            || more.starts_with(b";"))
 }
 
 /// `://someone:password@somewhere`, `://token@somewhere`
@@ -528,11 +735,27 @@ fn is_in_an_address(text: &[u8]) -> bool {
     let Some(colon) = who[..end].iter().position(|b| *b == b':') else {
         return end + 1 < who.len() && looks_like_one(&String::from_utf8_lossy(&who[..end]));
     };
-    // (`http://user:{password}@host` is a pattern.)
     let password = &who[colon + 1..end];
+    if looks_like_one(&String::from_utf8_lossy(&who[..colon])) {
+        return end + 1 < who.len();
+    }
+    // (`http://user:{password}@host` is a pattern, `%40` a letter.)
+    let filled_in = password.starts_with(b"$")
+        || password.iter().any(|b| b"{}".contains(b))
+        || password.iter().all(|b| *b == b'*')
+        || (password.starts_with(b"%") && password.ends_with(b"s") && password.len() <= 4);
     // (… and `user:password@host` is what a manual says.)
     let named = password.eq_ignore_ascii_case(b"password");
-    !password.is_empty() && !named && !password.iter().any(|b| b"{}$%*".contains(b)) && end + 1 < who.len()
+    !password.is_empty() && !named && !filled_in && end + 1 < who.len()
+}
+
+/// `://discord.com/api/webhooks/123/…`: whoever has the address may write there.
+fn is_a_webhook(text: &[u8]) -> bool {
+    let Some(rest) = text.strip_prefix(b"://") else { return false };
+    let address = &rest[..rest.iter().take(NAME).take_while(|b| b.is_ascii_graphic() && !b"\"'<>".contains(b)).count()];
+    let after = |what: &[u8]| address.windows(what.len()).position(|w| w == what).map(|i| &address[i + what.len()..]);
+    let key = after(b"/api/webhooks/").or_else(|| after(b"hooks.slack.com/services/"));
+    key.is_some_and(|k| k.split(|b| *b == b'/').any(|p| looks_like_one(&String::from_utf8_lossy(p))))
 }
 
 /// Whether it is like what a store or a server gives out: not a word, a number, a path or a file's name.
@@ -557,8 +780,8 @@ fn looks_like_one(v: &str) -> bool {
         return false;
     }
     // (A number in hexadecimal digits, with dashes in it or not.)
-    let digits = v.bytes().filter(u8::is_ascii_hexdigit).count();
-    (digits >= 32 && v.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+    let a_number = |p: &[u8]| p.iter().filter(|b| b.is_ascii_hexdigit()).count() >= 32;
+    v.as_bytes().split(|b| !b.is_ascii_hexdigit() && *b != b'-').any(a_number)
         || v.as_bytes().split(|b| !b.is_ascii_alphanumeric() && !b"+/=".contains(b)).any(is_random)
 }
 
@@ -579,12 +802,19 @@ fn is_random(piece: &[u8]) -> bool {
         let (before, now) = (kind(two[0]), kind(two[1]));
         words += usize::from(before != now && (before, now) != (1, 0));
     }
-    // (In one case capitals don't show where words begin, so there digits among the letters are enough.)
+    // (In one case capitals don't show where words begin, so there digits in more than one place are enough: words put
+    // together have a number at most.)
     let has = |what: fn(&u8) -> bool| piece.iter().any(what);
     let one_case = has(u8::is_ascii_lowercase) != has(u8::is_ascii_uppercase);
+    let numbers = piece.split(|b| !b.is_ascii_digit()).filter(|n| !n.is_empty()).count();
+    // (Only letters: a language has more vowels than chance.)
+    let vowels = piece.iter().filter(|b| b"aeiouAEIOU".contains(b)).count();
+    let letters = piece.iter().filter(|b| b.is_ascii_alphabetic()).count();
+    let few = vowels * 100 < letters * 27;
+    let no_words = few && (piece.len() >= 24 || (numbers == 1 && piece.len() >= LOGIN));
     // Words are longer than what chance puts together. (Below three on average: of 20 random letters and digits 94 in a
     // hundred are, of 43 more than 97; of 1,300 names of files of this length none.)
-    words * 3 > piece.len() || (one_case && has(u8::is_ascii_digit))
+    words * 3 > piece.len() || (one_case && (numbers > 1 || no_words))
 }
 
 #[cfg(test)]
@@ -594,7 +824,8 @@ mod tests {
     fn holds(path: &str, text: &[u8]) -> bool {
         let t = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(t.path(), text).unwrap();
-        is_read(path, text.len() as u64) && holds_one(&File::open(t.path()).unwrap(), text.len() as u64).unwrap()
+        is_read(path, text.len() as u64)
+            && holds_one(&File::open(t.path()).unwrap(), text.len() as u64, has_texts(path)).unwrap()
     }
 
     /// Made up, in the shapes stores give out.
@@ -648,6 +879,34 @@ mod tests {
                 ("settings.json.bak", format!("{{\"token\":\"{v}\"}}")),
                 ("a.ini.old~", format!("token={v}")),
                 ("game.log", format!("GET /x?token={v} 200")),
+                ("game.log.1", format!("GET /x?token={v} 200")),
+                ("config.json.20240101", format!("{{\"token\":\"{v}\"}}")),
+                ("a.jsonc", format!("{{\"token\":\"{v}\"}}")),
+                ("a.ini", format!("token = {v}   # mine")),
+                ("a.yml", format!("token: {v} # mine")),
+                ("game.log", format!("access_token={v} expires=3600")),
+                ("a.cfg", format!("sv_setsteamaccount {v}")),
+                ("a.ini", format!("twitch_stream_key={v}\nx=1")),
+                ("a.json", format!("{{\"oauth\": \"{v}\"}}")),
+                ("a.json", format!("{{\"sessionTicket\": \"{v}\"}}")),
+                ("a.json", format!("{{\"cookieSecret\": \"{v}\"}}")),
+                ("a.json", format!("{{\"ticketSession\": \"{v}\"}}")),
+                ("a.json", format!("{{\"accessTokenSecret\": \"{v}\"}}")),
+                ("a.json", format!("{{\"session\": {{\"id\": \"{v}\", \"value\": 1}}}}")),
+                ("a.ini", format!("# token={v}")),
+                ("a.json", format!("{{\"credentials\": \"{v}\"}}")),
+                ("a.ini", format!("jwt={v}")),
+                ("a.json", format!("{{\"Authorization\": \"token {v}\"}}")),
+                ("a.json", format!("{{\"token\": {{\"expires\": 1, \"access\": \"{v}\"}}}}")),
+                ("a.json", format!("{{\"key\": \"token\", \"type\": \"string\", \"value\": \"{v}\"}}")),
+                ("a.json", format!("{{\"value\": \"{v}\", \"key\": \"token\"}}")),
+                ("a.config", format!("<add value=\"{v}\" key=\"token\"/>")),
+                ("a.xml", format!("<token><![CDATA[{v}]]></token>")),
+                ("a.conf", format!("token=@ByteArray({v})")),
+                ("a.reg", format!("\"auth_token_h41252\"=\"{v}\"")),
+                ("a.ini", format!("token2={v}")),
+                ("a.ini", format!("url=https://{v}:@code.example/x.git")),
+                ("Q/lang/de.json", format!("{{\"token\": \"{v}\"}}")),
             ] {
                 assert!(holds(path, text.as_bytes()), "{text}");
                 // … and as Windows writes text.
@@ -704,6 +963,25 @@ mod tests {
             "{\"name\": \"token\", \"id\": \"a8f3Kd93jfLs02mXq7Zt\"}",
             "{\"tokens\": {\"gold\": 5, \"id\": \"a8f3Kd93jfLs02mXq7Zt\"}}",
             "http://username:password@x.example",
+            "http://%s:%s@x.example",
+            "{\"token\": \"item_ancientsword02\", \"secret\": \"questitemgolden01\"}",
+            "secret=level3hiddenpassage",
+            "token=textures/items/ancientsword02",
+            "secret=loc.weapon.ancientsword02.name",
+            "{\"pass\": \"shadowcasterpass2x\"}",
+            "secret=thehiddenpassagebelowthelighthouse",
+            "{\"password\": {\"x\": 10, \"y\": 4}}",
+            "{\"password\": {\"type\": \"string\"}}",
+            "# password: your password",
+            "; password =",
+            "mypassword reset",
+            "password=Passwort",
+            "UI_servers_password = \"Kennwort\"",
+            "forgotPassword=Forgot it?",
+            "{\"wrongPassword\": \"That is wrong\"}",
+            "{\"password\": \"Contraseña\", \"a.password\": \"Mot de passe\"}",
+            "https://discord.com/api/webhooks/about",
+            "auth=none\ncookie=chocolate\nticket=ticket_gold_01",
         ] {
             assert!(!holds("a.ini", text.as_bytes()), "{text}");
         }
@@ -724,6 +1002,22 @@ mod tests {
             "<setting name=\"Password\" serializeAs=\"String\"><value>cat</value></setting>",
             "{\"name\":\"password\",\"value\":\"cat\"}",
             "\"Password\"=hex:63,61,74",
+            "rconpassword cat",
+            "exec x; rcon_password \"cat\"",
+            "rcon_password cat; exec x",
+            "passphrase: my cat",
+            "stream_password: cat",
+            "StreamPassword: cat",
+            "txtPassword: cat",
+            "confirm_password: cat",
+            "ui.server.password: cat",
+            "password: enclave",
+            "password: )cat",
+            "{\"password\": {\"value\": \"cat\"}}",
+            "{\"password\": {\"expires\": 1, \"value\": \"cat\"}}",
+            "#password: cat",
+            "; password: cat",
+            "password2: cat",
         ] {
             assert!(holds("a.cfg", text.as_bytes()), "{text}");
             let long = [text.as_bytes(), &vec![b'\n'; SMALL as usize]].concat();
@@ -736,7 +1030,55 @@ mod tests {
         assert!(holds("retroarch.cfg", &long));
         let long = [format!("password={TOKEN}").as_bytes(), &vec![b'\n'; SMALL as usize]].concat();
         assert!(holds("a.cfg", &long));
-        assert!(holds(".git/config", b"url = https://me:cat@code.example/x.git"));
+        for password in ["cat", "p%40ssw0rd", "p$ss*"] {
+            assert!(holds(".git/config", format!("url = https://me:{password}@code.example/x.git").as_bytes()));
+        }
+    }
+
+    /// A game's texts speak of passwords in every language.
+    #[test]
+    fn a_translation_isnt_a_password() {
+        for path in [
+            "Q/lang/de.json",
+            "Q/data/locales/fr/ui.yml",
+            "Q/strings.xml",
+            "Q/values-es/strings.xml",
+            "Q/messages_ru.properties",
+            "Q/ja.json",
+            "Q/pt-BR.ini",
+        ] {
+            assert!(has_texts(path) && !holds(path, b"{\"password\": \"Bitte eingeben\"}\npassword=Geheim"), "{path}");
+        }
+        for path in [
+            "Text Adventure/server.cfg",
+            "Lost in Translation/a.ini",
+            "Q/id.json",
+            "Q/it.ini",
+            "Q/no_steam.ini",
+            "Q/messages.cfg",
+            "Q/text.txt",
+            "de.json",
+        ] {
+            assert!(!has_texts(path), "{path}");
+        }
+        for path in ["Q/server.cfg", "Q/config/context.json", "Q/it_works/settings.json", "Q/user.config", "Q/de"] {
+            assert!(!has_texts(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn the_address_of_a_webhook_is_a_login() {
+        let key = "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5bC7dE9fG1hJ3kL5mN7pQ9rS1tU3v";
+        let text = format!("{{\"report\": \"https://discord.com/api/webhooks/123456789012345678/{key}\"}}");
+        assert!(holds("a.json", text.as_bytes()));
+    }
+
+    /// Chance puts letters together otherwise than a language does.
+    #[test]
+    fn a_long_login_may_be_all_letters() {
+        assert!(holds("a.ini", b"token=qzxkvbtrwpmsdhfgjlcnytrbvkxwqzpdmsfghtrw"));
+        // (A number in one place only.)
+        assert!(holds("a.ini", b"secret=JBSWY3DPEHPKXTQM") && holds("a.ini", b"token=kqzxwtr7bnmplvdc"));
     }
 
     /// Wherever the pieces of a large file end, and with nothing taken for the end of a name or a value.
@@ -762,7 +1104,7 @@ mod tests {
         let text = [vec![b' '; PIECE - 20], words.into_bytes(), vec![b' '; 50]].concat();
         assert!(!holds("a.ini", &text));
         let f = File::open("/dev/null").unwrap();
-        assert!(holds_one(&f, MOST + 1).unwrap(), "too large to be read");
+        assert!(holds_one(&f, MOST + 1, false).unwrap(), "too large to be read");
     }
 
     #[test]
@@ -779,6 +1121,8 @@ mod tests {
             ("a.key", &[0x30, 0x82, 4, 0xa4, 2, 1, 0, 2, 0x82]),
             ("a.pfx", &[0x30, 0x82, 9, 0xc1, 2, 1, 3, 0x30]),
             ("a.kdbx", &[3, 0xd9, 0xa2, 0x9a, 0x67]),
+            ("a.der", &[0x30, 0x77, 2, 1, 1, 4, 0x20, 1]),
+            ("b.der", &[0x30, 0x2e, 2, 1, 0, 0x30, 5, 6]),
         ] {
             assert!(holds(path, head), "{path}");
         }
@@ -805,6 +1149,8 @@ mod tests {
             "Q/.ssh/config",
             "Q/.gnupg/x",
             "Q/config/loginusers.vdf",
+            "Q/cookies.sqlite.bak",
+            "Q/id_rsa.1",
         ] {
             assert!(by_name(path), "{path}");
         }
@@ -815,7 +1161,11 @@ mod tests {
 
     #[test]
     fn the_engines_own_files_go() {
-        for path in ["Q/x_Data/Mono/etc/mono/2.0/machine.config", "etc/mono/4.5/web.config"] {
+        for path in [
+            "Q/x_Data/Mono/etc/mono/2.0/machine.config",
+            "etc/mono/4.5/web.config",
+            "Q/x_Data/StreamingAssets/EOS/EpicOnlineServicesConfig.json",
+        ] {
             assert!(!is_read(path, 10), "{path}");
         }
         for path in

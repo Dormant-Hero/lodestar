@@ -7,7 +7,7 @@ use crate::db::sharing::PairedPc;
 use crate::sharing::pair::{Side, clean_name};
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
 use crate::sharing_app::by_itself::{BY_ITSELF, KEEP, asks_first, by_itself_note, takes_note};
-use crate::sharing_app::games_page::{FORGET, GIVES, gives_note, unread_line};
+use crate::sharing_app::games_page::{FORGET, GIVES, GIVES_PC, GIVES_PC_NOTE, gives_note, unread_line};
 use crate::sharing_app::saves::{Answered, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
     BLOCKED, COPY, EXPERIMENTAL_NOTE, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
@@ -61,6 +61,8 @@ enum Do {
     ByItself(i64, bool),
     /// It may copy games from here, or not.
     Gives(i64, bool),
+    /// … PC games too.
+    GivesPc(i64, bool),
     Games(i64),
     /// A half copy of a PC that was removed goes.
     DropCopy(String),
@@ -335,6 +337,16 @@ fn games_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, pal: &Pal) -> Option<Do
     if switch_row(ui, GIVES, &gives_note(&pc.name), &mut on, pal) {
         act = Some(Do::Gives(pc.id, on));
     }
+    // (Nothing without the first.)
+    if pc.gives {
+        let mut on = pc.gives_pc;
+        let notes = [(GIVES_PC_NOTE.to_string(), pal.dim)];
+        row_tagged(ui, pal, GIVES_PC, Some(crate::saves::EXPERIMENTAL), &notes, |ui| {
+            if crate::ui::widgets::toggle_switch(ui, &mut on, 20.0, pal.accent).changed() {
+                act = Some(Do::GivesPc(pc.id, on));
+            }
+        });
+    }
     let last = st.sharing.given.lock().get(&pc.id).filter(|_| pc.gives).cloned();
     if let Some(last) = last {
         let title = format!("Last asked for: {} ({})", last.name, plural(last.files.len(), "file", "files"));
@@ -549,6 +561,7 @@ fn do_it(st: &mut AppState, p: &mut SharingPage, act: Option<Do>) -> bool {
         Some(Do::ByItself(pc, on)) => st.share_by_itself(pc, on),
         Some(Do::NewSaves(pc, get, always)) => st.answer_new_saves(&pc, get, always),
         Some(Do::Gives(pc, on)) => st.give_games_to(pc, on),
+        Some(Do::GivesPc(pc, on)) => st.give_pc_games_to(pc, on),
         Some(Do::Games(pc)) => p.games = Some(GamesPage::new(pc)),
         Some(Do::DropCopy(id)) => st.drop_copy(&id),
         Some(Do::ForgetCopy(id)) => st.forget_copy(&id),

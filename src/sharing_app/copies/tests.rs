@@ -14,7 +14,7 @@ fn two() -> (Two, GameId) {
     (t, quest)
 }
 
-fn copies(t: &Two) -> &Copies {
+pub(super) fn copies(t: &Two) -> &Copies {
     &t.lap.sharing.copies
 }
 
@@ -32,10 +32,10 @@ impl Two {
     }
 
     /// The player picks the game there, and looks at what would come.
-    fn pick(&mut self, game: GameId) {
+    pub(super) fn pick(&mut self, game: GameId) {
         let games = self.shelf().into_iter().filter(|s| s.told.id == game).collect();
         let desk = pc(&self.lap).id;
-        self.lap.look_into(desk, games, None);
+        self.lap.look_into(desk, games);
         assert!(self.until(|t| !copies(t).look.as_ref().unwrap().looking()));
     }
 
@@ -58,7 +58,7 @@ impl Two {
     }
 
     /// The laptop's Lodestar ends, and starts again.
-    fn restart(&mut self) {
+    pub(super) fn restart(&mut self) {
         self.lap.config.sharing.enabled = false;
         self.lap.sharing_switched();
         assert!(self.until(|t| copies(t).now.is_none()));
@@ -234,7 +234,7 @@ fn what_is_in_the_way_is_said_and_nothing_goes_by_itself() {
     t.lap.copy_games();
     let off = End::There(Not::No(No::Off));
     assert!(t.until(|t| copies(t).rows.first().is_some_and(|r| r.stands == Stands::Stuck(off.clone()))));
-    assert!(t.lap.copy_line(&copies(&t).rows[0]).0.starts_with("Desktop doesn't give its games to this PC."));
+    assert!(t.lap.copy_line(&copies(&t).rows[0]).0.starts_with("Desktop doesn't give this PC such games."));
     let copy = copies(&t).rows[0].id.clone();
     t.desk.give_games_to(lap, true);
     t.lap.copy_again(&copy, false);

@@ -27,7 +27,7 @@ fn is_a_store(s: Source) -> bool {
 }
 
 /// The program a game that was added by hand starts.
-fn program_of(g: &Game) -> Option<PathBuf> {
+pub(in crate::sharing_app) fn program_of(g: &Game) -> Option<PathBuf> {
     let launch = g.launch.as_ref()?;
     match program_key(launch)? {
         // (`/bin/bash /games/Quest/start.sh`: a script that isn't marked as a program is added so.)
@@ -41,10 +41,47 @@ fn program_of(g: &Game) -> Option<PathBuf> {
     }
 }
 
+/// The folder the player set for `g`. What Add Game notes is only where the program is, not the player's word.
+fn set_folder(g: &Game) -> Option<PathBuf> {
+    let by_hand = g.edits.folder_chosen || (g.source != Source::Manual && g.edits.install_dir.is_some());
+    g.install_dir.clone().filter(|d| by_hand && d.is_absolute())
+}
+
+/// Whether `g` is started with more than its program, as far as the library knows. (What a shell is given is the program.)
+fn has_options(g: &Game) -> bool {
+    let more = match &g.launch {
+        Some(LaunchSpec::Command { program, args, env, .. }) if g.source == Source::Manual => {
+            let shell = program_of(g).is_some_and(|p| p != Path::new(program));
+            !env.is_empty() || args.len() > usize::from(shell)
+        }
+        _ => false,
+    };
+    more || g.launch_override.as_ref().is_some_and(|o| !o.is_empty())
+        || g.source_launch_options.as_ref().is_some_and(|o| !o.trim().is_empty())
+}
+
+/// Whether this is Java itself, or a game's file for it.
+fn is_java(program: &Path) -> bool {
+    let name = program.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    ["java", "javaw", "java.exe", "javaw.exe"].contains(&name.as_str()) || name.ends_with(".jar")
+}
+
+/// `java -jar quest.jar`, also with Java in the game's own folder or a wrapper before it.
+fn by_java(g: &Game) -> bool {
+    match &g.launch {
+        Some(LaunchSpec::Command { program, args, .. }) => {
+            is_java(Path::new(program)) || args.iter().any(|a| a == "-jar")
+        }
+        _ => false,
+    }
+}
+
 /// What another PC is told of `g`: whether it can ask for its files. `allowed`: it may have PC games. (By the library
 /// alone: its folder is looked at when it asks.) None: it isn't one that is copied.
 pub(super) fn says(g: &Game, allowed: bool) -> Option<PcSays> {
+    let java = g.source == Source::Manual && by_java(g);
     let program = match g.source {
+        Source::Manual if java => None,
         Source::Lutris | Source::Faugus | Source::Bottles => None,
         Source::Manual => Some(program_of(g)?),
         _ => return None,
@@ -56,6 +93,7 @@ pub(super) fn says(g: &Game, allowed: bool) -> Option<PcSays> {
     Some(match () {
         _ if g.emu.is_some() => return None,
         _ if !allowed => PcSays::Not(No::Off),
+        _ if java => PcSays::Not(No::Java),
         _ if within("steamapps") => PcSays::Not(No::FolderStore),
         _ if within("drive_c") => PcSays::Not(No::FolderPrefix),
         _ => PcSays::Ask,
@@ -69,6 +107,8 @@ struct Look {
     name: String,
     /// Of a game added by hand.
     program: Option<PathBuf>,
+    /// It is started with options.
+    options: bool,
     /// The folder the player set.
     set: Option<PathBuf>,
     install_dir: Option<PathBuf>,
@@ -91,7 +131,8 @@ impl AppState {
             source_id: g.source_id.clone(),
             name: g.display_name().to_string(),
             program: program_of(g).filter(|_| g.source == Source::Manual),
-            set: g.edits.install_dir.clone(),
+            options: has_options(g),
+            set: set_folder(g),
             install_dir: g.install_dir.clone(),
             others: others(&self.library.games, g),
             info,
@@ -128,16 +169,21 @@ fn others(games: &[Game], g: &Game) -> Vec<Other> {
 impl Look {
     fn files(&self) -> Result<Given, Cant> {
         let env = self.saves.env();
-        let (program, known) = self.start(&env.lutris).map_err(Cant::Unfit)?;
+        let (program, known, args) = self.start(&env.lutris).map_err(Cant::Unfit)?;
+        if is_java(&program) {
+            return Err(Cant::Java);
+        }
         let saves = its_saves(&self.saves, &env, &self.info);
         let around = Around { home: self.scan.home.clone(), never: saves.never, others: self.others.clone() };
         let kind = program_at(&program).map(|(kind, _)| kind);
         let kind = kind.or_else(|| is_a_script(&program).then_some(ProgramKind::Script));
+        // (`python3 /games/Quest/main.py`: no folder that is set makes a program of it.)
+        if kind.is_none() && program.is_file() {
+            return Err(Cant::Another);
+        }
         let alone = || around.file_of(&program).map(|program| (None, program));
         let folder = || around.folder_of(&self.name, &program, &known).map(|its| (Some(its.dir), its.program));
         let found = match (kind, &known) {
-            // (Gone, or something else that is no program.)
-            (None, _) if program.is_file() => Err(Unfit::Unclear),
             // An AppImage has all it needs in it, and lies in a folder with others.
             (Some(ProgramKind::AppImage), Known::Nothing) => alone(),
             (Some(ProgramKind::AppImage), Known::Launcher(_)) => folder().or_else(|_| alone()),
@@ -157,12 +203,14 @@ impl Look {
             files
         };
         let (saves, maybe_saves) = (its(saves.sure), its(saves.maybe));
-        PcGame { dir, program, saves, maybe_saves, ours }.files()
+        let mut given = PcGame { dir, program, saves, maybe_saves, ours }.files()?;
+        given.options = args || self.options;
+        Ok(given)
     }
 
-    /// What starts the game, and what is known of its folder.
-    fn start(&self, installs: &[lutris::Install]) -> Result<(PathBuf, Known), Unfit> {
-        let mut known = Known::Nothing;
+    /// What starts the game, what is known of its folder, and whether its launcher's own notes have arguments.
+    fn start(&self, installs: &[lutris::Install]) -> Result<(PathBuf, Known, bool), Unfit> {
+        let (mut known, mut args) = (Known::Nothing, false);
         let program = match self.source {
             Source::Manual => self.program.clone(),
             Source::Faugus => faugus::program_of(&self.scan, &self.source_id),
@@ -182,7 +230,7 @@ impl Look {
                 if !["", "wine", "linux"].contains(&game.runner.as_str()) {
                     return Err(Unfit::Unclear);
                 }
-                known = Known::Launcher(game.folders);
+                (known, args) = (Known::Launcher(game.folders), game.args);
                 game.exe
             }
             _ => None,
@@ -190,7 +238,7 @@ impl Look {
         if let Some(set) = &self.set {
             known = Known::Set(set.clone());
         }
-        Ok((program.ok_or(Unfit::Unclear)?, known))
+        Ok((program.ok_or(Unfit::Unclear)?, known, args))
     }
 }
 

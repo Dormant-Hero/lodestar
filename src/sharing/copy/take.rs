@@ -60,6 +60,8 @@ pub enum Stop {
     NoLinks,
     /// … or nothing on it can be started.
     NoPrograms,
+    /// It is a Windows game: those aren't copied yet.
+    Windows,
     /// Linux is too old to keep the copy in its folder.
     OldLinux,
     /// The folder it goes into isn't there: a drive that isn't plugged in.
@@ -162,8 +164,8 @@ fn room(into: &Path, need: u64) -> Result<(), Stop> {
 }
 
 /// Whether a game could be copied, as far as the list the other PC told of says.
-pub fn could_be(entries: &[Entry], main: &str) -> Result<(), Stop> {
-    checked(entries.to_vec(), main, true).map(drop)
+pub fn could_be(entries: &[Entry], main: &str, rom: bool) -> Result<(), Stop> {
+    checked(entries.to_vec(), main, rom).map(drop)
 }
 
 fn checked(entries: Vec<Entry>, main: &str, rom: bool) -> Result<List, Stop> {

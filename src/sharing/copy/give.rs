@@ -33,6 +33,10 @@ pub struct Given {
     pub kept: Vec<Kept>,
     /// Files that go, but may be saves.
     pub maybe_saves: Vec<String>,
+    /// The processor a PC game's program is made for ([`crate::addgame::made_for`]).
+    pub made_for: Option<String>,
+    /// It is started with options here. They aren't told: a password may be among them.
+    pub options: bool,
     /// A PC game's folder: its files are only opened in there.
     pub(in crate::sharing) base: Option<PathBuf>,
 }
@@ -79,6 +83,10 @@ pub enum Cant {
     Installed,
     /// A PC game whose folder isn't to be copied.
     Unfit(Unfit),
+    /// Java runs it.
+    Java,
+    /// Another program runs it, which isn't a part of the game.
+    Another,
     /// What Lodestar itself changed in its folder can't be told.
     Failed,
 }
@@ -115,7 +123,21 @@ pub(super) fn time(m: &Metadata) -> i64 {
 }
 
 /// Folders emulators install games in: what is there belongs to that PC and its account.
-pub(super) const INSTALLED: &[&str] = &["dev_hdd0", "dev_flash", "ux0", "ur0", "nand", "mlc01", "mlc"];
+pub(super) const INSTALLED: &[&str] = &[
+    "dev_hdd0",
+    "dev_flash",
+    "dev_flash2",
+    "dev_flash3",
+    "ux0",
+    "ur0",
+    "vs0",
+    "os0",
+    "sa0",
+    "pd0",
+    "nand",
+    "mlc01",
+    "mlc",
+];
 /// … and those that hold what never leaves.
 const PRIVATE_FOLDERS: &[&str] = &["bios", "firmware", "keys", "licenses", "license", "exdata"];
 
@@ -455,7 +477,7 @@ impl Reader {
             }
             if self.given.base.is_some()
                 && logins::is_read(&e.path, whole)
-                && logins::holds_one(&opened, whole).unwrap_or(true)
+                && logins::holds_one(&opened, whole, logins::has_texts(&e.path)).unwrap_or(true)
             {
                 return Err(NoPiece::Changed);
             }

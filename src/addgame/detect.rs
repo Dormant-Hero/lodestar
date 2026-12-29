@@ -81,6 +81,21 @@ pub(crate) fn is_a_script(path: &Path) -> bool {
     head(path, 256).is_ok_and(|bytes| matches!(sniff(path, &bytes), Some(ProgramKind::Script)))
 }
 
+/// The processor a Linux program is made for, as [`std::env::consts::ARCH`] calls it. None: it is no such program (a
+/// script, a Windows one), or for one that isn't known here.
+pub(crate) fn made_for(path: &Path) -> Option<&'static str> {
+    let b = head(path, 20).ok().filter(|b| b.len() == 20 && b.starts_with(b"\x7fELF"))?;
+    let machine = if b[5] == 2 { u16::from_be_bytes([b[18], b[19]]) } else { u16::from_le_bytes([b[18], b[19]]) };
+    Some(match machine {
+        3 => "x86",
+        40 => "arm",
+        62 => "x86_64",
+        183 => "aarch64",
+        243 => "riscv64",
+        _ => return None,
+    })
+}
+
 /// Is this ELF file a shared library (`libfoo.so.1`) rather than a program? Both PIE programs
 /// and libraries have the type ET_DYN, so it goes by the program headers: a program names its
 /// loader (PT_INTERP), and a static PIE program, which has none, sets DF_1_PIE in its dynamic

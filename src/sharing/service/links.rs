@@ -150,6 +150,11 @@ pub(super) enum Answer {
         /// So many names of these three didn't fit.
         #[serde(default)]
         unnamed: usize,
+        /// The processor a PC game's program is made for, and whether it is started with options there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        made_for: Option<String>,
+        #[serde(default)]
+        options: bool,
         more: bool,
     },
     /// The bytes come next, as many as were asked for.

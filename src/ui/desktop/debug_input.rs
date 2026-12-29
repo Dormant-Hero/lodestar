@@ -533,7 +533,7 @@ impl DesktopUi {
             // settings-games-on[:copies]: the games of the first paired PC, with made-up copies under way.
             let Some(pc) = st.sharing.pcs.first().map(|p| p.id) else { return true };
             if rest == ":copies" {
-                crate::sharing_app::copies::pretend(&mut st.sharing.copies, pc);
+                crate::sharing_app::copies::pretend(st, pc);
             }
             self.push(Action::GamesOn(pc));
         } else if let Some(rest) = what.strip_prefix("settings-emulation-") {

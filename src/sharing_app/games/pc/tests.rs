@@ -63,6 +63,37 @@ fn paths(l: &Listed) -> Vec<&str> {
     l.entries.iter().map(|e| e.path.as_str()).collect()
 }
 
+/// Add Game notes the program's folder as the game's. That isn't the player's word.
+#[test]
+fn a_folder_add_game_noted_is_not_taken_for_the_players_choice() {
+    let mut t = both_allowed();
+    let add = |t: &mut Two, name: &str, program: &str| {
+        let p = put(&t.desk, program, ELF);
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        let info = crate::addgame::detect_program_in(&t.desk.scan_ctx_here(), &p).unwrap();
+        assert_eq!(info.install_dir.as_deref(), p.parent());
+        let new = crate::edit_app::NewGame {
+            name: name.into(),
+            launch: info.launch,
+            install_dir: info.install_dir,
+            ..Default::default()
+        };
+        t.desk.add_game(new).unwrap()
+    };
+    put(&t.desk, "Kram/letter.txt", b"mine");
+    let stray = add(&mut t, "Tin Robots", "Kram/start");
+    assert_eq!(asked(&mut t, stray), Err(Not::No(No::FolderUnclear)));
+    put(&t.desk, "Games/Quest/data/a.pak", b"a.pak");
+    let quest = add(&mut t, "Quest", "Games/Quest/bin/x64/quest");
+    let got = asked(&mut t, quest).unwrap();
+    assert!(paths(&got).contains(&"Quest/data/a.pak"), "{:?}", paths(&got));
+    // In Edit the player says that this very folder is it.
+    let mut edits = t.desk.library.get(stray).unwrap().edits.clone();
+    edits.folder_chosen = true;
+    t.desk.set_edits(stray, edits);
+    assert!(paths(&asked(&mut t, stray).unwrap()).contains(&"Kram/letter.txt"));
+}
+
 #[test]
 fn a_pc_game_goes_only_by_the_second_permission() {
     let mut t = Two::new(GAMES, GAMES);
@@ -105,14 +136,14 @@ fn the_folder_a_game_is_in_decides() {
         ("Second", "Games/Two/second", No::FolderShared),
         ("In Steam", "lib/steamapps/common/X/x", No::FolderStore),
         ("In Wine", "wine/drive_c/X/x", No::FolderPrefix),
-        ("With Wine", "Games/W/x", No::FolderPrefix),
+        ("With Wine", "Games/With Wine/x", No::FolderPrefix),
         ("Of GOG", "Games/G/x", No::FolderStore),
     ] {
         let g = by_hand(&mut t.desk, name, program);
         if name == "First" {
             by_hand(&mut t.desk, "Second", "Games/Two/second");
         }
-        put(&t.desk, "Games/W/prefix/drive_c/x", b"x");
+        put(&t.desk, "Games/With Wine/prefix/drive_c/x", b"x");
         let gog = t.desk.paths.home.join("Games/G");
         game(&mut t.desk, Source::Gog, "123", "Its shop's", LaunchSpec::Url("heroic://x".into()), &gog);
         assert_eq!(asked(&mut t, g), Err(Not::No(no)), "{name}");
@@ -122,11 +153,11 @@ fn the_folder_a_game_is_in_decides() {
     put(&t.desk, "Games/Set/a.pak", b"x");
     let set = |t: &mut Two, dir: &str| {
         let dir = t.desk.paths.home.join(dir);
-        let edits = crate::model::UserEdits { install_dir: Some(dir), ..Default::default() };
+        let edits = crate::model::UserEdits { install_dir: Some(dir), folder_chosen: true, ..Default::default() };
         t.desk.db.set_edits(g, &edits).unwrap();
         t.desk.reload_library();
     };
-    set(&mut t, "Games/W");
+    set(&mut t, "Games/With Wine");
     assert_eq!(asked(&mut t, g), Err(Not::No(No::FolderUnclear)));
     set(&mut t, "Games/Set");
     assert_eq!(paths(&asked(&mut t, g).unwrap()), ["Set/a.pak", "Set/Client/set"]);
@@ -140,17 +171,20 @@ fn the_folder_a_game_is_in_decides() {
 #[test]
 fn launchers_games_are_found_by_their_own_files() {
     let mut t = both_allowed();
-    let exe = put(&t.desk, "Games/F/bin/x64/f.exe", b"MZ");
-    put(&t.desk, "Games/F/f.pak", b"x");
+    let exe = put(&t.desk, "Games/Red Lantern/bin/x64/f.exe", b"MZ");
+    put(&t.desk, "Games/Red Lantern/f.pak", b"x");
     let list = serde_json::json!([{"gameid": "f", "title": "F", "path": exe, "prefix": "", "runner": ""}]);
     put(&t.desk, ".local/share/faugus-launcher/games.json", list.to_string().as_bytes());
     let faugus = command(Path::new("faugus-launcher"), &["--game", "f"]);
-    let f = game(&mut t.desk, Source::Faugus, "f", "Of Faugus", faugus, exe.parent().unwrap());
+    let f = game(&mut t.desk, Source::Faugus, "f", "Red Lantern", faugus, exe.parent().unwrap());
     let l = asked(&mut t, f).unwrap();
-    assert_eq!((paths(&l), l.main.as_str()), (vec!["F/f.pak", "F/bin/x64/f.exe"], "F/bin/x64/f.exe"));
+    assert_eq!(
+        (paths(&l), l.main.as_str()),
+        (vec!["Red Lantern/f.pak", "Red Lantern/bin/x64/f.exe"], "Red Lantern/bin/x64/f.exe")
+    );
 
-    let exe = put(&t.desk, "Games/L/Client/l", ELF);
-    put(&t.desk, "Games/L/l.pak", b"x");
+    let exe = put(&t.desk, "Games/Blue Lantern/Client/l", ELF);
+    put(&t.desk, "Games/Blue Lantern/l.pak", b"x");
     let db = put(&t.desk, ".local/share/lutris/pga.db", b"");
     fs::remove_file(&db).unwrap();
     let c = rusqlite::Connection::open(&db).unwrap();
@@ -159,17 +193,21 @@ fn launchers_games_are_found_by_their_own_files() {
             service TEXT, service_id TEXT)",
     )
     .unwrap();
-    let dir = t.desk.paths.home.join("Games/L");
+    let dir = t.desk.paths.home.join("Games/Blue Lantern");
     for (id, runner, service) in [(1, "linux", ""), (2, "linux", "egs"), (3, "dosbox", "")] {
         let row = "INSERT INTO games VALUES (?1, 'L', 'l', ?2, 'l-1', ?3, ?4, '5')";
         c.execute(row, rusqlite::params![id, dir.to_str().unwrap(), runner, service]).unwrap();
     }
-    let yml = format!("game:\n  exe: {}\n", exe.display());
+    let yml = format!("game:\n  exe: {}\n  args: -window\n", exe.display());
     put(&t.desk, ".local/share/lutris/games/l-1.yml", yml.as_bytes());
     let url = |id: i64| LaunchSpec::Url(format!("lutris:rungameid/{id}"));
-    let l1 = game(&mut t.desk, Source::Lutris, "1", "Of Lutris", url(1), &dir);
+    let l1 = game(&mut t.desk, Source::Lutris, "1", "Blue Lantern", url(1), &dir);
     let l = asked(&mut t, l1).unwrap();
-    assert_eq!((paths(&l), l.main.as_str()), (vec!["L/l.pak", "L/Client/l"], "L/Client/l"));
+    assert_eq!(
+        (paths(&l), l.main.as_str()),
+        (vec!["Blue Lantern/l.pak", "Blue Lantern/Client/l"], "Blue Lantern/Client/l")
+    );
+    assert!(l.options);
     for (id, no) in [("2", No::FolderStore), ("3", No::FolderUnclear), ("9", No::FolderUnclear)] {
         let g = game(&mut t.desk, Source::Lutris, id, &format!("Lutris {id}"), url(id.parse().unwrap()), &dir);
         assert_eq!(asked(&mut t, g), Err(Not::No(no)), "{id}");
@@ -191,21 +229,21 @@ fn saves_and_what_lodestar_changed_stay() {
     let list = Data { games: vec![entry], ..Default::default() };
     let at = manifest::dir(&t.desk.paths.cache_dir).join("manifest.json");
     fs::write(at, serde_json::to_vec(&list).unwrap()).unwrap();
-    let quest = by_hand(&mut t.desk, GAMES[0].1, "Games/Q/quest");
-    put(&t.desk, "Games/Q/saves/1.sav", b"progress");
-    put(&t.desk, "Games/Q/net.ini", b"token=a8f3Kd93jfLs02mXq7Zt");
+    let quest = by_hand(&mut t.desk, GAMES[0].1, "Games/Quest/quest");
+    put(&t.desk, "Games/Quest/saves/1.sav", b"progress");
+    put(&t.desk, "Games/Quest/net.ini", b"token=a8f3Kd93jfLs02mXq7Zt");
     let l = asked(&mut t, quest).unwrap();
-    assert_eq!(paths(&l), ["Q/quest", "Q/saves"], "the folder is there, and empty");
+    assert_eq!(paths(&l), ["Quest/quest", "Quest/saves"], "the folder is there, and empty");
     let kept: Vec<_> = l.kept.iter().map(|k| (k.path.as_str(), k.why)).collect();
-    assert_eq!(kept, [("Q/net.ini", Why::Login), ("Q/saves/1.sav", Why::Save)]);
+    assert_eq!(kept, [("Quest/net.ini", Why::Login), ("Quest/saves/1.sav", Why::Save)]);
 }
 
 /// Bottles only knows the folder the program is in.
 #[test]
 fn a_game_of_bottles_goes_whole() {
     let mut t = both_allowed();
-    let exe = put(&t.desk, "Games/B/bin/x64/b.exe", b"MZ");
-    put(&t.desk, "Games/B/b.pak", b"x");
+    let exe = put(&t.desk, "Games/Old Lantern/bin/x64/b.exe", b"MZ");
+    put(&t.desk, "Games/Old Lantern/b.pak", b"x");
     let at = ".local/share/bottles";
     put(
         &t.desk,
@@ -215,21 +253,71 @@ fn a_game_of_bottles_goes_whole() {
     let bottle = format!("External_Programs:\n  b1:\n    id: b1\n    name: B\n    path: {}\n", exe.display());
     put(&t.desk, &format!("{at}/bottles/Games/bottle.yml"), bottle.as_bytes());
     let launch = command(Path::new("bottles-cli"), &["run"]);
-    let b = game(&mut t.desk, Source::Bottles, "abc", "Of Bottles", launch, exe.parent().unwrap());
+    let b = game(&mut t.desk, Source::Bottles, "abc", "Old Lantern", launch, exe.parent().unwrap());
     let l = asked(&mut t, b).unwrap();
-    assert_eq!((paths(&l), l.main.as_str()), (vec!["B/b.pak", "B/bin/x64/b.exe"], "B/bin/x64/b.exe"));
+    assert_eq!(
+        (paths(&l), l.main.as_str()),
+        (vec!["Old Lantern/b.pak", "Old Lantern/bin/x64/b.exe"], "Old Lantern/bin/x64/b.exe")
+    );
 }
 
 /// Add Game keeps a script that isn't marked as a program with the shell in front.
 #[test]
 fn a_script_is_whats_after_the_shell() {
     let mut t = both_allowed();
-    let script = put(&t.desk, "Games/S/start.sh", b"#!/bin/sh\n");
+    let script = put(&t.desk, "Games/Script/start.sh", b"#!/bin/sh\n");
     let shell = command(Path::new("/bin/bash"), &[script.to_str().unwrap()]);
     let s = game(&mut t.desk, Source::Manual, "s", "Script", shell, script.parent().unwrap());
     let l = asked(&mut t, s).unwrap();
-    assert_eq!((paths(&l), l.main.as_str()), (vec!["S/start.sh"], "S/start.sh"));
+    assert_eq!((paths(&l), l.main.as_str()), (vec!["Script/start.sh"], "Script/start.sh"));
+    assert_eq!((l.options, l.made_for), (false, None));
     assert!(matches!(l.entries[0].what, What::File { program: true, .. }));
+}
+
+/// The other PC hears that there are start options, and not one letter of them.
+#[test]
+fn start_options_are_only_said_to_be_there() {
+    let mut t = both_allowed();
+    let elf = |machine: u8| [b"\x7fELF\x02\x01\x01".to_vec(), vec![0; 11], vec![machine, 0]].concat();
+    let g = by_hand(&mut t.desk, "Quest by hand", "Games/Quest/quest");
+    let program = put(&t.desk, "Games/Quest/quest", &elf(183));
+    let l = asked(&mut t, g).unwrap();
+    assert_eq!((l.options, l.made_for.as_deref()), (false, Some("aarch64")));
+    let over = crate::model::LaunchOverride { options: "SECRET=hunter2 %command%".into(), ..Default::default() };
+    t.desk.db.set_launch_override(g, Some(&over)).unwrap();
+    t.desk.reload_library();
+    let l = asked(&mut t, g).unwrap();
+    assert!(l.options && !format!("{l:?}").contains("hunter2"));
+    let with = command(&program, &["-login", "hunter2"]);
+    let g = game(&mut t.desk, Source::Manual, "other", "Quest with arguments", with, program.parent().unwrap());
+    t.desk.db.delete(id(&t.desk, "Quest by hand")).unwrap();
+    t.desk.reload_library();
+    let l = asked(&mut t, g).unwrap();
+    assert!(l.options && !format!("{l:?}").contains("hunter2"));
+}
+
+/// Starting them on another PC takes more than their files, so they say so instead of "it isn't clear".
+#[test]
+fn java_games_have_a_reason_of_their_own() {
+    let mut t = both_allowed();
+    let jar = put(&t.desk, "Games/J/quest.jar", b"PK");
+    let own = put(&t.desk, "Games/J/jre/bin/java", ELF);
+    let (dir, jar) = (jar.parent().unwrap().to_path_buf(), jar.to_str().unwrap().to_string());
+    for (name, program, args) in [
+        ("Java", "/usr/bin/java", vec!["-Xmx2G", "-jar", &jar]),
+        ("By its name", "java", vec!["-jar", &jar]),
+        ("Its own", own.to_str().unwrap(), vec!["-cp", &jar, "Main"]),
+        ("With a wrapper", "gamemoderun", vec!["java", "-jar", &jar]),
+        ("The file itself", &jar, vec![]),
+    ] {
+        let g = game(&mut t.desk, Source::Manual, name, name, command(Path::new(program), &args), &dir);
+        assert_eq!(told(&mut t, g), Some(PcSays::Not(No::Java)), "{name}");
+        assert_eq!(asked(&mut t, g), Err(Not::No(No::Java)), "{name}");
+    }
+    let lap = pc(&t.desk).id;
+    t.desk.give_pc_games_to(lap, false);
+    let g = id(&t.desk, "Java");
+    assert_eq!(told(&mut t, g), Some(PcSays::Not(No::Off)));
 }
 
 /// An AppImage lies in a folder with others, and is all there is of the game.
@@ -255,4 +343,17 @@ fn an_older_lodestar_shows_none() {
     let new = crate::sharing::games::Shown { pc: Some(PcSays::Not(No::FolderStore)), ..shown };
     let text = serde_json::to_string(&new).unwrap();
     assert_eq!(serde_json::from_str::<crate::sharing::games::Shown>(&text).unwrap(), new);
+}
+
+/// Python isn't copied, and to say "set its folder" would lead nowhere.
+#[test]
+fn a_game_another_program_runs_says_so() {
+    let mut t = both_allowed();
+    let main = put(&t.desk, "Games/Snake/main.py", b"import snake\n");
+    let launch = command(Path::new("/usr/bin/python3"), &[main.to_str().unwrap()]);
+    let g = game(&mut t.desk, Source::Manual, "snake", "Snake", launch, main.parent().unwrap());
+    assert_eq!(asked(&mut t, g), Err(Not::No(No::Another)));
+    // One that says itself what runs it is a script like any other.
+    fs::write(&main, b"#!/usr/bin/env python3\nimport snake\n").unwrap();
+    assert_eq!(asked(&mut t, g).map(|l| l.main).as_deref(), Ok("Snake/main.py"));
 }

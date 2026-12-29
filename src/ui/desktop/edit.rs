@@ -126,6 +126,8 @@ pub(crate) struct EditDlg {
     hide_auto_links: bool,
     // Installation
     install_dir: Field,
+    /// The player typed or chose it, be it the one that was there.
+    folder_chosen: bool,
     installed: BoolField,
     /// Every launcher that has the game installed, when several have (Starts with).
     installs: Vec<Install>,
@@ -305,6 +307,7 @@ impl EditDlg {
             links: e.links.clone(),
             auto_links: g.auto_links(),
             hide_auto_links: e.hide_auto_links,
+            folder_chosen: e.folder_chosen,
             install_dir: Field::new(
                 e.install_dir.as_ref().map(|p| p.display().to_string()),
                 if e.install_dir.is_some() {
@@ -599,6 +602,7 @@ impl EditDlg {
         e.notes = self.notes.trim_end().to_string();
         // Game options (HDR, Gamescope …) are edited in Launch options only: kept as they are.
         e.install_dir = self.install_dir.value().map(PathBuf::from);
+        e.folder_chosen = self.folder_chosen;
         e.installed = self.installed.over.then_some(self.installed.val);
         e.launch_via.clone_from(&self.launch_via);
         // (Not the rest of it: the game may have started since this was opened.)
@@ -914,6 +918,7 @@ impl EditDlg {
             PickFor::InstallDir => {
                 self.install_dir.text = text;
                 self.install_dir.touched();
+                self.folder_chosen = true;
             }
             PickFor::Manual => {
                 self.manual.text = text;
@@ -1136,6 +1141,9 @@ mod tests {
         // A folder of the user's own stays whatever starts the game.
         d.install_dir.text = "/mine".into();
         d.install_dir.touched();
+        assert!(!d.build_edits(&g.edits).folder_chosen);
+        d.folder_chosen = true;
+        assert!(d.build_edits(&g.edits).folder_chosen);
         d.pick_launcher(Some(1));
         let e = d.build_edits(&g.edits);
         assert_eq!(

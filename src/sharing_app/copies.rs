@@ -9,7 +9,7 @@ use super::games_page::{Listing, needs};
 use super::saves::Which;
 use crate::app::AppState;
 use crate::config::RomFolder;
-use crate::db::sharing::PairedPc;
+use crate::db::sharing::{Copying, PairedPc};
 use crate::emulation::platforms;
 use crate::model::{GameId, now_unix};
 use crate::romm::download::{Target, console_folder_name, covered, pick_target};
@@ -65,6 +65,8 @@ pub struct Plan {
 #[derive(Clone, Debug)]
 pub struct Found {
     pub listed: Listed,
+    /// A PC game, in a folder of its own.
+    pub pc: bool,
     pub into: PathBuf,
     /// Room there, when that can be told.
     pub free: Option<u64>,
@@ -88,6 +90,8 @@ impl Found {
 pub struct Look {
     pub pc: i64,
     games: Vec<Shown>,
+    /// The folders the player chose instead: for ROMs, and for PC games.
+    roots: (Option<PathBuf>, Option<PathBuf>),
     coming: Option<Receiver<Vec<Plan>>>,
     stop: Arc<AtomicBool>,
     pub plans: Vec<Plan>,
@@ -151,8 +155,37 @@ pub struct Done {
     pub game: GameId,
     pub name: String,
     pub main: PathBuf,
+    /// The folder it was copied into.
+    into: PathBuf,
+    copy: String,
     /// The player asked for its saves.
     pub saves: bool,
+    pub start: Start,
+}
+
+impl Done {
+    /// The folder of a PC game.
+    pub fn dir(&self) -> PathBuf {
+        let main = self.main.strip_prefix(&self.into).unwrap_or(&self.main);
+        self.into.join(main.iter().next().unwrap_or_default())
+    }
+
+    /// One of its programs, as it is called in there.
+    pub fn within(&self, program: &Path) -> String {
+        let dir = self.dir();
+        fit_to_show(&program.strip_prefix(&dir).unwrap_or(program).to_string_lossy())
+    }
+}
+
+/// How a game that was copied is started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// By its emulator: the next scan finds it.
+    Rom,
+    /// A PC game that is in the library.
+    Here(GameId),
+    /// One of these programs, as far as Lodestar can tell. (None: the player adds it with Add Game.)
+    Which(Vec<PathBuf>),
 }
 
 /// A half copy of a PC that isn't paired any more.
@@ -232,6 +265,8 @@ pub struct Copies {
     pub look: Option<Look>,
     pub done: Vec<Done>,
     pub failed: Vec<Failed>,
+    /// PC games that are here, and get into the library.
+    adding: Vec<pc::Adding>,
     /// Copied games whose saves the player wants, and the PCs they were asked for: [`AppState::saves_line`].
     saves_of: Vec<(i64, GameId)>,
     saves_asked: HashSet<i64>,
@@ -273,6 +308,11 @@ impl Copies {
         matches!(self.shelves.get(&pc), Some(Shelf::Here(_)))
     }
 
+    /// It is here, and gets into the library.
+    pub(super) fn is_adding(&self, pc: i64, game: GameId) -> bool {
+        self.adding.iter().any(|a| (a.about.pc, a.about.game) == (pc, game))
+    }
+
     pub fn beginning(&self) -> bool {
         self.beginning.is_some()
     }
@@ -280,7 +320,9 @@ impl Copies {
 
 /// Screenshot runs (`LODESTAR_DESKTOP_OPEN=settings-games-on:copies`): made-up copies from the PC `pc`, one of each kind.
 /// None of them is on the drive. (Once that PC's games are known, a copy belongs to the game of that name.)
-pub(crate) fn pretend(c: &mut Copies, pc: i64) {
+pub(crate) fn pretend(st: &mut AppState, pc: i64) {
+    let here = st.library.games.first().map_or(0, |g| g.id);
+    let c = &mut st.sharing.copies;
     let there = match c.shelves.get(&pc) {
         Some(Shelf::Here(games)) => games.clone(),
         _ => vec![],
@@ -305,8 +347,28 @@ pub(crate) fn pretend(c: &mut Copies, pc: i64) {
     let control = Control::default();
     control.at((280 << 20, 650 << 20));
     c.now = Some(Running { id: c.rows[0].id.clone(), control, ended });
-    let main = PathBuf::from("/home/you/ROMs/gba/Little Island (Europe).gba");
-    c.done = vec![Done { pc, game: -9, name: "Little Island".into(), main, saves: false }];
+    let done = |n: GameId, name: &str, into: &str, main: &str, start: Start| Done {
+        pc,
+        game: -n,
+        name: name.into(),
+        main: Path::new(into).join(main),
+        into: into.into(),
+        copy: format!("made-up-{n}"),
+        saves: false,
+        start,
+    };
+    let dir = "/home/you/Games/Paper Maze";
+    c.done = vec![
+        done(9, "Little Island", "/home/you/ROMs/gba", "Little Island (Europe).gba", Start::Rom),
+        done(10, "Lantern Hill", "/home/you/Games", "Lantern Hill/bin/lantern-hill", Start::Here(here)),
+        done(
+            11,
+            "Paper Maze",
+            "/home/you/Games",
+            "Paper Maze/maze.desktop",
+            Start::Which(["maze", "tools/editor"].map(|p| Path::new(dir).join(p)).to_vec()),
+        ),
+    ];
 }
 
 /// Something that takes a while, on a thread of its own; `wake` when it is done.
@@ -331,7 +393,7 @@ fn came<T>(rx: &Receiver<T>) -> Option<Option<T>> {
 }
 
 impl AppState {
-    fn scan_ctx_here(&self) -> ScanContext {
+    pub(super) fn scan_ctx_here(&self) -> ScanContext {
         let mut ctx = ScanContext::from_config(&self.config);
         ctx.home = self.paths.home.clone();
         ctx
@@ -355,21 +417,40 @@ impl AppState {
         matches(&theirs, &here)
     }
 
-    /// The player picked `games` of the PC `pc`: find out what each consists of and where it goes. `root`: the folder
-    /// for ROMs the player wants them in.
-    pub(crate) fn look_into(&mut self, pc: i64, games: Vec<Shown>, root: Option<PathBuf>) {
+    /// Which games of the PC `pc` are known to be which here: the player said so, or copied them from there.
+    pub(super) fn paired_here(&self, pc: i64) -> HashMap<GameId, GameId> {
+        let known = self.db.shared_games(pc).unwrap_or_default();
+        if known.is_empty() {
+            return HashMap::new();
+        }
+        let installed = self.library.games.iter().filter(|g| g.installed);
+        let here: HashMap<_, _> = installed
+            .filter_map(|g| Some((self.save_ref(g.id)?, g.id)))
+            .map(|(r, id)| ((r.key(), r.name), id))
+            .collect();
+        known.into_iter().filter_map(|s| Some((s.theirs?, *here.get(&(s.game, s.name))?))).collect()
+    }
+
+    /// The player picked `games` of the PC `pc`: find out what each consists of and where it goes.
+    pub(crate) fn look_into(&mut self, pc: i64, games: Vec<Shown>) {
+        self.look_anew(pc, games, (None, None));
+    }
+
+    fn look_anew(&mut self, pc: i64, games: Vec<Shown>, roots: (Option<PathBuf>, Option<PathBuf>)) {
         let stop = Arc::new(AtomicBool::new(false));
         let Some(asker) = self.asker(pc) else {
             let not = |game: &Shown| Plan { game: game.clone(), found: Err(End::There(Not::Connected)) };
             let plans = games.iter().map(not).collect();
-            self.sharing.copies.look = Some(Look { pc, games, coming: None, stop, plans });
+            self.sharing.copies.look = Some(Look { pc, games, roots, coming: None, stop, plans });
             return;
         };
-        let (ctx, wanted, chosen, stopped) = (self.scan_ctx_here(), games.clone(), root, stop.clone());
+        let (ctx, wanted, chosen, stopped) = (self.scan_ctx_here(), games.clone(), roots.0.clone(), stop.clone());
+        let for_pc_games = roots.1.clone().unwrap_or_else(|| self.pc_games_folder());
         let coming = aside(self.ctx(), move || {
             let roots = collect(&ctx, &Env::real(&ctx));
             let plan = |game: Shown| {
-                let found = find(&asker, &game, &stopped).map(|(listed, console)| {
+                let found = find(&asker, &game, &stopped).and_then(|(listed, console)| {
+                    let Some(console) = console else { return pc::found(listed, &for_pc_games) };
                     // (What the player chose goes first, as a folder for ROMs like any other.)
                     let mine = chosen.iter().map(|p| RomFolder { path: p.clone(), ..Default::default() });
                     let mine: Vec<_> = mine.map(|f| configured("", &f)).collect();
@@ -379,20 +460,27 @@ impl AppState {
                         Target::Ask { suggest } => suggest.join(console_folder_name(console)),
                     };
                     let free = free_space(&into);
-                    Found { listed, into, free, needs: needs(console) }
+                    Ok(Found { listed, pc: false, into, free, needs: needs(console) })
                 });
                 Plan { game, found }
             };
             wanted.into_iter().map(plan).collect()
         });
-        self.sharing.copies.look = Some(Look { pc, games, coming: Some(coming), stop, plans: vec![] });
+        self.sharing.copies.look = Some(Look { pc, games, roots, coming: Some(coming), stop, plans: vec![] });
     }
 
     /// Another folder for ROMs, for the games that are looked at.
     pub(crate) fn copy_into(&mut self, root: &Path) {
         if let Some(l) = self.sharing.copies.look.take() {
             let root = crate::romm::download::download_root(root);
-            self.look_into(l.pc, l.games.clone(), Some(root));
+            self.look_anew(l.pc, l.games.clone(), (Some(root), l.roots.1.clone()));
+        }
+    }
+
+    /// … for PC games.
+    pub(crate) fn copy_pc_games_into(&mut self, dir: &Path) {
+        if let Some(l) = self.sharing.copies.look.take() {
+            self.look_anew(l.pc, l.games.clone(), (l.roots.0.clone(), Some(dir.to_path_buf())));
         }
     }
 
@@ -410,6 +498,10 @@ impl AppState {
         let Some(mut look) = self.sharing.copies.look.take_if(|l| !l.looking()) else { return false };
         let (data, pc) = (self.paths.data_dir.clone(), look.pc);
         let mut plans = std::mem::take(&mut look.plans);
+        if let Some(dir) = look.roots.1.as_ref().filter(|_| plans.iter().any(|p| p.found.as_ref().is_ok_and(|f| f.pc)))
+        {
+            self.keep_pc_games_folder(dir);
+        }
         let c = &mut self.sharing.copies;
         // (Picked twice before the page knew.)
         plans.retain(|p| !c.rows.iter().any(|r| (r.about.pc, r.about.game) == (pc, p.game.told.id)));
@@ -418,8 +510,8 @@ impl AppState {
             let begin = |p: Plan| {
                 let (name, found) = (p.game.told.name, p.found.ok()?);
                 let game = p.game.told.id;
-                let Found { listed, into, .. } = found;
-                let about = About { pc, game, name: name.clone(), into, main: listed.main, rom: true };
+                let Found { listed, into, pc: is_pc, .. } = found;
+                let about = About { pc, game, name: name.clone(), into, main: listed.main, rom: !is_pc };
                 let begun = Copy::start(&data, about, listed.entries);
                 Some((name, begun.map(|c| (c.id().to_string(), c.about().clone(), c.progress().1))))
             };
@@ -624,15 +716,21 @@ impl AppState {
         };
         let mut found: HashMap<String, (About, u64)> = found.into_iter().map(|(id, a, size)| (id, (a, size))).collect();
         let paired = |pc: i64| pcs.iter().any(|p| p.id == pc);
-        for (id, pc, paused) in known {
+        let mut are_here = vec![];
+        for Copying { copy: id, pc, paused, about } in known {
             match found.remove(&id) {
                 Some((about, size)) if paired(pc) => c.rows.push(Row::new(id, about, size, paused)),
                 Some((about, _)) => c.left_over.push(LeftOver::new(&id, &about)),
                 // (Notes that can't be read now may be later.)
                 None if !Journal::is_gone(&self.paths.data_dir, &id) => {}
-                None => {
-                    let _ = self.db.forget_copy(&id);
-                }
+                // (Lodestar ended between its last file and the library. What starts the game may have another name
+                // by now: then the player is asked.)
+                None => match about {
+                    Some(a) if own_folder(&a.into, &a.main).is_dir() => are_here.push((id, a)),
+                    // (Its drive isn't there now: it is looked for at the next start.)
+                    Some(a) if !a.into.is_dir() => {}
+                    _ => drop(self.db.forget_copy(&id)),
+                },
             }
         }
         // Not in the table: Lodestar ended before it was noted there. (A PC's number is never given out again.)
@@ -641,10 +739,18 @@ impl AppState {
                 c.left_over.push(LeftOver::new(&id, &about));
                 continue;
             }
-            if let Err(e) = self.db.add_copy(&id, about.pc) {
+            if let Err(e) = self.db.add_copy(&id, &about) {
                 log::warn!("sharing: {e:#}");
             }
             c.rows.push(Row::new(id, about, size, false));
+        }
+        for (id, about) in are_here {
+            // (… or just after it got in there.)
+            if self.paired_here(about.pc).contains_key(&about.game) {
+                let _ = self.db.forget_copy(&id);
+            } else {
+                self.add_copied(id, about);
+            }
         }
     }
 
@@ -659,7 +765,7 @@ impl AppState {
                     // (The PC was removed meanwhile.)
                     Ok((id, about, _)) if !paired => c.left_over.push(LeftOver::new(&id, &about)),
                     Ok((id, about, size)) => {
-                        if let Err(e) = self.db.add_copy(&id, about.pc) {
+                        if let Err(e) = self.db.add_copy(&id, &about) {
                             log::warn!("sharing: {e:#}");
                         }
                         c.rows.push(Row::new(id, about, size, false));
@@ -679,6 +785,7 @@ impl AppState {
             let cut = || Ended { copy: None, end: Err(End::Here(Stop::Failed("it was cut off".into()))), add: None };
             self.copy_ended(&id, ended.unwrap_or_else(cut));
         }
+        self.poll_added();
         self.look_for_copied();
     }
 
@@ -723,17 +830,28 @@ impl AppState {
     fn copy_ended(&mut self, id: &str, ended: Ended) {
         let c = &mut self.sharing.copies;
         let unwanted = c.unwanted.take_if(|u| u == id).is_some();
-        let end = match ended.end {
-            Ok(main) => return self.copy_is_here(id, main, ended.add),
-            Err(end) => end,
+        let Ended { copy, end, add } = ended;
+        let end = match (end, copy.as_ref().map(Copy::about).filter(|a| !a.rom)) {
+            (Ok(_), Some(about)) => {
+                // (What the library notes of the copy stays until it has the game.)
+                c.rows.retain(|r| r.id != id);
+                c.left_over.retain(|l| l.id != id);
+                // (The game may have changed there since the copy began, and with it what starts it.)
+                if let Err(e) = self.db.add_copy(id, about) {
+                    log::warn!("sharing: {e:#}");
+                }
+                return self.add_copied(id.into(), about.clone());
+            }
+            (Ok(main), None) => return self.copy_is_here(id, main, add),
+            (Err(end), _) => end,
         };
         if unwanted {
-            c.open = ended.copy;
+            c.open = copy;
             return self.remove_what_came(id);
         }
         // (None: its PC was removed meanwhile.)
         let Some(r) = c.row_mut(id) else { return };
-        r.got = ended.copy.as_ref().map(|o| o.progress().0).or(r.got);
+        r.got = copy.as_ref().map(|o| o.progress().0).or(r.got);
         r.stands = match end {
             End::Here(Stop::Stopped) => Stands::Next,
             End::There(not @ Not::Connected) => Stands::Until(Instant::now() + AGAIN, not),
@@ -746,10 +864,10 @@ impl AppState {
             end => Stands::Stuck(end),
         };
         let goes_on = r.goes_on() && self.sharing.service.is_some();
-        c.open = ended.copy.filter(|_| goes_on);
+        c.open = copy.filter(|_| goes_on);
     }
 
-    /// All of it is in its place, also when its PC was removed or the player gave it up at the last moment.
+    /// All of an emulated game is in its place, also when its PC was removed or the player gave it up at the last moment.
     fn copy_is_here(&mut self, id: &str, main: PathBuf, add: Option<PathBuf>) {
         let c = &mut self.sharing.copies;
         c.unseen = true;
@@ -757,7 +875,8 @@ impl AppState {
         let mut name = left.unwrap_or_else(|| "The game".into());
         if let Some(about) = c.row(id).map(|r| r.about.clone()) {
             name = about.name.clone();
-            c.done.push(Done { pc: about.pc, game: about.game, name: about.name, main, saves: false });
+            let About { pc, game, name, into, .. } = about;
+            c.done.push(Done { pc, game, name, main, into, copy: id.into(), saves: false, start: Start::Rom });
         }
         self.copy_is_gone(id);
         if let Some(dir) = add {
@@ -819,7 +938,7 @@ impl AppState {
                 End::Here(Stop::Failed(_)) if !about.into.is_dir() => End::Here(Stop::NoFolder(about.into.clone())),
                 e => e,
             });
-            let add = end.as_ref().ok().and_then(|_| folder_to_add(&ctx, &about.into));
+            let add = end.as_ref().ok().filter(|_| about.rom).and_then(|_| folder_to_add(&ctx, &about.into));
             Ended { copy: Some(copy), end, add }
         });
         if let Some(r) = self.sharing.copies.row_mut(&id) {
@@ -930,17 +1049,19 @@ fn percent(bytes: u64, of: u64) -> u64 {
     (u128::from(bytes) * 100 / u128::from(of.max(1))).min(100) as u64
 }
 
-/// What `game` consists of there, and its console.
-fn find(asker: &Asker, game: &Shown, stop: &AtomicBool) -> Result<(Listed, &'static platforms::Platform), End> {
-    let rom = game.told.rom.as_ref().and_then(|r| platforms::by_id(&r.console));
-    let console = rom.ok_or(End::There(Not::Older))?;
+/// What `game` consists of there, and its console. (None: it is a PC game.)
+fn find(asker: &Asker, game: &Shown, stop: &AtomicBool) -> Result<(Listed, Option<&'static platforms::Platform>), End> {
+    let console = match &game.told.rom {
+        Some(r) => Some(platforms::by_id(&r.console).ok_or(End::There(Not::Older))?),
+        None => None,
+    };
     let said = asker.game_files(game.told.id);
     loop {
         match said.recv_timeout(LOOK) {
             Ok(said) => {
                 let listed = said.map_err(End::There)?;
                 // (Before its names are shown.)
-                take::could_be(&listed.entries, &listed.main).map_err(End::Here)?;
+                take::could_be(&listed.entries, &listed.main, console.is_some()).map_err(End::Here)?;
                 return Ok((listed, console));
             }
             Err(crossbeam_channel::RecvTimeoutError::Timeout) if stop.load(Ordering::Relaxed) => {
@@ -982,7 +1103,9 @@ fn the_end_line(end: &End, pc: &str) -> String {
             Not::Connected => format!("{pc} isn't connected."),
             Not::Older => format!("{pc} has another version of Lodestar. Update Lodestar on both PCs."),
             Not::No(No::Off) => {
-                format!("{pc} doesn't give its games to this PC. Turn that on there: Settings, Share between PCs.")
+                format!(
+                    "{pc} doesn't give this PC such games. Turn that on there: Settings, Share between PCs, under this PC."
+                )
             }
             Not::No(No::NotThere) => format!("The game isn't on {pc} any more."),
             Not::No(No::Installed) => {
@@ -994,7 +1117,7 @@ fn the_end_line(end: &End, pc: &str) -> String {
             Not::No(No::Running) => format!("A game runs on {pc}."),
             Not::No(No::FolderUnclear) => {
                 format!(
-                    "It isn't clear which folder the game is in. On {pc}, set this game's folder first (Edit, Folder)."
+                    "It isn't clear which folder the game is in. On {pc}, choose this game's folder first (Edit, Installation)."
                 )
             }
             Not::No(No::FolderWide) => {
@@ -1005,6 +1128,10 @@ fn the_end_line(end: &End, pc: &str) -> String {
             }
             Not::No(No::FolderShared) => format!("Another game is in the same folder on {pc}, so it can't be copied."),
             Not::No(No::FolderStore) => "It belongs to a store's launcher. Install it from there.".into(),
+            Not::No(No::Java) => "Java games can't be copied yet.".into(),
+            Not::No(No::Another) => {
+                format!("Another program on {pc} runs it, and that one can't be copied. Install the game here instead.")
+            }
             Not::No(_) => format!("Its files on {pc} can't be copied."),
             Not::Room(need, free) => stop_line(&Stop::Room(*need, *free)),
             Not::Failed(e) => format!("It didn't work: {e}."),
@@ -1028,6 +1155,7 @@ fn stop_line(stop: &Stop) -> String {
         Stop::LargeFile(what) => format!("{what} is too large for the drive. Choose a folder on another drive."),
         Stop::NoLinks => "The drive can't hold the links the game needs. Choose a folder on another drive.".into(),
         Stop::NoPrograms => "Nothing on that drive can be started. Choose a folder on another drive.".into(),
+        Stop::Windows => "It is a Windows game. Copying those comes later.".into(),
         Stop::OldLinux => "Copying games needs a newer Linux than this PC has.".into(),
         Stop::NoFolder(at) => format!("{} can't be reached. Is its drive plugged in?", at.display()),
         Stop::Odd(_) => "The other PC names files that aren't a game's. Nothing is copied.".into(),
@@ -1037,5 +1165,7 @@ fn stop_line(stop: &Stop) -> String {
     }
 }
 
+mod pc;
+pub use pc::own_folder;
 #[cfg(test)]
 mod tests;

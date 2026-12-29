@@ -372,6 +372,7 @@ pub(super) fn install_tab(ui: &mut Ui, st: &mut AppState, d: &mut EditDlg, pal: 
         ));
         if r.changed() {
             d.install_dir.touched();
+            d.folder_chosen = true;
         }
         let picking = d.picker.is_some();
         if ui.add_enabled_ui(!picking, |ui| ui.add_sized([bw, 26.0], egui::Button::new("Choose…"))).inner.clicked() {
@@ -388,6 +389,7 @@ pub(super) fn install_tab(ui: &mut Ui, st: &mut AppState, d: &mut EditDlg, pal: 
         }
         if reset_button(ui, &d.install_dir) {
             d.install_dir.reset();
+            d.folder_chosen = false;
         }
     });
     form_row(ui, "Installed", pal, |ui, _| {

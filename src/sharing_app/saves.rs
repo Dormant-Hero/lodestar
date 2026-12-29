@@ -508,7 +508,9 @@ fn why_not(no: No, pc: Option<&str>) -> String {
         | No::FolderWide
         | No::FolderPrefix
         | No::FolderShared
-        | No::FolderStore => format!("{on} doesn't send them. Update Lodestar on both PCs."),
+        | No::FolderStore
+        | No::Java
+        | No::Another => format!("{on} doesn't send them. Update Lodestar on both PCs."),
     }
 }
 
@@ -782,7 +784,7 @@ impl AppState {
         self.report(pc, game, went);
     }
 
-    fn pick_game(&self, pc: i64, game: GameId, there: Option<(GameId, &str)>) {
+    pub(crate) fn pick_game(&self, pc: i64, game: GameId, there: Option<(GameId, &str)>) {
         if let Some(g) = self.save_ref(game)
             && let Err(e) = self.db.pick_game(pc, &g, there)
         {

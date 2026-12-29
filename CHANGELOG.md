@@ -13,6 +13,19 @@
 - **Memory cards**: however few backups you keep, the last backup with a game's saves on the card now stays. Before,
   the backups of a new or emptied card could push out the only ones that still had an older game's saves.
 
+### Copying games between your PCs (experimental)
+- **Linux games can be copied from one of your PCs to the other too.** On the PC that has the games, turn on "Also PC
+  games" for the other PC: Settings → Share between PCs. It is a switch of its own and off at first. It works for games you
+  added yourself and for Linux games of Lutris that are in a folder of their own.
+  - Before you copy one, the page names its programs, the files that stay behind and why, and what may be a save. A game
+    may not start without the files that stay.
+  - Files that may hold a login stay on their PC. Lodestar looks for logins in names and settings files, but can't see one
+    that a game hides elsewhere.
+  - The game goes into a folder of its own in Games in your home folder, or where you choose. Nothing starts until you press
+    Play.
+  - This has only been tried with made-up games so far, so it still needs testing.
+- Games from other stores, Windows games and Java games can't be copied yet.
+
 ## 0.18.30 — 29 December 2026
 
 ### Save backups
