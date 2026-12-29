@@ -601,7 +601,8 @@ fn app_downloads_into_rom_folders_and_asks_once() {
     st.config.romm.url = m.base.clone();
     st.config.romm.token = Some("rmm_good".into());
     st.romm_sync();
-    assert!(st.poll_until(std::time::Duration::from_secs(10), |s| !s.romm.syncing));
+    // (Not only the list: the covers rescan too, and that would be counted below.)
+    assert!(st.poll_until(std::time::Duration::from_secs(10), |s| !s.romm.syncing && s.romm.rescans >= 2));
     let mk = |id: i64, sid: &str, plat: &str| {
         let mut g = Game::blank("x");
         g.id = id;
