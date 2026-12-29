@@ -93,6 +93,10 @@ fn the_players_choice_of_cards_counts() {
     let mine = fill(&h, "Saves/ps1");
     set(&h, &settings, "[MemoryCards]\nDirectory = ~/Saves/ps1\n");
     assert_eq!((h.found(), h.unplaced()), (mine, None));
+    // As DuckStation writes it with such a name, and with a remark behind it.
+    let mine = fill(&h, "Saves #1; ps1");
+    set(&h, &settings, "[MemoryCards]\nDirectory = \"~/Saves #1; ps1\"\nCard1Type = PerGameTitle # mine\n");
+    assert_eq!((h.found(), h.unplaced()), (mine, None));
     set(&h, &settings, "[MemoryCards]\nDirectory = /gone/away\n");
     assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Away("DuckStation".into()))));
 }

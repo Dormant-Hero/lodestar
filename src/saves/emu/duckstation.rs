@@ -40,11 +40,19 @@ struct Folders {
     chosen: bool,
 }
 
+/// A value of its settings. (It puts one with `#` or `;` in it in quotes. Without them a remark starts there.)
+fn value(v: Option<String>) -> Option<String> {
+    let v = v?;
+    let quoted = v.strip_prefix('"').and_then(|v| v.strip_suffix('"'));
+    let v = quoted.unwrap_or_else(|| v.split(['#', ';']).next().unwrap_or_default().trim());
+    (!v.is_empty()).then(|| v.to_string())
+}
+
 fn folders(emu: &Emulator, home: &Path) -> Option<Folders> {
     let own = roots::user_dir(emu, home)?.path;
     let general = own.join("settings.ini");
     let [cards, games] = settings(&general, [("MemoryCards", "Directory"), ("Folders", "GameSettings")])
-        .map(|v| v.filter(|v| !v.is_empty()).map(|v| own.join(v)));
+        .map(|v| value(v).map(|v| own.join(v)));
     let chosen = cards.is_some();
     let cards = cards.unwrap_or_else(|| own.join("memcards"));
     Some(Folders { games: games.unwrap_or_else(|| own.join("gamesettings")), cards, chosen, general })
@@ -71,7 +79,7 @@ fn cards_of(emu: &Emulator, home: &Path) -> Vec<CardFile> {
             let keys = [format!("Card{slot}Type"), format!("Card{slot}Path")];
             let [kind_of, path] =
                 settings(file, [("MemoryCards", keys[0].as_str()), ("MemoryCards", keys[1].as_str())]);
-            (kind(kind_of.as_deref()), path.filter(|p| !p.is_empty()))
+            (kind(value(kind_of).as_deref()), value(path))
         };
         let (general, usual) = of(&f.general);
         // (Also one that isn't there yet: a restore may bring it back.)
@@ -149,7 +157,7 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
         let mut set = None;
         for file in numbers.iter().map(|n| games.join(format!("{n}.ini"))).chain([general.clone()]) {
             let [v] = way.settings(&file, [("MemoryCards", key.as_str())])?;
-            set = set.or(v);
+            set = set.or(value(v));
         }
         let usual = if slot == "1" { "PerGameTitle" } else { "None" };
         let mut named = |name: &str| {
