@@ -255,8 +255,8 @@ pub struct Sorted {
     pub not_its: Vec<(PathBuf, String)>,
     /// Those that may be, but without [`EVERY_SAVE`]: only a backup that has it tells.
     pub hollow: Vec<SaveSet>,
-    /// One holds all of what Lodestar found by itself in it, and more.
-    pub around: bool,
+    /// What Lodestar found by itself that is in one of them, which stands for it now.
+    pub inside: Vec<SaveSet>,
 }
 
 /// Of the player's own `folders` (as they chose them, and with links followed), those that are a save of a game of one
@@ -268,14 +268,15 @@ pub fn sort(folders: &[(PathBuf, PathBuf)], kinds: &[Its], files: &[String], set
         match (its, kinds.first()) {
             (Some((k, set)), _) => {
                 let hollow = k.hollow(dir);
-                let found = sets.len();
-                sets.retain(|s| hollow || !s.is_in(dir));
-                out.around |= sets.len() < found;
+                if !hollow {
+                    out.inside.extend(sets.extract_if(.., |s| s.is_in(dir)));
+                }
                 if sets.iter().any(|s| s.pattern.meets(dir)) {
                 } else if hollow {
                     let why = format!(
                         "there is no \"{EVERY_SAVE}\" in this folder, which every save has, so it isn't backed up. You \
-                         can still restore a backup of it."
+                         can still restore a backup of it. If it isn't one of this game's saves, choose {} instead.",
+                        k.kind.said
                     );
                     out.not_its.push((dir.clone(), why));
                     out.hollow.push(set);

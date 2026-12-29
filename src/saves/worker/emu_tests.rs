@@ -1060,6 +1060,45 @@ fn a_wii_u_games_added_folder_and_its_accounts_go_back_as_each_other() {
     assert_eq!(now(), ["accounts", "since", "accounts"]);
 }
 
+/// An added folder of Cemu's whose accounts are known: a restore leaves one the backup has nothing of alone, and
+/// something odd in one doesn't stop the backup of the others.
+#[test]
+fn an_added_folders_accounts_dont_cost_each_other_their_saves() {
+    const XML: &str = "<?xml version=\"1.0\"?><app><title_id type=\"hexBinary\">000500001010ab00</title_id></app>";
+    let mut h = home("nintendo_wiiu", "wiiu/Quest/code/quest.rpx", &[]);
+    h.install("cemu", "Cemu", InstallKind::Binary { path: h.home.join("bin/cemu") });
+    h.game.source_id = "quest".into();
+    write(&h.home.join("roms/wiiu/Quest/code/app.xml"), XML.as_bytes());
+    let mlc = h.home.join(".local/share/Cemu/mlc01");
+    let user = mlc.join("usr/save/00050000/1010ab00/user");
+    let account = |a: &str| fs::create_dir_all(mlc.join("usr/save/system/act").join(a)).unwrap();
+    h.own = vec![user.clone()];
+    account("80000001");
+    let first = write(&user.join("80000001/game.sav"), b"then");
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let b = newest(&h).path;
+    // Someone else plays too.
+    account("80000002");
+    let second = write(&user.join("80000002/game.sav"), b"second");
+    fs::write(&first, b"since").unwrap();
+    write(&user.join("80000001/new.sav"), b"since");
+    let undo = restore_now(&h, b).unwrap().undo.unwrap();
+    assert_eq!((read(&first), read(&second)), ("then".into(), "second".into()));
+    assert!(!user.join("80000001/new.sav").exists());
+    restore_now(&h, undo).unwrap();
+    assert_eq!((read(&first), read(&second)), ("since".into(), "second".into()));
+    // A link in the saves of an account that is gone.
+    write(&user.join("80000005/game.sav"), b"gone");
+    std::os::unix::fs::symlink(&first, user.join("80000005/link")).unwrap();
+    assert_eq!(h.found().len(), 3);
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let b = store::list_game(&h.home.join("backups"), &h.info().game, &Default::default());
+    let b = b.into_iter().find(|b| b.kind == Kind::Manual && b.files == 3).expect("those of the two accounts").path;
+    fs::write(&second, b"later").unwrap();
+    restore_now(&h, b).unwrap();
+    assert_eq!((read(&second), read(&user.join("80000005/game.sav"))), ("second".into(), "gone".into()));
+}
+
 /// With a folder the player added in the same backup, what Lodestar found itself still goes where the game saves now.
 #[test]
 fn an_added_folder_doesnt_hold_back_the_saves_beside_it() {

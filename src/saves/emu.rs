@@ -449,6 +449,8 @@ pub struct Saves {
     pub not_its: Vec<(PathBuf, String)>,
     /// Those only a backup can tell ([`added::Sorted::hollow`]).
     hollow: Vec<SaveSet>,
+    /// What an added folder stands for ([`added::Sorted::inside`]).
+    inside: Vec<SaveSet>,
     /// The names its files are started under, without their endings.
     names: Vec<String>,
     /// The player's own folders and files for it, links followed.
@@ -594,8 +596,8 @@ impl EmuGame {
         self.leave_a_namesakes(&mut out);
         let chosen: Vec<_> = own.iter().filter(|p| may_be_own(p)).map(|p| (p.clone(), real(p))).collect();
         let sorted = added::sort(&chosen, &out.kinds, &out.names, &mut out.sets);
-        (out.not_its, out.hollow) = (sorted.not_its, sorted.hollow);
-        if sorted.around {
+        (out.not_its, out.hollow, out.inside) = (sorted.not_its, sorted.hollow, sorted.inside);
+        if !out.inside.is_empty() {
             out.notes.retain(|n| *n != cemu::OLD_ACCOUNT);
         }
         // Only needed to tell files apart in the player's own folders.
@@ -732,6 +734,10 @@ impl EmuGame {
             }
         }
         find_sets(&saves.sets, &guard, off, out);
+        // (An added folder that can't be backed up whole: what Lodestar finds in it by itself still can.)
+        let left = |s: &&SaveSet| out.not_whole.iter().any(|(d, _)| s.is_in(d));
+        let inside: Vec<SaveSet> = saves.inside.iter().filter(left).cloned().collect();
+        find_sets(&inside, &guard, off, out);
         for t in &saves.told {
             let Ok(files) = t.find() else {
                 out.unread.push(t.dir.clone());
@@ -846,6 +852,12 @@ impl Saves {
     /// the saves by itself may have the parts.)
     pub fn takes_whole(&self, dir: &Path) -> bool {
         self.set_of(dir).is_some() || self.sets.iter().any(|s| s.added && s.folder_of(dir).is_some())
+    }
+
+    /// Users' folders in one the player added that a backup with `files` has nothing of: a restore leaves them alone.
+    pub fn others_inside(&self, files: &[PathBuf]) -> Vec<PathBuf> {
+        let all = self.inside.iter().map(SaveSet::path);
+        all.filter(|d| !files.iter().any(|f| f.starts_with(d))).collect()
     }
 
     /// A backup with the files `has` tells which of the folders the player added are its saves, though something is
