@@ -24,7 +24,7 @@
 //!   game or the player changed since is left alone and named in the result.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 mod apply;
@@ -91,6 +91,39 @@ impl Store {
     pub fn installed(&self) -> Option<Journal> {
         self.journal().ok().flatten().filter(|j| j.state == State::Installed)
     }
+}
+
+/// The files below `dir` (its real path) that are there now as Lodestar put them, whichever game it did that for, and
+/// what it keeps of each one it replaced. A file that is another by now is the game's own again. Err: a record can't
+/// be read.
+#[cfg_attr(not(test), expect(dead_code, reason = "used once PC games are given"))]
+pub fn ours_in(data_dir: &Path, dir: &Path) -> Result<HashMap<PathBuf, Option<PathBuf>>, String> {
+    let below = |p: &Path| -> Result<Vec<PathBuf>, String> {
+        match std::fs::read_dir(p) {
+            Ok(all) => Ok(all.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+            Err(e) => Err(format!("couldn't read {}: {e}", p.display())),
+        }
+    };
+    let mut ours = HashMap::new();
+    for of_mod in below(&data_dir.join("game-files"))? {
+        for game in below(&of_mod)? {
+            let store = Store { dir: game };
+            let Some(j) = store.journal()? else { continue };
+            for e in &j.entries {
+                let at = j.target.join(&e.rel);
+                if !at.starts_with(dir) {
+                    continue;
+                }
+                let is_it = || apply::sha_file(&at).is_some_and(|sha| sha == e.new.sha256);
+                if (e.editable && e.action == Action::Added) || is_it() {
+                    let kept = e.backup.as_ref().map(|b| store.backups_dir().join(b));
+                    ours.insert(at, kept);
+                }
+            }
+        }
+    }
+    Ok(ours)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
