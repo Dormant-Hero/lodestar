@@ -571,11 +571,11 @@ impl EmuGame {
         }
     }
 
-    /// What the player should know when one of `files`, where they are or will be put, is another
-    /// game's save file too: RetroArch names them after the game's file alone.
-    pub fn shared_note(&self, files: &[PathBuf]) -> Option<String> {
+    /// The library's other games that have one of `files`, where they are or will be put, as their save file too:
+    /// RetroArch names them after the game's file alone.
+    pub fn shares_with(&self, files: &[PathBuf]) -> Vec<String> {
         if files.is_empty() {
-            return None;
+            return vec![];
         }
         // (Another disc is only read when nothing else tells.)
         let (named, numbered) = (stems(&self.game), std::cell::LazyCell::new(|| numbers(&self.game)));
@@ -594,6 +594,12 @@ impl EmuGame {
         };
         let mut others: Vec<String> = self.alike.iter().filter(may).filter(uses).map(name).collect();
         others.sort();
+        others
+    }
+
+    /// What the player should know of them.
+    pub fn shared_note(&self, files: &[PathBuf]) -> Option<String> {
+        let others = self.shares_with(files);
         let others: Vec<&str> = others.iter().map(String::as_str).collect();
         (!others.is_empty()).then(|| {
             format!(

@@ -930,17 +930,7 @@ impl AppState {
 
     pub(crate) fn saves_send(&mut self, mut job: Job) {
         let ctx = self.saves_ctx();
-        // Which files are games', for the last check of an emulated game's saves.
-        let mut emulated = job.games_mut().iter_mut().filter_map(|g| g.emu.as_mut()).peekable();
-        if emulated.peek().is_some() {
-            let roms = std::sync::Arc::new(crate::saves::emu::guard::Roms::of(&self.library.games));
-            let alike = crate::saves::emu::Alike::of(&self.library.games);
-            let reg = self.emulators();
-            emulated.for_each(|e| {
-                (e.roms, e.alike) = (Some(roms.clone()), alike.others(&e.game));
-                e.reg = reg.clone().or(e.reg.take());
-            });
-        }
+        self.fill_emulated(job.games_mut());
         // The library's games, for which folders may be another's.
         if !job.games_mut().is_empty() {
             let games = &self.library.games;
@@ -964,6 +954,21 @@ impl AppState {
             self.saves.sent += 1;
         }
         self.saves.busy = true;
+    }
+
+    /// What the backup thread needs to know of the library for the emulated games among these.
+    fn fill_emulated(&self, games: &mut [GameInfo]) {
+        // Which files are games', for the last check of an emulated game's saves.
+        let mut emulated = games.iter_mut().filter_map(|g| g.emu.as_mut()).peekable();
+        if emulated.peek().is_some() {
+            let roms = std::sync::Arc::new(crate::saves::emu::guard::Roms::of(&self.library.games));
+            let alike = crate::saves::emu::Alike::of(&self.library.games);
+            let reg = self.emulators();
+            emulated.for_each(|e| {
+                (e.roms, e.alike) = (Some(roms.clone()), alike.others(&e.game));
+                e.reg = reg.clone().or(e.reg.take());
+            });
+        }
     }
 
     /// At start: an interrupted restore is finished (always, even with backups off since),
