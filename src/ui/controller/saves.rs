@@ -155,19 +155,29 @@ impl ControllerUi {
         }
         if !view.known && view.folders.is_empty() && !view.left_out {
             let how = ADD_FOLDER;
+            let by_hand = |h: &crate::saves::emu::added::Hint| format!("{} {IN_DESKTOP}", h.text).trim().to_string();
+            let by_hand = view.hint.as_ref().map(by_hand);
             // Why it isn't known is in the status line above, unless that has something else to say
             // (its backups).
             use crate::saves_app::SaveStatus::{NotPlayed, Unknown, Unplaced};
-            v.push(if matches!(status, Some(Unknown { .. } | NotPlayed | Unplaced(_))) {
-                Item::info("Add its save folder", how)
-            } else if let Some(u) = &view.unplaced {
-                Item::info("Where are its saves?", format!("{} {how}", u.line()))
+            v.extend(if let Some(u) = &view.unplaced {
+                match by_hand {
+                    how if !matches!(status, Some(Unplaced(_))) => {
+                        let text = format!("{} {}", u.line(), how.unwrap_or_default());
+                        Some(Item::info("Where are its saves?", text.trim_end()))
+                    }
+                    how => how.map(|how| Item::info("Add its saves", how)),
+                }
+            } else if matches!(status, Some(Unknown { .. } | NotPlayed)) {
+                Some(Item::info("Add its save folder", how))
             } else {
                 let shared =
                     if view.prefix_shared { format!(" {}", crate::saves::SHARED_PREFIX_NOTE) } else { String::new() };
-                Item::info("Where are its saves?", format!("{UNKNOWN_GAME}{shared} {how}"))
+                Some(Item::info("Where are its saves?", format!("{UNKNOWN_GAME}{shared} {how}")))
             });
-            v.push(Item::action("Switch to desktop mode", Act::SwitchDesktop));
+            if view.unplaced.is_none() || view.hint.is_some() {
+                v.push(Item::action("Switch to desktop mode", Act::SwitchDesktop));
+            }
         }
         if matches!(status, Some(crate::saves_app::SaveStatus::OnlySettings { registry: false })) {
             v.push(Item::info("Add its save folder", ADD_FOLDER));
@@ -597,6 +607,8 @@ impl ControllerUi {
     }
 }
 
+/// Where the player adds saves of an emulated game.
+const IN_DESKTOP: &str = "In desktop mode: right-click the game → Save backups… → Advanced.";
 const ADD_FOLDER: &str = "In desktop mode: right-click the game → Save backups… → Add folder…";
 
 /// When the backup at `path` was made.

@@ -369,6 +369,10 @@ pub struct View {
     pub only_settings: bool,
     /// An emulated game: why Lodestar can't tell where its emulator saves.
     pub unplaced: Option<super::emu::Unplaced>,
+    /// … and how the player can add its saves.
+    pub hint: Option<super::emu::added::Hint>,
+    /// Those of [`View::own_missing`] that aren't one game's save folder, and what to say.
+    pub not_its: Vec<(PathBuf, String)>,
     /// … and how many files were left out: too large, or not saves.
     pub refused: usize,
     /// Its folders that can't be read, or be backed up whole: what is in them isn't backed up.
@@ -1313,7 +1317,7 @@ fn whole_folders(
     let mut then: BTreeMap<PathBuf, (HashMap<PathBuf, String>, Vec<PathBuf>)> = BTreeMap::new();
     for w in &index.whole {
         let dir = at(w.root, &w.rel).ok_or_else(bad)?;
-        if saves.set_of(&dir).is_none() {
+        if !saves.takes_whole(&dir) {
             return Err(super::aim::not_its(&dir, false).to_string());
         }
         let empty = w.empty.iter().map(|e| archive::plain_rel(e)).collect::<Option<Vec<_>>>().ok_or_else(bad)?;
@@ -1588,6 +1592,12 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     let judged = known::judge(g, env, entry, &l, &Lists::of(|| backups.clone()));
     let holds = known::holds(g, env, entry, &l, judged == Some(Judged::Right));
     let judged = judged.map(|j| Box::new((g.own.clone(), j)));
+    let refused = |p: &PathBuf| {
+        let at = super::emu::real(p);
+        let (_, why) = l.emu.as_ref()?.not_its.iter().find(|(d, _)| *d == at)?;
+        Some((p.clone(), why.clone()))
+    };
+    let not_its = l.own_missing.iter().filter_map(refused).collect();
     let own_before = l.moved.iter().filter(|m| has(&m.now)).map(|m| m.own.clone()).collect();
     View {
         judged,
@@ -1619,6 +1629,8 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         locked: false,
         away: false,
         left_out: files == 0 && left && !gone,
+        hint: l.emu.as_ref().and_then(|s| s.hint.clone()),
+        not_its,
         unplaced: l.emu.and_then(|s| s.unplaced),
         refused: l.found.refused,
         unread: l.found.left(),

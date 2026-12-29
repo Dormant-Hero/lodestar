@@ -78,6 +78,11 @@ pub fn said(made: &str) -> String {
 }
 
 #[cfg(test)]
+pub(crate) fn ids() -> impl Iterator<Item = &'static str> {
+    ALL.iter().map(|s| s.id)
+}
+
+#[cfg(test)]
 thread_local! {
     /// One more, for a test.
     pub(crate) static MADE_UP: std::cell::Cell<Option<Saver>> = const { std::cell::Cell::new(None) };

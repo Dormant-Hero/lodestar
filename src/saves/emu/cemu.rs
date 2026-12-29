@@ -15,7 +15,7 @@ const NAME: &str = "Cemu";
 pub const SAVER: Saver = Saver { id: "cemu", name: NAME, program: "cemu", place };
 
 /// Said before a restore.
-const OLD_ACCOUNT: &str = "Cemu also has saves of this game from an account that was deleted. Cemu doesn't read those, so \
+pub const OLD_ACCOUNT: &str = "Cemu also has saves of this game from an account that was deleted. Cemu doesn't read those, so \
                            they aren't backed up.";
 
 /// The account Cemu makes when there is none.
