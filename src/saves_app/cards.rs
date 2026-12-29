@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::emulation::registry::{self, Registry};
-use crate::saves::archive::{FileRec, Index};
+use crate::saves::emu::card::saved::{Saved, saved_in};
 use crate::saves::emu::card::{self, CardFile, Maker, On};
 use crate::saves::emu::ps2card::{self, Compared, Save};
 use crate::saves::emu::{Unplaced, foldercard};
@@ -382,52 +382,6 @@ fn look(reg: &Registry, titles: &Titles) -> Vec<Card> {
         }
     };
     card::cards(reg).into_iter().map(found).collect()
-}
-
-/// The card in a backup.
-struct Saved {
-    kept: card::Kept,
-    saves: Vec<Save>,
-    /// What of it looks half written (known only of one that is a folder).
-    damage: foldercard::Damage,
-    /// It has the card's own first block.
-    block: bool,
-}
-
-/// The card in the backup at `path`, to go to `card`. None: which saves are on it can't be told.
-fn saved_in(path: &Path, card: &Path, m: &Maker) -> Option<Saved> {
-    let mut zip = crate::saves::archive::Reader::open(path).ok()?;
-    let index = zip.index().ok()?;
-    if m.one_game && foldercard::in_backup(card, &index).is_some() {
-        let rel = |f: &FileRec| Some(Path::new(&f.rel).strip_prefix(card.file_name()?).ok()?.to_path_buf());
-        let files: Vec<(PathBuf, &FileRec)> = index.files.iter().filter_map(|f| Some((rel(f)?, f))).collect();
-        let saves = foldercard::saves(files.iter().map(|(rel, f)| (rel.as_path(), f.size, f.sha256.as_str())));
-        let read = |rel: &Path| {
-            let (_, f) = files.iter().find(|(r, f)| r == rel && f.size <= foldercard::MAX_NOTE)?;
-            let mut out = vec![];
-            zip.extract(f, &mut out).ok().map(|_| out)
-        };
-        let places: Vec<PathBuf> = files.iter().map(|(rel, _)| rel.clone()).collect();
-        let (damage, block) = (foldercard::damage(&places, read), foldercard::has_block(&places));
-        return Some(Saved { kept: card::Kept::Folder, saves, damage, block });
-    }
-    let saves = saves_in(&mut zip, &index, m)?;
-    Some(Saved { kept: card::Kept::File, saves, damage: Default::default(), block: true })
-}
-
-/// The saves on the card that is the one file of a backup.
-fn saves_in(zip: &mut crate::saves::archive::Reader, index: &Index, m: &Maker) -> Option<Vec<Save>> {
-    let [file] = index.files.as_slice() else { return None };
-    if !(m.format.is_size)(file.size) {
-        return None;
-    }
-    let mut bytes = Vec::with_capacity(file.size as usize);
-    zip.extract(file, &mut bytes).ok()?;
-    match (m.format.read)(&bytes) {
-        Ok(ps2card::Card::Saves(v)) => v,
-        Ok(ps2card::Card::Blank) => Some(vec![]),
-        _ => None,
-    }
 }
 
 /// What a restore of `backup` over the card at `file` changes.
