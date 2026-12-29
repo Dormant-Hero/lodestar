@@ -12,7 +12,7 @@ use crate::saves::emu::card;
 use crate::saves::emu::foldercard::tests::{card as folder_card, save as save_on};
 use crate::saves::emu::pcsx2::tests::pcsx2;
 use crate::saves::emu::ps2card::tests::{File, card as made_card};
-use crate::saves::rules::When;
+use crate::saves::rules::{Keep, When};
 use std::sync::Arc;
 
 const CARDS: &str = ".config/PCSX2/memcards";
@@ -734,4 +734,75 @@ fn a_backup_of_a_card_kept_the_other_way_cant_be_restored() {
     settle(&mut w.st);
     assert!(w.st.saves.restored.clone().unwrap().1.is_err());
     assert!(std::fs::read(&dir).unwrap() == card_of(1, 1));
+}
+
+/// The whole card in each of its backups, newest first, by the saves of games on it.
+fn on_each(w: &mut World, id: GameId) -> Vec<Vec<String>> {
+    listed(w);
+    let key = w.st.card_items().find(|g| g.id == id).map(|g| w.st.config.save_backups.key(g)).unwrap();
+    let on = |b: &crate::saves::store::Backup| {
+        let saves = card::saved::of_backup(&b.path, &key).unwrap().0.saves;
+        saves.into_iter().map(|s| s.folder).filter(|f| f != "BADATA-SYSTEM").collect()
+    };
+    w.st.backups_of(id).iter().map(on).collect()
+}
+
+/// A full card, then a new one of the same size in its place: with only so many backups kept, those of the full card
+/// go, but never the last one with a game's saves.
+#[test]
+fn a_new_card_doesnt_push_out_the_last_backup_of_a_games_saves() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1))]);
+    w.st.config.save_backups.set_keep_rule(Keep::Last(2));
+    let id = cards(&w)[0];
+    let file = w.home.join(CARDS).join("Mcd001.ps2");
+    play(&mut w, 1);
+    // Racer was deleted on the card then …
+    let quest = [("save", 10, 2)];
+    put(&file, &made_card(8, true, &[SYSTEM, ("BASLUS-12345QUEST", &quest)]));
+    play(&mut w, 1);
+    // … and the card is a new one since, with another game's saves.
+    for day in 1..=4 {
+        put(&file, &made_card(8, true, &[SYSTEM, ("BASLUS-77777NEW", &[("save", 10, day)])]));
+        play(&mut w, 1);
+    }
+    let (new, quest, racer) = ("BASLUS-77777NEW", "BASLUS-12345QUEST", "BESLES-54321RACER");
+    let all: Vec<Vec<&str>> = vec![vec![new], vec![new], vec![quest], vec![quest, racer]];
+    assert_eq!(on_each(&mut w, id), all);
+    // One that has all of them again stands for those before it.
+    let day = [("save", 10, 9)];
+    put(&file, &made_card(8, true, &[SYSTEM, (new, &day), (quest, &day), (racer, &day)]));
+    for _ in 0..2 {
+        play(&mut w, 1);
+    }
+    assert_eq!(on_each(&mut w, id).len(), 2);
+}
+
+/// The question before a card's backup is removed names every game on it, and those with no other backup.
+#[test]
+fn removing_a_cards_backup_names_the_games_on_it() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1))]);
+    let id = cards(&w)[0];
+    play(&mut w, 1);
+    let quest = [("save", 10, 2)];
+    put(&w.home.join(CARDS).join("Mcd001.ps2"), &made_card(8, true, &[SYSTEM, ("BASLUS-12345QUEST", &quest)]));
+    play(&mut w, 1);
+    listed(&mut w);
+    let says = |w: &mut World, path: &Path| {
+        w.st.ask_remove(path);
+        for _ in 0..500 {
+            w.st.poll_saves();
+            if let Some(q) = w.st.remove_question().filter(|q| q.ready) {
+                return q.text;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("not ready: {:?}", w.st.remove_question());
+    };
+    let all = w.st.backups_of(id);
+    assert_eq!(all.len(), 2);
+    let text = says(&mut w, &all[1].path);
+    assert!(text.contains("with the saves of: Quest, Racer."), "{text}");
+    assert!(text.contains("No other backup of this card has the saves of: Racer."), "{text}");
+    let text = says(&mut w, &all[0].path);
+    assert!(text.contains("with the saves of: Quest.") && !text.contains("No other backup"), "{text}");
 }

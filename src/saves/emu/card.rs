@@ -11,6 +11,8 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+pub mod saved;
+
 /// How a card's id starts. (An emulated game's starts with its ROM folder's id.)
 const PREFIX: &str = "card:";
 

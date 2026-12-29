@@ -74,6 +74,8 @@ pub(crate) enum Action {
     RestoreSaves(GameId),
     /// A game's Saves section: Restore… on one of its backups (asked first).
     RestoreBackup(GameId, std::path::PathBuf),
+    /// Ask whether to remove this backup.
+    RemoveBackup(std::path::PathBuf),
     /// A game's Saves section: Back up now (also when its store's cloud keeps its saves).
     BackUpGame(GameId),
     /// The backup folder isn't there: choose another, or make it again.
@@ -355,6 +357,7 @@ impl DesktopUi {
                     d.ask_latest = true;
                 }
             }
+            Action::RemoveBackup(path) => st.ask_remove(&path),
             Action::RestoreBackup(id, path) => {
                 self.dlg.saves = saves_ui::SavesDlg::open(st, id);
                 if let Some(d) = &mut self.dlg.saves {

@@ -1933,10 +1933,10 @@ fn save_backups_show_nothing_until_switched_on() {
     };
     assert_eq!(heading(&ui).value.as_deref(), Some(crate::saves::CLOUD_COUNTING));
     st.saves.cloud_counts = Some(vec![]);
-    ui.refresh_saves(&st);
+    ui.refresh_saves(&mut st);
     assert_eq!(heading(&ui).value.as_deref(), Some(crate::saves::CLOUD_NONE));
     st.saves.cloud_counts = Some(vec![(crate::saves::CloudSource::Steam, 2)]);
-    ui.refresh_saves(&st);
+    ui.refresh_saves(&mut st);
     let items = ui.menus.last().unwrap().items.clone();
     assert!(items.iter().any(|i| i.label == "Steam (2 games)"));
     assert!(!items.iter().any(|i| i.label.starts_with("EA app")), "no EA app game");
@@ -2072,7 +2072,7 @@ fn restoring_a_backup_asks_first() {
         ..Default::default()
     };
     st.saves.view = Some((1, Some(view)));
-    ui.refresh_saves(&st);
+    ui.refresh_saves(&mut st);
     let m = ui.menus.last().unwrap();
     let when = crate::saves::store::when_label(1_800_000_000);
     let row = m.items.iter().find(|i| i.label == when).expect("the backup");
@@ -2577,7 +2577,7 @@ fn the_save_backups_page_lists_games_and_restores_the_newest() {
         skipped: 0,
     };
     st.saves.contents.insert("/b/a-old.zip".into(), Ok(holds));
-    ui.refresh_saves(&st);
+    ui.refresh_saves(&mut st);
     let m = ui.menus.last().unwrap();
     let folder = m.items.iter().find(|i| i.label == "/h/.local/share/Alpha").expect("the folder");
     assert_eq!(folder.value.as_deref(), Some("2 files · 3 KB\nslots/  ·  1 file · 2 KB\nprefs.ini  ·  1 KB"));
@@ -2884,11 +2884,11 @@ fn restore_agrees_only_to_what_the_question_said() {
         for a in [Act::BackupsPageMenu, Act::RestorePickMenu, Act::RestoreTick(1), Act::AskRestoreLatest] {
             ui.menu_act(&mut st, a, 0.0);
         }
-        ui.refresh_saves(&st);
+        ui.refresh_saves(&mut st);
         assert!(!said(&ui));
         st.pretend_offers(&at);
         if drawn {
-            ui.refresh_saves(&st);
+            ui.refresh_saves(&mut st);
         } else {
             ui.menu_act(&mut st, Act::RestoreLatest, 0.0);
             assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::RestoreLatestAsk), "asked again");
@@ -2904,7 +2904,7 @@ fn restore_agrees_only_to_what_the_question_said() {
     backups_listed(&mut st);
     let b = std::path::PathBuf::from("/b/a-new.zip");
     ui.menu_act(&mut st, Act::AskRestoreSaves(1, b.clone()), 0.0);
-    ui.refresh_saves(&st);
+    ui.refresh_saves(&mut st);
     let offers = vec![Offer { at: vec![at], added: true, files: false }];
     st.saves.newer.as_mut().unwrap().2 = Some(crate::saves::worker::Beside { offers, ..Default::default() });
     ui.menu_act(&mut st, Act::RestoreSaves(1, b.clone()), 0.0);
@@ -2962,4 +2962,42 @@ fn a_save_folder_that_isnt_known_yet_is_said() {
     ui.menu_act(&mut st, Act::SaveFolderRight(1, own.clone()), 0.0);
     assert_eq!(st.config.save_backups.fine, [own]);
     assert!(right(&st).is_none() && !said(&st, "Not sure yet that these are saves."));
+}
+
+/// Remove this backup, at the end of what a backup holds: asked first, Cancel selected.
+#[test]
+fn removing_a_backup_is_asked_first() {
+    let (_d, mut st, mut ui) = saves_setup();
+    st.config.save_backups.enabled = true;
+    backups_listed(&mut st);
+    ui.open(&st.library);
+    let path = std::path::PathBuf::from("/b/a-old.zip");
+    ui.menu_act(&mut st, Act::BackupContents(path.clone()), 0.0);
+    let last = ui.menus.last().unwrap().items.last().unwrap().act.clone();
+    assert_eq!(last, Some(Act::AskRemoveBackup(path.clone())));
+    let ask = |ui: &mut ControllerUi, st: &mut AppState| {
+        ui.menu_act(st, Act::AskRemoveBackup(path.clone()), 0.0);
+        let m = ui.menus.last().unwrap();
+        assert_eq!((&m.kind, m.selected_act()), (&MenuKind::RemoveBackup, Some(&Act::CloseMenu)));
+        assert_eq!(m.subtitle.as_deref(), Some("Alpha"));
+    };
+    // Cancel: nothing is asked any more.
+    ask(&mut ui, &mut st);
+    ui.menu_nav(&mut st, Nav::Accept, 0.0);
+    ui.refresh_saves(&mut st);
+    assert!(st.remove_question().is_none());
+    assert_eq!(ui.menus.last().unwrap().kind, MenuKind::BackupContents(path.clone()));
+    // Remove: back to the list, what the backup holds is closed too.
+    ask(&mut ui, &mut st);
+    for _ in 0..500 {
+        st.poll_saves();
+        if st.remove_question().is_some_and(|q| q.ready) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    ui.refresh_saves(&mut st);
+    ui.menu_act(&mut st, Act::RemoveBackup, 0.0);
+    assert!(st.remove_question().is_none());
+    assert!(!ui.menus.iter().any(|m| matches!(m.kind, MenuKind::RemoveBackup | MenuKind::BackupContents(_))));
 }

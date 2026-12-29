@@ -349,6 +349,7 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
                 }
                 ui.data_mut(|d| d.insert_temp(open_id(id), open));
             }
+            Some(BackupClick::Remove(p)) => acts.push(Action::RemoveBackup(p)),
             Some(BackupClick::Restore(b)) => acts.push(Action::RestoreBackup(id, b.path)),
             None => {}
         }

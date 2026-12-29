@@ -72,7 +72,9 @@ impl Ctx {
     /// backup each game was last restored from: a player who spoils the save once more goes back
     /// to it. `m`: the list.
     fn tidy(&self, m: Option<&Manifest>, stay: &[PathBuf]) -> Tidy {
-        if self.away().is_some() {
+        // (Not while only some of the backups are there.)
+        let coming = moving::unfinished(&self.journal_dir()).is_some_and(|way| way.to == self.folder);
+        if coming || self.away().is_some() {
             return Tidy::default();
         }
         let mut limits = self.limits.lock().clone();
@@ -177,6 +179,12 @@ pub enum Job {
     },
     /// One game's saves out of a memory card's backup, back on the card.
     OneGame(Box<one_game::Ask>),
+    /// The player removes this backup.
+    Remove(Box<Backup>),
+    /// The backup folder was changed: are there backups in the one before?
+    Earlier(moving::Way),
+    /// They are moved to the new one, as far as nothing else waits.
+    Move(Box<moving::Move>),
     /// A game's save folders and backups (the Save backups dialog / menu).
     Look { game: GameInfo },
     /// Which of these games' saves (by key) changed since they were last looked at in full, by their
@@ -242,6 +250,9 @@ impl Job {
             Job::ForPc(ask) => std::slice::from_mut(&mut ask.game),
             Job::OneGame(ask) => std::slice::from_mut(&mut ask.card),
             Job::Totals { .. }
+            | Job::Remove(_)
+            | Job::Earlier(_)
+            | Job::Move(_)
             | Job::Contents { .. }
             | Job::CheckList { .. }
             | Job::Recover
@@ -472,6 +483,19 @@ pub enum Done {
         start_first: bool,
         tidy: Tidy,
     },
+    /// [`Job::Remove`]; Err: it is still there, and why.
+    Removed {
+        backup: Box<Backup>,
+        result: Result<(), String>,
+    },
+    /// [`Job::Earlier`]: how many, and their size.
+    Earlier {
+        way: moving::Way,
+        found: Option<(usize, u64)>,
+    },
+    /// [`Job::Move`]: so many of so many are in the new folder; and how it ended for now.
+    Moving(usize, usize),
+    Moved(Box<moving::Move>, moving::End),
     Looked {
         id: GameId,
         view: View,
@@ -567,7 +591,8 @@ impl Worker {
                     }
                     repaint();
                 };
-                if matches!(job, Job::Backup { kind: Kind::Timed, .. } | Job::Changes { .. } | Job::Learn(_)) {
+                let waits = matches!(job, Job::Backup { kind: Kind::Timed, .. } | Job::Changes { .. } | Job::Learn(_));
+                if waits || matches!(job, Job::Move(_)) {
                     // On a thread of its own: one that was made to give way can't be hurried again.
                     std::thread::scope(|s| {
                         s.spawn(|| {
@@ -671,6 +696,8 @@ fn emulator_open(g: &GameInfo, home: &Path, last: &mut Option<(Vec<PathBuf>, boo
 }
 
 pub mod bring;
+pub mod moving;
+mod remove;
 
 const LOCKED: &str = "another Lodestar is busy with save backups; try again in a moment";
 
@@ -707,6 +734,7 @@ fn do_job(
             | Job::Survey { .. }
             | Job::Contents { .. }
             | Job::Folder { .. }
+            | Job::Earlier(_)
             | Job::Newer { .. }
             | Job::Offers { .. }
             | Job::Numbers { .. }
@@ -815,9 +843,25 @@ fn do_job(
         Job::Folder { dir, again } => {
             let to = if again { dir.clone() } else { store::folder_in(&dir) };
             let made = super::away::make(&ctx.paths.data_dir, &to);
+            moving::put_names_back(&to);
             send(Done::Folder(made.map(|()| (dir, to)).map_err(|e| e.to_string())));
         }
-        Job::Recover => store::clean_parts(&ctx.folder),
+        Job::Remove(backup) => {
+            let result = remove::remove(ctx, &backup);
+            send(Done::Removed { backup, result });
+        }
+        Job::Earlier(mut way) => {
+            let found = moving::earlier(ctx, &mut way);
+            send(Done::Earlier { way, found });
+        }
+        Job::Move(mut m) => {
+            let end = moving::run(ctx, &mut m, running, asked, &|done, of| send(Done::Moving(done, of)));
+            send(Done::Moved(m, end));
+        }
+        Job::Recover => {
+            store::clean_parts(&ctx.folder);
+            moving::put_names_back(&ctx.folder);
+        }
         Job::Finish { .. } => {}
         Job::CheckList { force } => {
             let checked = manifest::refresh(&ctx.paths.cache_dir, &manifest::Http, now(), force);
@@ -1470,6 +1514,10 @@ fn refuse(job: Job, send: &dyn Fn(Done)) {
             send(Done::BackedUp { kind, results, open, unread, tidy: Tidy::default(), away: None });
         }
         Job::Restore { game, .. } => send(not_restored(&game, format!("Nothing was changed: {LOCKED}."))),
+        Job::Remove(backup) => send(Done::Removed { backup, result: Err(LOCKED.into()) }),
+        Job::Move(m) => {
+            send(Done::Moved(m, moving::End::Stopped("Another Lodestar is busy with save backups.".into())))
+        }
         Job::ForPc(ask) => pcs::busy(*ask),
         Job::OneGame(ask) => send(not_restored(&ask.card, format!("Nothing was changed: {LOCKED}."))),
         Job::ItchLook { ways, .. } => {
@@ -2531,7 +2579,7 @@ mod tests {
         assert_eq!(process_in(&proc_root, &w2).as_deref(), Some("editor"));
     }
 
-    fn test_ctx(root: &Path) -> Ctx {
+    pub(super) fn test_ctx(root: &Path) -> Ctx {
         Ctx {
             folder: root.join("backups"),
             chosen: false,

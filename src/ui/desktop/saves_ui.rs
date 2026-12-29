@@ -83,6 +83,8 @@ struct Asked {
     include: Option<PathBuf>,
     /// Restore… on a row: the question opens (nothing is restored until it is answered).
     confirm: Option<Backup>,
+    /// Remove… on a row: likewise (`AppState::ask_remove`).
+    remove_backup: Option<PathBuf>,
     /// The question was answered with Restore.
     restore: Option<Backup>,
     /// Whether the backups under its Lutris number, once another game's, are its own.
@@ -241,6 +243,9 @@ fn do_asked(st: &mut AppState, d: &mut SavesDlg, asked: Asked) -> bool {
         } else {
             Pick::start(st.ctx(), PickKind::Folder, "Choose this game's save folder", start)
         });
+    }
+    if let Some(path) = asked.remove_backup {
+        st.ask_remove(&path);
     }
     if let Some(p) = asked.remove {
         st.remove_own_save_folder(d.id, &p);
@@ -657,6 +662,9 @@ fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool
                 format!("{} · {}{what}", size_label(b.size), b.label())
             };
             row(ui, pal, &when_label(b.created), &[(sub, pal.dim)], |ui| {
+                if ui.button("Remove…").on_hover_text("Delete this backup (asks first)").clicked() {
+                    asked.remove_backup = Some(b.path.clone());
+                }
                 if b.newer {
                     return;
                 }

@@ -9,7 +9,7 @@ use super::*;
 use crate::saves::contents::files_label;
 use crate::saves::store::{self, Backup};
 use crate::saves::{short_path, size_label};
-use crate::saves_app::{BackedUp, LatestNotes, Went, cards as card_text};
+use crate::saves_app::{BackedUp, LatestNotes, Went, cards as card_text, remove};
 use std::path::PathBuf;
 
 fn backups_word(n: usize) -> String {
@@ -39,6 +39,7 @@ impl ControllerUi {
         let progress = s.progress.as_ref().filter(|(_, of, _)| *of > 0);
         let value = progress.map(|(done, of, _)| format!("{} of {of}", (done + 1).min(*of))).unwrap_or_default();
         v.push(Item::value("Back up all saves now", value, Act::BackUpAllSaves));
+        v.extend(moving_items(st));
         if games.iter().filter(|g| g.tickable()).count() > 1 {
             v.push(Item::action("Restore latest for several games", Act::RestorePickMenu).with_help(
                 "After a reinstall or on a new computer: tick games, and each one's newest backup goes back.",
@@ -294,7 +295,34 @@ impl ControllerUi {
             }
             _ => v.push(Item::info("What it holds", "Reading its list of files…")),
         }
+        v.push(Item::action(remove::ACTION, Act::AskRemoveBackup(b.path.clone())).with_help("It asks first."));
         v
+    }
+
+    /// The question before a backup is removed (Cancel selected).
+    pub(super) fn ask_remove_backup(&mut self, st: &mut AppState, path: &std::path::Path, now: f64) {
+        st.ask_remove(path);
+        let Some(q) = st.remove_question().filter(|q| q.path == path) else { return };
+        let mut m = Menu::new(MenuKind::RemoveBackup, remove::ASK, remove_items(&q), now)
+            .with_subtitle(q.name)
+            .centred()
+            .wide();
+        m.select_act(&Act::CloseMenu);
+        self.menus.push(m);
+    }
+
+    /// Its Remove: back to the list the backup was in.
+    pub(super) fn remove_backup(&mut self, st: &mut AppState) {
+        let Some(q) = st.remove_question() else { return };
+        if !q.ready {
+            st.notify(AppState::LOOKING);
+            return;
+        }
+        if !self.asked_as_shown(st, &MenuKind::RemoveBackup) {
+            return;
+        }
+        self.menus.retain(|m| m.kind != MenuKind::RemoveBackup && m.kind != MenuKind::BackupContents(q.path.clone()));
+        st.remove_asked(&q);
     }
 
     /// "Restore latest for several games": the games, each ticked or not, and the button.
@@ -413,6 +441,7 @@ impl ControllerUi {
         let page = self.backups_page_items(st);
         let pick = self.restore_pick_items(st);
         let (ticked, names) = self.ticked_now(&games);
+        let removes = st.remove_question();
         for m in &mut self.menus {
             match &m.kind {
                 MenuKind::BackupsPage => m.replace_items(page.clone()),
@@ -423,6 +452,11 @@ impl ControllerUi {
                     if let Some(first) = items.first_mut() {
                         *first = Item::info("Games", restore_latest_text(st, &names, &ticked));
                         m.replace_items(items);
+                    }
+                }
+                MenuKind::RemoveBackup => {
+                    if let Some(q) = &removes {
+                        m.replace_items(remove_items(q));
                     }
                 }
                 MenuKind::BackupsGame(key) => {
@@ -439,6 +473,28 @@ impl ControllerUi {
             }
         }
     }
+}
+
+/// The backup folder was changed: whether the earlier backups are moved there, how that goes, or why it stopped.
+pub(super) fn moving_items(st: &AppState) -> Vec<Item> {
+    use crate::saves_app::moving::{ASK, GO_ON, LEAVE, LEAVE_REST, MOVE, Says};
+    let answers = |yes, no| [Item::action(yes, Act::MoveBackups(true)), Item::action(no, Act::MoveBackups(false))];
+    let (head, text, answers) = match st.moving_says() {
+        None => return vec![],
+        Some(Says::Runs(text)) => ("Your earlier backups", text, None),
+        Some(Says::Asks(text)) => (ASK, text, Some(answers(MOVE, LEAVE))),
+        Some(Says::Stopped(text)) => ("Your earlier backups", text, Some(answers(GO_ON, LEAVE_REST))),
+    };
+    std::iter::once(Item::info(head, text)).chain(answers.into_iter().flatten()).collect()
+}
+
+/// The question's lines and answers.
+fn remove_items(q: &remove::Question) -> Vec<Item> {
+    vec![
+        Item::info("Remove", q.text.clone()),
+        Item::action(remove::YES, Act::RemoveBackup).danger(),
+        Item::action("Cancel", Act::CloseMenu),
+    ]
 }
 
 /// What the question before "Restore latest for these" says.

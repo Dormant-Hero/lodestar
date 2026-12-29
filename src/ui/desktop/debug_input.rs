@@ -332,7 +332,7 @@ impl DesktopUi {
             // with hidden games, bars by play time).
             self.stats = Some(stats::StatsPage::debug(rest));
         } else if let Some(rest) = what.strip_prefix("save-backups-page") {
-            // save-backups-page[-second][-ticked][-ask][-many]: the Save backups page (backups.rs
+            // save-backups-page[-second][-ticked][-ask][-many][-remove][-move]: the Save backups page (backups.rs
             // `debug_hook`).
             self.open_backups_page(st, backups::BackupsPage::debug(rest));
         } else if let Some(rest) = what.strip_prefix("save-backups") {
