@@ -105,11 +105,128 @@ fn the_folder_the_player_chose_is_the_next_ones_too() {
     assert!(fs::read_dir(home.join("Games/Quest")).unwrap().next().is_none());
 }
 
+/// A made-up Proton of this PC, `age` days old.
+fn proton(st: &AppState, name: &str, age: i64) -> PathBuf {
+    let dir = format!(".local/share/Steam/compatibilitytools.d/{name}");
+    put(st, &format!("{dir}/version"), format!("{} {name}", 1_790_000_000 - age * 86_400).as_bytes(), 0o644);
+    put(st, &format!("{dir}/proton"), b"#!/bin/sh\n", 0o755).parent().unwrap().to_path_buf()
+}
+
 #[test]
-fn a_windows_game_isnt_copied_yet() {
+fn a_windows_game_starts_with_a_proton_and_a_windows_folder_of_this_pc() {
+    let (mut t, quest) = two("Games/Quest/bin/quest.exe", b"MZ");
+    let old = proton(&t.lap, "GE-Proton9-1", 300);
+    proton(&t.lap, "GE-Proton10-4", 1);
+    let (home, games) = (t.lap.paths.home.clone(), t.lap.paths.home.join("Games"));
+    // One Windows folder of that name is there, and another game is to get the next.
+    put(&t.lap, &format!("Games/Lodestar/{NAME}/drive_c/x"), b"x", 0o644);
+    let two = games.join(format!("Lodestar/{NAME} 2")).to_string_lossy().into_owned();
+    let env = vec![("WINEPREFIX".into(), two)];
+    let launch = LaunchSpec::Command { program: "umu-run".into(), args: vec!["/x/a.exe".into()], cwd: None, env };
+    t.lap.add_game(NewGame { name: "Another".into(), launch: Some(launch), ..Default::default() }).unwrap();
+    t.pick(quest);
+    let found = plan(&t).as_ref().unwrap();
+    assert!(found.pc && found.windows && found.needs.is_none());
+    let look = copies(&t).look.as_ref().unwrap();
+    assert_eq!(look.starts_with().unwrap().name, "GE-Proton10-4", "the newest");
+    t.lap.copy_with_proton(old.clone());
+    // … which stays the player's choice when another folder is picked.
+    t.lap.copy_pc_games_into(&games);
+    assert!(t.until(|t| !copies(t).look.as_ref().unwrap().looking()));
+    let with = copies(&t).look.as_ref().unwrap().starts_with().unwrap().clone();
+    assert_eq!(with.path, old);
+    assert!(t.lap.copy_games());
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    let g = here(&t, NAME).unwrap();
+    assert_eq!((start(&t), g.platform.as_deref()), (&Start::Here(g.id), Some("windows")));
+    let (exe, prefix) = (games.join("Quest/bin/quest.exe"), games.join(format!("Lodestar/{NAME} 3")));
+    // All of it from here: no argument, option or variable came along.
+    assert_eq!(g.launch, Some(windows_launch_with(&exe, &with, &prefix, find_umu(&home), &home)));
+    assert!(g.launch_override.is_none() && g.edits.folder_chosen);
+    assert!(!prefix.exists() && t.lap.launcher.active_games().is_empty(), "nothing is started");
+    // Its saves can be asked for again when they couldn't come before its first start.
+    let desk = pc(&t.lap).id;
+    t.lap.saves_of_copied(desk, quest);
+    assert!(copies(&t).done[0].saves);
+    t.lap.saves_didnt_come(desk, g.id);
+    assert!(!copies(&t).done[0].saves);
+}
+
+/// The files can come first and Proton later: also after a restart nothing of it is lost.
+#[test]
+fn a_windows_game_waits_for_a_proton() {
     let (mut t, quest) = two("Games/Quest/quest.exe", b"MZ");
     t.pick(quest);
-    assert_eq!(plan(&t).as_ref().err(), Some(&End::Here(Stop::Windows)));
+    assert!(plan(&t).as_ref().unwrap().needs.as_ref().unwrap().starts_with("Needs Proton"));
+    assert!(copies(&t).look.as_ref().unwrap().starts_with().is_none());
+    assert!(t.lap.copy_games());
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    t.restart();
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    assert_eq!(start(&t), &Start::NoProton);
+    assert!(here(&t, NAME).is_none());
+    proton(&t.lap, "GE-Proton10-4", 1);
+    let (desk, main) = (pc(&t.lap).id, copies(&t).done[0].main.clone());
+    t.lap.copied_starts_with(desk, quest, &main);
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    let g = here(&t, NAME).unwrap();
+    assert_eq!(start(&t), &Start::Here(g.id));
+    assert!(t.lap.db.copies().unwrap().is_empty());
+}
+
+#[test]
+fn a_game_that_nothing_known_starts_isnt_copied() {
+    let entries = vec![Entry { path: "Q/start.lnk".into(), what: What::File { size: 1, time: 0, program: false } }];
+    let listed = Listed { entries, main: "Q/start.lnk".into(), ..Default::default() };
+    assert_eq!(found(listed, Path::new("/nowhere")).err(), Some(End::Here(Stop::NoStart)));
+}
+
+/// Whatever the other PC calls its game, the folder can be made; and no game's folder is taken, wherever it is named.
+#[test]
+fn a_new_prefix_is_one_that_nobody_has() {
+    let mut t = Two::new(GAMES, GAMES);
+    let home = t.lap.paths.home.clone();
+    let of = |name: &str| home.join("Games/Lodestar").join(name);
+    let id = t.lap.add_game(NewGame { name: "Another".into(), ..Default::default() }).unwrap();
+    let mut g = t.lap.library.get(id).unwrap().clone();
+    assert_eq!(new_prefix(&home, "Quest", std::slice::from_ref(&g)), of("Quest"));
+    let options = format!("WINEPREFIX='{}' %command%", of("Quest").display());
+    g.launch_override = Some(LaunchOverride { options, ..Default::default() });
+    g.edits.itch.prefix = Some(of("Quest 2"));
+    assert_eq!(new_prefix(&home, "Quest", &[g]), of("Quest 3"));
+    for name in ["\u{30af}".repeat(200), "q".repeat(200), "..".into(), "a/../../b".into()] {
+        let first = new_prefix(&home, &name, &[]);
+        assert_eq!(first.parent(), of("x").parent(), "{name}");
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir(new_prefix(&home, &name, &[])).unwrap();
+    }
+}
+
+/// What is in it isn't what its name says: nothing is made of it, also when it is marked as a program.
+#[test]
+fn a_windows_name_never_starts_a_linux_program() {
+    let t = Two::new(GAMES, GAMES);
+    proton(&t.lap, "GE-Proton10-4", 1);
+    let dir = t.lap.paths.home.join("Games/Quest");
+    for (name, what) in [("quest.exe", elf(62)), ("quest.BAT", b"#!/usr/bin/env -S sh -x\n".to_vec())] {
+        for mode in [0o644, 0o755] {
+            put(&t.lap, &format!("Games/Quest/{name}"), &what, mode);
+            let its = starts(&t.lap.scan_ctx_here(), &dir, &dir.join(name), None);
+            assert!(matches!(its, Starts::Which(p) if p.is_empty()), "{name} {mode:o}");
+        }
+    }
+}
+
+/// What comes with many games isn't offered, and a program of Linux goes first.
+#[test]
+fn windows_programs_are_offered_too() {
+    let t = Two::new(GAMES, GAMES);
+    for p in ["unins000.exe", "a.exe", "data/tool.exe", "_CommonRedist/vcredist_x64.exe", "UnityCrashHandler64.exe"] {
+        put(&t.lap, &format!("Games/Quest/{p}"), b"MZ", 0o644);
+    }
+    put(&t.lap, "Games/Quest/data/quest", &elf(62), 0o755);
+    let dir = t.lap.paths.home.join("Games/Quest");
+    assert_eq!(programs(&dir), ["data/quest", "a.exe", "data/tool.exe"].map(|p| dir.join(p)));
 }
 
 #[test]
@@ -128,7 +245,15 @@ fn arrived(t: &Two, main: &str) -> About {
     put(&t.lap, "Games/Quest/data/tool", &elf(62), 0o755);
     put(&t.lap, "Games/Quest/quest", &elf(62), 0o755);
     let into = t.lap.paths.home.join("Games");
-    let about = About { pc: pc(&t.lap).id, game: 77, name: "Lost Quest".into(), into, main: main.into(), rom: false };
+    let about = About {
+        pc: pc(&t.lap).id,
+        game: 77,
+        name: "Lost Quest".into(),
+        into,
+        main: main.into(),
+        rom: false,
+        proton: None,
+    };
     t.lap.db.add_copy("c1", &about).unwrap();
     about
 }
@@ -140,7 +265,7 @@ fn the_player_picks_when_the_file_named_is_no_program() {
         let mut t = Two::new(GAMES, GAMES);
         let about = arrived(&t, main);
         let dir = t.lap.paths.home.join("Games/Quest");
-        t.lap.add_copied("c1".into(), about.clone());
+        t.lap.add_copied("c1".into(), about.clone(), false);
         assert!(t.until(|t| copies(t).done.len() == 1));
         assert_eq!(start(&t), &Start::Which(vec![dir.join("quest"), dir.join("data/tool")]), "{main}");
         assert!(here(&t, "Lost Quest").is_none() && t.lap.db.copies().unwrap().len() == 1);
@@ -220,6 +345,24 @@ fn an_open_question_stays_until_the_player_saw_it() {
     assert!(copies(&t).done.is_empty() && t.lap.db.copies().unwrap().is_empty());
 }
 
+/// Neither "OK to all" nor removing its PC drops it without a word.
+#[test]
+fn an_open_question_ends_only_with_where_the_game_is() {
+    let mut t = Two::new(GAMES, GAMES);
+    let about = arrived(&t, "Quest/readme.txt");
+    let said = |t: &Two| {
+        let dir = t.lap.paths.home.join("Games/Quest").display().to_string();
+        t.lap.toasts.iter().filter(|m| m.text.contains(&dir) && m.text.contains("Add Game")).count()
+    };
+    t.restart();
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    t.lap.copied_seen(about.pc, None);
+    assert_eq!((copies(&t).done.len(), t.lap.db.copies().unwrap().len(), said(&t)), (1, 1, 0));
+    let desk = pc(&t.lap);
+    t.lap.remove_paired_pc(&desk);
+    assert_eq!((copies(&t).done.len(), said(&t)), (0, 1));
+}
+
 /// Its PC is removed at the last moment: the game is here all the same.
 #[test]
 fn a_game_whose_pc_is_gone_gets_into_the_library_too() {
@@ -227,10 +370,10 @@ fn a_game_whose_pc_is_gone_gets_into_the_library_too() {
     let about = arrived(&t, "Quest/quest");
     let desk = pc(&t.lap);
     t.lap.remove_paired_pc(&desk);
-    t.lap.add_copied("c1".into(), about);
+    t.lap.add_copied("c1".into(), about, false);
     let ctx = t.lap.scan_ctx_here();
     let dir = t.lap.paths.home.join("Games/Quest");
-    assert!(matches!(starts(&ctx, &dir, &dir.join("quest")), Starts::With(i) if i.kind == ProgramKind::Linux));
+    assert!(matches!(starts(&ctx, &dir, &dir.join("quest"), None), Starts::With(i) if i.kind == ProgramKind::Linux));
     assert!(t.until(|t| copies(t).adding.is_empty()));
     assert!(here(&t, "Lost Quest").is_some() && copies(&t).done.is_empty());
 }

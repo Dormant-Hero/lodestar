@@ -541,7 +541,8 @@ mod tests {
         let (a, b) = (key(), key());
         db.add_paired_pc(&a, "Desktop", "", 1).unwrap();
         db.add_paired_pc(&b, "Deck", "", 1).unwrap();
-        let about = |pc, rom| About { pc, game: 5, name: "Q".into(), into: "/g".into(), main: "Q/q".into(), rom };
+        let about =
+            |pc, rom| About { pc, game: 5, name: "Q".into(), into: "/g".into(), main: "Q/q".into(), rom, proton: None };
         for (copy, pc, rom) in [("z", 1, true), ("a", 2, true), ("m", 1, false)] {
             db.add_copy(copy, &about(pc, rom)).unwrap();
         }

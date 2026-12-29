@@ -1795,6 +1795,31 @@ fn custom_command_env_wins_over_toggles() {
     assert!(r.env.iter().any(|(k, v)| k == "PROTON_ENABLE_WAYLAND" && v == "0"), "{:?}", r.env);
 }
 
+/// Proton's own script opens a file in it before anything else, and nobody else makes it for a new game.
+#[test]
+fn the_folder_proton_keeps_a_prefix_in_is_made_at_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = dir.path().join("proton");
+    write_exe(&fake, "#!/bin/sh\ntouch \"$STEAM_COMPAT_DATA_PATH/pfx.lock\"\n");
+    let start = |program: &Path, prefix: &Path| {
+        let env = vec![("STEAM_COMPAT_DATA_PATH".into(), prefix.display().to_string())];
+        let args = sv(&["run", "x.exe"]);
+        let g = game(Some(LaunchSpec::Command { program: program.display().to_string(), args, cwd: None, env }), None);
+        let r = rf(&g, &opt_env());
+        assert!(!prefix.exists());
+        let mut l = Launcher::with_log_dir(&egui::Context::default(), dir.path().join("logs"));
+        l.launch_resolved(7, "Test Game", &r).unwrap();
+    };
+    start(&fake, &dir.path().join("Quest"));
+    assert!(dir.path().join("Quest").is_dir());
+    // Another program's, and one on a drive that isn't there.
+    let other = dir.path().join("other");
+    write_exe(&other, "#!/bin/sh\nexit 0\n");
+    start(&other, &dir.path().join("Two"));
+    start(&fake, &dir.path().join("no drive/Three"));
+    assert!(!dir.path().join("Two").exists() && !dir.path().join("no drive").exists());
+}
+
 #[test]
 fn proton_log_dir_is_created_before_spawning() {
     use crate::game_options::GameOptions;

@@ -212,8 +212,15 @@ mod tests {
         }
 
         fn copy(&self, t: &tempfile::TempDir) -> Copy {
-            let about =
-                About { pc: 1, game: 5, name: "Q".into(), into: t.path().join("roms"), main: "q".into(), rom: true };
+            let about = About {
+                pc: 1,
+                game: 5,
+                name: "Q".into(),
+                into: t.path().join("roms"),
+                main: "q".into(),
+                rom: true,
+                proton: None,
+            };
             Copy::start(&t.path().join("data"), about, self.files.borrow().iter().map(|f| f.0.clone()).collect())
                 .unwrap()
         }

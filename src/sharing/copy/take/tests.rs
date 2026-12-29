@@ -59,7 +59,15 @@ impl Place {
     }
 
     fn about(&self) -> About {
-        About { pc: 1, game: 5, name: "Quest".into(), into: self.roms(), main: self.main.into(), rom: self.rom }
+        About {
+            pc: 1,
+            game: 5,
+            name: "Quest".into(),
+            into: self.roms(),
+            main: self.main.into(),
+            rom: self.rom,
+            proton: None,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -251,6 +259,12 @@ fn a_pc_game_is_one_folder_with_a_program_in_it() {
     for private in ["Q/.env", "Q/.ssh/id", "Q/cookies.sqlite", "Q/x/prod.keys"] {
         assert_eq!(start(vec![file("Q/a", 1), file(private, 1)], "Q/a"), odd(Odd::Private(private.into())));
     }
+    for of_wine in ["Q/drive_c/x", "Q/pfx/Drive_C/windows/y", "Q/dosdevices/c"] {
+        assert_eq!(start(vec![file("Q/a", 1), file(of_wine, 1)], "Q/a"), odd(Odd::Prefix(of_wine.into())));
+    }
+    let about = About { main: "Lodestar/a".into(), into: p.roms().join("Games"), ..p.about() };
+    let among = Copy::start(&p.data(), about, vec![file("Lodestar/a", 1)]).err();
+    assert_eq!(among, Some(Stop::Prefixes));
     assert_eq!(start(vec![file("Q/a", 1), link("l", "Q/a")], "Q/a"), odd(Odd::NotAFolder));
     assert_eq!(start(vec![file(".Q/a", 1)], ".Q/a"), odd(Odd::NotAFolder));
     // What starts it is a file of the game.

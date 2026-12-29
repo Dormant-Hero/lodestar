@@ -43,9 +43,10 @@ mod tests;
 
 pub use detect::{default_prefix, flatpak_apps, norm_name, proton_for_prefix, proton_versions, windows_launch};
 pub(crate) use detect::{
-    default_prefix_in, detect_program_in, find_umu, is_a_script, is_generic, made_for, program_at, windows_launch_with,
+    default_prefix_in, detect_program_in, find_umu, is_a_script, is_generic, is_windows_name, made_for, program_at,
+    windows_launch_with,
 };
-pub use import::prefix_of;
+pub use import::{is_excluded_program, prefix_of};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ProgramKind {

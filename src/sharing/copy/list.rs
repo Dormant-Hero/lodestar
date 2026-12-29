@@ -73,6 +73,8 @@ pub enum Odd {
     NotARom(String),
     /// Something of a PC game that never leaves a PC: a login, a key.
     Private(String),
+    /// A Windows folder of Wine or Proton: this PC makes its own.
+    Prefix(String),
     /// A PC game is one folder with everything in it: there is more, no folder, or one that doesn't show.
     NotAFolder,
 }
@@ -194,7 +196,17 @@ pub fn only_a_pc_game(entries: &[Entry]) -> Result<(), Odd> {
         let file = matches!(e.what, What::File { .. });
         (file && logins::by_name(&e.path)) || (file && a_keys_name(&name) && !MAY_BE_A_GAMES.contains(&name.as_str()))
     };
+    // (The scan takes a folder with these for a prefix, and lists what store launchers have in it.)
+    let of_wine = |name: &str| ["drive_c", "dosdevices"].contains(&name.to_lowercase().as_str());
+    if let Some(e) = entries.iter().find(|e| e.path.split('/').any(of_wine)) {
+        return Err(Odd::Prefix(e.path.clone()));
+    }
     entries.iter().find(stays).map_or(Ok(()), |e| Err(Odd::Private(e.path.clone())))
+}
+
+/// Whether the folder of the PC game that `main` starts would be `~/Games/Lodestar`, where each new game's prefix goes.
+pub fn is_where_prefixes_go(into: &Path, main: &str) -> bool {
+    into.ends_with("Games") && main.split('/').next().is_some_and(|its| its.eq_ignore_ascii_case("Lodestar"))
 }
 
 /// Names of keys and licences that a PC game may well use, for its keyboard or a scene: what is in them decides.

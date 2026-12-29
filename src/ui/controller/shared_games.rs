@@ -5,8 +5,9 @@ use super::*;
 use crate::db::sharing::PairedPc;
 use crate::sharing_app::copies::{Row, Stands, Start, end_line};
 use crate::sharing_app::games_page::{
-    COPY_NOTE, Can, FORGET, GIVES, GIVES_PC, GIVES_PC_NOTE, Help, OnPage, done_line, found_line, gives_note, help,
-    names_line, needs_line, notes, programs_line, room_line, stays_lines, steam_note, unread_line, wants_folder,
+    ADD_MYSELF, COPY_NOTE, Can, FORGET, GIVES, GIVES_PC, GIVES_PC_NOTE, Help, OnPage, done_line, found_line,
+    gives_note, help, names_line, needs_line, notes, programs_line, room_line, stays_lines, steam_note, unread_line,
+    wants_folder,
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -41,6 +42,10 @@ pub enum GamesAct {
     Saves(i64, GameId),
     /// This program starts the game that was copied.
     StartsWith(i64, GameId, PathBuf),
+    /// The player adds the game that was copied by hand.
+    AddMyself(i64, GameId),
+    /// The Windows games that are copied start with this Proton.
+    Proton(PathBuf),
     /// What is done was seen, of this PC.
     Seen(i64),
     FailedSeen(i64),
@@ -64,6 +69,8 @@ impl ControllerUi {
             GamesAct::Gives(pc, on) => st.give_games_to(pc, on),
             GamesAct::GivesPc(pc, on) => st.give_pc_games_to(pc, on),
             GamesAct::StartsWith(pc, game, program) => st.copied_starts_with(pc, game, &program),
+            GamesAct::AddMyself(pc, game) => st.copied_seen(pc, Some(game)),
+            GamesAct::Proton(path) => st.copy_with_proton(path),
             GamesAct::Pick(pc, game) => {
                 let games = st.games_on(pc).unwrap_or_default();
                 let Some(g) = games.iter().find(|g| g.game.told.id == game) else { return };
@@ -226,14 +233,20 @@ fn page_items(st: &mut AppState, pc: &PairedPc) -> Vec<Item> {
                 let its = act(GamesAct::StartsWith(pc.id, d.game, p.clone()));
                 Item::action(d.within(p), its).with_help(format!("This starts {}", d.name))
             })),
+            Start::NoProton => {
+                v.push(Item::action("Look again", act(GamesAct::StartsWith(pc.id, d.game, d.main.clone()))));
+            }
             _ => {}
         }
-        if !d.saves && !matches!(d.start, Start::Which(_)) {
+        if d.start.is_open() {
+            let its = act(GamesAct::AddMyself(pc.id, d.game));
+            v.push(Item::action("I'll add it myself", its).with_help(ADD_MYSELF));
+        } else if !d.saves {
             v.push(Item::action(format!("Get the saves of {}", d.name), act(GamesAct::Saves(pc.id, d.game))));
         }
     }
     v.extend(st.saves_line(pc).map(|(line, _)| Item::info("Saves", line)));
-    if c.done.iter().any(|d| d.pc == pc.id) || st.saves_are_over(pc.id) {
+    if c.done.iter().any(|d| d.pc == pc.id && !d.start.is_open()) || st.saves_are_over(pc.id) {
         v.push(Item::action("OK", act(GamesAct::Seen(pc.id))));
     }
     let failed = || c.failed.iter().filter(|f| f.pc == pc.id);
@@ -301,7 +314,7 @@ fn look_items(st: &AppState) -> Vec<Item> {
         v.push(Item::info("Files", names_line(f)));
     }
     if found().next().is_some() {
-        let titles = ["Saves", "Never copied", "Logins"];
+        let titles = ["Saves", "Never copied", "Logins", "Its saves"];
         v.extend(titles.into_iter().zip(notes(look)).map(|(title, note)| Item::info(title, note)));
     }
     for f in found() {
@@ -310,6 +323,15 @@ fn look_items(st: &AppState) -> Vec<Item> {
     let (room, full) = room_line(found());
     if found().next().is_some() {
         v.push(Item::info("Room", room));
+    }
+    if let Some(proton) = look.starts_with() {
+        let at = look.protons.iter().position(|p| p.path == proton.path).unwrap_or(0);
+        let next = look.protons[(at + 1) % look.protons.len()].path.clone();
+        let how = "Windows games start with it. Select it for the next one.";
+        v.push(match look.protons.len() {
+            1 => Item::info("Proton", &proton.name),
+            _ => Item::value("Proton", &proton.name, act(GamesAct::Proton(next))).with_help(how),
+        });
     }
     for plan in &look.plans {
         match &plan.found {

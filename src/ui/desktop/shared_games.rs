@@ -10,7 +10,7 @@ use crate::db::sharing::PairedPc;
 use crate::model::GameId;
 use crate::sharing_app::copies::{Done, Found, Plan, Shelf, Stands, Start, end_line, fit_to_show};
 use crate::sharing_app::games_page::{
-    COPY_NOTE, Can, FORGET, Help, OnPage, done_line, found_line, help, may_go_elsewhere, needs_line, notes,
+    ADD_MYSELF, COPY_NOTE, Can, FORGET, Help, OnPage, done_line, found_line, help, may_go_elsewhere, needs_line, notes,
     picked_line, programs_line, room_line, stays_lines, steam_note,
 };
 use egui::{RichText, Ui};
@@ -63,6 +63,8 @@ enum Do {
     Play(GameId),
     /// This program starts the game that was copied.
     StartsWith(GameId, PathBuf),
+    /// The Windows games that are copied start with this Proton.
+    Proton(PathBuf),
     Steam(GameId),
     SteamPage(u32, String),
     Pause(String, bool),
@@ -181,13 +183,21 @@ fn under_way(ui: &mut Ui, st: &AppState, p: &mut GamesPage, pc: &PairedPc, pal: 
             });
             row_separator(ui, pal);
         }
-        let many = done().count() > 1;
-        for (n, d) in done().enumerate() {
+        let clear = || done().filter(|d| !d.start.is_open());
+        let many = clear().count() > 1;
+        for d in done() {
             row(ui, pal, &format!("{} is copied", d.name), &[(d.main.display().to_string(), pal.dim)], |ui| {
+                if d.start.is_open() {
+                    if ui.button("I'll add it myself").on_hover_text(ADD_MYSELF).clicked() {
+                        act = Some(Do::Seen(Some(d.game)));
+                    }
+                    return;
+                }
                 if ui.button("OK").clicked() {
                     act = Some(Do::Seen(Some(d.game)));
                 }
-                if many && n == 0 && ui.button("OK to all").clicked() {
+                if many && clear().next().is_some_and(|first| first.game == d.game) && ui.button("OK to all").clicked()
+                {
                     act = Some(Do::Seen(None));
                 }
                 if let Start::Here(id) = d.start
@@ -197,10 +207,7 @@ fn under_way(ui: &mut Ui, st: &AppState, p: &mut GamesPage, pc: &PairedPc, pal: 
                     act = Some(Do::Play(id));
                 }
                 let tip = format!("Get this game's saves from {} too", pc.name);
-                if !d.saves
-                    && !matches!(d.start, Start::Which(_))
-                    && ui.button("Get its saves").on_hover_text(tip).clicked()
-                {
+                if !d.saves && ui.button("Get its saves").on_hover_text(tip).clicked() {
                     act = Some(Do::Saves(d.game));
                 }
             });
@@ -232,10 +239,18 @@ fn under_way(ui: &mut Ui, st: &AppState, p: &mut GamesPage, pc: &PairedPc, pal: 
 
 /// The other PC didn't say what starts this one, or that is no program here.
 fn which_starts(ui: &mut Ui, d: &Done, pal: &Pal) -> Option<Do> {
-    let Start::Which(programs) = &d.start else { return None };
+    if !d.start.is_open() {
+        return None;
+    }
     let mut act = None;
     under(ui, |ui| {
         say(ui, &done_line(d), tone(ChipTone::Warn, pal));
+        let Start::Which(programs) = &d.start else {
+            if ui.button("Look again").clicked() {
+                act = Some(Do::StartsWith(d.game, d.main.clone()));
+            }
+            return;
+        };
         ui.horizontal_wrapped(|ui| {
             for p in programs {
                 if ui.button(d.within(p)).clicked() {
@@ -306,6 +321,21 @@ fn before(ui: &mut Ui, st: &AppState, p: &GamesPage, pc: &PairedPc, pal: &Pal, g
     ui.add_space(8.0);
     if found().next().is_some() {
         notes(look).into_iter().for_each(|n| say(ui, n, pal.dim));
+    }
+    if let Some(proton) = look.starts_with() {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            say(ui, "Windows games start with", pal.dim);
+            egui::ComboBox::from_id_salt("ls_copy_proton").width(220.0).selected_text(&proton.name).show_ui(ui, |ui| {
+                for p in &look.protons {
+                    let tip = p.path.display().to_string();
+                    if ui.selectable_label(p.path == proton.path, &p.name).on_hover_text(tip).clicked() {
+                        act = Some(Do::Proton(p.path.clone()));
+                    }
+                }
+            });
+        });
+        ui.add_space(4.0);
     }
     let (line, full) = room_line(found());
     let any = found().next().is_some();
@@ -481,6 +511,7 @@ fn do_it(ui: &Ui, st: &mut AppState, p: &mut GamesPage, act: Option<Do>) {
         }
         Some(Do::Play(id)) => st.launch(id),
         Some(Do::StartsWith(game, program)) => st.copied_starts_with(p.pc, game, &program),
+        Some(Do::Proton(path)) => st.copy_with_proton(path),
         Some(Do::Steam(id)) => st.install_game(id),
         Some(Do::SteamPage(app, name)) => st.open_in_steam(app, &name),
         Some(Do::Pause(id, paused)) => st.pause_copy(&id, paused),

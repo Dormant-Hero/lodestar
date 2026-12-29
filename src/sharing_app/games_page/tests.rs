@@ -81,9 +81,8 @@ fn a_pc_game_says_why_it_cant_be_copied() {
     t.desk.give_pc_games_to(lap, true);
     let on = rows(&mut t);
     assert_eq!((can(&on, "Linux game"), t.lap.pc_games_off_line(&desk)), (Can::Copy, None));
-    for all in [&off, &on] {
-        assert!(not(can(all, "Windows game")).contains("Windows games comes later"));
-    }
+    assert!(not(can(&off, "Windows game")).contains("doesn't let this PC copy PC games"));
+    assert_eq!(can(&on, "Windows game"), Can::Copy);
     assert_eq!(not(can(&on, "Java game")), "Java games can't be copied yet.");
     assert!(not(can(&on, "In Steam")).contains("store's launcher"));
     // The player said which one here it is.
@@ -99,7 +98,7 @@ fn found(sizes: &[u64], left: &[&str], free: Option<u64>) -> Found {
     };
     let left = left.iter().map(|l| l.to_string()).collect();
     let listed = Listed { entries: sizes.iter().enumerate().map(file).collect(), left, ..Default::default() };
-    Found { listed, pc: false, into: "/home/me/ROMs/psx".into(), free, needs: None }
+    Found { listed, pc: false, windows: false, into: "/home/me/ROMs/psx".into(), free, needs: None }
 }
 
 #[test]
@@ -135,6 +134,22 @@ fn the_picked_games_are_added_up_as_far_as_known() {
     assert!(line(&[Some(5 << 20), Some(3 << 20)]).starts_with("Picked: about 8"));
     assert!(line(&[Some(5 << 20), None]).starts_with("Picked: more than 5"));
     assert!(line(&[Some(u64::MAX), Some(9)]).starts_with("Picked: about"), "a made-up size");
+}
+
+#[test]
+fn a_windows_game_says_what_it_needs() {
+    let mut f = found(&[], &[], None);
+    (f.pc, f.windows) = (true, true);
+    let file = |path: &str| Entry { path: path.into(), what: What::File { size: 1, time: 0, program: false } };
+    f.listed.entries = vec![file("Q/a.pak"), file("Q/tools/Setup.EXE"), file("Q/q.exe")];
+    f.listed.main = "Q/q.exe".into();
+    let programs = programs_line(&f, "Desktop").unwrap();
+    assert!(programs.starts_with("Has 2 programs from Desktop: q.exe, Setup.EXE."), "{programs}");
+    let said = stays_lines(&f, "Desktop");
+    assert!(said.len() == 1 && said[0].1 && said[0].0.starts_with("It may not start here"));
+    assert_eq!(needs_line(&f), None);
+    f.needs = Some("Needs Proton".into());
+    assert!(needs_line(&f).unwrap().ends_with("gets into your library once you have one."));
 }
 
 #[test]

@@ -3,15 +3,18 @@
 //! The other PC only names the file that starts the game. How it is started is worked out here, from that file, as Add
 //! Game does it: never a command, an option or a variable from there. Nothing is started before the player presses Play.
 
-use super::{Done, Found, Start, aside, came};
-use crate::addgame::{ProgramInfo, detect_program_in, program_at};
+use super::{Done, Found, Plan, Start, aside, came};
+use crate::addgame::{
+    ProgramInfo, ProgramKind, ProtonVersion, default_prefix_in, detect_program_in, find_umu, is_excluded_program,
+    is_windows_name, program_at, proton_versions, windows_launch_with,
+};
 use crate::app::AppState;
 use crate::edit_app::NewGame;
-use crate::model::{Art, Game, GameId, Source, UserEdits};
+use crate::model::{Art, Game, GameId, LaunchSpec, Source, UserEdits};
 use crate::saves::restore::free_space;
 use crate::scan::ScanContext;
 use crate::sharing::copy::journal::About;
-use crate::sharing::copy::list::{Entry, What};
+use crate::sharing::copy::list::{Entry, What, is_where_prefixes_go};
 use crate::sharing::copy::run::End;
 use crate::sharing::copy::take::Stop;
 use crate::sharing::service::Listed;
@@ -30,7 +33,11 @@ const MOST_FILES: usize = 50_000;
 /// What was found of a game that is here.
 pub(super) enum Starts {
     With(Box<ProgramInfo>),
-    /// The file the other PC named is no program of Linux: these are.
+    /// A Windows game: this Proton starts it, with this umu-run if there is one.
+    Proton(Box<ProgramInfo>, ProtonVersion, Option<String>),
+    /// … and none is here.
+    NoProton,
+    /// The file the other PC named is no program: these are.
     Which(Vec<PathBuf>),
 }
 
@@ -39,6 +46,8 @@ pub(super) struct Adding {
     /// The copy, as the notes in the library call it.
     pub copy: String,
     pub about: About,
+    /// It was copied just now, and isn't one that was left open.
+    new: bool,
     found: Receiver<Starts>,
 }
 
@@ -55,33 +64,92 @@ fn runs_here(made_for: &str) -> bool {
 
 /// What the other PC says of a PC game, and that it goes into a folder of its own in `into`.
 pub(super) fn found(listed: Listed, into: &Path) -> Result<Found, End> {
-    let starts = |e: &Entry| e.path == listed.main && matches!(e.what, What::File { program: true, .. });
+    // (Of a Windows game nothing is marked as a program: Proton asks for no mark.)
+    let windows = is_windows_name(Path::new(&listed.main));
+    let starts =
+        |e: &Entry| e.path == listed.main && matches!(e.what, What::File { program, .. } if program || windows);
     if !listed.entries.iter().any(starts) {
-        return Err(End::Here(Stop::Windows));
+        return Err(End::Here(Stop::NoStart));
     }
     // (Said now: when the copy begins it is looked at again.)
+    if is_where_prefixes_go(into, &listed.main) {
+        return Err(End::Here(Stop::Prefixes));
+    }
     if own_folder(into, &listed.main).symlink_metadata().is_ok() {
         let name = listed.main.split('/').next().unwrap_or_default();
         return Err(End::Here(Stop::Taken(name.into())));
     }
-    let other = listed.made_for.as_deref().filter(|m| !runs_here(m));
+    let other = listed.made_for.as_deref().filter(|m| !windows && !runs_here(m));
     let needs = other.map(|m| format!("It is made for another kind of processor ({m})"));
-    Ok(Found { pc: true, into: into.to_path_buf(), free: free_space(into), needs, listed })
+    Ok(Found { pc: true, windows, into: into.to_path_buf(), free: free_space(into), needs, listed })
+}
+
+/// What can start the Windows games among `plans`. Those are told when there is nothing.
+pub(super) fn protons_for(ctx: &ScanContext, plans: &mut [Plan]) -> Vec<ProtonVersion> {
+    let of = |p: &mut Plan| p.found.as_mut().ok().filter(|f| f.windows).is_some();
+    if !plans.iter_mut().any(of) {
+        return vec![];
+    }
+    let protons = proton_versions(ctx);
+    if protons.is_empty() {
+        for f in plans.iter_mut().filter_map(|p| p.found.as_mut().ok()).filter(|f| f.windows) {
+            let how = "install one in Steam, or GE-Proton with ProtonUp-Qt";
+            f.needs = Some(format!("Needs Proton, and none was found here ({how})"));
+        }
+    }
+    protons
+}
+
+/// A name for a prefix may take so many bytes, with room for a number behind it: a folder's name has 255 at most.
+const LONGEST_PREFIX: usize = 200;
+
+/// A Windows folder for the game `name`: a new one, never one that is there or that another game is to get.
+fn new_prefix(home: &Path, name: &str, games: &[Game]) -> PathBuf {
+    // (Also one that only its launch options name: any text with it in counts.)
+    let names = |g: &Game, p: &Path| {
+        let its = p.to_string_lossy();
+        let of = |l: &LaunchSpec| match l {
+            LaunchSpec::Command { env, args, .. } => env.iter().map(|(_, v)| v).chain(args).any(|v| v.contains(&*its)),
+            _ => false,
+        };
+        let typed = g.launch_override.iter().flat_map(|o| [Some(&o.options), o.command.as_ref()]).flatten();
+        g.launch.iter().chain(g.installs.iter().map(|i| &i.launch)).any(of)
+            || typed.chain(&g.source_launch_options).any(|t| t.contains(&*its))
+            || g.edits.itch.prefix.as_deref() == Some(p)
+    };
+    let first = default_prefix_in(home, &name[..name.floor_char_boundary(LONGEST_PREFIX)]);
+    let (mut its, mut n) = (first.clone(), 1);
+    while its.symlink_metadata().is_ok() || games.iter().any(|g| names(g, &its)) {
+        n += 1;
+        its = first.with_file_name(format!("{} {n}", first.file_name().unwrap_or_default().to_string_lossy()));
+    }
+    its
 }
 
 /// How the game in `dir` is started, by what `main` is here.
-fn starts(ctx: &ScanContext, dir: &Path, main: &Path) -> Starts {
+fn starts(ctx: &ScanContext, dir: &Path, main: &Path, proton: Option<&Path>) -> Starts {
     // (A menu entry would bring a command of the other PC's along.)
     match detect_program_in(ctx, main) {
-        Ok(info) if info.kind.is_linux() => Starts::With(Box::new(info)),
+        // (By its name it is a Windows game, and that is what the player was told.)
+        Ok(info) if info.kind.is_linux() && !is_windows_name(main) => Starts::With(Box::new(info)),
+        Ok(info) if info.kind == ProgramKind::Windows && is_windows_name(main) => {
+            let mut all = proton_versions(ctx);
+            // (The one that was picked may be gone by now.)
+            let at = all.iter().position(|p| Some(&*p.path) == proton).unwrap_or(0);
+            match all.is_empty() {
+                true => Starts::NoProton,
+                false => Starts::Proton(Box::new(info), all.swap_remove(at), find_umu(&ctx.home)),
+            }
+        }
         _ => Starts::Which(programs(dir)),
     }
 }
 
-/// The programs in `dir`, those highest up first. Links aren't followed.
+/// The programs in `dir`: those of Linux, then those of Windows but what comes with many games (installers, crash
+/// reporters), each with the highest up first. Links aren't followed.
 fn programs(dir: &Path) -> Vec<PathBuf> {
-    let (mut level, mut found, mut files) = (vec![dir.to_path_buf()], vec![], 0);
-    for _ in 0..DEEPEST {
+    let (mut level, mut found, mut of_windows, mut files) = (vec![dir.to_path_buf()], vec![], vec![], 0);
+    'all: for _ in 0..DEEPEST {
         let mut below = vec![];
         for d in &level {
             let mut names: Vec<_> = std::fs::read_dir(d).into_iter().flatten().flatten().collect();
@@ -89,17 +157,25 @@ fn programs(dir: &Path) -> Vec<PathBuf> {
             for e in names {
                 files += 1;
                 match e.file_type() {
-                    _ if found.len() >= MOST || files > MOST_FILES => return found,
+                    _ if found.len() >= MOST || files > MOST_FILES => break 'all,
                     Ok(t) if t.is_dir() => below.push(e.path()),
-                    Ok(t) if t.is_file() && program_at(&e.path()).is_some_and(|(k, runs)| k.is_linux() && runs) => {
-                        found.push(e.path());
-                    }
+                    Ok(t) if t.is_file() => match program_at(&e.path()) {
+                        Some((k, true)) if k.is_linux() && !is_windows_name(&e.path()) => found.push(e.path()),
+                        Some((ProgramKind::Windows, _))
+                            if !is_excluded_program(&e.path().file_stem().unwrap_or_default().to_string_lossy()) =>
+                        {
+                            of_windows.push(e.path());
+                        }
+                        _ => {}
+                    },
                     _ => {}
                 }
             }
         }
         level = below;
     }
+    found.extend(of_windows);
+    found.truncate(MOST);
     found
 }
 
@@ -120,23 +196,25 @@ impl AppState {
     }
 
     /// A PC game is in its place: into the library with it. (Its program is looked at on the side.)
-    pub(super) fn add_copied(&mut self, copy: String, about: About) {
+    pub(super) fn add_copied(&mut self, copy: String, about: About, new: bool) {
         let (ctx, about_it) = (self.scan_ctx_here(), about.clone());
         let found = aside(self.ctx(), move || {
-            starts(&ctx, &own_folder(&about_it.into, &about_it.main), &about_it.into.join(&about_it.main))
+            let About { into, main, proton, .. } = &about_it;
+            starts(&ctx, &own_folder(into, main), &into.join(main), proton.as_deref())
         });
-        self.sharing.copies.adding.push(Adding { copy, about, found });
+        self.sharing.copies.adding.push(Adding { copy, about, new, found });
     }
 
-    /// The player says which program starts the game that was copied.
+    /// The player says which program starts the game that was copied. (The same one again: there may be a Proton now.)
     pub(crate) fn copied_starts_with(&mut self, pc: i64, game: GameId, program: &Path) {
         let c = &mut self.sharing.copies;
-        let asks = |d: &Done| (d.pc, d.game) == (pc, game) && matches!(d.start, Start::Which(_));
+        let asks = |d: &Done| (d.pc, d.game) == (pc, game) && d.start.is_open();
         let Some(at) = c.done.iter().position(asks) else { return };
         let Ok(main) = program.strip_prefix(&c.done[at].into) else { return };
         let Some(main) = main.to_str().map(str::to_string) else { return };
         let d = c.done.remove(at);
-        self.add_copied(d.copy, About { pc, game, name: d.name, into: d.into, main, rom: false });
+        let about = About { pc, game, name: d.name, into: d.into, main, rom: false, proton: d.proton };
+        self.add_copied(d.copy, about, false);
     }
 
     pub(super) fn poll_added(&mut self) {
@@ -145,28 +223,43 @@ impl AppState {
         c.adding.retain(|a| match came(&a.found) {
             None => true,
             Some(found) => {
-                came_in.push((a.copy.clone(), a.about.clone(), found.unwrap_or(Starts::Which(vec![]))));
+                came_in.push((a.copy.clone(), a.about.clone(), a.new, found.unwrap_or(Starts::Which(vec![]))));
                 false
             }
         });
-        for (copy, about, found) in came_in {
-            self.copied_was_added(copy, about, found);
+        for (copy, about, new, found) in came_in {
+            self.copied_was_added(copy, about, new, found);
         }
     }
 
-    fn copied_was_added(&mut self, copy: String, about: About, found: Starts) {
-        let About { pc, game, name, into, main, .. } = about;
-        let paired = self.sharing.pcs.iter().any(|p| p.id == pc);
+    fn copied_was_added(&mut self, copy: String, about: About, new: bool, found: Starts) {
+        let About { pc, game, name, into, main, proton, .. } = about;
+        let its_pc = self.sharing.pcs.iter().find(|p| p.id == pc).map(|p| p.name.clone());
+        let paired = its_pc.is_some();
         let start = match found {
             Starts::Which(programs) => Start::Which(programs),
-            Starts::With(info) => {
+            Starts::NoProton => Start::NoProton,
+            Starts::With(_) | Starts::Proton(..) => {
+                let (info, launch, platform) = match found {
+                    Starts::Proton(info, proton, umu) => {
+                        let home = &self.paths.home;
+                        let prefix = new_prefix(home, &name, &self.library.games);
+                        let launch = windows_launch_with(&info.exe, &proton, &prefix, umu, home);
+                        (info, Some(launch), "windows")
+                    }
+                    Starts::With(mut info) => {
+                        let launch = info.launch.take();
+                        (info, launch, "linux")
+                    }
+                    Starts::Which(_) | Starts::NoProton => return,
+                };
                 let new = NewGame {
                     name: name.clone(),
-                    launch: info.launch,
+                    launch,
                     art: Art { icon: info.icon, ..Default::default() },
                     // (All of it, not only the program's folder: that is known here.)
                     install_dir: Some(own_folder(&into, &main)),
-                    platform: Some("linux".into()),
+                    platform: Some(platform.into()),
                     edits: UserEdits { folder_chosen: true, ..Default::default() },
                 };
                 // (Lodestar ended right after it got in there, before that was noted.)
@@ -186,13 +279,27 @@ impl AppState {
         };
         let c = &mut self.sharing.copies;
         c.listings.remove(&pc);
-        // (Without its PC there is no page to ask on.)
-        if paired {
-            c.done.push(Done { pc, game, name, main: into.join(main), into, copy, saves: false, start });
-        } else if let Start::Which(_) = start {
-            self.notify_long(format!("{name} is copied. Add it with Add Game: it is in {}.", into.display()));
-            self.copied_is_noted(&copy);
+        let d = Done { pc, game, name, main: into.join(main), into, copy, proton, saves: false, start };
+        let line = match (&its_pc, &d.start) {
+            // (Without its PC there is no page to ask on.)
+            (None, _) => return self.give_up_asking(&d),
+            (Some(pc), Start::Which(_)) => format!("{} is copied. Say what starts it: page Games on {pc}.", d.name),
+            (Some(pc), Start::NoProton) => format!("{} is copied, but needs Proton: page Games on {pc}.", d.name),
+            _ => String::new(),
+        };
+        c.done.push(d);
+        if new && !line.is_empty() {
+            self.notify_long(line);
         }
+    }
+
+    /// Nobody will be asked any more what starts it: the player can still add it.
+    pub(super) fn give_up_asking(&mut self, d: &Done) {
+        if d.start.is_open() {
+            let dir = d.dir();
+            self.notify_long(format!("{} is copied. Add it with Add Game: it is in {}.", d.name, dir.display()));
+        }
+        self.copied_is_noted(&d.copy);
     }
 
     fn copied_is_noted(&self, copy: &str) {
@@ -201,11 +308,11 @@ impl AppState {
         }
     }
 
-    /// The player saw what is done: `game`, or all that came from `pc`.
+    /// The player saw what is done: `game`, or all that came from `pc` but those with an open question.
     pub(crate) fn copied_seen(&mut self, pc: i64, game: Option<GameId>) {
-        let seen = |d: &mut Done| d.pc == pc && game.is_none_or(|g| g == d.game);
+        let seen = |d: &mut Done| d.pc == pc && game.map_or(!d.start.is_open(), |g| g == d.game);
         for d in self.sharing.copies.done.extract_if(.., seen).collect::<Vec<_>>() {
-            self.copied_is_noted(&d.copy);
+            self.give_up_asking(&d);
         }
     }
 }

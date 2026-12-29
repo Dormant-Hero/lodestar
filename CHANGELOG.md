@@ -2,17 +2,6 @@
 
 ## Unreleased
 
-### Save backups
-- **Remove a backup you don't need any more**, on the game's page, on the Save backups page, in Settings and in controller
-  mode: open what it holds, then choose Remove this backup. Lodestar asks first, and says when it is the only backup left,
-  or when other games' saves are in it too. A backup that is being restored, or that an interrupted restore still needs,
-  can't be removed.
-- **Move your backups to a new folder.** When you change the backup folder, Lodestar now asks whether the earlier backups
-  should go there too. All of them are copied and checked first, and only then are the old ones removed. If it is
-  interrupted, every backup is still in one of the two folders, and you can go on or leave the rest where it is.
-- **Memory cards**: however few backups you keep, the last backup with a game's saves on the card now stays. Before,
-  the backups of a new or emptied card could push out the only ones that still had an older game's saves.
-
 ### Copying games between your PCs (experimental)
 - **Linux games can be copied from one of your PCs to the other too.** On the PC that has the games, turn on "Also PC
   games" for the other PC: Settings → Share between PCs. It is a switch of its own and off at first. It works for games you
@@ -24,7 +13,30 @@
   - The game goes into a folder of its own in Games in your home folder, or where you choose. Nothing starts until you press
     Play.
   - This has only been tried with made-up games so far, so it still needs testing.
-- Games from other stores, Windows games and Java games can't be copied yet.
+- **Windows games can be copied too**, with the same switch. It works for games you added yourself and for games of Lutris,
+  Faugus and Bottles that are in a folder of their own.
+  - They start with a Proton that is on your PC: the newest, or the one you pick before the copy. Each gets a new Windows
+    folder of its own. If you have no Proton yet, you can copy the game first and install one later.
+  - A game may not start if its installer set up something outside its folder, such as in the Windows registry. Install it on
+    this PC then.
+  - Start the game once and close it before you get its saves.
+  - This has only been tried with made-up games so far, so it still needs testing.
+- Games from other stores, games installed inside a Wine or Proton folder, and Java games can't be copied yet.
+
+### Save backups
+- **Remove a backup you don't need any more**, on the game's page, on the Save backups page, in Settings and in controller
+  mode: open what it holds, then choose Remove this backup. Lodestar asks first, and says when it is the only backup left,
+  or when other games' saves are in it too. A backup that is being restored, or that an interrupted restore still needs,
+  can't be removed.
+- **Move your backups to a new folder.** When you change the backup folder, Lodestar now asks whether the earlier backups
+  should go there too. All of them are copied and checked first, and only then are the old ones removed. If it is
+  interrupted, every backup is still in one of the two folders, and you can go on or leave the rest where it is.
+- **Memory cards**: however few backups you keep, the last backup with a game's saves on the card now stays. Before,
+  the backups of a new or emptied card could push out the only ones that still had an older game's saves.
+
+### Fixes
+- **Windows games you add yourself start without umu too.** With only a Proton installed, a new game ended with an error
+  because its Windows folder wasn't there yet.
 
 ## 0.18.30 — 29 December 2026
 
