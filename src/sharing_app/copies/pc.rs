@@ -14,7 +14,7 @@ use crate::model::{Art, Game, GameId, LaunchSpec, Source, UserEdits};
 use crate::saves::restore::free_space;
 use crate::scan::ScanContext;
 use crate::sharing::copy::journal::About;
-use crate::sharing::copy::list::{Entry, What};
+use crate::sharing::copy::list::{Entry, What, is_where_prefixes_go};
 use crate::sharing::copy::run::End;
 use crate::sharing::copy::take::Stop;
 use crate::sharing::service::Listed;
@@ -70,6 +70,9 @@ pub(super) fn found(listed: Listed, into: &Path) -> Result<Found, End> {
         return Err(End::Here(Stop::NoStart));
     }
     // (Said now: when the copy begins it is looked at again.)
+    if is_where_prefixes_go(into, &listed.main) {
+        return Err(End::Here(Stop::Prefixes));
+    }
     if own_folder(into, &listed.main).symlink_metadata().is_ok() {
         let name = listed.main.split('/').next().unwrap_or_default();
         return Err(End::Here(Stop::Taken(name.into())));

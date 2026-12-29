@@ -17,7 +17,7 @@ use super::beneath::{Dir, Kind};
 use super::edat;
 use super::give::is_data;
 use super::journal::{About, Blocks, Hash, Journal, Phase};
-use super::list::{Entry, List, OURS, Odd, What, marks_a_game, only_a_pc_game, only_a_rom};
+use super::list::{Entry, List, OURS, Odd, What, is_where_prefixes_go, marks_a_game, only_a_pc_game, only_a_rom};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
@@ -48,6 +48,8 @@ pub enum Stop {
     Room(u64, u64),
     /// Something of that name is there already.
     Taken(String),
+    /// The game's folder would be the one where new games get their prefixes.
+    Prefixes,
     /// The drive takes these two names for one.
     Alike(String, String),
     /// The drive can't hold names with one of these in them.
@@ -166,6 +168,13 @@ fn room(into: &Path, need: u64) -> Result<(), Stop> {
 /// Whether a game could be copied, as far as the list the other PC told of says.
 pub fn could_be(entries: &[Entry], main: &str, rom: bool) -> Result<(), Stop> {
     checked(entries.to_vec(), main, rom).map(drop)
+}
+
+fn not_among_prefixes(about: &About, main: &str) -> Result<(), Stop> {
+    match !about.rom && is_where_prefixes_go(&about.into, main) {
+        true => Err(Stop::Prefixes),
+        false => Ok(()),
+    }
 }
 
 fn checked(entries: Vec<Entry>, main: &str, rom: bool) -> Result<List, Stop> {
@@ -322,6 +331,7 @@ impl Copy {
     /// A new one. Nothing of it stays when it can't begin.
     pub fn start(data: &Path, about: About, entries: Vec<Entry>) -> Result<Copy, Stop> {
         let list = checked(entries, &about.main, about.rom)?;
+        not_among_prefixes(&about, &about.main)?;
         if !about.into.is_absolute() {
             return Err(Stop::NoFolder(about.into));
         }
@@ -620,6 +630,7 @@ impl Copy {
         }
         // All that can go wrong comes first: until the new list is written down, the copy is as it was.
         let list = checked(entries, &main, self.about().rom)?;
+        not_among_prefixes(self.about(), &main)?;
         moves(&list, (&main, self.about().rom), &self.base, &self.base, None)?;
         holds(&self.stage, &list)?;
         self.open = None;

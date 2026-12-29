@@ -1189,6 +1189,10 @@ fn stop_line(stop: &Stop) -> String {
         Stop::Taken(what) => {
             format!("{what} is there already. Nothing of yours is replaced or renamed, so the game isn't copied.")
         }
+        Stop::Prefixes => {
+            "In that folder, Lodestar keeps the Windows folders of games under the same name. Choose another folder."
+                .into()
+        }
         Stop::Alike(a, b) => {
             format!("The drive takes {a} and {b} for the same file. Choose a folder on another drive.")
         }

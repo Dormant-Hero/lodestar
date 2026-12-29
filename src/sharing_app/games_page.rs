@@ -444,10 +444,12 @@ pub enum Help {
 
 /// Whether another folder would help.
 pub fn wants_folder(end: &End) -> bool {
-    use Stop::{Alike, LargeFile, LongName, NoLinks, NoPrograms, Room, Special, Taken};
+    use Stop::{Alike, LargeFile, LongName, NoLinks, NoPrograms, Prefixes, Room, Special, Taken};
     matches!(
         end,
-        End::Here(Room(..) | Alike(..) | Special(_) | LongName(_) | LargeFile(_) | NoLinks | NoPrograms | Taken(_))
+        End::Here(
+            Room(..) | Alike(..) | Special(_) | LongName(_) | LargeFile(_) | NoLinks | NoPrograms | Prefixes | Taken(_)
+        )
     )
 }
 
