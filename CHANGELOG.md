@@ -28,6 +28,9 @@
 ### Theme creator
 - **A theme variant can't take the name of another one any more.** Renaming it that way used to replace the other
   variant. Now the creator says that the name is taken.
+- After you rename a variant, your next changes go to it under its new name. They used to make a second variant with the
+  old name. Undo and redo keep to the right variant too, and a new variant you undid no longer comes back with the next
+  change.
 
 ## 0.18.28 — 29 December 2026
 

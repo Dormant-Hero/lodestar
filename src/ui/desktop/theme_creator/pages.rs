@@ -973,7 +973,8 @@ fn choices(ui: &mut Ui, st: &AppState, d: &mut CreatorDlg, pal: &Pal) {
         pal,
     );
     let mut go: Option<Layer> = None;
-    let mut del: Option<(u8, String)> = None;
+    let mut added = false;
+    let mut del: Option<Layer> = None;
     let mut rename: Option<(String, String)> = None;
     for k in doc.file.variants.keys() {
         let taken = ui.horizontal(|ui| {
@@ -998,7 +999,7 @@ fn choices(ui: &mut Ui, st: &AppState, d: &mut CreatorDlg, pal: &Pal) {
                 go = Some(Layer::Variant(k.clone()));
             }
             if crate::ui::widgets::icon_button(ui, crate::ui::widgets::Icon::Trash, false, 22.0, "Remove").clicked() {
-                del = Some((0, k.clone()));
+                del = Some(Layer::Variant(k.clone()));
             }
             (taken && typed.is_some()).then(|| new.to_string())
         });
@@ -1009,7 +1010,7 @@ fn choices(ui: &mut Ui, st: &AppState, d: &mut CreatorDlg, pal: &Pal) {
     }
     if ui.button("＋ New variant").clicked() {
         let k = free_name("Variant", |k| has_variant(&doc.file, k));
-        doc.change("Add a variant", |f| {
+        added = doc.change("Add a variant", |f| {
             f.variants.insert(k.clone(), CollectionOverride::default());
         });
         go = Some(Layer::Variant(k));
@@ -1027,14 +1028,14 @@ fn choices(ui: &mut Ui, st: &AppState, d: &mut CreatorDlg, pal: &Pal) {
                 go = Some(Layer::Aspect(k.clone()));
             }
             if crate::ui::widgets::icon_button(ui, crate::ui::widgets::Icon::Trash, false, 22.0, "Remove").clicked() {
-                del = Some((1, k.clone()));
+                del = Some(Layer::Aspect(k.clone()));
             }
         });
     }
     ui.horizontal(|ui| {
         for s in ["16:10", "4:3", "21:9", "16:9", "3:2"] {
             if !doc.file.aspects.contains_key(s) && ui.button(format!("＋ {s}")).clicked() {
-                doc.change("Add a screen shape", |f| {
+                added = doc.change("Add a screen shape", |f| {
                     f.aspects.insert(s.to_string(), CollectionOverride::default());
                 });
                 go = Some(Layer::Aspect(s.into()));
@@ -1058,28 +1059,37 @@ fn choices(ui: &mut Ui, st: &AppState, d: &mut CreatorDlg, pal: &Pal) {
                 go = Some(Layer::Console(k.clone()));
             }
             if crate::ui::widgets::icon_button(ui, crate::ui::widgets::Icon::Trash, false, 22.0, "Remove").clicked() {
-                del = Some((2, k.clone()));
+                del = Some(Layer::Console(k.clone()));
             }
         });
-    }
-    if let Some((which, k)) = del {
-        doc.change("Remove", |f| {
-            match which {
-                0 => f.variants.remove(&k),
-                1 => f.aspects.remove(&k),
-                _ => f.overrides.remove(&k),
-            };
-        });
-        if d.layer != Layer::Base {
-            d.layer = Layer::Base;
-        }
     }
     if let Some((old, new)) = rename {
-        doc.change("Rename a variant", |f| {
+        let renamed = doc.change("Rename a variant", |f| {
             if let Some(v) = f.variants.remove(&old) {
-                f.variants.insert(new.clone(), v);
+                f.variants.insert(new, v);
             }
         });
+        if renamed {
+            d.follow_variants();
+        }
+    }
+    if let (Some(gone), Some(doc)) = (del, d.doc.as_mut()) {
+        doc.change("Remove", |f| {
+            match &gone {
+                Layer::Base => None,
+                Layer::Variant(k) => f.variants.remove(k),
+                Layer::Aspect(k) => f.aspects.remove(k),
+                Layer::Console(k) => f.overrides.remove(k),
+            };
+        });
+        let before = d.place();
+        if d.layer == gone {
+            d.layer = Layer::Base;
+        }
+        if matches!(&gone, Layer::Variant(k) if d.pv.variant.as_ref() == Some(k)) {
+            d.pv.variant = None;
+        }
+        d.note_move(before);
     }
     if let Some(l) = go {
         if let Layer::Aspect(a) = &l {
@@ -1088,8 +1098,12 @@ fn choices(ui: &mut Ui, st: &AppState, d: &mut CreatorDlg, pal: &Pal) {
         if let Layer::Console(k) = &l {
             d.pv.show_console(k, d.view);
         }
+        let before = d.place();
         d.layer = l;
         d.page = Page::Layout;
+        if added {
+            d.note_move(before);
+        }
     }
 }
 
@@ -1170,8 +1184,11 @@ fn file_page(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
         {
             Ok((raw, f)) => {
                 doc.raw = raw;
-                doc.replace("Edit the theme file", f);
+                let changed = doc.replace("Edit the theme file", f);
                 d.file_text = None;
+                if changed {
+                    d.follow_variants();
+                }
             }
             Err(e) => *err = Some(format!("Not applied: {e}")),
         }

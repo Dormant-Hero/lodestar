@@ -821,6 +821,33 @@ impl Layer {
         }
     }
 
+    /// This layer of `before` in `after`, the theme after a change: a variant may have got another
+    /// name, or be gone. It is known again by what is in it, or by being the only one with
+    /// another name.
+    pub fn follow(&self, before: &ThemeFile, after: &ThemeFile) -> Option<Layer> {
+        let Layer::Variant(k) = self else { return Some(self.clone()) };
+        let Some(was) = before.variants.get(k).filter(|_| !after.variants.contains_key(k)) else {
+            return Some(self.clone());
+        };
+        // The names under which `a` has what this variant held and `b` doesn't.
+        let holds = |a: &ThemeFile, b: &ThemeFile| -> Vec<String> {
+            let here = a.variants.iter().filter(|(k, v)| *v == was && b.variants.get(*k) != Some(was));
+            here.map(|(k, _)| k.clone()).collect()
+        };
+        let named = |a: &ThemeFile, b: &ThemeFile| -> Vec<String> {
+            a.variants.keys().filter(|k| !b.variants.contains_key(*k)).cloned().collect()
+        };
+        let to = match (&holds(before, after)[..], &holds(after, before)[..]) {
+            ([_], [to]) => to.clone(),
+            _ => match (&named(before, after)[..], &named(after, before)[..]) {
+                // Unless it is another variant under a new name.
+                ([_], [to]) if before.variants.values().all(|v| *v != after.variants[to]) => to.clone(),
+                _ => return None,
+            },
+        };
+        Some(Layer::Variant(to))
+    }
+
     pub fn set_mut<'a>(&self, f: &'a mut ThemeFile) -> Option<&'a mut CollectionOverride> {
         Some(match self {
             Layer::Base => return None,
