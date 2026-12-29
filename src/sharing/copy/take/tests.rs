@@ -1013,21 +1013,23 @@ fn a_full_drive_can_be_given_up() {
 /// The player makes a folder of the game's name just before it is put there: the two aren't mixed.
 #[test]
 fn a_folder_that_came_before_the_games_isnt_filled() {
-    let p = folder_game();
-    let step = (0..).find(|s| {
-        let p = folder_game();
-        assert!(p.cut_placing(*s));
-        !Journal::open(&p.data(), &p.id()).unwrap().1.placed.is_empty()
-    });
-    assert!(p.cut_placing(step.unwrap()));
-    assert!(!p.roms().join("Quest").exists());
-    std::fs::create_dir(p.roms().join("Quest")).unwrap();
-    std::fs::write(p.roms().join("Quest/own"), "mine").unwrap();
-    assert_eq!(p.go_on().unwrap().finish(), Err(Stop::Taken("Quest".into())));
-    p.give_up();
-    let mut now = p.before();
-    now.extend([("Quest".into(), "folder".into()), ("Quest/own".into(), "mine".into())]);
-    assert_eq!(tree(&p.roms()), now);
+    for game in [folder_game as fn() -> Place, pc_game] {
+        let step = (0..).find(|s| {
+            let p = game();
+            assert!(p.cut_placing(*s));
+            !Journal::open(&p.data(), &p.id()).unwrap().1.placed.is_empty()
+        });
+        let p = game();
+        assert!(p.cut_placing(step.unwrap()));
+        assert!(!p.roms().join("Quest").exists());
+        std::fs::create_dir(p.roms().join("Quest")).unwrap();
+        std::fs::write(p.roms().join("Quest/own"), "mine").unwrap();
+        assert_eq!(p.go_on().unwrap().finish(), Err(Stop::Taken("Quest".into())));
+        p.give_up();
+        let mut now = p.before();
+        now.extend([("Quest".into(), "folder".into()), ("Quest/own".into(), "mine".into())]);
+        assert_eq!(tree(&p.roms()), now);
+    }
 }
 
 /// On a drive where a name has to be taken with an empty file: the player's own empty one stays.

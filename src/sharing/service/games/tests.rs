@@ -332,6 +332,13 @@ fn a_large_piece_comes_whole() {
     let l = t.files(QUEST).unwrap().list;
     assert_eq!(t.piece(&l, 2, 1, 300_000).unwrap().unwrap(), &bytes[1..]);
     assert_eq!(t.piece(&l, 0, 0, 5), Ok(Some(b"quest".to_vec())));
+    // As many at once, and as much, as a copy asks for: neither PC waits for the other to read.
+    let wants: Vec<_> = (0..64).map(|n| (2, n, 128 << 10)).collect();
+    let all = t.pieces(&l, &wants).unwrap();
+    assert!(all.len() == 64);
+    for (n, piece) in all.into_iter().enumerate() {
+        assert!(piece.unwrap().unwrap() == bytes[n..][..128 << 10], "{n}");
+    }
 }
 
 #[test]
