@@ -30,6 +30,8 @@ const WAIT_MOST: Duration = Duration::from_secs(10 * 60);
 const STALLED: Duration = Duration::from_secs(20);
 /// Before saves are replaced, the other PC has to say this fast that they are still the same.
 const STILL: Duration = Duration::from_secs(45);
+/// So often it is looked whether that is still wanted.
+const LOOK: Duration = Duration::from_millis(50);
 /// The largest zip taken.
 const MOST_BYTES: u64 = 16 << 30;
 /// Room left on the drive.
@@ -203,14 +205,21 @@ impl Asker {
         })
     }
 
-    /// Whether `game`'s saves there are still `digest`. Waits for the answer.
-    pub fn still(&self, game: GameId, digest: &str) -> Result<(), Not> {
+    /// Whether `game`'s saves there are still `digest`. Waits for the answer as long as it is `wanted`.
+    pub fn still(&self, game: GameId, digest: &str, wanted: &dyn Fn() -> bool) -> Result<(), Not> {
         let request = Request::Still { game, digest: digest.into() };
         let said = self.ask(move |link| {
             send(link, &request)?;
             yes(answer_of(link, STILL)?)
         });
-        said.recv_timeout(STILL).unwrap_or(Err(Not::Connected))
+        let until = Instant::now() + STILL;
+        while wanted() && Instant::now() < until {
+            match said.recv_timeout(LOOK) {
+                Err(RecvTimeoutError::Timeout) => {}
+                answer => return answer.unwrap_or(Err(Not::Connected)),
+            }
+        }
+        Err(Not::Connected)
     }
 
     /// Tell it that its saves `digest` are here now, among `state`.

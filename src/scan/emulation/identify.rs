@@ -476,7 +476,8 @@ fn pfs0_title_id(f: &File, head: &[u8]) -> Option<String> {
         .split(|&b| b == 0)
         .filter_map(|n| std::str::from_utf8(n).ok())
         .find(|n| n.to_ascii_lowercase().ends_with(".tik") && n.len() >= 20)
-        .map(|n| n[..16].to_ascii_uppercase())
+        .and_then(|n| n.get(..16))
+        .map(str::to_ascii_uppercase)
         .filter(|id| id.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
@@ -1003,6 +1004,23 @@ mod tests {
         assert_eq!(serial_region("GXXE01"), Some("USA"));
         assert_eq!(serial_region("CTR-P-BNEA"), None, "A = every region");
         assert_eq!(serial_region("CTR-P-BNEE"), Some("USA"));
+    }
+
+    #[test]
+    fn a_ticket_with_an_odd_name_is_no_title_id() {
+        let of = |name: &str| {
+            let t = tempfile::NamedTempFile::new().unwrap();
+            let mut b = b"PFS0".to_vec();
+            b.extend(1u32.to_le_bytes());
+            b.extend((name.len() as u32 + 1).to_le_bytes());
+            b.extend([0; 4 + 0x18]);
+            b.extend(name.as_bytes());
+            b.push(0);
+            std::fs::write(t.path(), &b).unwrap();
+            pfs0_title_id(&File::open(t.path()).unwrap(), &b)
+        };
+        assert_eq!(of("0100abcd00012000000000000000000b.tik").as_deref(), Some("0100ABCD00012000"));
+        assert_eq!(of("0100abcd0001200é0000.tik"), None, "a letter of two bytes across the 16th");
     }
 
     #[test]

@@ -573,6 +573,9 @@ impl AppState {
             self.notify(format!("{} {what}", game.display_name()));
             return;
         }
+        if play && !self.starts_with_these_saves(id) {
+            return;
+        }
         // Right after startup the capability probe may still run: wait for it (bounded), or
         // Gamescope / MangoHud / GameMode would be dropped as "not installed".
         self.ensure_game_options_probed();

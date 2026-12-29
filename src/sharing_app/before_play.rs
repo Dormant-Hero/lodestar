@@ -4,7 +4,7 @@
 //! The other PCs get a second to answer. The player can always go on without them, and a start that isn't wanted
 //! any more starts nothing. How saves are got, compared and put in their place is [`super::saves`]'s.
 
-use super::by_itself::There;
+use super::by_itself::{BY_ITSELF, Refused, There};
 use super::saves::{Answered, By, Pair, Shown, Todo, Went};
 use crate::app::AppState;
 use crate::db::sharing::{News, PairedPc};
@@ -51,6 +51,7 @@ enum Found {
     Away {
         pc: i64,
         there: GameId,
+        why: Option<Refused>,
     },
     /// They are on their way already, or wait to be.
     Coming {
@@ -81,10 +82,11 @@ pub enum Stage {
         there: GameId,
         no: No,
     },
-    /// It said it has newer ones, and can't be reached.
+    /// It said it has newer ones, and can't be reached, or doesn't answer this any more.
     Away {
         pc: i64,
         there: GameId,
+        why: Option<Refused>,
     },
     Getting {
         pc: i64,
@@ -226,10 +228,10 @@ impl AppState {
             start.found.push_back(Found::Coming { pc: pc.id, there });
             return;
         }
-        let Some(There { there, known, heard, connected }) = self.shared_with(pc, start.id) else { return };
+        let Some(There { there, known, heard, connected, refused }) = self.shared_with(pc, start.id) else { return };
         let without = self.sharing.before_play.without.get(&(pc.id, there));
         let heard = heard.is_some_and(|digest| without != Some(&digest));
-        match self.asker(pc.id).filter(|_| connected) {
+        match self.asker(pc.id).filter(|_| connected && refused.is_none()) {
             // (It sends another game's: it wouldn't answer in time.)
             Some(_) if heard && self.sharing.exchanges.sent_by(pc.id).is_some() => {
                 start.found.push_back(self.told_of(start.id, pc.id, there));
@@ -238,7 +240,7 @@ impl AppState {
                 let said = asker.newer(there, known);
                 start.asking.push(Asking { pc: pc.id, there, said, heard });
             }
-            None if heard => start.found.push_back(Found::Away { pc: pc.id, there }),
+            None if heard => start.found.push_back(Found::Away { pc: pc.id, there, why: refused }),
             None => {}
         }
     }
@@ -257,6 +259,15 @@ impl AppState {
             return;
         }
         if start.stage != Stage::Asking {
+            // (Got anew by a click or an offer meanwhile, and that came to nothing: it doesn't wait for ever.)
+            let ex = &self.sharing.exchanges;
+            if let Stage::Getting { pc } | Stage::Whose { pc } = start.stage
+                && !ex.may_come(pc, start.id)
+            {
+                let why = ex.why_none(pc, start.id).unwrap_or_else(|| "They aren't on their way any more.".into());
+                start.stage = Stage::Not { pc, why };
+                self.ctx().request_repaint();
+            }
             self.sharing.before_play.start = Some(start);
             return;
         }
@@ -281,13 +292,20 @@ impl AppState {
                     start.found.push_back(Found::Playing { pc, there, no });
                 }
                 // (It said it has some, and has gone since …)
-                Some(Err(Not::Connected)) if heard => start.found.push_back(Found::Away { pc, there }),
-                None if heard && self.asker(pc).is_none() => start.found.push_back(Found::Away { pc, there }),
+                Some(Err(Not::Connected)) if heard => start.found.push_back(Found::Away { pc, there, why: None }),
+                None if heard && self.asker(pc).is_none() => {
+                    start.found.push_back(Found::Away { pc, there, why: None });
+                }
                 // (… or is busy.)
                 None | Some(Err(Not::No(No::Busy | No::Failed))) if heard => {
                     start.found.push_back(self.told_of(start.id, pc, there));
                 }
-                Some(Err(_)) | None => {}
+                // (Switched off there since it told of them.)
+                Some(Err(not)) => {
+                    let why = Refused::of(&not).filter(|_| heard);
+                    start.found.extend(why.map(|_| Found::Away { pc, there, why }));
+                }
+                None => {}
             }
         }
         if start.asking.is_empty() {
@@ -340,7 +358,7 @@ impl AppState {
             }
             Some(Found::Newer { pc, there, state, before }) => Stage::Newer { pc, there, state, before },
             Some(Found::Playing { pc, there, no }) => Stage::Playing { pc, there, no },
-            Some(Found::Away { pc, there }) => Stage::Away { pc, there },
+            Some(Found::Away { pc, there, why }) => Stage::Away { pc, there, why },
             Some(Found::Open { pc }) => Stage::Whose { pc },
         };
         self.sharing.before_play.start = Some(start);
@@ -383,7 +401,11 @@ impl AppState {
         let Some(start) = &self.sharing.before_play.start else { return };
         let (id, stage) = (start.id, start.stage.clone());
         // (Being put in their place: that ends in a moment, and then the game starts, unless it isn't to any more.)
-        if *answer != Answer::Cancel && self.sharing.exchanges.taking_for(id).is_some() {
+        let swaps = match answer {
+            Answer::Play => !self.sharing.exchanges.keep_from_swapping(id),
+            _ => self.sharing.exchanges.taking_for(id).is_some(),
+        };
+        if swaps && *answer != Answer::Cancel {
             return;
         }
         match (answer, stage) {
@@ -420,7 +442,7 @@ impl AppState {
     /// The same saves there aren't asked about before each start.
     fn go_without(&mut self, stage: &Stage) {
         let (pc, there) = match stage {
-            Stage::Newer { pc, there, .. } | Stage::Away { pc, there } => (*pc, *there),
+            Stage::Newer { pc, there, .. } | Stage::Away { pc, there, .. } => (*pc, *there),
             _ => return,
         };
         let news: Vec<News> = self.db.news(pc).unwrap_or_default();
@@ -470,9 +492,18 @@ impl AppState {
                 };
                 (2, title, vec![line], false, vec![play("Play anyway"), not_now()])
             }
-            Stage::Away { pc, .. } => {
+            Stage::Away { pc, why, .. } => {
                 let pc = on(pc);
-                let line = format!("{pc} can't be reached now. Turn it on and open Lodestar there to get them.");
+                let line = match why {
+                    None => format!("{pc} can't be reached now. Turn it on and open Lodestar there to get them."),
+                    Some(Refused::Off) => format!("Save backups are off on {pc}. Turn them on there to get them."),
+                    Some(Refused::ByHand) => {
+                        format!("\"{BY_ITSELF}\" is off on {pc}. You can still get them on the game's page.")
+                    }
+                    Some(Refused::Older) => {
+                        format!("Lodestar on {pc} is an older one. You can still get them on the game's page.")
+                    }
+                };
                 (3, format!("{pc} has newer saves of {name}"), vec![line], false, vec![play("Play anyway"), not_now()])
             }
             Stage::Getting { pc } => {

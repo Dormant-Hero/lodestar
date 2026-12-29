@@ -24,6 +24,9 @@
   says so before you restore it.
 - **Games played in PPSSPP** are backed up and restored, each with its own save folders.
 
+### Fixes
+- A damaged Switch game file could close Lodestar while it looked for games. It is passed over now.
+
 ## 0.18.27 — 28 December 2026
 
 ### Sharing between your PCs (experimental)
