@@ -178,6 +178,21 @@ fn a_game_that_nothing_known_starts_isnt_copied() {
     assert_eq!(found(listed, Path::new("/nowhere")).err(), Some(End::Here(Stop::NoStart)));
 }
 
+/// What is in it isn't what its name says: nothing is made of it, also when it is marked as a program.
+#[test]
+fn a_windows_name_never_starts_a_linux_program() {
+    let t = Two::new(GAMES, GAMES);
+    proton(&t.lap, "GE-Proton10-4", 1);
+    let dir = t.lap.paths.home.join("Games/Quest");
+    for (name, what) in [("quest.exe", elf(62)), ("quest.BAT", b"#!/usr/bin/env -S sh -x\n".to_vec())] {
+        for mode in [0o644, 0o755] {
+            put(&t.lap, &format!("Games/Quest/{name}"), &what, mode);
+            let its = starts(&t.lap.scan_ctx_here(), &dir, &dir.join(name), None);
+            assert!(matches!(its, Starts::Which(p) if p.is_empty()), "{name} {mode:o}");
+        }
+    }
+}
+
 /// What comes with many games isn't offered, and a program of Linux goes first.
 #[test]
 fn windows_programs_are_offered_too() {

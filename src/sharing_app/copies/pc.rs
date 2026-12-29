@@ -120,7 +120,8 @@ fn new_prefix(home: &Path, name: &str, games: &[Game]) -> PathBuf {
 fn starts(ctx: &ScanContext, dir: &Path, main: &Path, proton: Option<&Path>) -> Starts {
     // (A menu entry would bring a command of the other PC's along.)
     match detect_program_in(ctx, main) {
-        Ok(info) if info.kind.is_linux() => Starts::With(Box::new(info)),
+        // (By its name it is a Windows game, and that is what the player was told.)
+        Ok(info) if info.kind.is_linux() && !is_windows_name(main) => Starts::With(Box::new(info)),
         Ok(info) if info.kind == ProgramKind::Windows && is_windows_name(main) => {
             let mut all = proton_versions(ctx);
             // (The one that was picked may be gone by now.)
@@ -149,7 +150,7 @@ fn programs(dir: &Path) -> Vec<PathBuf> {
                     _ if found.len() >= MOST || files > MOST_FILES => break 'all,
                     Ok(t) if t.is_dir() => below.push(e.path()),
                     Ok(t) if t.is_file() => match program_at(&e.path()) {
-                        Some((k, true)) if k.is_linux() => found.push(e.path()),
+                        Some((k, true)) if k.is_linux() && !is_windows_name(&e.path()) => found.push(e.path()),
                         Some((ProgramKind::Windows, _))
                             if !is_excluded_program(&e.path().file_stem().unwrap_or_default().to_string_lossy()) =>
                         {
