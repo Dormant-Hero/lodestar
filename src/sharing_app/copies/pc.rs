@@ -7,7 +7,7 @@ use super::{Done, Found, Start, aside, came};
 use crate::addgame::{ProgramInfo, detect_program_in, program_at};
 use crate::app::AppState;
 use crate::edit_app::NewGame;
-use crate::model::{Art, GameId};
+use crate::model::{Art, Game, GameId, Source, UserEdits};
 use crate::saves::restore::free_space;
 use crate::scan::ScanContext;
 use crate::sharing::copy::journal::About;
@@ -15,6 +15,7 @@ use crate::sharing::copy::list::{Entry, What};
 use crate::sharing::copy::run::End;
 use crate::sharing::copy::take::Stop;
 use crate::sharing::service::Listed;
+use crate::sharing_app::games::pc::program_of;
 use crossbeam_channel::Receiver;
 use std::path::{Path, PathBuf};
 
@@ -166,10 +167,14 @@ impl AppState {
                     // (All of it, not only the program's folder: that is known here.)
                     install_dir: Some(own_folder(&into, &main)),
                     platform: Some("linux".into()),
-                    ..Default::default()
+                    edits: UserEdits { folder_chosen: true, ..Default::default() },
                 };
+                // (Lodestar ended right after it got in there, before that was noted.)
+                let program = Some(into.join(&main));
+                let is_it = |g: &&Game| g.source == Source::Manual && program_of(g) == program;
+                let had = self.library.games.iter().find(is_it).map(|g| g.id);
                 // (Why not is said there; it is tried again at the next start.)
-                let Some(id) = self.add_game(new) else { return };
+                let Some(id) = had.or_else(|| self.add_game(new)) else { return };
                 if paired {
                     // (So nobody has to say which game its saves are of.)
                     self.pick_game(pc, id, Some((game, &name)));
@@ -186,6 +191,7 @@ impl AppState {
             c.done.push(Done { pc, game, name, main: into.join(main), into, copy, saves: false, start });
         } else if let Start::Which(_) = start {
             self.notify_long(format!("{name} is copied. Add it with Add Game: it is in {}.", into.display()));
+            self.copied_is_noted(&copy);
         }
     }
 

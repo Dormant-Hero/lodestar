@@ -76,6 +76,7 @@ fn a_linux_game_is_copied_and_gets_into_the_library() {
     };
     assert_eq!((g.launch.as_ref(), g.launch_override.as_ref()), (Some(&launch), None));
     assert_eq!((g.install_dir.clone(), g.platform.as_deref()), (Some(games.join("Quest")), Some("linux")));
+    assert!(g.edits.folder_chosen, "which folder is the game's is known, so it can go on to a third PC");
     assert_eq!(fs::read(games.join("Quest/data/a.pak")).unwrap(), b"a.pak");
     assert_eq!(fs::metadata(&program).unwrap().permissions().mode() & 0o7111, 0o111);
     assert!(t.lap.launcher.active_games().is_empty(), "it waits for the player");
@@ -165,6 +166,44 @@ fn a_game_that_is_here_gets_into_the_library_after_a_restart() {
     t.restart();
     assert!(t.until(|t| copies(t).read && t.lap.db.copies().unwrap().is_empty()));
     assert!(of(&t) == 1 && copies(&t).adding.is_empty());
+}
+
+/// Lodestar ended when the library had the game, and it wasn't noted yet which one it is on the other PC.
+#[test]
+fn a_game_the_library_has_is_not_added_twice() {
+    let mut t = Two::new(GAMES, GAMES);
+    let about = arrived(&t, "Quest/quest");
+    let program = t.lap.paths.home.join("Games/Quest/quest").to_string_lossy().into_owned();
+    let launch = LaunchSpec::Command { program, args: vec![], cwd: None, env: vec![] };
+    let had = NewGame { name: "Named by me".into(), launch: Some(launch), ..Default::default() };
+    let had = t.lap.add_game(had).unwrap();
+    t.restart();
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    assert_eq!(start(&t), &Start::Here(had));
+    assert!(here(&t, "Lost Quest").is_none() && t.lap.db.copies().unwrap().is_empty());
+    assert_eq!(t.lap.paired_here(about.pc).get(&about.game), Some(&had));
+}
+
+/// A copy that is in its place is never dropped without a word.
+#[test]
+fn a_copy_on_a_drive_that_is_away_or_with_another_program_is_not_forgotten() {
+    let mut t = Two::new(GAMES, GAMES);
+    let about = arrived(&t, "Quest/quest");
+    let (games, away) = (t.lap.paths.home.join("Games"), t.lap.paths.home.join("away"));
+    fs::rename(&games, &away).unwrap();
+    t.restart();
+    assert!(t.until(|t| copies(t).read));
+    assert!(copies(&t).done.is_empty() && t.lap.db.copies().unwrap().len() == 1);
+    // It is there again, and what starts it had another name when the copy began.
+    fs::rename(&away, &games).unwrap();
+    t.lap.db.add_copy("c1", &About { main: "Quest/old".into(), ..about }).unwrap();
+    t.restart();
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    assert!(matches!(start(&t), Start::Which(p) if p.contains(&games.join("Quest/quest"))));
+    // Its folder is gone, and the drive isn't.
+    fs::remove_dir_all(games.join("Quest")).unwrap();
+    t.restart();
+    assert!(t.until(|t| copies(t).read && t.lap.db.copies().unwrap().is_empty()));
 }
 
 /// Which program it is can be answered later, also after a restart, or not at all.

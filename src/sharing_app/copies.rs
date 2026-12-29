@@ -723,10 +723,13 @@ impl AppState {
                 Some((about, _)) => c.left_over.push(LeftOver::new(&id, &about)),
                 // (Notes that can't be read now may be later.)
                 None if !Journal::is_gone(&self.paths.data_dir, &id) => {}
-                // (Lodestar ended between its last file and the library.)
-                None => match about.filter(|a| paired(pc) && a.into.join(&a.main).is_file()) {
-                    Some(about) => are_here.push((id, about)),
-                    None => drop(self.db.forget_copy(&id)),
+                // (Lodestar ended between its last file and the library. What starts the game may have another name
+                // by now: then the player is asked.)
+                None => match about {
+                    Some(a) if own_folder(&a.into, &a.main).is_dir() => are_here.push((id, a)),
+                    // (Its drive isn't there now: it is looked for at the next start.)
+                    Some(a) if !a.into.is_dir() => {}
+                    _ => drop(self.db.forget_copy(&id)),
                 },
             }
         }
@@ -833,6 +836,10 @@ impl AppState {
                 // (What the library notes of the copy stays until it has the game.)
                 c.rows.retain(|r| r.id != id);
                 c.left_over.retain(|l| l.id != id);
+                // (The game may have changed there since the copy began, and with it what starts it.)
+                if let Err(e) = self.db.add_copy(id, about) {
+                    log::warn!("sharing: {e:#}");
+                }
                 return self.add_copied(id.into(), about.clone());
             }
             (Ok(main), None) => return self.copy_is_here(id, main, add),

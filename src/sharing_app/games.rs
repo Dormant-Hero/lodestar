@@ -158,6 +158,6 @@ fn console_folder(e: &EmuRef, roots: &[Root]) -> PathBuf {
     way.filter(|a| named(a)).last().map_or_else(beside, |a| a.to_path_buf())
 }
 
-mod pc;
+pub(super) mod pc;
 #[cfg(test)]
 pub(crate) mod tests;
