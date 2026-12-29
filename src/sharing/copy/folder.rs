@@ -236,6 +236,22 @@ const FOR_MANY: &[&str] = &[
     "遊戲",
     "게임",
 ];
+/// What a second entry for the same game is called, besides its name.
+const ITS_TOOLS: &[&str] = &[
+    "settings",
+    "setting",
+    "config",
+    "configuration",
+    "configurator",
+    "options",
+    "setup",
+    "launcher",
+    "editor",
+    "benchmark",
+    "tool",
+    "tools",
+    "updater",
+];
 /// So far above its program a folder called like the game is looked for.
 const HIGHEST: usize = 4;
 const USERS: &[&str] = &[
@@ -468,6 +484,13 @@ fn in_a_prefix(p: &Path) -> bool {
     p.components().any(|c| c.as_os_str().eq_ignore_ascii_case("drive_c")) || p.ancestors().any(is_a_prefix)
 }
 
+/// Whether an entry called `other` is for a tool of the game `name`: `Quest Settings`.
+fn is_its_tool(other: &str, name: &str) -> bool {
+    let (other, name) = (said(other), said(name));
+    let more = other.strip_prefix(&name[..]).filter(|_| !name.is_empty());
+    more.is_some_and(|more| !more.is_empty() && more.iter().all(|w| ITS_TOOLS.contains(&w.as_str())))
+}
+
 impl Around {
     /// The home folder, as it is written and where it leads.
     fn homes(&self) -> Vec<PathBuf> {
@@ -560,7 +583,7 @@ impl Around {
             if o.store && at.iter().any(|p| p.starts_with(dir)) {
                 return Some(Unfit::Store);
             }
-            let same = norm_name(&o.name) == norm_name(name) || at.contains(program);
+            let same = norm_name(&o.name) == norm_name(name) || at.contains(program) || is_its_tool(&o.name, name);
             if !same && at.iter().any(|p| p.starts_with(dir)) {
                 found = Some(Unfit::Shared);
             }
@@ -870,6 +893,20 @@ mod tests {
         // (A store's game without a real folder says nothing of the others.)
         pc.other("Odd", "Games", true);
         assert_eq!(pc.of("Games/Quest 2/r", NOTHING).as_deref(), Ok("Games/Quest 2"));
+    }
+
+    /// `Quest` and `Quest Settings` are one game; `Quest` and `Quest 2` aren't.
+    #[test]
+    fn a_games_own_tool_is_no_other_game() {
+        for (other, ok) in
+            [("Quest Settings", true), ("Quest Config Tool", true), ("Quest 2", false), ("Settings", false)]
+        {
+            let quest = "Games/Quest/quest.exe";
+            let mut pc = Pc::new(&[quest]);
+            pc.other(other, quest.replace("quest.exe", "other.exe").as_str(), false);
+            let got = pc.of(quest, NOTHING);
+            assert_eq!(got.err(), (!ok).then_some(Unfit::Shared), "{other}");
+        }
     }
 
     #[test]
