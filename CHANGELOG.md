@@ -13,7 +13,15 @@
   - The game goes into a folder of its own in Games in your home folder, or where you choose. Nothing starts until you press
     Play.
   - This has only been tried with made-up games so far, so it still needs testing.
-- Games from other stores, Windows games and Java games can't be copied yet.
+- **Windows games can be copied too**, with the same switch. It works for games you added yourself and for games of Lutris,
+  Faugus and Bottles that are in a folder of their own.
+  - They start with a Proton that is on your PC: the newest, or the one you pick before the copy. Each gets a new Windows
+    folder of its own. If you have no Proton yet, you can copy the game first and install one later.
+  - A game may not start if its installer set up something outside its folder, such as in the Windows registry. Install it on
+    this PC then.
+  - Start the game once and close it before you get its saves.
+  - This has only been tried with made-up games so far, so it still needs testing.
+- Games from other stores, games installed inside a Wine or Proton folder, and Java games can't be copied yet.
 
 ## 0.18.30 — 29 December 2026
 
