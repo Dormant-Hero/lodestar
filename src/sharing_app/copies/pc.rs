@@ -100,18 +100,26 @@ pub(super) fn protons_for(ctx: &ScanContext, plans: &mut [Plan]) -> Vec<ProtonVe
     protons
 }
 
+/// A name for a prefix may take so many bytes, with room for a number behind it: a folder's name has 255 at most.
+const LONGEST_PREFIX: usize = 200;
+
 /// A Windows folder for the game `name`: a new one, never one that is there or that another game is to get.
 fn new_prefix(home: &Path, name: &str, games: &[Game]) -> PathBuf {
-    let of = |g: &Game| match &g.launch {
-        Some(LaunchSpec::Command { env, .. }) => {
-            env.iter().find(|(k, _)| k == "WINEPREFIX").map(|(_, v)| PathBuf::from(v))
-        }
-        _ => None,
+    // (Also one that only its launch options name: any text with it in counts.)
+    let names = |g: &Game, p: &Path| {
+        let its = p.to_string_lossy();
+        let of = |l: &LaunchSpec| match l {
+            LaunchSpec::Command { env, args, .. } => env.iter().map(|(_, v)| v).chain(args).any(|v| v.contains(&*its)),
+            _ => false,
+        };
+        let typed = g.launch_override.iter().flat_map(|o| [Some(&o.options), o.command.as_ref()]).flatten();
+        g.launch.iter().chain(g.installs.iter().map(|i| &i.launch)).any(of)
+            || typed.chain(&g.source_launch_options).any(|t| t.contains(&*its))
+            || g.edits.itch.prefix.as_deref() == Some(p)
     };
-    let taken: Vec<PathBuf> = games.iter().filter_map(of).collect();
-    let first = default_prefix_in(home, name);
+    let first = default_prefix_in(home, &name[..name.floor_char_boundary(LONGEST_PREFIX)]);
     let (mut its, mut n) = (first.clone(), 1);
-    while its.symlink_metadata().is_ok() || taken.contains(&its) {
+    while its.symlink_metadata().is_ok() || games.iter().any(|g| names(g, &its)) {
         n += 1;
         its = first.with_file_name(format!("{} {n}", first.file_name().unwrap_or_default().to_string_lossy()));
     }

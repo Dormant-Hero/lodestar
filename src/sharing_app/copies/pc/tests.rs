@@ -184,6 +184,27 @@ fn a_game_that_nothing_known_starts_isnt_copied() {
     assert_eq!(found(listed, Path::new("/nowhere")).err(), Some(End::Here(Stop::NoStart)));
 }
 
+/// Whatever the other PC calls its game, the folder can be made; and no game's folder is taken, wherever it is named.
+#[test]
+fn a_new_prefix_is_one_that_nobody_has() {
+    let mut t = Two::new(GAMES, GAMES);
+    let home = t.lap.paths.home.clone();
+    let of = |name: &str| home.join("Games/Lodestar").join(name);
+    let id = t.lap.add_game(NewGame { name: "Another".into(), ..Default::default() }).unwrap();
+    let mut g = t.lap.library.get(id).unwrap().clone();
+    assert_eq!(new_prefix(&home, "Quest", std::slice::from_ref(&g)), of("Quest"));
+    let options = format!("WINEPREFIX='{}' %command%", of("Quest").display());
+    g.launch_override = Some(LaunchOverride { options, ..Default::default() });
+    g.edits.itch.prefix = Some(of("Quest 2"));
+    assert_eq!(new_prefix(&home, "Quest", &[g]), of("Quest 3"));
+    for name in ["\u{30af}".repeat(200), "q".repeat(200), "..".into(), "a/../../b".into()] {
+        let first = new_prefix(&home, &name, &[]);
+        assert_eq!(first.parent(), of("x").parent(), "{name}");
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir(new_prefix(&home, &name, &[])).unwrap();
+    }
+}
+
 /// What is in it isn't what its name says: nothing is made of it, also when it is marked as a program.
 #[test]
 fn a_windows_name_never_starts_a_linux_program() {
