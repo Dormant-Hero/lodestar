@@ -16,6 +16,7 @@ use std::sync::Arc;
 mod ares;
 mod azahar;
 pub mod card;
+mod cemu;
 pub mod cores;
 mod dolphin;
 mod duckstation;
