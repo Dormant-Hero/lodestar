@@ -284,11 +284,23 @@ fn aim_emulated(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) ->
                 here.display()
             ))
         })?;
-        // (As for a backup: in a folder of the player's own, nothing is left out.)
+        // (As for a backup: in a folder of the player's own, nothing is left out. But for a save that is a folder.)
         let own = |p: &Path| g.own.iter().any(|o| p.starts_with(super::emu::real(o)));
-        if !own(&to) {
+        let (whole, single): (Vec<PathBuf>, Vec<PathBuf>) =
+            files.iter().cloned().partition(|f| saves.sets.iter().any(|s| s.has(&to.join(f))));
+        if !whole.is_empty() {
+            let mut of = left_out(&g.off, false, i, &to, &whole);
+            if !single.is_empty() {
+                // (All of these, not of the other files there.)
+                for l in &mut of {
+                    l.files.get_or_insert_with(|| whole.iter().cloned().collect());
+                }
+            }
+            left.extend(of);
+        }
+        if !own(&to) && (whole.is_empty() || !single.is_empty()) {
             let off: Vec<PathBuf> = g.off.iter().filter(|o| !own(o)).cloned().collect();
-            left.extend(left_out(&off, false, i, &to, &files));
+            left.extend(left_out(&off, false, i, &to, &single));
         }
         let portable = find::portable(&to, None, None, &env.home);
         let path = to.to_str().ok_or_else(|| Error::NotAllowed(to.clone()))?.to_string();

@@ -2,6 +2,8 @@
 
 use super::foldercard;
 use super::ps2card::{self, Card, Save};
+use super::saver::{Saver, Way};
+use super::{Saves, Unplaced};
 use crate::emulation::detect::Emulator;
 use crate::emulation::registry::Registry;
 use crate::emulation::roots;
@@ -9,6 +11,15 @@ use std::path::{Path, PathBuf};
 
 /// The emulator's id in `emulation::defs`.
 pub const ID: &str = "pcsx2";
+
+/// Its games save on memory cards, which are items of their own ([`super::card`]).
+pub const SAVER: Saver = Saver {
+    id: ID,
+    name: "PCSX2",
+    program: "pcsx2",
+    place: |way: &Way, _: &mut Saves| Err(Unplaced::Card(way.emu.name.clone())),
+};
+
 /// Its settings files are never this large.
 const MAX_FILE: u64 = 4 * 1024 * 1024;
 /// More files than this aren't looked at in one folder.

@@ -3,7 +3,7 @@ use super::super::pcsx2::On;
 use super::super::pcsx2::tests::pcsx2;
 use super::super::ps2card::tests::card;
 use super::super::tests::{home, write};
-use super::super::{EmuGame, Unplaced};
+use super::super::{EmuGame, Saves, Unplaced};
 use super::*;
 use crate::emulation::detect::InstallKind;
 use crate::saves::archive::{FileRec, RootRec};
@@ -57,7 +57,7 @@ fn home_game() -> Game {
 #[test]
 fn only_that_file_and_only_a_card() {
     let (h, e, file) = setup();
-    let g = Guard::of(&e);
+    let g = Guard::of(&e, &Saves::default());
     assert_eq!(g.refuses(&file), None);
     write(&file, &card(64, true, &[]));
     assert_eq!(g.refuses(&file), None, "the largest there is");
@@ -80,11 +80,11 @@ fn only_that_file_and_only_a_card() {
     };
     assert!(of("Mcd001.ps2", 8_650_752) && !of("Mcd001.ps2", 4_194_304) && !of("Mcd002.ps2", 8_650_752));
     // For a game, a card is still too large, and a ROM named like one is still a ROM.
-    let game = Guard::of(&EmuGame { game: Arc::new(h.game.clone()), ..e.clone() });
+    let game = Guard::of(&EmuGame { game: Arc::new(h.game.clone()), ..e.clone() }, &Saves::default());
     write(&file, &card(32, true, &[]));
     assert_eq!(game.refuses(&file), Some(Refused::TooLarge));
     let rom = EmuGame { roms: Some(Arc::new(Roms::of([&*e.game]))), ..e };
-    assert_eq!(Guard::of(&rom).refuses(&file), Some(Refused::GameFile));
+    assert_eq!(Guard::of(&rom, &Saves::default()).refuses(&file), Some(Refused::GameFile));
 }
 
 /// A card that is a folder: what is on it, and nothing beside it. A file there may be called anything.
@@ -93,7 +93,7 @@ fn only_what_is_on_a_folder_card() {
     let (h, e, file) = setup();
     std::fs::remove_file(&file).unwrap();
     foldercard::tests::card(&file, "q1", "r1");
-    let g = Guard::of(&e);
+    let g = Guard::of(&e, &Saves::default());
     let on = |rel: &str| g.refuses(&write(&file.join(rel), b"x"));
     for ok in ["_pcsx2_superblock", "BASLUS-12345QUEST/save", "BASLUS-12345QUEST/setup.ini", "BASLUS-12345QUEST/a.iso"]
     {
@@ -107,7 +107,7 @@ fn only_what_is_on_a_folder_card() {
     let game = file.join("BASLUS-12345QUEST/save");
     let rom = crate::model::Game { emu: Some(EmuRef { rom: game.clone(), ..Default::default() }), ..h.game.clone() };
     let e = EmuGame { roms: Some(Arc::new(Roms::of([&rom]))), ..e };
-    assert_eq!(Guard::of(&e).refuses(&game), Some(Refused::GameFile));
+    assert_eq!(Guard::of(&e, &Saves::default()).refuses(&game), Some(Refused::GameFile));
     // … and then nothing of the card is backed up, rather than a part of it.
     let mut found = crate::saves::walk::Found::default();
     e.find(&e.saves(&[]), &[], &mut found);

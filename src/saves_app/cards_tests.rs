@@ -650,7 +650,8 @@ fn a_folder_cards_question_is_as_a_files() {
     assert_eq!(choices(&w, id, &b), [("Quest".into(), Now::Changed), ("Racer".into(), Now::Same)]);
     w.st.restore_part(id, b, &Pick::Whole);
     settle(&mut w.st);
-    assert!(w.st.saves.restored.as_ref().unwrap().1.is_ok());
+    let said = w.st.saves.restored.clone().unwrap().1.unwrap();
+    assert!(said.contains("restore it to put them back.") && !said.contains("added stay"), "{said}");
     assert_eq!(std::fs::read(dir.join("BASLUS-12345QUEST/save")).unwrap(), b"q1");
     assert!(!dir.join("BASLUS-77777NEW").exists());
 }

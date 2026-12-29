@@ -7,6 +7,7 @@
 //! without a glob. Files are given relative to their root. Links and anything that isn't a plain file or folder are skipped and listed, so
 //! a link inside a save folder can never lead a backup (or a restore) somewhere else.
 
+use super::emu::whole::NotWhole;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -108,6 +109,10 @@ pub struct Found {
     pub skipped: Vec<PathBuf>,
     /// Folders that couldn't be read, or lie too deep: what is in them isn't in `roots`.
     pub unread: Vec<PathBuf>,
+    /// … that are only backed up whole, and why they aren't (in `unread` too).
+    pub not_whole: Vec<(PathBuf, NotWhole)>,
+    /// Folders among `roots` that are backed up whole.
+    pub whole: Vec<super::archive::Whole>,
     /// Files of an emulated game that the last check (`emu::guard`) refused.
     pub refused: usize,
     /// The walk stopped at [`MAX_FILES`].
@@ -119,7 +124,20 @@ pub struct Found {
     pub counted: usize,
 }
 
+/// A folder that isn't backed up as it can't be read, or for `why`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unread {
+    pub at: PathBuf,
+    pub why: Option<NotWhole>,
+}
+
 impl Found {
+    /// The folders that can't be read, or be backed up whole.
+    pub fn left(&self) -> Vec<Unread> {
+        let why = |p: &PathBuf| self.not_whole.iter().find(|(d, _)| d == p).map(|(_, w)| w.clone());
+        self.unread.iter().map(|p| Unread { at: p.clone(), why: why(p) }).collect()
+    }
+
     pub fn file_count(&self) -> usize {
         self.roots.values().map(BTreeSet::len).sum()
     }

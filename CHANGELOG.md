@@ -22,6 +22,15 @@
   This is new and still needs testing with real games.
 - If a folder card's backup looks only half written, for example because PCSX2 was closed while a game saved, Lodestar
   says so before you restore it.
+- **Games played in PPSSPP** are backed up and restored, each with its own save folders.
+- **Ten more emulators (experimental): Snes9x, Mesen, Mednafen, ares, Mupen64Plus, RMG, gopher64, Flycast, Supermodel and
+  MAME.** Lodestar finds the saves where each emulator's settings put them. This has only been tried with made-up games so
+  far, so it still needs testing with real ones.
+- Where Lodestar can't be sure which saves are a game's, it says so and backs up nothing for it by itself. You can add the
+  save folder yourself. This is so for Dreamcast games kept as .chd files, for example.
+
+### Fixes
+- A damaged Switch game file could close Lodestar while it looked for games. It is passed over now.
 
 ## 0.18.27 — 28 December 2026
 

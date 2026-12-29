@@ -11,7 +11,7 @@ use std::time::SystemTime;
 /// How a card's id starts. (An emulated game's starts with its ROM folder's id.)
 const PREFIX: &str = "card:";
 /// What a backup of one says it was made with ([`super::SaveFile::core`]).
-pub const CORE: &str = "PCSX2";
+pub const CORE: &str = pcsx2::SAVER.name;
 
 /// The card as an item to back up. Its id goes by where it is, from the home folder on: the same card, whatever
 /// it is called, and the same after a new install.

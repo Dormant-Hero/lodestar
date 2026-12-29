@@ -102,18 +102,26 @@ pub struct Request<'a> {
     /// Save files here the backup doesn't have that are put away with the restore, so that two sets don't mix.
     /// Only those in the backup's save folders, never in one others share; the undo backup has them.
     pub out: &'a [PathBuf],
-    /// A folder goes back whole (a memory card kept as one): what else is in it.
+    /// Folders go back whole (a memory card kept as one, a save that is one): what else is in them.
     pub rest: Option<&'a Rest>,
     /// The backup is one of another PC's saves.
     pub other_pc: Option<OtherPc<'a>>,
 }
 
-/// What is in a folder that goes back whole and isn't in the backup.
+/// What else is to do for folders that go back whole.
+///
+/// Each is a set of its own: one the game wrote to since a restore was cut off stays as it left it, and the others
+/// go back all the same.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rest {
-    /// That folder. Each folder right in it is a set of its own: one the game wrote to since a restore was cut off
-    /// stays as it left it, and the others go back all the same.
-    pub dir: PathBuf,
+    /// A memory card: each folder right in it is such a set.
+    pub card: Option<PathBuf>,
+    /// Folders that are.
+    pub sets: Vec<PathBuf>,
+    /// Those there now, for the undo backup to say so.
+    pub undo: Vec<archive::Whole>,
+    /// Folders to be there after it, with nothing in them.
+    pub empty: Vec<PathBuf>,
     /// In the undo backup too, though the restore leaves them as they are.
     pub keep: Vec<PathBuf>,
     /// Put away as [`Request::out`], also where others share the save folder.
@@ -164,6 +172,8 @@ pub struct Restored {
     pub left_alone: usize,
     /// Those of them that were put away ([`Request::out`]).
     pub put_away: usize,
+    /// Folders were put back whole ([`Request::rest`]): so does the undo backup, and nothing this added stays then.
+    pub whole: bool,
     /// Files that changed while restoring, kept beside their place as `.before-restore`.
     pub kept: Vec<PathBuf>,
     /// The save folders that are elsewhere now than when they were backed up: (then, now).
@@ -341,15 +351,22 @@ struct Journal {
     watch: Vec<PathBuf>,
     #[serde(default)]
     steam_appid: Option<u64>,
-    /// [`Rest::dir`].
+    /// [`Rest::card`].
     #[serde(default)]
     whole: Option<PathBuf>,
+    /// [`Rest::sets`].
+    #[serde(default)]
+    sets: Vec<PathBuf>,
+    /// The files in them that the restore leaves as they are, the same before and after it, with their checksums.
+    #[serde(default)]
+    same: Vec<(PathBuf, String)>,
 }
 
 impl Journal {
     /// Which of the sets of files that belong together `e` is in: all are one, but in a folder that goes back whole.
-    fn set<'a>(&self, e: &'a Entry) -> Option<&'a std::ffi::OsStr> {
-        e.dest.strip_prefix(self.whole.as_ref()?).ok()?.iter().next()
+    fn set<'a>(&'a self, e: &'a Entry) -> Option<&'a Path> {
+        let on_card = || e.dest.strip_prefix(self.whole.as_ref()?).ok()?.iter().next().map(Path::new);
+        self.sets.iter().find(|s| e.dest.starts_with(s)).map(PathBuf::as_path).or_else(on_card)
     }
 }
 
@@ -389,6 +406,8 @@ pub struct Recovered {
     pub played_since: bool,
     /// … but only some games on a memory card were: the others' files were put back.
     pub in_part: bool,
+    /// … or only some of the folders the game saves in were written to.
+    pub some_folders: bool,
     /// The restore had finished; only tidying was left.
     pub was_done: bool,
     /// Not done now (why): the game, or something that may write its saves, runs.
@@ -473,6 +492,17 @@ impl Recovered {
             }
             return s;
         }
+        if self.some_folders {
+            let mut s = format!(
+                "{g}: a restore was interrupted (Lodestar closed or the power went), and the game wrote some of its \
+                 save folders since. Those were left as the game last saved them, and the others put back as they were. \
+                 All of them from before are in its backups, as \"Before a restore\"."
+            );
+            if !self.unknown.is_empty() {
+                s.push_str(&kept(self.unknown.len()));
+            }
+            return s;
+        }
         if self.played_since {
             let mut s = format!(
                 "{g}: a restore was interrupted (Lodestar closed or the power went) and the game wrote its saves \
@@ -539,12 +569,21 @@ pub fn unfinished(journal_dir: &Path, but: &HashSet<PathBuf>) -> bool {
 
 /// An interrupted restore that put saves in `folder` is still to be finished (or one that can't be read).
 pub fn unfinished_in(journal_dir: &Path, folder: &Path) -> bool {
-    let waiting = (1..100).map(|n| waiting_path(journal_dir, n));
     let real = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let within = |p: &PathBuf| p.starts_with(folder) || p.starts_with(&real);
+    any_unfinished(journal_dir, |j| j.roots.iter().any(within) || j.entries.iter().any(|e| within(&e.dest)))
+}
+
+/// … that puts back a file which is one of `its`.
+pub fn unfinished_for(journal_dir: &Path, its: impl Fn(&Path) -> bool) -> bool {
+    any_unfinished(journal_dir, |j| j.entries.iter().any(|e| its(&e.dest)))
+}
+
+fn any_unfinished(journal_dir: &Path, is: impl Fn(&Journal) -> bool) -> bool {
+    let waiting = (1..100).map(|n| waiting_path(journal_dir, n));
     std::iter::once(journal_path(journal_dir)).chain(waiting).filter(|p| p.exists()).any(|p| {
         let read = std::fs::read(&p).ok().and_then(|t| serde_json::from_slice::<Journal>(&t).ok());
-        let within = |p: &PathBuf| p.starts_with(folder) || p.starts_with(&real);
-        read.is_none_or(|j| j.roots.iter().any(within) || j.entries.iter().any(|e| within(&e.dest)))
+        read.is_none_or(|j| is(&j))
     })
 }
 
@@ -637,13 +676,18 @@ fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Resul
             let written = |e: &&Entry| {
                 let dest = walk::kind_of(&e.dest);
                 if dest == FsKind::Missing {
-                    return false;
+                    // (Nor set aside: it was deleted since. Of a save that is a folder, the others alone would be part.)
+                    return j.set(e).is_some() && e.had_original && walk::kind_of(&e.aside) == FsKind::Missing;
                 }
                 let sha = if dest == FsKind::File { sha_of(&e.dest) } else { None };
                 sha.is_none() || (sha.as_deref() != Some(e.new_sha.as_str()) && sha != e.old_sha)
             };
-            let played: HashSet<Option<&std::ffi::OsStr>> =
-                j.entries.iter().filter(written).map(|e| j.set(e)).collect();
+            let mut played: HashSet<Option<&Path>> = j.entries.iter().filter(written).map(|e| j.set(e)).collect();
+            // (In a folder that is one save, a file the restore left alone tells as well. One that is only new doesn't:
+            // a file manager or a sync tool may have put it there.)
+            let changed = |(p, sha): &&(PathBuf, String)| sha_of(p).as_ref() != Some(sha);
+            let of = |(p, _): &(PathBuf, String)| j.sets.iter().find(|s| p.starts_with(s)).map(PathBuf::as_path);
+            played.extend(j.same.iter().filter(changed).filter_map(of).map(Some));
             // (Nor is a part put back beside a folder made again.)
             let (left, back): (Vec<&Entry>, Vec<&Entry>) =
                 j.entries.iter().partition(|e| r.lost.is_some() || played.contains(&j.set(e)));
@@ -652,16 +696,19 @@ fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Resul
                 // Nothing put back: the saves stay one set, as the game left them.
                 r.played_since = true;
                 r.in_part = j.whole.is_some() && r.lost.is_none();
+                r.some_folders = !j.sets.is_empty() && !back.is_empty();
                 for e in left {
                     match walk::kind_of(&e.aside) {
                         FsKind::Missing => {}
+                        // (There it would be one more file of the save the game went on without. The undo backup
+                        // has it.)
+                        _ if r.lost.is_none() && j.set(e).is_some() && is_held(e) => {}
                         _ if walk::kind_of(&e.dest) == FsKind::Missing
                             && put_back(&e.aside, &e.dest, &roots).is_ok() =>
                         {
                             r.put_back += 1
                         }
-                        // (On a memory card it would be one more file of the save. The undo backup has it.)
-                        _ if j.whole.is_some() && is_held(e) => {}
+                        _ if j.set(e).is_some() && is_held(e) => {}
                         _ => match keep_aside(e, &roots) {
                             Some(kept) => r.unknown.push(kept),
                             None => ok = false,
@@ -1215,6 +1262,7 @@ pub fn restore(req: &Request, faults: Faults) -> Result<Restored, Error> {
     if let (Err(e), Some(p)) = (&r, &run.made)
         && !matches!(e, Error::Swap(_, false))
         && run.kept.get() == 0
+        && !run.only_undo.get()
     {
         let _ = std::fs::remove_file(p);
     }
@@ -1227,6 +1275,22 @@ pub fn restore(req: &Request, faults: Faults) -> Result<Restored, Error> {
 struct Run {
     made: Option<PathBuf>,
     kept: std::cell::Cell<usize>,
+    /// A file that changed meanwhile is only in the undo backup as it was before.
+    only_undo: std::cell::Cell<bool>,
+}
+
+impl Run {
+    /// `e` changed meanwhile and stays so. What was there before is kept beside it; but not in a folder that goes back
+    /// whole, where it would be one more file of the save: the undo backup has it. false: it couldn't be kept.
+    fn keep(&self, j: &Journal, e: &Entry, roots: &[PathBuf]) -> bool {
+        if j.set(e).is_some() && is_held(e) {
+            self.only_undo.set(true);
+            return true;
+        }
+        let kept = keep_aside(e, roots).is_some();
+        self.kept.set(self.kept.get() + usize::from(kept));
+        kept
+    }
 }
 
 /// While files are swapped, whether the game was started is looked at again this often.
@@ -1416,6 +1480,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             cores: index.cores.clone(),
             store_name: req.store_name.clone(),
             there,
+            whole: req.rest.map(|r| r.undo.clone()).unwrap_or_default(),
             other_pc: req.other_pc.as_ref().map(|pc| archive::OtherPc {
                 asked: pc.asked,
                 came: todo.iter().filter(|t| !t.exists).map(|t| t.dest.to_string_lossy().into_owned()).collect(),
@@ -1430,7 +1495,9 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             return Err(Error::Undo("the backup folder isn't there".into()));
         }
         let made = archive::write_about(&path, &plan, &about).map_err(|e| Error::Undo(e.to_string()))?;
-        if made.files.len() != plan.roots.iter().map(|r| r.files.len()).sum::<usize>() && req.other_pc.is_some() {
+        if made.files.len() != plan.roots.iter().map(|r| r.files.len()).sum::<usize>()
+            && (req.other_pc.is_some() || req.rest.is_some())
+        {
             let _ = std::fs::remove_file(&path);
             return Err(Error::Undo("a save file here has a name that can't be backed up".into()));
         }
@@ -1489,7 +1556,12 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
     // The folders that go when nothing is in them, the inner ones last (they are tidied from the end).
     let mut emptied: Vec<PathBuf> = req.rest.map(|r| r.folders.clone()).unwrap_or_default();
     emptied.sort_by_key(|p| p.components().count());
+    // … and those to make for nothing to be in them.
+    let empty: Vec<&PathBuf> = req.rest.iter().flat_map(|r| &r.empty).collect();
     if changes.is_empty() && out.is_empty() {
+        for d in &empty {
+            std::fs::create_dir_all(d).map_err(|e| Error::Stage(e.to_string()))?;
+        }
         emptied.iter().rev().for_each(|d| drop(std::fs::remove_dir(d)));
         // Nothing to undo: an undo backup made just now isn't kept.
         if let Some(u) = undo.take()
@@ -1507,6 +1579,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             undo,
             left_alone,
             put_away,
+            whole: false,
             kept,
             moved,
             left,
@@ -1554,21 +1627,24 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             })
             .collect(),
         steam_appid: req.steam_appid,
-        whole: req.rest.map(|r| r.dir.clone()),
+        whole: req.rest.and_then(|r| r.card.clone()),
+        sets: req.rest.map(|r| r.sets.clone()).unwrap_or_default(),
+        same: vec![],
     };
     j.stages.sort();
     // The folders to make: missing save folders, and the folders on the way to new files.
     let mut to_make: Vec<PathBuf> = vec![];
-    for (_, t) in &changes {
-        let root = &roots[t.root];
+    let of_files = changes.iter().filter_map(|(_, t)| Some((t.dest.parent()?, &roots[t.root])));
+    let of_empty = empty.iter().filter_map(|d| Some((d.as_path(), roots.iter().find(|r| d.starts_with(r))?)));
+    for (first, root) in of_files.chain(of_empty) {
         let mut chain = vec![];
-        let mut d = t.dest.parent().map(Path::to_path_buf);
+        let mut d = Some(first.to_path_buf());
         while let Some(p) = d {
             if walk::kind_of(&p) == FsKind::Dir {
                 break;
             }
             chain.push(p.clone());
-            if &p == root {
+            if p == *root {
                 // Its missing parents too.
                 let mut up = p.parent().map(Path::to_path_buf);
                 while let Some(u) = up {
@@ -1650,6 +1726,10 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             had_original: true,
         });
     }
+    let swapped: HashSet<&PathBuf> = j.entries.iter().map(|e| &e.dest).collect();
+    let stays = |p: &PathBuf| j.sets.iter().any(|s| p.starts_with(s)) && !swapped.contains(p);
+    let same: Vec<_> = old_sha.iter().filter(|(p, _)| stays(p)).map(|(p, sha)| (p.clone(), sha.clone())).collect();
+    j.same = same;
     for s in &j.stages {
         archive::sync_dir(Some(s));
     }
@@ -1679,7 +1759,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         looked = std::time::Instant::now();
         said.map_err(|why| {
             let back = rollback(&j, done, req.journal_dir, run);
-            if back && run.kept.get() == 0 {
+            if back && run.kept.get() == 0 && !run.only_undo.get() {
                 Error::Running(why)
             } else {
                 swap_error(std::io::Error::other(why), back, run)
@@ -1708,8 +1788,8 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
                 };
                 let moved = std::fs::symlink_metadata(&e.aside).ok();
                 if !matches!((&moved, &before), (Some(a), Some(b)) if same_file(a, b)) {
-                    if rename_noreplace(&e.aside, &e.dest).is_err() && keep_aside(e, &roots).is_some() {
-                        run.kept.set(run.kept.get() + 1);
+                    if rename_noreplace(&e.aside, &e.dest).is_err() {
+                        run.keep(&j, e, &roots);
                     }
                     return Err(Ok(changed()));
                 }
@@ -1720,8 +1800,8 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             }
             if let Err(err) = rename_noreplace(&e.staged, &e.dest) {
                 // Put this one back at once (never over something new).
-                if e.had_original && rename_noreplace(&e.aside, &e.dest).is_err() && keep_aside(e, &roots).is_some() {
-                    run.kept.set(run.kept.get() + 1);
+                if e.had_original && rename_noreplace(&e.aside, &e.dest).is_err() {
+                    run.keep(&j, e, &roots);
                 }
                 return Err(Ok(err));
             }
@@ -1754,6 +1834,8 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         Ok(()) => {}
     }
     j.state = State::Committed;
+    // (Those with nothing in them that are meant to be there stay.)
+    j.created.retain(|d| !empty.iter().any(|e| e.starts_with(d)));
     // (Tidied as those the restore made: only while they are empty.)
     j.created.extend(emptied);
     if let Err(err) = write_journal(req.journal_dir, &j) {
@@ -1772,6 +1854,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         undo,
         left_alone,
         put_away: out.len(),
+        whole: req.rest.is_some(),
         kept,
         moved,
         left,
@@ -1788,6 +1871,9 @@ fn swap_error(err: std::io::Error, back: bool, run: &Run) -> Error {
     if run.kept.get() > 0 {
         why.push_str("; a file that changed meanwhile is kept beside it as \".before-restore\"");
     }
+    if run.only_undo.get() {
+        why.push_str("; a save file that changed meanwhile stays as it is now, and the \"Before a restore\" backup has it as it was");
+    }
     Error::Swap(why, back)
 }
 
@@ -1799,10 +1885,7 @@ fn rollback(j: &Journal, done: usize, journal_dir: &Path, run: &Run) -> bool {
     for e in j.entries[..done.min(j.entries.len())].iter().rev() {
         match undo_entry(e, &roots) {
             Ok(_) => {}
-            Err(Undone::Unknown) => match keep_aside(e, &roots) {
-                Some(_) => run.kept.set(run.kept.get() + 1),
-                None => ok = false,
-            },
+            Err(Undone::Unknown) => ok &= run.keep(j, e, &roots),
             Err(Undone::Failed) => ok = false,
         }
     }

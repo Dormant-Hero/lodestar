@@ -2,10 +2,81 @@
 //! `runloop.c` and `config_file.c`, the same in 1.22.2 and today's source): its settings file,
 //! then the core's, the ROM folder's and the game's override files, each over the ones before.
 
+use super::saver::{Saver, Way};
+use super::{SaveFile, Saves, Unplaced, cores, is_famicom_disk, real};
 use crate::emulation::detect::{Emulator, InstallKind, retroarch_cfg};
 use crate::emulation::roots;
+use crate::saves::walk::{self, Kind};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+/// Arguments that change which settings RetroArch reads, or where it saves.
+const MOVES_SAVES: &[&str] = &["-c", "--config", "--appendconfig", "-s", "--save"];
+
+fn moves_saves(word: &str) -> bool {
+    let short = |f: &str| word.starts_with(f) && !word.starts_with("--");
+    MOVES_SAVES.contains(&word.split('=').next().unwrap_or(word)) || short("-c") || short("-s")
+}
+
+/// The core `words` start RetroArch with. None: none, or more than one.
+fn only_core(words: &[String]) -> Option<&str> {
+    let given = words.iter().enumerate().filter_map(|(i, w)| match w.as_str() {
+        "-L" | "--libretro" => Some(words.get(i + 1).map_or("", String::as_str)),
+        w => w.strip_prefix("--libretro=").or_else(|| w.strip_prefix("-L")),
+    });
+    let mut given = given.collect::<Vec<_>>();
+    given.pop().filter(|_| given.is_empty())
+}
+
+/// Its save files are named after the file the game is started from, by the core that plays it.
+pub const SAVER: Saver = Saver { id: "retroarch", name: "RetroArch", program: "retroarch", place };
+
+/// Said before a restore, and after one of several games'.
+const LOADS_STATE: &str = "RetroArch is set to load a save state when this game starts, which can bring back other \
+                           progress than the restored saves. To start from them, turn that off first (in RetroArch: \
+                           Settings → Saving → Load State Automatically).";
+
+fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
+    let Way { reg, emu, profile, e, .. } = way;
+    let core = profile.core.as_deref().filter(|_| profile.program.is_none()).and_then(cores::of);
+    let Some(core) = core else { return Err(Unplaced::Core(profile.name.clone())) };
+    let own = |words: &[String]| only_core(words).is_some_and(|c| c == "{core}" || Some(c) == profile.core.as_deref());
+    if way.typed().is_none_or(|words| words.iter().any(|w| moves_saves(w)) || !own(&words))
+        || way.launch_moves_saves(|w| moves_saves(w) || w.starts_with("-L") || w.starts_with("--libretro"))
+    {
+        return Err(Unplaced::Arguments);
+    }
+    // Where all games share files, a `.srm` isn't this console's: only what the core writes when
+    // it is set to keep one per game.
+    let shared = core.shared.contains(&e.platform.as_str());
+    if core.files.is_empty() && !shared {
+        return Err(Unplaced::Core(profile.name.clone()));
+    }
+    let mut known = !shared;
+    for f in &way.started {
+        let Some(name) = f.file_stem().and_then(|n| n.to_str()) else { continue };
+        let filing = Filing::of(emu, &reg.home, core.library, f);
+        if filing.away {
+            return Err(Unplaced::Away(emu.name.clone()));
+        }
+        if filing.loads_state {
+            out.notes.push(LOADS_STATE);
+        }
+        let Some(dir) = filing.dir(core.library, f) else { continue };
+        // (A disk's `.ips` or `.ups` is where its core keeps what the player changed, there too.)
+        let disk = is_famicom_disk(&e.platform, f);
+        let patch_place = !disk && f.parent().is_some_and(|d| real(d) == dir);
+        for (sub, end) in core.files {
+            if (shared && *end == ".srm") || (patch_place && cores::PATCHES.contains(end)) {
+                continue;
+            }
+            let file = Path::new(sub).join(format!("{name}{end}"));
+            known |= walk::kind_of(&dir.join(&file)) == Kind::File;
+            out.files.push(SaveFile { dir: dir.clone(), file, core: core.library });
+        }
+    }
+    if known { Ok(()) } else { Err(Unplaced::Shared(profile.name.clone())) }
+}
 
 /// The only settings ever taken from its files, which also hold logins. No other line is kept,
 /// and no value is logged.
