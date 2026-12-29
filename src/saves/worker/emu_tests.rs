@@ -1054,7 +1054,8 @@ fn an_added_save_folder_comes_back_whole_and_only_there() {
     write(&other.join("00000001/save"), b"other");
     for own in [vec![], vec![other.clone()]] {
         h.own = own;
-        assert!(restore_now(&h, b.path.clone()).unwrap_err().contains("can't tell where"));
+        let why = restore_now(&h, b.path.clone()).unwrap_err();
+        assert!(why.contains("can't tell where") && why.contains(&format!("add {} (", dir.display())), "{why}");
         assert_eq!(read(&other.join("00000001/save")), "other");
     }
     // On another PC: only once the same folder is added there.
@@ -1199,6 +1200,50 @@ fn an_added_folder_doesnt_hold_back_the_saves_beside_it() {
     restore_now(&h, b).unwrap();
     assert_eq!(read(&drive.join("home/00000001/savedata/TEST12345A/PARAM.SFO")), "then");
     assert_eq!(read(&all.join("TEST99999A/PARAM.SFO")), "then");
+}
+
+/// One of two added folders is taken off again: a backup of both puts the other back and leaves that one as it is, which
+/// is said, and what to do for it too.
+#[test]
+fn an_added_folder_that_was_taken_off_doesnt_hold_back_the_others() {
+    for (def, platform, all) in [
+        ("rpcs3", "sony_playstation3", ".config/rpcs3/dev_hdd0/home/00000001/savedata"),
+        ("ppsspp", "sony_psp", ".config/ppsspp/PSP/SAVEDATA"),
+    ] {
+        for serial in [None, Some("TEST-12345")] {
+            let mut h = home(platform, "x/Quest.rom", &[]);
+            h.install(def, def, InstallKind::Binary { path: h.home.join("bin/emulator") });
+            h.game.source_id = "quest".into();
+            h.game.emu.as_mut().unwrap().serial = serial.map(Into::into);
+            let all = h.home.join(all);
+            let save = |n: &str| all.join(n).join("PARAM.SFO");
+            let (one, two) = (all.join("TEST99999A"), all.join("TEST88888A"));
+            for d in ["TEST99999A", "TEST88888A"] {
+                write(&save(d), b"then");
+            }
+            h.own = vec![one.clone(), two.clone()];
+            assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)), "{def} {serial:?}");
+            let b = newest(&h).path;
+            for d in ["TEST99999A", "TEST88888A"] {
+                fs::write(save(d), b"since").unwrap();
+            }
+            write(&two.join("more"), b"since");
+            h.own = vec![one.clone()];
+            let r = restore_now(&h, b.clone()).unwrap();
+            assert_eq!((read(&save("TEST99999A")), read(&save("TEST88888A"))), ("then".into(), "since".into()));
+            assert_eq!(read(&two.join("more")), "since", "{def}");
+            assert_eq!(r.left, [(two.clone(), crate::saves::aim::Why::NotAdded)], "{def} {serial:?}");
+            // Neither is on the list: nothing is changed, and that is why.
+            h.own = vec![];
+            let why = restore_now(&h, b.clone()).unwrap_err();
+            assert!(why.contains(" (Advanced → Add folder…)") && !why.contains("other names"), "{why}");
+            assert_eq!(read(&save("TEST88888A")), "since");
+            // Added again, both go back.
+            h.own = vec![two.clone(), one.clone()];
+            assert_eq!(restore_now(&h, b).unwrap().left, []);
+            assert_eq!((read(&save("TEST88888A")), two.join("more").exists()), ("then".into(), false), "{def}");
+        }
+    }
 }
 
 /// Whose folder an added one is in is said too, where the number may be another user's since.

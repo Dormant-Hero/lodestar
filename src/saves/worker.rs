@@ -1175,6 +1175,7 @@ impl Restoring<'_> {
         if let (Some(saves), Ok(at)) = (&places.emu, &now_at) {
             let to = |f: &archive::FileRec| Some(Path::new(&at.get(f.root)?.path).join(archive::plain_rel(&f.rel)?));
             skip.extend(saves.others_inside(&index.files.iter().filter_map(to).collect::<Vec<_>>()));
+            skip.extend(left.iter().filter(|l| l.why == super::aim::Why::NotAdded).map(|l| l.at.clone()));
         }
         let together = match (card.as_deref(), &places.emu, &guard, &now_at) {
             (Some(c), ..) => whole_card(c, index),
@@ -1340,13 +1341,14 @@ fn whole_folders(
     let mut then: BTreeMap<PathBuf, (HashMap<PathBuf, String>, Vec<PathBuf>)> = BTreeMap::new();
     for w in &index.whole {
         let dir = at(w.root, &w.rel).ok_or_else(bad)?;
+        if skipped(&dir) {
+            continue;
+        }
         if !saves.takes_whole(&dir) {
             return Err(super::aim::not_its(&dir, false).to_string());
         }
         let empty = w.empty.iter().map(|e| archive::plain_rel(e)).collect::<Option<Vec<_>>>().ok_or_else(bad)?;
-        if !skipped(&dir) {
-            then.insert(dir, (HashMap::new(), empty));
-        }
+        then.insert(dir, (HashMap::new(), empty));
     }
     for f in &index.files {
         let to = at(f.root, &f.rel).ok_or_else(bad)?;
