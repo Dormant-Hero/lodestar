@@ -5,7 +5,10 @@ use super::saver::Way;
 use super::{SaveFile, Saves, Told, Unplaced, real};
 use crate::emulation::detect::{self, InstallKind};
 use crate::emulation::{roots, zipread};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 /// Lodestar knows the emulator, but not where this install, or a game started like this, saves.
 pub fn unknown(way: &Way) -> Unplaced {
@@ -90,6 +93,32 @@ pub fn system_data(way: &Way, sub: &str) -> PathBuf {
     match way.emu.kind {
         InstallKind::Flatpak { .. } => roots::base(way.emu, home).data.join(sub),
         _ => roots::saves::data_folder(home.join(".local/share").join(sub), home, sub),
+    }
+}
+
+type Seen<T> = HashMap<PathBuf, (u64, Option<SystemTime>, T)>;
+
+/// What was read from game files, each once as long as it doesn't change.
+pub struct Once<T>(Mutex<Option<Seen<T>>>);
+
+impl<T: Clone> Once<T> {
+    pub const fn new() -> Once<T> {
+        Once(Mutex::new(None))
+    }
+
+    /// What `read` says of `file`. None: there is no such file.
+    pub fn get(&self, file: &Path, read: impl Fn(&Path) -> T) -> Option<T> {
+        let m = std::fs::metadata(file).ok().filter(|m| m.is_file())?;
+        let (size, time) = (m.len(), m.modified().ok());
+        let lock = || self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((s, t, seen)) = lock().get_or_insert_default().get(file)
+            && (*s, *t) == (size, time)
+        {
+            return Some(seen.clone());
+        }
+        let now = read(file);
+        lock().get_or_insert_default().insert(file.to_path_buf(), (size, time, now.clone()));
+        Some(now)
     }
 }
 

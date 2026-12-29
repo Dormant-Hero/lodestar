@@ -9,10 +9,7 @@ use super::{SaveFile, Saves, Unplaced, named, real};
 use crate::emulation::{roots, zipread};
 use md5::Md5;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::SystemTime;
+use std::path::Path;
 
 const MUPEN: &str = "Mupen64Plus";
 const RMG: &str = "Rosalie's Mupen GUI";
@@ -61,22 +58,10 @@ fn read(file: &Path) -> Option<Rom> {
     Some(Rom { md5: hex(&Md5::digest(&rom)), sha256: hex(&Sha256::digest(&rom)) })
 }
 
-type Known = HashMap<PathBuf, (u64, Option<SystemTime>, Option<Rom>)>;
-static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
-
 /// [`read`], once for each file as long as it doesn't change.
 fn rom(file: &Path) -> Option<Rom> {
-    let m = std::fs::metadata(file).ok().filter(|m| m.is_file())?;
-    let (size, time) = (m.len(), m.modified().ok());
-    let lock = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((s, t, rom)) = lock().get_or_insert_default().get(file)
-        && (*s, *t) == (size, time)
-    {
-        return rom.clone();
-    }
-    let rom = read(file);
-    lock().get_or_insert_default().insert(file.to_path_buf(), (size, time, rom.clone()));
-    rom
+    static KNOWN: named::Once<Option<Rom>> = named::Once::new();
+    KNOWN.get(file, read)?
 }
 
 fn mupen(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
