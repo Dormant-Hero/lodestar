@@ -61,6 +61,11 @@ pub enum ProgramKind {
 }
 
 impl ProgramKind {
+    /// Linux itself starts it.
+    pub fn is_linux(self) -> bool {
+        matches!(self, ProgramKind::Linux | ProgramKind::AppImage | ProgramKind::Script)
+    }
+
     /// Short label for the import checklist's "type" column.
     #[cfg(test)]
     pub fn label(self) -> &'static str {

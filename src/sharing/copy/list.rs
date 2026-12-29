@@ -138,6 +138,18 @@ fn stays(path: &str, links: &HashMap<&str, &str>, steps: &mut usize) -> bool {
     true
 }
 
+/// The links of `all` (where each is, and what it says) that lead out of the game, for the PC that has it to leave out.
+pub fn leading_out(all: &[(String, String)]) -> Vec<String> {
+    let links: HashMap<&str, &str> = all.iter().map(|(at, to)| (at.as_str(), to.as_str())).collect();
+    let mut steps = MOST_STEPS;
+    links.keys().filter(|l| !stays(l, &links, &mut steps)).map(|l| l.to_string()).collect()
+}
+
+/// Whether `path` is one a list may have.
+pub fn fits(path: &str) -> bool {
+    parts(path).is_some()
+}
+
 /// The endings in the save backups' list that are only settings: a game may have such a file of its own.
 const SETTINGS: &[&str] = &["cfg", "ini", "toml", "opt"];
 /// Tickets, disc keys and licences those don't have to know, as they never are saves.
@@ -147,12 +159,16 @@ const LICENCE_FILES: &[&str] = &["cetk", "work.bin", "cert.bin"];
 /// Keys, licences, firmware and BIOS files by their name (lower case): they never leave a PC, and none is taken. (Not a
 /// PS3 game's `.edat`: [`edat`] tells those apart.)
 pub fn never_named(name: &str) -> bool {
+    a_keys_name(name) || bios::table().any(|b| !b.file.is_empty() && b.base_name().eq_ignore_ascii_case(name))
+}
+
+/// The same without the BIOS files: many of those have names like `exec.bin`, which a PC game may have too.
+pub fn a_keys_name(name: &str) -> bool {
     let ending = name.rsplit_once('.').map_or("", |(_, e)| e);
     guard::PRIVATE.contains(&name)
         || (guard::PRIVATE_ENDINGS.contains(&ending) && !SETTINGS.contains(&ending) && ending != "edat")
         || LICENCES.contains(&ending)
         || LICENCE_FILES.contains(&name)
-        || bios::table().any(|b| !b.file.is_empty() && b.base_name().eq_ignore_ascii_case(name))
 }
 
 /// Whether there is only what an emulated game may consist of. (Before [`List::check`], as it is quick.)

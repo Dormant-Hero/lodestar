@@ -11,6 +11,7 @@ use crate::saves::received::No;
 use crate::saves::worker::give_way;
 use crate::scan::ScanContext;
 use crate::scan::emulation::roots::{Env, Layout, Root, collect};
+use crate::sharing::copy::folder::Unfit;
 use crate::sharing::copy::give::{Cant, Given};
 use crate::sharing::copy::list::What;
 use crate::sharing::games::{Shown, tell};
@@ -84,15 +85,19 @@ impl AppState {
         // (It looks for the ROM folders, and into files that may be a BIOS.)
         std::thread::spawn(move || {
             give_way();
-            let said = files_of(&emu, &collect(&ctx, &Env::real(&ctx)));
-            if let Ok(given) = &said {
-                let files = given.entries.iter().filter(|e| e.what != What::Folder);
-                let files = files.map(|e| (e.path.clone(), e.size())).collect();
-                shown.lock().insert(id, Arc::new(LastGiven { name, files }));
-            }
-            let _ = reply.send(said.map(Arc::new).map_err(why));
+            say(files_of(&emu, &collect(&ctx, &Env::real(&ctx))), id, name, &shown, &reply);
         });
     }
+}
+
+/// … to the PC `id`, and to this one's player.
+fn say(said: Result<Given, Cant>, id: i64, name: String, shown: &GivenTo, reply: &Sender<Result<Arc<Given>, No>>) {
+    if let Ok(given) = &said {
+        let files = given.entries.iter().filter(|e| e.what != What::Folder);
+        let files = files.map(|e| (e.path.clone(), e.size())).collect();
+        shown.lock().insert(id, Arc::new(LastGiven { name, files }));
+    }
+    let _ = reply.send(said.map(Arc::new).map_err(why));
 }
 
 fn why(cant: Cant) -> No {
@@ -100,7 +105,15 @@ fn why(cant: Cant) -> No {
         Cant::Gone => No::NotThere,
         Cant::Private => No::Private,
         Cant::Installed => No::Installed,
-        Cant::TooMany | Cant::Name => No::Failed,
+        Cant::TooMany | Cant::Name | Cant::Failed => No::Failed,
+        Cant::Unfit(unfit) => match unfit {
+            Unfit::Gone => No::NotThere,
+            Unfit::Unclear => No::FolderUnclear,
+            Unfit::Wide => No::FolderWide,
+            Unfit::Prefix => No::FolderPrefix,
+            Unfit::Shared => No::FolderShared,
+            Unfit::Store => No::FolderStore,
+        },
     }
 }
 

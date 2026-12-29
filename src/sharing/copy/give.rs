@@ -3,11 +3,14 @@
 //! Only what the library lists for the game leaves this PC, and never a BIOS file, firmware, a key or a licence.
 //! The other PC asks for a piece of a file by its place in the list, never by a path.
 
-use super::edat;
+use super::beneath::Dir;
+use super::folder::Unfit;
 use super::list::{Entry, MOST_ENTRIES, What, never_named};
+use super::{edat, logins};
 use crate::emulation::{bios, platforms};
 use crate::model::EmuRef;
 use crate::scan::emulation::walk::DISC_EXTS;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::{File, Metadata};
@@ -26,6 +29,38 @@ pub struct Given {
     pub main: String,
     /// The names of files that stay here.
     pub left: Vec<String>,
+    /// … of a PC game, where they are in it, and why.
+    pub kept: Vec<Kept>,
+    /// Files that go, but may be saves.
+    pub maybe_saves: Vec<String>,
+    /// A PC game's folder: its files are only opened in there.
+    pub(in crate::sharing) base: Option<PathBuf>,
+}
+
+/// A file or folder of a PC game that stays here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kept {
+    /// From the game's folder on, that included.
+    pub path: String,
+    pub why: Why,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Why {
+    /// It may hold a login.
+    Login,
+    /// A save: those go another way.
+    Save,
+    /// A console's key, licence or BIOS file.
+    Private,
+    /// It leads out of the game's folder, or another drive begins there.
+    Elsewhere,
+    /// It can't be read.
+    Unread,
+    /// (Its name, what it is; or what a newer Lodestar says.)
+    #[serde(other)]
+    Other,
 }
 
 /// Why a game can't be copied.
@@ -40,6 +75,11 @@ pub enum Cant {
     Name,
     /// It is installed in an emulator, for that PC and its account.
     Installed,
+    /// A PC game whose folder isn't to be copied.
+    Unfit(Unfit),
+    /// What Lodestar itself changed in its folder can't be told.
+    #[expect(dead_code, reason = "used once PC games are given")]
+    Failed,
 }
 
 /// BIOS files, firmware, keys and licences: by the name, or by what is in it. `path`: its place in the game.
@@ -69,7 +109,7 @@ pub(super) fn is_data(f: &File, path: &str) -> bool {
     edat::is_data(path, &head[..n])
 }
 
-fn time(m: &Metadata) -> i64 {
+pub(super) fn time(m: &Metadata) -> i64 {
     m.mtime().saturating_mul(1_000_000_000).saturating_add(m.mtime_nsec())
 }
 
@@ -296,6 +336,14 @@ impl Given {
         }
     }
 
+    /// A PC game's file is only opened in its folder, by no link that took a folder's place.
+    fn open(&self, at: &Path) -> io::Result<File> {
+        match self.base.as_ref().and_then(|b| Some((b, at.strip_prefix(b).ok()?))) {
+            Some((base, way)) => Dir::open(base)?.read(way),
+            None => open(at),
+        }
+    }
+
     fn leave(&mut self, p: &Path) {
         self.left.push(p.file_name().unwrap_or_default().to_string_lossy().into_owned());
     }
@@ -313,7 +361,7 @@ impl Given {
         self.add_file(p, path, &m)
     }
 
-    fn push(&mut self, at: PathBuf, entry: Entry) -> Result<(), Cant> {
+    pub(super) fn push(&mut self, at: PathBuf, entry: Entry) -> Result<(), Cant> {
         if self.entries.len() == MOST_ENTRIES {
             return Err(Cant::TooMany);
         }
@@ -394,9 +442,15 @@ impl Reader {
             return Err(NoPiece::Odd);
         }
         if self.open.as_ref().is_none_or(|(n, _)| *n != file) {
-            let opened = open(at).map_err(|_| NoPiece::Changed)?;
+            let opened = self.given.open(at).map_err(|_| NoPiece::Changed)?;
             // (It may be another file by now, though it looks the same: the next list leaves it out.)
             if edat::is_one(&e.path) && !is_data(&opened, &e.path) {
+                return Err(NoPiece::Changed);
+            }
+            if self.given.base.is_some()
+                && logins::is_read(&e.path, whole)
+                && logins::holds_one(&opened, whole).unwrap_or(true)
+            {
                 return Err(NoPiece::Changed);
             }
             self.open = Some((file, opened));

@@ -228,6 +228,13 @@ impl Dir {
         if file.metadata()?.is_file() { Ok(file) } else { Err(odd()) }
     }
 
+    /// The same, only to read.
+    pub fn read(&self, path: &Path) -> io::Result<File> {
+        let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK;
+        let file = File::from(open_beneath(self.0.as_raw_fd(), path, flags, 0)?);
+        if file.metadata()?.is_file() { Ok(file) } else { Err(odd()) }
+    }
+
     /// Whether the file `name` right in this folder can be started. (Not where the drive doesn't keep that of a file,
     /// or was plugged in so that nothing on it may be.)
     pub fn starts(&self, name: &OsStr) -> io::Result<bool> {

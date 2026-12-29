@@ -496,7 +496,14 @@ fn why_not(no: No, pc: Option<&str>) -> String {
         No::Busy => format!("Its saves are being changed on {on} right now. Try again in a moment."),
         No::ByHand => format!("On {on}, saves only go by hand."),
         No::Failed => format!("Its saves on {on} couldn't be prepared."),
-        No::Other | No::Installed | No::Private => format!("{on} doesn't send them. Update Lodestar on both PCs."),
+        No::Other
+        | No::Installed
+        | No::Private
+        | No::FolderUnclear
+        | No::FolderWide
+        | No::FolderPrefix
+        | No::FolderShared
+        | No::FolderStore => format!("{on} doesn't send them. Update Lodestar on both PCs."),
     }
 }
 

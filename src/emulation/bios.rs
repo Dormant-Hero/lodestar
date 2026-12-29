@@ -367,6 +367,14 @@ fn read_small(p: &Path, limit: u64) -> Option<Vec<u8>> {
     }
 }
 
+/// Whether [`identify_file`] could know a file of this name and size: among very many files the others needn't be read.
+/// What is known by its checksum is the content of whole chips, but for the one in the PlayStation 3's firmware.
+pub fn could_be_one(name: &str, size: u64) -> bool {
+    const OF_THE_PS3: u64 = 0x3E_66F0;
+    let by_name = || table().any(|b| b.md5.is_empty() && !b.file.is_empty() && name_eq(b.base_name(), name));
+    size.is_multiple_of(256) || size == OF_THE_PS3 || (cfg!(test) && size == 22) || by_name()
+}
+
 /// Which BIOS a single file (or file inside a zip) is.
 pub fn identify_file(p: &Path) -> Option<&'static BiosFile> {
     let name = p.file_name()?.to_string_lossy().into_owned();

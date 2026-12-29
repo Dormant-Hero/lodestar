@@ -992,6 +992,19 @@ fn the_end_line(end: &End, pc: &str) -> String {
             }
             Not::No(No::Private) => "It belongs to that PC only (a key, a licence or a BIOS file).".into(),
             Not::No(No::Running) => format!("A game runs on {pc}."),
+            Not::No(No::FolderUnclear) => {
+                format!(
+                    "It isn't clear which folder the game is in. On {pc}, set this game's folder first (Edit, Folder)."
+                )
+            }
+            Not::No(No::FolderWide) => {
+                format!("Its folder on {pc} holds many other things too. Move the game into a folder of its own there.")
+            }
+            Not::No(No::FolderPrefix) => {
+                format!("On {pc} it is installed inside a Windows folder of Wine or Proton. Copying those comes later.")
+            }
+            Not::No(No::FolderShared) => format!("Another game is in the same folder on {pc}, so it can't be copied."),
+            Not::No(No::FolderStore) => "It belongs to a store's launcher. Install it from there.".into(),
             Not::No(_) => format!("Its files on {pc} can't be copied."),
             Not::Room(need, free) => stop_line(&Stop::Room(*need, *free)),
             Not::Failed(e) => format!("It didn't work: {e}."),

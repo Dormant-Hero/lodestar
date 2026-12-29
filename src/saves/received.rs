@@ -60,6 +60,16 @@ pub enum No {
     Installed,
     /// What starts the game is a file that never leaves a PC: a key, a licence, a BIOS file.
     Private,
+    /// The folder of a PC game: it isn't clear which that is,
+    FolderUnclear,
+    /// … it holds many other things,
+    FolderWide,
+    /// … it is in a Windows folder of Wine or Proton, or holds one,
+    FolderPrefix,
+    /// … another game is in it,
+    FolderShared,
+    /// … or a store's launcher keeps it: the game comes from there.
+    FolderStore,
     Failed,
     /// (What a newer Lodestar says.)
     #[serde(other)]
