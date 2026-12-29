@@ -16,6 +16,15 @@
 - Games from other stores and Windows games can't be copied yet.
 - This has only been tried with made-up games so far, so it still needs testing.
 
+### Save backups
+- **RPCS3, Cemu and Wii games in Dolphin (experimental)** are backed up and restored too. This has only been tried with
+  made-up games so far, so it still needs testing with real ones.
+  - **RPCS3 and Cemu**: the saves of every user or account, together.
+  - **Some PS3 games save under another edition's number.** Lodestar says so when it can't tell, and you can add the save
+    folder yourself. Some also keep progress in the data they install, which isn't backed up.
+  - **Wii U disc images (.wud and .wux)** don't say which game they are. For those you can add the save folder yourself.
+- When two copies of the same PS3, Wii or Wii U game share a save, Lodestar tells you.
+
 ## 0.18.28 — 29 December 2026
 
 ### Saves that go between your PCs by themselves (experimental)

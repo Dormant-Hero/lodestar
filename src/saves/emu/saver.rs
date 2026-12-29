@@ -2,8 +2,8 @@
 //! [`Saver`] in it and a line in [`ALL`]. One that isn't here is said not to be known yet: nothing is guessed.
 
 use super::{
-    Saves, Unplaced, ares, azahar, dolphin, duckstation, flycast, mame, mednafen, melonds, mesen, mgba, n64, pcsx2,
-    ppsspp, retroarch, shadps4, snes9x, supermodel, vita3k, yuzu,
+    Saves, Unplaced, ares, azahar, cemu, dolphin, duckstation, flycast, mame, mednafen, melonds, mesen, mgba, n64,
+    pcsx2, ppsspp, retroarch, rpcs3, shadps4, snes9x, supermodel, vita3k, yuzu,
 };
 use crate::emulation::detect::{Emulator, Profile};
 use crate::emulation::registry::{self, BuildOpts, Registry};
@@ -54,6 +54,8 @@ const ALL: &[Saver] = &[
     yuzu::EDEN,
     yuzu::CITRON,
     yuzu::SUDACHI,
+    rpcs3::SAVER,
+    cemu::SAVER,
 ];
 
 /// The emulator with this id.

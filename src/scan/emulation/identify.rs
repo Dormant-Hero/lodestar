@@ -15,8 +15,7 @@ use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
-// (Used by the save backups of emulators with a folder per title, which come next.)
-#[allow(dead_code)]
+// (Used by the save backups of emulators with a folder per title.)
 pub mod title_id;
 
 /// Largest file the CRC is computed for.

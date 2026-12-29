@@ -3,14 +3,18 @@
 //! all games of a region (`GC/USA/Card A/01-GAME-name.gci`). Dolphin goes by the game's code in the file, whatever it
 //! is called. A slot may have a memory card in one file instead, one for each region (`GC/MemoryCardA.USA.raw`), which
 //! its games share: those are items of their own ([`super::card`]).
+//!
+//! A Wii game's are in its copy of the console's storage (`Common/NandPaths.cpp`, `UICommon/UICommon.cpp`): in
+//! `title/<first half of the title id>/<second half>/data`. The installed game itself, in `content` beside it, is no save.
 
 use super::card::{CardFile, Maker, On};
 use super::gccard;
 use super::ps2card::Card;
 use super::saver::{Saver, Way, settings};
-use super::{By, Saves, Told, Unplaced, named, real};
+use super::{By, SaveSet, Saves, Told, Unplaced, named, real};
 use crate::emulation::detect::Emulator;
 use crate::emulation::roots;
+use crate::scan::emulation::identify::title_id;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -147,17 +151,28 @@ fn moves_saves(w: &str) -> bool {
     w.starts_with("-u") || w.starts_with("--u") || set
 }
 
+/// … and those of a Wii game.
+fn moves_storage(w: &str) -> bool {
+    moves_saves(w) || w.to_lowercase().contains(".nandroot")
+}
+
 fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
-    if way.e.platform != "nintendo_gamecube" {
-        // (A Wii game's are in Dolphin's copy of the console's memory.)
-        return Err(Unplaced::Emulator(format!("{} (Wii)", way.emu.name)));
+    let on_wii = way.e.platform == "nintendo_wii";
+    if !on_wii && way.e.platform != CARDS.platform {
+        return Err(Unplaced::Emulator(way.emu.name.clone()));
     }
-    way.unmoved(moves_saves)?;
+    way.unmoved(if on_wii { moves_storage } else { moves_saves })?;
     let unknown = || Unplaced::Number(way.emu.name.clone());
     let id =
         way.number().filter(|n| n.len() == 6 && n.chars().all(|c| c.is_ascii_alphanumeric())).ok_or_else(unknown)?;
     let user = roots::user_dir(way.emu, &way.reg.home).ok_or_else(unknown)?.path;
     let config = roots::config_dir(way.emu, &way.reg.home).ok_or_else(unknown)?.path;
+    if way.typed().is_some_and(|w| w.iter().any(|w| w.starts_with("-s") || w.starts_with("--s"))) {
+        out.notes.push(LOADS_STATE);
+    }
+    if on_wii {
+        return wii(way, out, &user, &config, &id);
+    }
     let mut shared = false;
     // (Both are read first: with one that can't be told, neither is taken for all there is.)
     let slots = [("A", set_for(way, &user, &config, &id, "A")?), ("B", set_for(way, &user, &config, &id, "B")?)];
@@ -168,11 +183,31 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
             _ => {}
         }
     }
-    if way.typed().is_some_and(|w| w.iter().any(|w| w.starts_with("-s") || w.starts_with("--s"))) {
-        out.notes.push(LOADS_STATE);
-    }
     // (With files of its own in the other slot, those are the game's.)
     if shared && out.told.is_empty() { Err(Unplaced::Card(CARDS.name.into())) } else { Ok(()) }
+}
+
+/// A Wii game's folder. Its title id is in the disc's own list, which only an `.iso` has as it is. Else it is one of two
+/// that both end with the game's code: a game that also puts a channel on the Wii has the other start.
+fn wii(way: &Way, out: &mut Saves, user: &Path, config: &Path, code: &str) -> Result<(), Unplaced> {
+    way.settings_text(&config.join("Dolphin.ini"))?;
+    // (A game's own settings can move it too, for that game.)
+    for file in own_settings(user, code).into_iter().chain(of_revisions(user, code)) {
+        let [moved] = way.settings(&file, [("Dolphin.General", "NANDRootPath")])?;
+        if moved.map(unquoted).is_some_and(|v| !v.is_empty()) {
+            return Err(named::unknown(way));
+        }
+    }
+    let dir = named::there(way, roots::saves::dolphin_wii(way.emu, &way.reg.home))?.join("title");
+    let ids = title_id::wii(&way.e.rom, code);
+    let names = match ids[..] {
+        [id] => format!("{:08x}/{{id}}/data", id >> 32),
+        _ => "0001000[04]/{id}/data".into(),
+    };
+    let low = ids.first().map(|id| format!("{:08x}", id & 0xFFFF_FFFF)).unwrap_or_default();
+    let set = SaveSet::new(real(&dir), &names, &low, NAME);
+    out.sets.push(set.ok_or_else(|| Unplaced::Number(way.emu.name.clone()))?);
+    Ok(())
 }
 
 /// Said before a restore.

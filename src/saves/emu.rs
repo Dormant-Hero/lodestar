@@ -16,6 +16,7 @@ use std::sync::Arc;
 mod ares;
 mod azahar;
 pub mod card;
+mod cemu;
 pub mod cores;
 mod dolphin;
 mod duckstation;
@@ -35,6 +36,7 @@ mod ppsspp;
 pub mod ps1card;
 pub mod ps2card;
 pub mod retroarch;
+mod rpcs3;
 pub mod saver;
 mod shadps4;
 mod snes9x;
@@ -71,14 +73,29 @@ pub struct Alike<'a> {
 
 /// The consoles whose emulators name a save after the game's number, whatever its file is called, and whose numbers the
 /// library knows. (On others, a changed game keeps the number of the one it is made from.)
-const BY_NUMBER: &[&str] = &["sony_psp", "sony_vita", "sony_playstation4", "nintendo_3ds", "nintendo_switch"];
+const BY_NUMBER: &[&str] = &[
+    "sony_psp",
+    "sony_vita",
+    "sony_playstation3",
+    "sony_playstation4",
+    "nintendo_3ds",
+    "nintendo_switch",
+    "nintendo_wii",
+    "nintendo_wiiu",
+];
 
 /// The names a game's files are saved under, as far as its own files tell, and its number.
 fn stems(g: &Game) -> HashSet<String> {
     let stem = |r: roms::Rom| Some(r.path.file_stem()?.to_string_lossy().to_lowercase());
     // (No file's name has a slash in it.)
     let numbered = g.emu.as_ref().filter(|e| BY_NUMBER.contains(&e.platform.as_str()));
-    let number = numbered.and_then(|e| Some(format!("{}/{}", e.platform, e.serial.as_deref()?.trim())));
+    let number = numbered.and_then(|e| {
+        let number = e.serial.as_deref()?.trim();
+        // (After a disc's code comes who made it, and its saves don't go by that.)
+        let code =
+            if ["nintendo_wii", "nintendo_wiiu"].contains(&e.platform.as_str()) { number.get(..4) } else { None };
+        Some(format!("{}/{}", e.platform, code.unwrap_or(number)))
+    });
     roms::list(g).into_iter().filter_map(stem).chain(number.filter(|n| !n.ends_with('/'))).collect()
 }
 
@@ -120,6 +137,8 @@ pub enum Unplaced {
     Card(String),
     /// The game's number, which the emulator (its name) names its saves after, isn't known.
     Number(String),
+    /// The emulator (its name) has saves, but none under the game's number, and a game may go by another.
+    OtherNames(String),
     /// Its emulator (its name) names a save after the game file and something that can't be worked out, and another
     /// game here has a file of the same name ([`Told::or_a_namesakes`]).
     Namesake(String),
@@ -157,6 +176,10 @@ impl Unplaced {
             Unplaced::Number(e) => format!(
                 "{e} keeps saves under the game's number, and Lodestar couldn't read that from the game file, so it can't \
                  tell which are this game's."
+            ),
+            Unplaced::OtherNames(e) => format!(
+                "{e} has saves, but none under this game's number. Some games save under another edition's number or a \
+                 name of their own. If this game has saves there, choose their folder with \"Add folder…\"."
             ),
             Unplaced::Namesake(e) => format!(
                 "Another game here has a game file of the same name, and Lodestar can't tell which of the two a save in \

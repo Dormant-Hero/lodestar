@@ -1702,6 +1702,11 @@ impl AppState {
             Some(crate::saves::emu::Unplaced::Card(_)) if !own => {
                 return Some(self.on_card(g).map_or(SaveStatus::Looking, SaveStatus::OnCard));
             }
+            // (So it is for every game that has saved nothing yet: only what else is known is said then.)
+            Some(crate::saves::emu::Unplaced::OtherNames(_)) if latest.is_some_and(|b| !b.settings) => {}
+            Some(crate::saves::emu::Unplaced::OtherNames(_)) if !own && never_played(g) => {
+                return Some(SaveStatus::NotPlayed);
+            }
             Some(why) if !own => return Some(SaveStatus::Unplaced(why.clone())),
             _ => {}
         }
@@ -2903,6 +2908,47 @@ mod tests {
         assert_eq!(say(Game { play_count: 1, ..new() }, false), unknown);
         assert_eq!(say(Game { playtime_secs: 60, ..new() }, false), unknown);
         assert_eq!(say(Game { last_played: Some(5), ..new() }, false), unknown);
+    }
+
+    /// An emulator with saves under other games' numbers alone: of a game played, they may be its. One that wasn't has
+    /// none, and one with backups has those.
+    #[test]
+    fn saves_under_other_numbers_are_said_of_a_game_that_was_played() {
+        let t = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(t.path());
+        st.config.save_backups.enabled = true;
+        let why = crate::saves::emu::Unplaced::OtherNames("RPCS3".into());
+        let mut say = |play_count, backups: Vec<crate::saves::store::Backup>| {
+            st.library.replace(vec![Game { id: 1, play_count, ..Game::blank("Made-up Climb") }]);
+            let view = View { known: true, unplaced: Some(why.clone()), backups, ..Default::default() };
+            st.saves.page_view = Some((1, Some(view)));
+            st.save_status(1).unwrap()
+        };
+        assert_eq!(say(0, vec![]), SaveStatus::NotPlayed);
+        assert_eq!(say(1, vec![]), SaveStatus::Unplaced(why.clone()));
+        let backup = crate::saves::store::Backup {
+            path: "/b/1.zip".into(),
+            game: Default::default(),
+            created: 7,
+            clock: 7,
+            kind: crate::saves::archive::Kind::Manual,
+            size: 1,
+            files: 1,
+            saves_bytes: 1,
+            newer: false,
+            list: String::new(),
+            settings: false,
+            partial: false,
+            store_name: String::new(),
+            console: String::new(),
+            roots: vec![],
+            save_roots: vec![],
+            by_name: vec![],
+            other_pc: false,
+            may_go: false,
+        };
+        assert_eq!(say(1, vec![backup.clone()]), SaveStatus::InBackups { when: 7, settings: false });
+        assert_eq!(say(0, vec![backup]), SaveStatus::InBackups { when: 7, settings: false });
     }
 
     /// Backups found by name are another game's when that game is on another console or the PC.
