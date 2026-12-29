@@ -48,8 +48,7 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
 fn called(dir: &Path, number: &str) -> String {
     let text = roots::saves::if_there(&dir.join("user.xml")).unwrap_or_default();
     let doc = roxmltree::Document::parse(&text).ok();
-    let name = doc.as_ref().and_then(|d| d.root_element().attribute("name")).map(str::trim).filter(|n| !n.is_empty());
-    name.map_or_else(|| format!("user {number}"), |n| format!("{n} (user {number})"))
+    named::user(doc.as_ref().and_then(|d| d.root_element().attribute("name")).unwrap_or_default().trim(), number)
 }
 
 /// The folder the game saves in: as its installed copy says, else its folder or archive.

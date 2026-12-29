@@ -283,23 +283,5 @@ pub fn is_of(file: &Path, code: &str) -> bool {
     }
 }
 
-/// As much of a save file as says which save it is.
-pub const HEAD: usize = 0x28;
-
-/// Which of the saves of the game with this code a file is that starts with `head`: Dolphin loads no second one with
-/// the same maker and name. None: it is another game's, or none.
-pub fn save_of(head: &[u8], code: &str) -> Option<Vec<u8>> {
-    let (of, name) = (head.get(..6)?, head.get(8..HEAD)?);
-    let name = name.split(|b| *b == 0).next().unwrap_or_default();
-    of.starts_with(code.as_bytes()).then(|| [of, name].concat())
-}
-
-/// … the file `file`.
-pub fn save_in(file: &Path, code: &str) -> Option<Vec<u8>> {
-    let mut head = [0; HEAD];
-    std::fs::File::open(file).ok()?.read_exact(&mut head).ok()?;
-    save_of(&head, code)
-}
-
 #[cfg(test)]
 mod tests;

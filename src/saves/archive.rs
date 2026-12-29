@@ -648,14 +648,6 @@ impl Reader {
         serde_json::from_slice(&bytes).map_err(|e| std::io::Error::other(e.to_string()))
     }
 
-    /// The first `len` bytes of a file of the backup, not checked against its checksum.
-    pub fn head(&mut self, rec: &FileRec, len: usize) -> std::io::Result<Vec<u8>> {
-        let mut e = self.zip.by_name(&entry_name(rec)).map_err(|e| std::io::Error::other(e.to_string()))?;
-        let mut head = vec![0; len];
-        e.read_exact(&mut head)?;
-        Ok(head)
-    }
-
     /// Stream one file of the backup into `out`, checking its size and SHA-256 against `rec`.
     pub fn extract(&mut self, rec: &FileRec, out: &mut dyn Write) -> std::io::Result<()> {
         let mut e = self.zip.by_name(&entry_name(rec)).map_err(|e| std::io::Error::other(e.to_string()))?;

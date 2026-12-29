@@ -32,14 +32,14 @@ mod n64;
 mod named;
 pub mod pcsx2;
 mod ppsspp;
-pub mod ps1card;
+mod ps1card;
 pub mod ps2card;
 pub mod retroarch;
+mod rpcs3;
 pub mod saver;
 mod shadps4;
 mod snes9x;
 mod supermodel;
-pub mod twins;
 pub mod users;
 mod vita3k;
 pub mod whole;
@@ -120,6 +120,8 @@ pub enum Unplaced {
     Card(String),
     /// The game's number, which the emulator (its name) names its saves after, isn't known.
     Number(String),
+    /// The emulator (its name) has saves, but none under the game's number, and a game may go by another.
+    OtherNames(String),
     /// Its emulator (its name) names a save after the game file and something that can't be worked out, and another
     /// game here has a file of the same name ([`Told::or_a_namesakes`]).
     Namesake(String),
@@ -157,6 +159,10 @@ impl Unplaced {
             Unplaced::Number(e) => format!(
                 "{e} keeps saves under the game's number, and Lodestar couldn't read that from the game file, so it can't \
                  tell which are this game's."
+            ),
+            Unplaced::OtherNames(e) => format!(
+                "{e} has saves, but none under this game's number. Some games save under another edition's number or a \
+                 name of their own. If this game has saves there, choose their folder with \"Add folder…\"."
             ),
             Unplaced::Namesake(e) => format!(
                 "Another game here has a game file of the same name, and Lodestar can't tell which of the two a save in \

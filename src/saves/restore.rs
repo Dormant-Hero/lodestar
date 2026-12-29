@@ -124,8 +124,7 @@ pub struct Rest {
     pub empty: Vec<PathBuf>,
     /// In the undo backup too, though the restore leaves them as they are.
     pub keep: Vec<PathBuf>,
-    /// Put away as [`Request::out`], also where others share the save folder. (With no `card` or `sets`: files that hold
-    /// a save of the backup under another name.)
+    /// Put away as [`Request::out`], also where others share the save folder.
     pub files: Vec<PathBuf>,
     /// Folders that go once nothing is left in them.
     pub folders: Vec<PathBuf>,
@@ -188,8 +187,6 @@ pub struct Restored {
     pub from_other_pc: usize,
     /// What else to know of an emulated game's saves (filled in by the worker).
     pub emulated: Vec<String>,
-    /// Why the emulator may go on using other saves than those put back ([`super::emu::twins`]).
-    pub unsure: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1589,7 +1586,6 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             two,
             from_other_pc,
             emulated,
-            unsure: vec![],
         });
     }
     // Room for the staged files on each drive.
@@ -1858,14 +1854,13 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         undo,
         left_alone,
         put_away: out.len(),
-        whole: req.rest.is_some_and(|r| r.card.is_some() || !r.sets.is_empty()),
+        whole: req.rest.is_some(),
         kept,
         moved,
         left,
         two: vec![],
         from_other_pc: 0,
         emulated: vec![],
-        unsure: vec![],
     })
 }
 

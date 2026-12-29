@@ -216,6 +216,32 @@ pub fn dolphin_wii(emu: &Emulator, home: &Path) -> Option<Folder> {
     Some(Folder::set(named, u.path.join("Wii"), home))
 }
 
+/// RPCS3's `dev_hdd0`: the console's own drive, with `home` in it.
+pub fn rpcs3_hdd0(emu: &Emulator, home: &Path) -> Option<Folder> {
+    let root = user_dir(emu, home).filter(|_| emu.def == "rpcs3")?.path;
+    let text = if_there(&root.join("vfs.yml"))?;
+    // None: written in a way that isn't read here.
+    let value = |key: &str| -> Option<Option<String>> {
+        let mut all = text.lines().filter_map(|l| {
+            let (k, v) = l.split_once(": ").or_else(|| l.trim_end().strip_suffix(':').map(|k| (k, "")))?;
+            (k.trim().trim_matches(['"', '\'']) == key).then(|| v.trim())
+        });
+        let Some(v) = all.next() else { return Some(None) };
+        let plain = |v: &str| !v.contains(" #") && !v.starts_with(['&', '*', '|', '>', '!', '{', '[', '#', '%', '@']);
+        let v = match v.chars().next() {
+            Some('"') => v.strip_prefix('"')?.strip_suffix('"').filter(|v| !v.contains('\\'))?,
+            Some('\'') => v.strip_prefix('\'')?.strip_suffix('\'')?,
+            _ => Some(v).filter(|v| plain(v))?,
+        };
+        Some(Some(v.to_string()).filter(|v| !v.is_empty()))
+    };
+    let own = value("$(EmulatorDir)")?.map_or_else(|| root.clone(), PathBuf::from);
+    // (Without one, it is in the emulator's own folder, which the file may move too.)
+    let named = value("/dev_hdd0/")?.unwrap_or_else(|| "$(EmulatorDir)dev_hdd0/".into());
+    let named = named.replace("$(EmulatorDir)", &format!("{}/", own.display()));
+    Some(Folder::set(Some(named), root.join("dev_hdd0"), home))
+}
+
 /// shadPS4's folder of saves before version 0.16, with a folder for each user in it.
 pub fn shadps4_before(emu: &Emulator, home: &Path) -> Option<Folder> {
     #[derive(Default, Deserialize)]

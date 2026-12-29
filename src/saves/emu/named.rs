@@ -87,7 +87,7 @@ pub fn there(way: &Way, f: Option<roots::saves::Folder>) -> Result<PathBuf, Unpl
 }
 
 /// Err when the player's own working folder, program or variables may send an emulator to other folders than the usual
-/// ones, its data in `data` and its settings in `config`.
+/// ones, its data in `data` (empty: it has no folder for data) and its settings in `config`.
 pub fn in_the_usual_folders(way: &Way, data: &str, config: &str) -> Result<(), Unplaced> {
     // (These look for a portable copy's folder where they are started, as a rule the program's. A program of the
     // player's own has its own.)
@@ -97,7 +97,7 @@ pub fn in_the_usual_folders(way: &Way, data: &str, config: &str) -> Result<(), U
         return Err(Unplaced::Arguments);
     }
     let b = roots::base(way.emu, &way.reg.home);
-    let usual = self::data(way, data) == b.data.join(data)
+    let usual = (data.is_empty() || self::data(way, data) == b.data.join(data))
         && roots::saves::config_folder(way.emu, &way.reg.home, config) == b.config.join(config);
     let portable = roots::user_dir(way.emu, &way.reg.home).is_some_and(|u| u.how == roots::Where::Portable);
     if usual || portable { Ok(()) } else { Err(unknown(way)) }
@@ -125,6 +125,11 @@ pub fn folders(way: &Way, dir: &Path, is: impl Fn(&str) -> bool) -> Result<Vec<S
 /// A user's folder, in the emulators that number them.
 pub fn is_number(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A user of such an emulator, as the player is told. `name`: empty when it has none.
+pub fn user(name: &str, number: &str) -> String {
+    if name.is_empty() { format!("user {number}") } else { format!("{name} (user {number})") }
 }
 
 type Seen<T> = HashMap<PathBuf, (u64, Option<SystemTime>, T)>;

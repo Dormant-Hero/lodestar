@@ -272,6 +272,7 @@ fn settings_that_cant_be_read_are_no_reason_for_the_usual_folder() {
         "config/Cemu/settings.xml",
         "config/dolphin-emu/Dolphin.ini",
         "data/shadPS4/config.json",
+        "config/rpcs3/vfs.yml",
     ];
     // (A folder of that name can't be read as a file.)
     files.iter().for_each(|f| std::fs::create_dir_all(h.app.join(f)).unwrap());
@@ -282,6 +283,7 @@ fn settings_that_cant_be_read_are_no_reason_for_the_usual_folder() {
         cemu_mlc(&flatpak("cemu"), &h.home),
         dolphin_wii(&flatpak("dolphin"), &h.home),
         shadps4_home(&flatpak("shadps4"), &h.home),
+        rpcs3_hdd0(&flatpak("rpcs3"), &h.home),
     ];
-    assert_eq!(all, [const { None }; 6]);
+    assert_eq!(all, [const { None }; 7]);
 }
