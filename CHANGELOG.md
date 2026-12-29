@@ -36,6 +36,14 @@
   interrupted, every backup is still in one of the two folders, and you can go on or leave the rest where it is.
 - **Memory cards**: however few backups you keep, the last backup with a game's saves on the card now stays. Before,
   the backups of a new or emptied card could push out the only ones that still had an older game's saves.
+- **Restore one game from a DuckStation or Dolphin memory card (experimental)**, as you can from a PCSX2 card. Pick a game
+  in a backup of a PlayStation or GameCube card, and only its saves go back. Every other game on the card stays as it is,
+  and the card is backed up first. This has only been tried with made-up cards so far, so it still needs testing in
+  DuckStation and Dolphin.
+  - When Lodestar isn't sure of a card, such as a damaged one, it changes nothing and says why. The whole card can still
+    be restored.
+  - A few GameCube games' saves only work on the card they were made on. If the card there now is another one, or was
+    formatted since, only the whole card can go back.
 
 ### Fixes
 - **Windows games you add yourself start without umu too.** With only a Proton installed, a new game ended with an error

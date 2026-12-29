@@ -164,8 +164,8 @@ pub fn is_card_id(id: GameId) -> bool {
 const NOT_MANY: &str = "Memory cards aren't restored here, as each holds many games' saves: pick one on the Save \
                         backups page to restore it.";
 /// Said over the cards on the Save backups page.
-pub const ABOUT: &str = "Each card holds many games' saves, so it is backed up whole. From a backup of a PCSX2 card you \
-                         can restore one game, or the whole card.";
+pub const ABOUT: &str = "Each card holds many games' saves, so it is backed up whole. From a backup you can restore \
+                         one game, or the whole card.";
 /// Said of a card with no game's saves on it.
 pub const NOTHING: &str = "No game has saves on it now.";
 
@@ -210,7 +210,7 @@ pub fn not_here(e: &BackedUp, can: bool) -> String {
     };
     // (PCSX2 makes either kind, and one never goes onto the other.)
     let kind = match e.latest() {
-        _ if !m.one_game => "",
+        _ if !m.folders() => "",
         Some(b) if b.files > 1 => " that is a folder",
         _ => " that is a file, not a folder",
     };
@@ -411,7 +411,7 @@ fn changes(backup: &Path, file: &Path, titles: &Titles, m: &Maker) -> Answer {
     };
     // (Of both together: a game is called the same in the backup and on the card.)
     let called = names_of(then.saves.iter().chain(&now).map(|s| s.folder.as_str()), titles, m);
-    let games = if formatted && m.one_game { in_backup(&then, &now, &called) } else { vec![] };
+    let games = if formatted && m.one_game.is_some() { in_backup(&then, &now, &called) } else { vec![] };
     let Saved { saves: then, damage, block, .. } = then;
     // (Without a first block in the backup, the one here stays.)
     let unformatted = damage.card && (block || !formatted);

@@ -11,6 +11,7 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+pub mod alone;
 pub mod saved;
 
 /// How a card's id starts. (An emulated game's starts with its ROM folder's id.)
@@ -26,10 +27,17 @@ pub struct Maker {
     pub platform: &'static str,
     pub database: &'static str,
     pub format: Format,
-    /// One game can be put back out of a card, and a card may be a folder.
-    pub one_game: bool,
+    /// How one game is put back out of a card. None: it can't be.
+    pub one_game: Option<alone::Alone>,
     /// The cards of one install, by its settings and what is in its folder for them.
     pub cards_of: fn(&Emulator, &Path) -> Vec<CardFile>,
+}
+
+impl Maker {
+    /// A card of it may be a folder.
+    pub fn folders(&self) -> bool {
+        self.one_game.as_ref().is_some_and(|a| a.folders)
+    }
 }
 
 impl std::fmt::Debug for Maker {

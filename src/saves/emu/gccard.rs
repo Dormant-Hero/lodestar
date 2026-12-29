@@ -68,15 +68,29 @@ fn u16_at(b: &[u8], at: usize) -> u16 {
     u16::from_be_bytes([b[at], b[at + 1]])
 }
 
-/// `check` is what `data` adds up to, and what it adds up to with every bit turned around.
-fn is_right(data: &[u8], check: &[u8]) -> bool {
+/// What `data` adds up to, and what it adds up to with every bit turned around.
+fn sums(data: &[u8]) -> (u16, u16) {
     let (mut sum, mut turned) = (0u16, 0u16);
     for i in (0..data.len()).step_by(2) {
         sum = sum.wrapping_add(u16_at(data, i));
         turned = turned.wrapping_add(!u16_at(data, i));
     }
     let of = |n: u16| if n == 0xffff { 0 } else { n };
-    (of(sum), of(turned)) == (u16_at(check, 0), u16_at(check, 2))
+    (of(sum), of(turned))
+}
+
+/// `check` is what `data` adds up to ([`sums`]).
+fn is_right(data: &[u8], check: &[u8]) -> bool {
+    sums(data) == (u16_at(check, 0), u16_at(check, 2))
+}
+
+/// The save the list's entry `e` is about, as [`Save::folder`] has it.
+fn shown(e: &[u8]) -> String {
+    let plain = |b: &[u8]| -> String {
+        let b = b.split(|b| *b == 0).next().unwrap_or_default();
+        b.iter().map(|b| if b.is_ascii_graphic() || *b == b' ' { *b as char } else { '?' }).collect()
+    };
+    format!("{} {}", plain(&e[..6]), plain(&e[8..0x28]))
 }
 
 /// The saves on a card with this many `blocks`. None: a game would call it damaged.
@@ -115,20 +129,28 @@ fn saves<'a>(block: impl Fn(usize) -> &'a [u8], blocks: usize) -> Option<Vec<Sav
         if count == 0 {
             return None;
         }
-        let plain = |b: &[u8]| -> String {
-            let b = b.split(|b| *b == 0).next().unwrap_or_default();
-            b.iter().map(|b| if b.is_ascii_graphic() || *b == b' ' { *b as char } else { '?' }).collect()
-        };
         // (When it was last written, and how often it was copied.)
         let mut version = [0; 8];
         version[..4].copy_from_slice(&e[0x28..0x2c]);
         version[4] = e[0x35];
         let files = vec![("data".into(), u32::from(count) * BLOCK as u32, version)];
-        out.push(Save { folder: format!("{} {}", plain(&e[..6]), plain(&e[8..0x28])), files });
+        out.push(Save { folder: shown(e), files });
     }
     out.sort_by(|a, b| a.folder.cmp(&b.folder));
     Some(out)
 }
+
+/// How one game goes back on a card.
+pub const ALONE: super::card::alone::Alone = super::card::alone::Alone {
+    put: put::put,
+    check: proof::check,
+    is_there: proof::is_there,
+    delete_in: "Dolphin (Tools, Memory Card Manager)",
+    folders: false,
+};
+
+pub mod proof;
+pub mod put;
 
 #[cfg(test)]
 pub(crate) mod tests;

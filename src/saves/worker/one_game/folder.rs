@@ -28,15 +28,15 @@ fn check(before: &Sums, saved: &Sums, new: &Sums, folders: &[String]) -> Result<
 }
 
 /// The new card for the folder `card`. None: the game is on it as in the backup already.
-pub(super) fn put(ask: &Ask, card: &Path, journal_dir: &Path) -> Result<Option<New>, String> {
+pub(super) fn put(ask: &Ask, m: &Maker, card: &Path, journal_dir: &Path) -> Result<Option<New>, String> {
     let (mut zip, index) = opened(ask)?;
     let saved = in_backup(card, &index).filter(|_| index.roots.len() == 1);
     let saved = saved.ok_or_else(|| {
         let name = card.file_name().unwrap_or_default().to_string_lossy();
-        not(card::Kept::File.not_over(&name, &pcsx2::CARDS))
+        not(card::Kept::File.not_over(&name, m))
     })?;
     if !ask.folders.iter().all(|f| saved.keys().any(|rel| in_one(rel, std::slice::from_ref(f)))) {
-        return Err(not(put::No::Backup.line()));
+        return Err(not(No::Backup.line(m)));
     }
     let unread = |_| not("Something on the memory card here can't be read.");
     let here = list(card).map_err(unread)?;
@@ -66,7 +66,7 @@ pub(super) fn put(ask: &Ask, card: &Path, journal_dir: &Path) -> Result<Option<N
         let to = made.card().join(&name).join(rel);
         std::fs::create_dir_all(to.parent().unwrap_or(&to)).map_err(staged)?;
         let (bytes, mode, at) = if in_one(rel, &ask.folders) {
-            let f = of(rel).ok_or_else(|| not(put::No::Backup.line()))?;
+            let f = of(rel).ok_or_else(|| not(No::Backup.line(m)))?;
             let mut bytes = Vec::with_capacity(f.size as usize);
             zip.extract(f, &mut bytes).map_err(|e| restore::Error::Unreadable(e.to_string()).to_string())?;
             (bytes, f.mode, (f.mtime, f.mtime_nsec))

@@ -3,6 +3,7 @@
 //! for [`super::proof`] to say, which shares nothing with this file.
 
 use super::{CLUSTER, EXISTS, FOLDER, MAGIC, NUMBERS, PAGE, PAGES, RAW_PAGE, stride, u16_at, u32_at};
+use crate::saves::emu::card::alone::No;
 use std::collections::HashSet;
 
 /// In the FAT: the cluster is in use, and the last one of its file.
@@ -10,49 +11,6 @@ const IN_USE: u32 = 0x8000_0000;
 const LAST: u32 = u32::MAX;
 /// Pages in a block, which is what a card writes at once.
 const BLOCK: usize = 16;
-
-/// Why a game can't be put on the card by itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum No {
-    /// So many bytes too few are free on the card.
-    Room(u64),
-    /// What is on the card here doesn't add up.
-    Card,
-    /// … in the backup.
-    Backup,
-    /// Something was being written on the card here when it stopped (`true`), or on the backup's.
-    CutOff(bool),
-    /// The game keeps folders in its folder.
-    Folders,
-}
-
-impl No {
-    /// What to say, before "Nothing was changed".
-    pub fn line(&self) -> String {
-        match self {
-            No::Room(short) => format!(
-                "The card has too little free room for this game's saves: {} more is needed. Delete a save you don't \
-                 need first, in the console's own menu (Start BIOS in PCSX2).",
-                crate::saves::size_label(*short)
-            ),
-            No::Card => "The card here is damaged, so one game alone can't be put on it safely. The whole card can \
-                         still be restored."
-                .into(),
-            No::Backup => "The card in this backup is damaged, so one game alone can't be taken from it safely. The \
-                           whole card can still be restored."
-                .into(),
-            No::CutOff(true) => "The last time something was saved on the card here, it was cut off. Start a game \
-                                 with this card in PCSX2 once, which repairs it, close PCSX2 and try again."
-                .into(),
-            No::CutOff(false) => "Something was being saved on the card when this backup was made, so one game alone \
-                                  can't be taken from it safely. Choose another backup, or restore the whole card."
-                .into(),
-            No::Folders => "This game's saves are kept in a way Lodestar can't put back alone. The whole card can \
-                            still be restored."
-                .into(),
-        }
-    }
-}
 
 /// The parity of the bits in `b`.
 const fn odd(b: u8) -> u8 {
@@ -334,8 +292,9 @@ impl Image {
         }
         let mut files = vec![];
         for e in all.filter(|e| is_there(e)) {
+            // (The game keeps folders in its folder.)
             if is_folder(&e) {
-                return Err(Some(No::Folders));
+                return Err(Some(No::Kept));
             }
             let mine = if length(&e) == 0 { vec![] } else { self.chain(first(&e)).ok_or(None)? };
             let its = mine.iter().take(length(&e).div_ceil(CLUSTER)).map(|n| self.of_file(*n));
