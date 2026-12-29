@@ -355,6 +355,12 @@ mod tests {
 
     #[test]
     fn a_desktop_shortcut_launch_waits_for_a_restore() {
+        const NAME: &str = "launch::play::tests::a_desktop_shortcut_launch_waits_for_a_restore";
+        // It publishes this computer's emulators, which every other test would see.
+        if !crate::test_support::alone(NAME) {
+            crate::test_support::run_alone(NAME).unwrap_or_else(|out| panic!("{out}"));
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths {
             home: dir.path().join("home"),
