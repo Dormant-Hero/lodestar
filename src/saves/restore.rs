@@ -95,8 +95,6 @@ pub struct Request<'a> {
     /// What else to watch for, kept in the journal so recovery after a crash checks the same
     /// (see [`Watched`]).
     pub watch_dirs: Vec<PathBuf>,
-    /// … and how the names of the programs start that may write them, whatever started those.
-    pub watch_names: Vec<String>,
     pub steam_appid: Option<u64>,
     /// It is a Windows game ([`super::find::GameInfo::ignores_case`]).
     pub windows: bool,
@@ -159,8 +157,6 @@ pub struct Watched {
     pub roots: Vec<PathBuf>,
     /// The game's own folders (its prefix, its install folder).
     pub dirs: Vec<PathBuf>,
-    /// How its emulator's program is called.
-    pub names: Vec<String>,
     pub steam_appid: Option<u64>,
 }
 
@@ -349,9 +345,6 @@ struct Journal {
     /// The game's own folders and Steam app id, for the running check.
     #[serde(default)]
     watch_dirs: Vec<PathBuf>,
-    /// [`Watched::names`].
-    #[serde(default)]
-    watch_names: Vec<String>,
     /// Every save folder of the backup (older journals: the staging folders' parents).
     #[serde(default)]
     roots: Vec<PathBuf>,
@@ -665,8 +658,7 @@ fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Resul
     }
     let roots = journal_roots(&j);
     let watch = if j.watch.is_empty() { roots.clone() } else { j.watch.clone() };
-    let (dirs, names) = (j.watch_dirs.clone(), j.watch_names.clone());
-    let watched = Watched { roots: watch, dirs, names, steam_appid: j.steam_appid };
+    let watched = Watched { roots: watch, dirs: j.watch_dirs.clone(), steam_appid: j.steam_appid };
     if let Err(why) = idle(&watched) {
         r.held = Some(why);
         return Some(r);
@@ -1247,7 +1239,6 @@ pub fn cut_off(backup: &Path, folder: &Path, journal_dir: &Path, allowed: &Path)
         shared: &|_| false,
         fits_file: &|_| false,
         watch_dirs: vec![],
-        watch_names: vec![],
         steam_appid: None,
         windows: false,
         folder,
@@ -1627,7 +1618,6 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         created: vec![],
         entries: vec![],
         watch_dirs: req.watch_dirs.clone(),
-        watch_names: req.watch_names.clone(),
         roots: roots.clone(),
         watch: roots
             .iter()

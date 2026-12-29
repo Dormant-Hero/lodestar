@@ -1,6 +1,6 @@
 [package]
 name = "lodestar"
-version = "0.18.29"
+version = "0.18.28"
 edition = "2024"
 description = "Fast game library and controller-mode frontend for Linux"
 license = "MIT"
@@ -47,8 +47,6 @@ x11rb = { version = "0.13", features = ["randr"] }
 # OptiScaler per game: its releases come only as .7z (LZMA2 / BCJ in pure Rust; no encryption
 # or other codecs).
 sevenz-rust2 = { version = "0.28.0", default-features = false }
-# A game's number in a .chd disc image, packed as bare LZMA (already in the tree through sevenz-rust2).
-lzma-rust2 = { version = "0.26.1", default-features = false, features = ["std"] }
 # Save backups: the zipped backups (deflate through flate2's pure-Rust backend, already in the tree
 # through ureq) and Ludusavi's save-location list (YAML, read event by event).
 yaml-rust2 = { version = "0.13", default-features = false }

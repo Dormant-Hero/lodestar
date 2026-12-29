@@ -19,13 +19,12 @@ mod offer;
 
 pub use offer::Offer;
 
-use super::archive::{Added, FileRec, Index, RootRec, plain_rel};
+use super::archive::{Added, Index, RootRec, plain_rel};
 use super::find::sandbox::Spot;
 use super::find::{self, Env, GameInfo, Located, Places, PrefixNow};
 use super::manifest::Manifest;
 use super::restore::Error;
 use super::walk::{self, Kind};
-use std::collections::HashSet;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
@@ -270,18 +269,12 @@ const SHELL: &[(&[&str], &[&str])] = &[
 /// An emulated game's save folders: as they were while they are still its, else where the core
 /// they were made with keeps them now.
 fn aim_emulated(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim {
-    let mut places = find::places(g, env, m);
+    let places = find::places(g, env, m);
     let mut left = vec![];
-    let then = |r: &RootRec| named(r, "<home>").map_or_else(|| PathBuf::from(&r.path), |(_, rel)| env.home.join(rel));
-    if let Some(saves) = &mut places.emu {
-        let at = |f: &FileRec| Some(super::emu::real(&then(index.roots.get(f.root)?)).join(plain_rel(&f.rel)?));
-        let files: HashSet<PathBuf> = index.files.iter().filter_map(at).collect();
-        saves.told_by(|f| files.contains(f));
-    }
     let place = |(i, r): (usize, &RootRec)| {
         let files: Vec<PathBuf> =
             index.files.iter().filter(|f| f.root == i).filter_map(|f| plain_rel(&f.rel)).collect();
-        let here = then(r);
+        let here = named(r, "<home>").map_or_else(|| PathBuf::from(&r.path), |(_, rel)| env.home.join(rel));
         let saves = places.emu.as_ref().ok_or_else(|| Error::NotAllowed(here.clone()))?;
         let to = saves.place(&here, &files, &index.cores).map_err(|why| {
             Error::Unplaced(format!(

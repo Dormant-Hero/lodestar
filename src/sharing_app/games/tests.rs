@@ -2,7 +2,6 @@ use super::super::saves::tests::{GAMES, Two, id, pc};
 use super::*;
 use crate::config::{EmulationConfig, RomFolder};
 use crate::model::{ScannedGame, Source};
-use crate::sharing::copy::take::Want;
 use crate::sharing::service::{Listed, Not};
 use crossbeam_channel::Receiver;
 use std::path::Path;
@@ -122,9 +121,8 @@ fn nothing_is_read_while_a_game_runs_there() {
     t.desk.give_games_to(lap, true);
     let list = t.files(quest).unwrap().list;
     let piece = |t: &mut Two| {
-        let first = Want { file: 0, from: 0, size: 3 };
-        let said = t.lap.asker(pc(&t.lap).id).unwrap().pieces(list.clone(), vec![first]);
-        said.recv_timeout(Duration::from_secs(20)).unwrap().unwrap().remove(0)
+        let said = t.lap.asker(pc(&t.lap).id).unwrap().piece(list.clone(), 0, 0, 3);
+        said.recv_timeout(Duration::from_secs(20)).unwrap()
     };
     assert_eq!(piece(&mut t), Ok(Some(b"ps1".to_vec())));
     t.desk.launcher.pretend_running(racer);

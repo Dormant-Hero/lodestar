@@ -12,7 +12,7 @@ mod pairing;
 mod saves;
 
 pub use super::identity::PublicKey;
-pub use games::{Listed, Piece};
+pub use games::Listed;
 pub use links::Trouble;
 #[cfg(test)]
 pub use pairing::Other;

@@ -18,8 +18,6 @@ use std::path::{Path, PathBuf};
 // (Used by the save backups of emulators with a folder per title.)
 pub mod title_id;
 
-pub mod chd;
-
 /// Largest file the CRC is computed for.
 pub const MAX_CRC: u64 = 64 << 20;
 
@@ -377,23 +375,6 @@ fn crc_file(f: &File, head: &[u8], ext: &str, size: u64) -> (Option<u32>, Option
     (Some(full.finalize()), (skip > 0 || swap).then(|| alt.finalize()))
 }
 
-/// A compressed disc image that the library's scan doesn't look into.
-pub fn is_chd(file: &Path) -> bool {
-    file.extension().is_some_and(|x| x.eq_ignore_ascii_case("chd"))
-}
-
-/// The number of the game on a disc ("SLUS-12345"), in a `.chd` too.
-pub fn disc_number(file: &Path) -> Option<String> {
-    if is_chd(file) {
-        return match chd::number(file)? {
-            chd::Number::Sony(n) => Some(n),
-            chd::Number::Dreamcast(_) => None,
-        };
-    }
-    let size = std::fs::metadata(file).ok().filter(|m| m.is_file())?.len();
-    probe_file(file, size).serial
-}
-
 /// N64 header normalised to big-endian (.z64) order.
 fn n64_to_z64(head: &[u8]) -> Option<Vec<u8>> {
     let h = head.get(..0x40)?;
@@ -512,12 +493,7 @@ enum Disc<'a> {
     /// 2352-byte raw sectors, user data at this offset.
     Raw(&'a File, u64),
     /// PSP CSO (deflate blocks).
-    Cso {
-        f: &'a File,
-        block: u64,
-        align: u32,
-    },
-    Chd(Box<chd::Chd>),
+    Cso { f: &'a File, block: u64, align: u32 },
 }
 
 impl Disc<'_> {
@@ -555,7 +531,6 @@ impl Disc<'_> {
                 };
                 data.get(within..within + 2048)?.to_vec()
             }
-            Disc::Chd(c) => c.sector(0, lba)?,
         };
         (s.len() == 2048).then_some(s)
     }
@@ -580,7 +555,7 @@ impl Disc<'_> {
     fn find_in(&self, lba: u32, size: u32, name: &str) -> Option<(u32, u32)> {
         let sectors = size.div_ceil(2048).min(32);
         for s in 0..sectors {
-            let buf = self.sector(lba.checked_add(s)?)?;
+            let buf = self.sector(lba + s)?;
             let mut pos = 0usize;
             while pos + 34 <= 2048 {
                 let len = buf[pos] as usize;
@@ -606,7 +581,7 @@ impl Disc<'_> {
         let want = (size as usize).min(max);
         let mut s = 0;
         while out.len() < want {
-            let Some(sec) = lba.checked_add(s).and_then(|n| self.sector(n)) else { break };
+            let Some(sec) = self.sector(lba + s) else { break };
             out.extend_from_slice(&sec);
             s += 1;
         }
@@ -622,12 +597,7 @@ impl Disc<'_> {
 
 /// PS1 / PS2 (SYSTEM.CNF), PSP (UMD_DATA.BIN, PARAM.SFO), PS3 (PARAM.SFO) serial of a disc.
 fn disc_serial(f: &File, head: &[u8], p: &mut Probe) {
-    if let Some(disc) = Disc::open(f, head) {
-        disc_probe(&disc, p);
-    }
-}
-
-fn disc_probe(disc: &Disc, p: &mut Probe) {
+    let Some(disc) = Disc::open(f, head) else { return };
     if disc.root().is_none() {
         return;
     }

@@ -369,10 +369,6 @@ pub struct View {
     pub only_settings: bool,
     /// An emulated game: why Lodestar can't tell where its emulator saves.
     pub unplaced: Option<super::emu::Unplaced>,
-    /// … and how the player can add its saves.
-    pub hint: Option<super::emu::added::Hint>,
-    /// Those of [`View::own_missing`] that aren't one game's save folder, and what to say.
-    pub not_its: Vec<(PathBuf, String)>,
     /// … and how many files were left out: too large, or not saves.
     pub refused: usize,
     /// Its folders that can't be read, or be backed up whole: what is in them isn't backed up.
@@ -714,9 +710,7 @@ fn do_job(
     // anything may write them): not as a game starts, which may not be seen running yet.
     if needs_lock && !matches!(job, Job::LearnStart { .. }) {
         let idle = |w: &restore::Watched| {
-            let mut watch = Watch::of(&w.roots, w.dirs.clone(), w.steam_appid, &ctx.paths.home);
-            watch.named = Named::of(w.names.clone(), &ctx.paths.home);
-            busy_check(running, &watch)
+            busy_check(running, &Watch::of(&w.roots, w.dirs.clone(), w.steam_appid, &ctx.paths.home))
         };
         let dir = ctx.journal_dir();
         let but = if let Job::Finish { but } = &job { but.clone() } else { HashSet::new() };
@@ -1152,11 +1146,7 @@ impl Restoring<'_> {
         });
         // A memory card that is a folder becomes the backup's, and so does a folder that is one save.
         let card = places.emu.as_ref().and_then(|e| e.card_path());
-        let mut skip: Vec<PathBuf> = game.off.iter().chain(&env.never).cloned().collect();
-        if let (Some(saves), Ok(at)) = (&places.emu, &now_at) {
-            let to = |f: &archive::FileRec| Some(Path::new(&at.get(f.root)?.path).join(archive::plain_rel(&f.rel)?));
-            skip.extend(saves.others_inside(&index.files.iter().filter_map(to).collect::<Vec<_>>()));
-        }
+        let skip: Vec<PathBuf> = game.off.iter().chain(&env.never).cloned().collect();
         let together = match (card.as_deref(), &places.emu, &guard, &now_at) {
             (Some(c), ..) => whole_card(c, index),
             (None, Some(saves), Some(guard), Ok(at)) => whole_folders(saves, guard, &skip, at, index, &env.home),
@@ -1231,7 +1221,6 @@ impl Restoring<'_> {
             shared: &shared,
             fits_file: &fits_file,
             watch_dirs: dirs,
-            watch_names: watch.names(),
             steam_appid: game.steam_appid,
             windows: game.ignores_case(located.prefix.is_some()),
             folder: &ctx.folder,
@@ -1321,7 +1310,7 @@ fn whole_folders(
     let mut then: BTreeMap<PathBuf, (HashMap<PathBuf, String>, Vec<PathBuf>)> = BTreeMap::new();
     for w in &index.whole {
         let dir = at(w.root, &w.rel).ok_or_else(bad)?;
-        if !saves.takes_whole(&dir) {
+        if saves.set_of(&dir).is_none() {
             return Err(super::aim::not_its(&dir, false).to_string());
         }
         let empty = w.empty.iter().map(|e| archive::plain_rel(e)).collect::<Option<Vec<_>>>().ok_or_else(bad)?;
@@ -1596,12 +1585,6 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     let judged = known::judge(g, env, entry, &l, &Lists::of(|| backups.clone()));
     let holds = known::holds(g, env, entry, &l, judged == Some(Judged::Right));
     let judged = judged.map(|j| Box::new((g.own.clone(), j)));
-    let refused = |p: &PathBuf| {
-        let at = super::emu::real(p);
-        let (_, why) = l.emu.as_ref()?.not_its.iter().find(|(d, _)| *d == at)?;
-        Some((p.clone(), why.clone()))
-    };
-    let not_its = l.own_missing.iter().filter_map(refused).collect();
     let own_before = l.moved.iter().filter(|m| has(&m.now)).map(|m| m.own.clone()).collect();
     View {
         judged,
@@ -1633,8 +1616,6 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         locked: false,
         away: false,
         left_out: files == 0 && left && !gone,
-        hint: l.emu.as_ref().and_then(|s| s.hint.clone()),
-        not_its,
         unplaced: l.emu.and_then(|s| s.unplaced),
         refused: l.found.refused,
         unread: l.found.left(),
@@ -2120,27 +2101,16 @@ pub struct Watch {
 #[derive(Clone, Debug)]
 pub struct Named {
     /// How their programs' names start, in lower case.
-    pub programs: Vec<String>,
+    pub programs: Vec<&'static str>,
     pub home: PathBuf,
-}
-
-impl Named {
-    /// None: there are no names to look for.
-    fn of(programs: Vec<String>, home: &Path) -> Option<Named> {
-        (!programs.is_empty()).then(|| Named { programs, home: home.to_path_buf() })
-    }
 }
 
 impl Watch {
     /// [`Watch::named`] for a game with these saves, when Lodestar knows its emulator's saves: a wrapper or a start
     /// script runs another file than the one Lodestar knows, and a Flatpak has no scope of its own without systemd.
     fn named(saves: &super::emu::Saves, home: &Path) -> Option<Named> {
-        Named::of(saves.called.iter().map(|p| p.to_string()).collect(), home)
-    }
-
-    /// The names of [`Watch::named`].
-    fn names(&self) -> Vec<String> {
-        self.named.as_ref().map(|n| n.programs.clone()).unwrap_or_default()
+        let programs = saves.called.clone();
+        (!programs.is_empty()).then(|| Named { programs, home: home.to_path_buf() })
     }
 
     pub fn of(roots: &[PathBuf], mut dirs: Vec<PathBuf>, steam_appid: Option<u64>, home: &Path) -> Watch {
@@ -2360,7 +2330,7 @@ mod tests {
     #[test]
     fn a_retroarch_or_wine_that_has_ended_is_not_seen() {
         let t = tempfile::tempdir().unwrap();
-        let named = Named { programs: vec!["retroarch".into()], home: t.path().into() };
+        let named = Named { programs: vec!["retroarch"], home: t.path().into() };
         let w = Watch { named: Some(named), default_prefix: Some(t.path().into()), ..Default::default() };
         for name in ["retroarch", "wineserver"] {
             let exe = t.path().join(name);
@@ -2401,7 +2371,7 @@ mod tests {
         };
         let home = PathBuf::from("/home/x");
         let w = Watch { dirs: vec!["/nix/store/a-with-cores/bin/retroarch".into()], ..Default::default() };
-        let named = Watch { named: Some(Named { programs: vec!["retroarch".into()], home }), ..w.clone() };
+        let named = Watch { named: Some(Named { programs: vec!["retroarch"], home }), ..w.clone() };
         for (n, comm, exe) in [
             ("wrapper", "retroarch", "/nix/store/b-bare/bin/retroarch"),
             ("wrapped", ".retroarch-wrap", "/nix/store/c/bin/.retroarch-wrapped"),
@@ -2419,7 +2389,7 @@ mod tests {
         // PCSX2, for its memory cards.
         let pcsx2 = mk("pcsx2", "AppRun", "/tmp/.mount_z/usr/bin/pcsx2-qt", "/home/x");
         assert_eq!(process_in(&pcsx2, &named), None);
-        let of = Named { programs: vec!["melonds".into(), "pcsx2".into()], home: "/home/x".into() };
+        let of = Named { programs: vec!["melonds", "pcsx2"], home: "/home/x".into() };
         assert_eq!(process_in(&pcsx2, &Watch { named: Some(of), ..w }).as_deref(), Some("AppRun"));
     }
 

@@ -8,13 +8,11 @@ use crate::emulation::detect::InstallKind;
 use crate::emulation::registry::{self, Registry};
 use crate::emulation::{platforms, roms};
 use crate::model::{ActionKind, EmuRef, Game, GameAction, GameId};
-use crate::scan::emulation::identify::{disc_number, is_chd, title_id};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-pub mod added;
 mod ares;
 mod azahar;
 pub mod card;
@@ -62,15 +60,13 @@ pub struct EmuGame {
     /// Every game file of the library. None: not given, and then nothing passes the last check.
     pub roms: Option<Arc<guard::Roms>>,
     /// The library's other games with a game file of the same name, or the same number ([`Alike`]): they may use the
-    /// same save. Of a game whose number only its file has, every one that may have the same.
+    /// same save.
     pub alike: Vec<Arc<Game>>,
 }
 
 /// The library's emulated games by the names of their game files, without the endings (lower case), and by number.
 pub struct Alike<'a> {
     by_name: HashMap<String, Vec<&'a Game>>,
-    /// Those whose saves go by a number, by console, and whether that is only in their file.
-    by_console: HashMap<&'a str, Vec<(&'a Game, bool)>>,
     /// Those asked for so far, one copy of each.
     copies: RefCell<HashMap<GameId, Arc<Game>>>,
 }
@@ -103,26 +99,6 @@ fn stems(g: &Game) -> HashSet<String> {
     roms::list(g).into_iter().filter_map(stem).chain(number.filter(|n| !n.ends_with('/'))).collect()
 }
 
-/// The game's saves go by a number the library doesn't have, or knows by the name of the file alone.
-fn number_in_file(g: &Game) -> bool {
-    g.emu.as_ref().is_some_and(|e| match e.platform.as_str() {
-        "sega_dreamcast" => true,
-        "sony_psp" => roms::list(g).iter().any(|r| is_chd(&r.path)),
-        _ => false,
-    })
-}
-
-/// The numbers of the game's discs, read from its files where the library doesn't have them.
-fn numbers(g: &Game) -> HashSet<String> {
-    let Some(e) = &g.emu else { return HashSet::new() };
-    let files = || roms::list(g).into_iter().map(|r| r.path).chain(e.files.iter().cloned());
-    match e.platform.as_str() {
-        "sega_dreamcast" => files().filter_map(|f| title_id::dreamcast(&f)).collect(),
-        "sony_psp" => files().filter(|f| is_chd(f)).filter_map(|f| disc_number(&f)).chain(e.serial.clone()).collect(),
-        _ => HashSet::new(),
-    }
-}
-
 impl<'a> Alike<'a> {
     pub fn of(games: &'a [Game]) -> Alike<'a> {
         let mut by_name: HashMap<String, Vec<&Game>> = HashMap::new();
@@ -131,22 +107,13 @@ impl<'a> Alike<'a> {
                 by_name.entry(s).or_default().push(g);
             }
         }
-        let mut by_console: HashMap<&str, Vec<_>> = HashMap::new();
-        for (g, e) in games.iter().filter_map(|g| Some((g, g.emu.as_ref()?))) {
-            if ["sega_dreamcast", "sony_psp"].contains(&e.platform.as_str()) {
-                by_console.entry(&e.platform).or_default().push((g, number_in_file(g)));
-            }
-        }
-        Alike { by_name, by_console, copies: Default::default() }
+        Alike { by_name, copies: Default::default() }
     }
 
-    /// The others named like `g`, or that may have its number, each once. Nothing is read.
+    /// The others named like `g`, each once.
     pub fn others(&self, g: &Game) -> Vec<Arc<Game>> {
         let mut seen = HashSet::from([g.id]);
         let all = stems(g).into_iter().filter_map(|s| self.by_name.get(&s)).flatten();
-        let its = number_in_file(g);
-        let console = g.emu.as_ref().and_then(|e| self.by_console.get(e.platform.as_str())).into_iter().flatten();
-        let all = all.chain(console.filter(|(_, theirs)| its || *theirs).map(|(o, _)| o));
         let mut copies = self.copies.borrow_mut();
         let copy = |o: &&Game| copies.entry(o.id).or_insert_with(|| Arc::new((*o).clone())).clone();
         all.filter(|o| seen.insert(o.id)).map(copy).collect()
@@ -269,8 +236,6 @@ pub struct SaveSet {
     who: String,
     /// The emulator may give the user's folder to a new one, once this user is deleted.
     reused: bool,
-    /// It is one folder the player added ([`added`]): a backup goes back there, and nothing else to it.
-    added: bool,
 }
 
 impl SaveSet {
@@ -283,7 +248,6 @@ impl SaveSet {
             core,
             who: String::new(),
             reused: false,
-            added: false,
         })
     }
 
@@ -312,17 +276,6 @@ impl SaveSet {
         let plain = path.components().all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
         let depth = self.dir().components().count() + self.pattern.rest.len();
         (plain && self.pattern.takes(path)).then(|| path.components().take(depth).collect())
-    }
-
-    /// They are all in `dir`, below it.
-    fn is_in(&self, dir: &Path) -> bool {
-        let its = self.path();
-        its != dir && its.starts_with(dir)
-    }
-
-    /// The folder it names, or like which: there may be a `*` in it.
-    fn path(&self) -> PathBuf {
-        self.pattern.rest.iter().fold(self.dir().clone(), |d, part| d.join(part))
     }
 
     /// `file` (there or not) is in one of them.
@@ -441,16 +394,6 @@ pub struct Saves {
     unused: Vec<(SaveSet, Unplaced)>,
     /// Why Play's own way isn't among them.
     pub unplaced: Option<Unplaced>,
-    /// … and how the player can add them.
-    pub hint: Option<added::Hint>,
-    /// The kinds of save folder its emulators have.
-    kinds: Vec<added::Its>,
-    /// The player's own folders that can't be told to be this game's alone, and what to say.
-    pub not_its: Vec<(PathBuf, String)>,
-    /// Those only a backup can tell ([`added::Sorted::hollow`]).
-    hollow: Vec<SaveSet>,
-    /// What an added folder stands for ([`added::Sorted::inside`]).
-    inside: Vec<SaveSet>,
     /// The names its files are started under, without their endings.
     names: Vec<String>,
     /// The player's own folders and files for it, links followed.
@@ -517,16 +460,12 @@ impl EmuGame {
         if !saves.told.iter().any(|t| t.loose) {
             return;
         }
-        let mine = stems(&self.game);
-        let named = self.alike.iter().filter(|g| !stems(g).is_disjoint(&mine));
-        let theirs: Vec<Told> = named.flat_map(|g| self.saves_of(g).told).collect();
+        let theirs: Vec<Told> = self.alike.iter().flat_map(|g| self.saves_of(g).told).collect();
         let (not, its): (Vec<Told>, _) =
             std::mem::take(&mut saves.told).into_iter().partition(|t| t.loose && theirs.contains(t));
         saves.told = its;
-        if let Some(t) = not.first().filter(|_| saves.unplaced.is_none()) {
-            let why = Unplaced::Namesake(t.core.into());
-            saves.hint = added::hint(&why, added::Add::Unsure);
-            saves.unplaced = Some(why);
+        if let Some(t) = not.first() {
+            saves.unplaced.get_or_insert_with(|| Unplaced::Namesake(t.core.into()));
         }
     }
 
@@ -536,11 +475,6 @@ impl EmuGame {
         if files.is_empty() {
             return None;
         }
-        // (Another disc is only read when nothing else tells.)
-        let (named, numbered) = (stems(&self.game), std::cell::LazyCell::new(|| numbers(&self.game)));
-        let may = |g: &&Arc<Game>| {
-            !stems(g).is_disjoint(&named) || (!numbered.is_empty() && !numbers(g).is_disjoint(&numbered))
-        };
         let uses = |g: &&Arc<Game>| {
             let its = self.saves_of(g);
             its.files.iter().any(|f| files.contains(&f.dir.join(&f.file)))
@@ -551,7 +485,7 @@ impl EmuGame {
             let console = g.emu.as_ref().and_then(|e| platforms::by_id(&e.platform)).map_or("", |p| p.name);
             if console.is_empty() { g.display_name().into() } else { format!("{} ({console})", g.display_name()) }
         };
-        let mut others: Vec<String> = self.alike.iter().filter(may).filter(uses).map(name).collect();
+        let mut others: Vec<String> = self.alike.iter().filter(uses).map(name).collect();
         others.sort();
         let others: Vec<&str> = others.iter().map(String::as_str).collect();
         (!others.is_empty()).then(|| {
@@ -594,12 +528,6 @@ impl EmuGame {
     pub fn saves(&self, own: &[PathBuf]) -> Saves {
         let mut out = self.ways(own);
         self.leave_a_namesakes(&mut out);
-        let chosen: Vec<_> = own.iter().filter(|p| may_be_own(p)).map(|p| (p.clone(), real(p))).collect();
-        let sorted = added::sort(&chosen, &out.kinds, &out.names, &mut out.sets);
-        (out.not_its, out.hollow, out.inside) = (sorted.not_its, sorted.hollow, sorted.inside);
-        if !out.inside.is_empty() {
-            out.notes.retain(|n| *n != cemu::OLD_ACCOUNT);
-        }
         // Only needed to tell files apart in the player's own folders.
         if !out.own.is_empty() {
             let folders = self.game.emu.iter().flat_map(|e| std::iter::once(&e.rom).chain(&e.files));
@@ -636,7 +564,7 @@ impl EmuGame {
         if let Some(file) = card::file(&self.game) {
             return self.card(file);
         }
-        let own = own.iter().filter(|p| may_be_own(p)).map(|p| real(p.as_path())).collect();
+        let own = own.iter().filter(|p| p.is_absolute() && p.parent().is_some()).map(|p| real(p.as_path())).collect();
         let mut out = Saves { own, console: self.console().to_string(), ..Default::default() };
         // Without an emulator to say more, the player's own folders still have files named like the ROM.
         let named = |e: &EmuRef| {
@@ -663,7 +591,6 @@ impl EmuGame {
                 Some(a) => registry::action_choice(reg, g, a).ok(),
                 None => registry::choose_for(reg, Some(g), e),
             };
-            let mut add = added::Add::Unsure;
             let placed = match chosen {
                 Some((emu, profile)) => {
                     out.programs.extend(programs(reg, &emu.def));
@@ -672,10 +599,6 @@ impl EmuGame {
                     let way = Way { game: g, reg, emu: &emu, profile: &profile, e, action: *action, started };
                     match saver::of(&emu.def) {
                         Some(s) => {
-                            add = added::of(s.id, &e.platform);
-                            if let added::Add::Folder(kind) = add {
-                                out.kinds.push(added::Its::new(kind, s.name, &emu, &reg.home));
-                            }
                             out.called.push(s.program);
                             (s.place)(&way, &mut out)
                         }
@@ -686,7 +609,6 @@ impl EmuGame {
             };
             if i == own {
                 out.unplaced = placed.err();
-                out.hint = out.unplaced.as_ref().and_then(|w| added::hint(w, add));
             }
         }
         out.names.sort();
@@ -734,10 +656,6 @@ impl EmuGame {
             }
         }
         find_sets(&saves.sets, &guard, off, out);
-        // (An added folder that can't be backed up whole: what Lodestar finds in it by itself still can.)
-        let left = |s: &&SaveSet| out.not_whole.iter().any(|(d, _)| s.is_in(d));
-        let inside: Vec<SaveSet> = saves.inside.iter().filter(left).cloned().collect();
-        find_sets(&inside, &guard, off, out);
         for t in &saves.told {
             let Ok(files) = t.find() else {
                 out.unread.push(t.dir.clone());
@@ -747,8 +665,7 @@ impl EmuGame {
                 one(&t.dir, f.strip_prefix(&t.dir).unwrap_or(f), out);
             }
         }
-        let whole_one = |p: &PathBuf| saves.sets.iter().any(|s| s.added && s.folder_of(p).is_some());
-        for p in saves.own.iter().filter(|p| !whole_one(p)) {
+        for p in &saves.own {
             let mut there =
                 Found { skip: out.skip.iter().filter(|s| !off.contains(s)).cloned().collect(), ..Default::default() };
             walk::walk(&Pattern { base: p.clone(), rest: vec![], ci: false }, &[], &mut there);
@@ -848,30 +765,6 @@ impl Saves {
         self.sets.iter().find(|s| s.folder_of(dir).is_some_and(|d| d == dir))
     }
 
-    /// `dir` is one of its folders, there or not, or a part of one the player added. (A backup made when Lodestar found
-    /// the saves by itself may have the parts.)
-    pub fn takes_whole(&self, dir: &Path) -> bool {
-        self.set_of(dir).is_some() || self.sets.iter().any(|s| s.added && s.folder_of(dir).is_some())
-    }
-
-    /// Users' folders in one the player added that a backup with `files` has nothing of: a restore leaves them alone.
-    pub fn others_inside(&self, files: &[PathBuf]) -> Vec<PathBuf> {
-        let all = self.inside.iter().map(SaveSet::path);
-        all.filter(|d| !files.iter().any(|f| f.starts_with(d))).collect()
-    }
-
-    /// A backup with the files `has` tells which of the folders the player added are its saves, though something is
-    /// missing there now.
-    pub fn told_by(&mut self, has: impl Fn(&Path) -> bool) {
-        for s in std::mem::take(&mut self.hollow) {
-            let dir = s.path();
-            if has(&dir.join(added::EVERY_SAVE)) {
-                self.not_its.retain(|(d, _)| *d != dir);
-                self.sets.push(s);
-            }
-        }
-    }
-
     /// They are a memory card.
     pub fn is_card(&self) -> bool {
         self.card.is_some()
@@ -934,15 +827,13 @@ impl Saves {
             then.iter().any(|t| t == now || pair(t))
         };
         let mut dirs: Vec<(&PathBuf, &str)> = self.files.iter().map(|f| (&f.dir, f.core)).collect();
-        // (Not to a folder the player added: that is for the saves that were in it.)
-        let sets = || self.sets.iter().filter(|s| !s.added);
-        dirs.extend(sets().map(|s| (s.dir(), s.core)));
+        dirs.extend(self.sets.iter().map(|s| (s.dir(), s.core)));
         dirs.extend(self.told.iter().map(|t| (&t.dir, t.core)));
         dirs.sort();
         dirs.dedup();
         let has = |dir: &PathBuf, file: &PathBuf| {
             self.files.iter().any(|f| f.dir == *dir && f.file == *file)
-                || sets().any(|s| s.dir() == dir && s.has(&dir.join(file)))
+                || self.sets.iter().any(|s| s.dir() == dir && s.has(&dir.join(file)))
                 || self.told.iter().any(|t| t.dir == *dir && t.has(&dir.join(file)))
         };
         dirs.retain(|(d, _)| !files.is_empty() && files.iter().all(|f| has(d, f)));
@@ -995,11 +886,6 @@ impl Saves {
             name.strip_prefix(n.as_str()).is_some_and(|rest| cores::endings().any(|e| rest.eq_ignore_ascii_case(e)))
         })
     }
-}
-
-/// A path the player may add: not all of the disk.
-fn may_be_own(p: &Path) -> bool {
-    p.is_absolute() && p.parent().is_some()
 }
 
 /// `p` with every link in it followed, as far as it is there.

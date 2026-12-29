@@ -494,9 +494,7 @@ fn whole_in(plan: &Plan, whole: &[Whole]) -> Option<Vec<WholeRec>> {
     let text = |p: &Path| p.to_str().filter(|s| plain_rel(s).is_some()).map(str::to_string);
     let of = |w: &Whole| {
         let within = plan.roots.iter().enumerate().filter_map(|(i, r)| Some((i, w.dir.strip_prefix(&r.path).ok()?)));
-        // (Its files are in one of them, which needn't be the nearest.)
-        let has = |i: usize, rel: &Path| plan.roots[i].files.iter().any(|f| f.starts_with(rel));
-        let (root, rel) = within.min_by_key(|(i, rel)| (!has(*i, rel), rel.components().count()))?;
+        let (root, rel) = within.min_by_key(|(_, rel)| rel.components().count())?;
         let empty = w.empty.iter().map(|e| text(e)).collect::<Option<Vec<_>>>()?;
         Some(WholeRec { root, rel: text(rel)?, empty, who: w.who.clone() })
     };

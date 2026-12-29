@@ -216,7 +216,8 @@ fn numbers(way: &Way) -> Vec<String> {
         ["bin", "chd", "iso", "img", "pbp", "ecm"].contains(&ext.as_str())
     };
     for f in discs.filter(holds) {
-        out.extend(identify::disc_number(f).filter(|s| !out.contains(s)));
+        let size = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+        out.extend(identify::probe_file(f, size).serial.filter(|s| !out.contains(s)));
     }
     out.retain(|n| of_game(&format!("BA{n}"), std::slice::from_ref(n)));
     out

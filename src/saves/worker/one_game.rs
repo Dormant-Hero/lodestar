@@ -359,7 +359,6 @@ fn put_back(ctx: &Ctx, ask: &Ask, running: &Mutex<HashSet<GameId>>) -> Result<re
         shared: &|_| true,
         fits_file: &|f| saves.holds(f),
         watch_dirs: saves.programs.clone(),
-        watch_names: watch.names(),
         steam_appid: None,
         windows: false,
         folder: &ctx.folder,

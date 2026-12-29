@@ -5,7 +5,7 @@ use super::list::What;
 use super::take::{Copy, Stop, Want};
 use crate::model::GameId;
 use crate::saves::received::No;
-use crate::sharing::service::{Asker, Listed, Not, Piece};
+use crate::sharing::service::{Asker, Listed, Not};
 use crossbeam_channel::{Receiver, RecvTimeoutError};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -78,8 +78,8 @@ impl From<Stop> for End {
 /// The PC that has the game.
 pub trait Source {
     fn files(&self) -> Result<Listed, End>;
-    /// Pieces of the game as `list` says it is, up to the first that doesn't come.
-    fn pieces(&self, list: &str, wants: Vec<Want>) -> Result<Vec<Piece>, End>;
+    /// A piece of the game as `list` says it is. None: the file isn't that one any more.
+    fn piece(&self, list: &str, want: Want) -> Result<Option<Vec<u8>>, End>;
 }
 
 /// `game` on a paired PC.
@@ -107,8 +107,8 @@ impl Source for There {
         self.wait(&self.asker.files_to_copy(self.game))
     }
 
-    fn pieces(&self, list: &str, wants: Vec<Want>) -> Result<Vec<Piece>, End> {
-        self.wait(&self.asker.pieces(list.into(), wants))
+    fn piece(&self, list: &str, w: Want) -> Result<Option<Vec<u8>>, End> {
+        self.wait(&self.asker.piece(list.into(), w.file, w.from, w.size))
     }
 }
 
@@ -127,15 +127,14 @@ pub fn run(copy: &mut Copy, from: &impl Source, control: &Control) -> Result<Pat
         if vain > VAIN || again > VAIN || lists > LISTS {
             return Err(Stop::Failed("the game's files keep changing".into()).into());
         }
-        let wants = copy.wants();
-        if wants.is_empty() {
+        let Some(want) = copy.next() else {
             match copy.finish() {
                 // (Counted by itself: what is got again each time and lost again each time isn't an end.)
                 Err(Stop::Again) => again += 1,
                 other => return Ok(other?),
             }
             continue;
-        }
+        };
         let Some(list) = &told else {
             let now = from.files()?;
             if now.entries != copy.entries() || now.main != copy.about().main {
@@ -153,18 +152,16 @@ pub fn run(copy: &mut Copy, from: &impl Source, control: &Control) -> Result<Pat
             told = Some(now.list);
             continue;
         };
-        for (want, piece) in wants.iter().zip(from.pieces(list, wants.clone())?) {
-            match piece {
-                Ok(Some(bytes)) => {
-                    copy.put(*want, &bytes)?;
-                    vain = 0;
-                }
-                Ok(None) | Err(Not::No(No::NotThere)) => {
-                    told = None;
-                    vain += 1;
-                }
-                Err(not) => return Err(End::There(not)),
+        match from.piece(list, want) {
+            Ok(Some(bytes)) => {
+                copy.put(want, &bytes)?;
+                vain = 0;
             }
+            Ok(None) | Err(End::There(Not::No(No::NotThere))) => {
+                told = None;
+                vain += 1;
+            }
+            Err(e) => return Err(e),
         }
     }
 }
@@ -177,13 +174,14 @@ mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
 
+    type Piece = Result<Option<Vec<u8>>, End>;
+
     /// A PC whose files the test changes.
     struct Fake {
         files: RefCell<Vec<(Entry, String)>>,
         /// Its list is from before the last change.
         stale: Cell<bool>,
         asked: Cell<usize>,
-        rounds: Cell<usize>,
         /// It has one more file each time it is asked.
         new: Cell<bool>,
         /// What it says at the piece of this number.
@@ -197,7 +195,6 @@ mod tests {
                 files: RefCell::default(),
                 stale: Cell::new(true),
                 asked: Cell::new(0),
-                rounds: Cell::new(0),
                 new: Cell::new(false),
                 says: RefCell::default(),
                 control: Control::default(),
@@ -231,21 +228,7 @@ mod tests {
             Ok(Listed { list: "l".into(), entries, main: "q".into(), left: vec![] })
         }
 
-        fn pieces(&self, _: &str, wants: Vec<Want>) -> Result<Vec<Piece>, End> {
-            self.rounds.set(self.rounds.get() + 1);
-            let mut all = vec![];
-            for w in wants {
-                all.push(self.piece(w));
-                if !matches!(all.last(), Some(Ok(Some(_)))) {
-                    break;
-                }
-            }
-            Ok(all)
-        }
-    }
-
-    impl Fake {
-        fn piece(&self, w: Want) -> Piece {
+        fn piece(&self, _: &str, w: Want) -> Result<Option<Vec<u8>>, End> {
             self.asked.set(self.asked.get() + 1);
             let mut says = self.says.borrow_mut();
             if let Some(n) = says.iter().position(|(at, _)| *at == self.asked.get()) {
@@ -274,34 +257,13 @@ mod tests {
         assert_eq!(there.asked.get(), 4);
     }
 
-    /// Small files are asked for together, up to a block. What came before one that doesn't is kept.
-    #[test]
-    fn many_small_files_come_at_once() {
-        for says in [None, Some(Ok(None)), Some(Err(Not::No(No::Running)))] {
-            let t = tempfile::tempdir().unwrap();
-            let there = Fake::new(&[("q", "quest"), ("a", "1"), ("b", "22"), ("c", "333"), ("d", "4444"), ("e", LONG)]);
-            let mut copy = there.copy(&t);
-            there.says.borrow_mut().extend(says.clone().map(|s| (3, s)));
-            let end = run(&mut copy, &there, &there.control);
-            if let Some(Err(not)) = &says {
-                assert_eq!((end, copy.progress().0), (Err(End::There(not.clone())), 6));
-                run(&mut copy, &there, &there.control).unwrap();
-            }
-            let again = usize::from(says.is_some());
-            assert_eq!((there.asked.get(), there.rounds.get()), (8 + again, 4 + again));
-            for (e, text) in &*there.files.borrow() {
-                assert_eq!(read(&t, &e.path), *text);
-            }
-        }
-    }
-
     /// Whatever is in the way says so; called again, it goes on from there.
     #[test]
     fn it_goes_on_after_what_was_in_the_way() {
         for says in [Not::Connected, Not::No(No::Running), Not::No(No::Off)] {
             let t = tempfile::tempdir().unwrap();
             let there = Fake::new(&[("q", LONG)]);
-            there.says.borrow_mut().push((2, Err(says.clone())));
+            there.says.borrow_mut().push((2, Err(End::There(says.clone()))));
             let mut copy = there.copy(&t);
             assert_eq!(run(&mut copy, &there, &there.control), Err(End::There(says)));
             assert_eq!(copy.progress().0, 16);
@@ -336,7 +298,7 @@ mod tests {
         }
         there.control.take_fewer();
         // Another one goes after that: that is asked about too.
-        there.says.borrow_mut().push((1, Err(Not::Connected)));
+        there.says.borrow_mut().push((1, Err(End::There(Not::Connected))));
         assert_eq!(run(&mut copy, &there, &there.control), Err(End::There(Not::Connected)));
         there.now(&[("q", LONG)]);
         assert_eq!(run(&mut copy, &there, &there.control), Err(End::Fewer(vec!["disc 3".into()])));

@@ -384,13 +384,13 @@ fn colours(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
     }
     ui.horizontal(|ui| {
         if ui.button("＋ Light version").clicked() {
-            let k = free_key_in(&doc.file.color_schemes, "light");
+            let k = free_name("light", |k| doc.file.color_schemes.contains_key(k));
             doc.change("Add a colour scheme", |f| {
                 f.color_schemes.insert(k.clone(), light_scheme(&f.palette));
             });
         }
         if ui.button("＋ Another accent").clicked() {
-            let k = free_key_in(&doc.file.color_schemes, "accent");
+            let k = free_name("accent", |k| doc.file.color_schemes.contains_key(k));
             doc.change("Add a colour scheme", |f| {
                 let mut s = ColorScheme { label: "Warm accent".into(), ..Default::default() };
                 for (slot, c) in [("accent", "#ff8a3d"), ("selection", "#ffb070")] {
@@ -402,11 +402,12 @@ fn colours(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
     });
 }
 
-fn free_key_in<V>(m: &std::collections::BTreeMap<String, V>, base: &str) -> String {
-    if !m.contains_key(base) {
+/// `base`, or it with the first number that makes it a name that isn't `taken`.
+fn free_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(base) {
         return base.into();
     }
-    (2..).map(|n| format!("{base}{n}")).find(|k| !m.contains_key(k)).expect("a free key")
+    (2..).map(|n| format!("{base}{n}")).find(|k| !taken(k)).expect("a free name")
 }
 
 /// A light scheme from a dark palette (and the other way round): a good start to adjust.
@@ -958,6 +959,11 @@ fn sounds(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
     }
 }
 
+/// The theme has a variant called `name`, one that can't be read included.
+fn has_variant(file: &ThemeFile, name: &str) -> bool {
+    file.variants.contains_key(name) || file.unread.contains(&format!("variants.{name}"))
+}
+
 fn choices(ui: &mut Ui, st: &AppState, d: &mut CreatorDlg, pal: &Pal) {
     let Some(doc) = d.doc.as_mut() else { return };
     heading(ui, "Variants", pal);
@@ -970,14 +976,17 @@ fn choices(ui: &mut Ui, st: &AppState, d: &mut CreatorDlg, pal: &Pal) {
     let mut del: Option<(u8, String)> = None;
     let mut rename: Option<(String, String)> = None;
     for k in doc.file.variants.keys() {
-        ui.horizontal(|ui| {
-            let id = egui::Id::unique(("ls_creator_rename", k));
-            let mut n: String = ui.data(|m| m.get_temp(id)).unwrap_or_else(|| k.clone());
+        let taken = ui.horizontal(|ui| {
+            let id = egui::Id::unique(("ls_creator_rename", doc.serial, k));
+            let typed: Option<String> = ui.data(|m| m.get_temp(id));
+            let mut n = typed.clone().unwrap_or_else(|| k.clone());
             if widgets::line(ui, &mut n, "", 160.0).changed() {
                 ui.data_mut(|m| m.insert_temp(id, n.clone()));
             }
-            if n.trim() != k && !n.trim().is_empty() && ui.small_button("Rename").clicked() {
-                rename = Some((k.clone(), n.trim().to_string()));
+            let new = n.trim();
+            let taken = new != k && has_variant(&doc.file, new);
+            if new != k && !new.is_empty() && !taken && ui.small_button("Rename").clicked() {
+                rename = Some((k.clone(), new.to_string()));
                 ui.data_mut(|m| m.remove::<String>(id));
             }
             let changes: usize = super::validate::VIEW_NAMES
@@ -991,10 +1000,15 @@ fn choices(ui: &mut Ui, st: &AppState, d: &mut CreatorDlg, pal: &Pal) {
             if crate::ui::widgets::icon_button(ui, crate::ui::widgets::Icon::Trash, false, 22.0, "Remove").clicked() {
                 del = Some((0, k.clone()));
             }
+            (taken && typed.is_some()).then(|| new.to_string())
         });
+        if let Some(name) = taken.inner {
+            let text = format!("Another variant is called “{name}”.");
+            ui.label(RichText::new(text).size(12.0).color(pal.danger));
+        }
     }
     if ui.button("＋ New variant").clicked() {
-        let k = free_key_in(&doc.file.variants, "Variant");
+        let k = free_name("Variant", |k| has_variant(&doc.file, k));
         doc.change("Add a variant", |f| {
             f.variants.insert(k.clone(), CollectionOverride::default());
         });
@@ -1249,3 +1263,6 @@ pub fn start_export(d: &mut CreatorDlg, ctx: &egui::Context, _req: ()) {
         Done::SavePath(p)
     });
 }
+
+#[cfg(test)]
+mod tests;

@@ -246,14 +246,7 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
                     acts.push(Action::Settings(Tab::SaveBackups));
                 }
             }
-            SaveStatus::Unplaced(_) => {
-                let b =
-                    ui.button("Save backups…").on_hover_text("Its backups, and folders and files of your own for it");
-                if b.clicked() {
-                    acts.push(Action::SaveBackups(id));
-                }
-            }
-            SaveStatus::Unknown { .. } | SaveStatus::NotPlayed => {
+            SaveStatus::Unknown { .. } | SaveStatus::NotPlayed | SaveStatus::Unplaced(_) => {
                 if ui.button("Add folder…").on_hover_text("Choose the folder this game saves in").clicked() {
                     acts.push(Action::SaveBackups(id));
                 }

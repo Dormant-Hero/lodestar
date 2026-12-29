@@ -20,7 +20,6 @@ use super::journal::{About, Blocks, Hash, Journal, Phase};
 use super::list::{Entry, List, OURS, Odd, What, marks_a_game, only_a_rom};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;
@@ -29,11 +28,6 @@ use std::time::{Duration, SystemTime};
 
 /// How much is asked for at a time: saves for another game go in between.
 pub const BLOCK: u64 = if cfg!(test) { 16 } else { 8 << 20 };
-/// So many pieces are asked for at once, up to one block together: a game of many small files would wait for an answer
-/// to each otherwise.
-const AT_ONCE: usize = 64;
-/// A file from this size on is on the drive before the next one is begun.
-const LARGE: u64 = BLOCK / 2;
 /// Room left on the drive, and what putting a game in its place takes.
 pub const MARGIN: u64 = 1 << 30;
 const PLACING: u64 = 64 << 20;
@@ -56,10 +50,6 @@ pub enum Stop {
     LongName(String),
     /// … nor a file as large as this one.
     LargeFile(String),
-    /// The drive can't hold links,
-    NoLinks,
-    /// … or nothing on it can be started.
-    NoPrograms,
     /// Linux is too old to keep the copy in its folder.
     OldLinux,
     /// The folder it goes into isn't there: a drive that isn't plugged in.
@@ -173,21 +163,11 @@ fn checked(entries: Vec<Entry>, main: &str, rom: bool) -> Result<List, Stop> {
     let list = List::check(entries).map_err(Stop::Odd)?;
     let there = |e: &Entry| e.path == main && matches!(e.what, What::File { .. });
     // (A game that is a folder is started as that.)
-    let is_it = |main: &str| !main.is_empty() && list.names_in(main).is_some();
-    if !list.entries().iter().any(there) && !(rom && is_it(main)) {
-        return Err(Stop::Odd(Odd::Path(main.into())));
+    if list.entries().iter().any(there) || list.names_in(main).is_some_and(|_| !main.is_empty()) {
+        Ok(list)
+    } else {
+        Err(Stop::Odd(Odd::Path(main.into())))
     }
-    // (One that doesn't show could be where a program keeps its settings.)
-    if !rom && list.one_folder().is_none_or(|f| f.starts_with('.')) {
-        return Err(Stop::Odd(Odd::NotAFolder));
-    }
-    Ok(list)
-}
-
-/// The folder that is never mixed with one of that name: a PC game's own, or an emulated game that is a folder.
-/// (An emulated game's other files go into folders that games share.)
-fn own_folder(main: &str, rom: bool) -> &str {
-    if rom { main } else { main.split('/').next().unwrap_or(main) }
 }
 
 /// Whether the drive had no room for it.
@@ -236,27 +216,6 @@ fn holds(stage: &Dir, list: &List) -> Result<(), Stop> {
         }
         other => drop(other.map_err(failed)?),
     }
-    let any = |f: fn(&What) -> bool| list.entries().iter().any(|e| f(&e.what));
-    let name: &OsStr = plain.as_ref();
-    if any(|w| matches!(w, What::File { program: true, .. })) {
-        // (One may be left of a try that was cut.)
-        drop(stage.remove(name.as_ref()).and_then(|()| stage.create(name, true)).map_err(failed)?);
-        cut_here();
-        let starts = stage.starts(name).map_err(failed)?;
-        stage.remove_file(name).map_err(failed)?;
-        if !starts {
-            return Err(Stop::NoPrograms);
-        }
-    }
-    if any(|w| matches!(w, What::Link(_))) {
-        stage.remove(name.as_ref()).map_err(failed)?;
-        match stage.link(".", name).inspect(|()| cut_here()) {
-            Err(e) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::ENOTSUP | libc::ENOSYS)) => {
-                return Err(Stop::NoLinks);
-            }
-            other => other.and_then(|()| stage.remove_file(name)).map_err(failed)?,
-        }
-    }
     let most = stage.largest_file();
     match list.entries().iter().find(|e| e.size() > most) {
         Some(e) => Err(Stop::LargeFile(e.path.clone())),
@@ -267,14 +226,13 @@ fn holds(stage: &Dir, list: &List) -> Result<(), Stop> {
 /// What is moved to its place with one rename each. `ours`: what was already, while it is being put there.
 fn moves(
     list: &List,
-    (main, rom): (&str, bool),
+    main: &str,
     stage: &Dir,
     base: &Dir,
     ours: Option<&HashSet<String>>,
 ) -> Result<Vec<String>, Stop> {
     let mut found = vec![];
     let mut left = vec![String::new()];
-    let own = own_folder(main, rom);
     // (Also when that was written down and never came to be: then what is there is another one.)
     let half = |folder: &str| {
         let its = |e: &&Entry| e.what != What::Folder && Path::new(&e.path).starts_with(folder);
@@ -288,11 +246,11 @@ fn moves(
             let there = at(base, path.as_ref()).map_err(failed)?;
             let moved = ours.is_some() && at(stage, path.as_ref()).map_err(failed)?.is_none();
             // (A game that is a folder isn't mixed with another one of that name.)
-            let mixes = path != own || (ours.is_some_and(|o| o.contains(&path)) && half(&path));
+            let mixes = path != main || (ours.is_some_and(|o| o.contains(&path)) && half(&path));
             match there {
                 None if moved => return Err(Stop::Again),
                 // All that is in that folder would be taken for a game, and could be copied as one.
-                None if rom && !new && marks_a_game(name) => {
+                None if !new && marks_a_game(name) => {
                     return Err(if folder.is_empty() { Stop::Odd(Odd::NotARom(path)) } else { Stop::Taken(folder) });
                 }
                 None => found.push(path),
@@ -329,7 +287,7 @@ impl Copy {
             if !base.can() {
                 return Err(Stop::OldLinux);
             }
-            moves(&list, (&about.main, about.rom), &base, &base, None)?;
+            moves(&list, &about.main, &base, &base, None)?;
             let journal = Journal::start(data, about, list.entries().to_vec(), made.clone()).map_err(failed)?;
             cut_here();
             let name = stage_name(&journal.head.id);
@@ -398,7 +356,7 @@ impl Copy {
             only_a_rom(copy.entries()).map_err(Stop::Odd)?;
         }
         // (Before the long reading: a name that was taken meanwhile ends it.)
-        moves(&copy.list, copy.starts(), &copy.base, &copy.base, None)?;
+        moves(&copy.list, &copy.about().main, &copy.base, &copy.base, None)?;
         if copy.phase == Phase::New {
             copy.begin()?;
         }
@@ -502,11 +460,6 @@ impl Copy {
         &self.journal.head.about
     }
 
-    /// What starts it, and whether it is an emulated game.
-    fn starts(&self) -> (&str, bool) {
-        (&self.about().main, self.about().rom)
-    }
-
     pub fn id(&self) -> &str {
         &self.journal.head.id
     }
@@ -523,40 +476,20 @@ impl Copy {
 
     /// The next piece that is missing. None: all of it is there.
     pub fn next(&mut self) -> Option<Want> {
-        let (at, want) = self.missing(self.at);
-        self.at = at;
-        want
-    }
-
-    /// The first block that is missing from `at` on.
-    fn missing(&self, mut at: (usize, u64)) -> ((usize, u64), Option<Want>) {
         if self.phase != Phase::Getting {
-            return (at, None);
+            return None;
         }
-        while let Some(e) = self.list.entries().get(at.0) {
-            let from = at.1 * BLOCK;
+        while let Some(e) = self.list.entries().get(self.at.0) {
+            let from = self.at.1 * BLOCK;
             if from >= e.size() {
-                at = (at.0 + 1, 0);
-            } else if self.blocks.contains_key(&at) {
-                at.1 += 1;
+                self.at = (self.at.0 + 1, 0);
+            } else if self.blocks.contains_key(&self.at) {
+                self.at.1 += 1;
             } else {
-                return (at, Some(Want { file: at.0, from, size: (e.size() - from).min(BLOCK) as usize }));
+                return Some(Want { file: self.at.0, from, size: (e.size() - from).min(BLOCK) as usize });
             }
         }
-        (at, None)
-    }
-
-    /// The next pieces that are missing, to be asked for at once and [`Copy::put`] in this order.
-    pub fn wants(&self) -> Vec<Want> {
-        let (mut wants, mut room, mut from) = (vec![], BLOCK as usize, self.at);
-        while wants.len() < AT_ONCE
-            && let (at, Some(w)) = self.missing(from)
-            && let Some(less) = room.checked_sub(w.size)
-        {
-            wants.push(w);
-            (room, from) = (less, (at.0, at.1 + 1));
-        }
-        wants
+        None
     }
 
     /// `bytes` are what was asked for with `want`.
@@ -581,11 +514,8 @@ impl Copy {
 
     fn write(&mut self, want: Want, bytes: &[u8]) -> io::Result<()> {
         if self.open.as_ref().is_none_or(|(n, _)| *n != want.file) {
-            // (Little by little, so that a large game isn't all written in one go at the end. Not for a small file: a
-            // game can have many of them, and each would be waited for.)
-            if let Some((n, f)) = self.open.take()
-                && self.list.entries()[n].size() >= LARGE
-            {
+            // (Little by little, so that a large game isn't all written in one go at the end.)
+            if let Some((_, f)) = self.open.take() {
                 f.sync_data()?;
             }
             let file = self.open_or_make(want.file)?;
@@ -616,7 +546,7 @@ impl Copy {
         }
         // All that can go wrong comes first: until the new list is written down, the copy is as it was.
         let list = checked(entries, &main, self.about().rom)?;
-        moves(&list, (&main, self.about().rom), &self.base, &self.base, None)?;
+        moves(&list, &main, &self.base, &self.base, None)?;
         holds(&self.stage, &list)?;
         self.open = None;
         let now: HashMap<&str, (usize, &What)> =
@@ -714,7 +644,7 @@ impl Copy {
             self.complete()?;
             // (Looked at when it began, but that may be days ago.)
             self.has_room()?;
-            moves(&self.list, self.starts(), &self.stage, &self.base, None)?;
+            moves(&self.list, &self.about().main, &self.stage, &self.base, None)?;
             self.stage.sync().map_err(failed)?;
             cut_here();
             self.journal.placing(&self.times).map_err(failed)?;
@@ -884,7 +814,7 @@ impl Copy {
         }
         let main = self.about().main.clone();
         let ours: HashSet<String> = self.placed.iter().cloned().collect();
-        let mut all = moves(&self.list, self.starts(), &self.stage, &self.base, Some(&ours))?;
+        let mut all = moves(&self.list, &main, &self.stage, &self.base, Some(&ours))?;
         self.is_whole()?;
         all.sort_by_key(|p| main == *p || main.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with('/')));
         for path in all {
