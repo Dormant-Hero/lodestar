@@ -246,11 +246,12 @@ impl super::Db {
 
     /// Whether the PC `pc` may copy games from this one.
     pub fn give_games_to(&self, pc: i64, on: bool) -> Result<()> {
-        self.conn.execute("UPDATE sharing_pcs SET gives = ?2 WHERE id = ?1", params![pc, on])?;
+        self.conn
+            .execute("UPDATE sharing_pcs SET gives = ?2, gives_pc = gives_pc AND ?2 WHERE id = ?1", params![pc, on])?;
         Ok(())
     }
 
-    /// Whether PC games are among them.
+    /// Whether PC games are among them. (Taken back with the first permission: that one alone doesn't bring it again.)
     pub fn give_pc_games_to(&self, pc: i64, on: bool) -> Result<()> {
         self.conn.execute("UPDATE sharing_pcs SET gives_pc = ?2 WHERE id = ?1", params![pc, on])?;
         Ok(())
@@ -495,6 +496,13 @@ mod tests {
         drop(db);
         let db = Db::open(&path).unwrap();
         assert!(db.paired_pcs().unwrap()[0].gives_pc);
+        db.give_games_to(pc.id, true).unwrap();
+        assert!(db.paired_pcs().unwrap()[0].gives_pc, "asked for again");
+        for on in [false, true] {
+            db.give_games_to(pc.id, on).unwrap();
+            assert!(!db.paired_pcs().unwrap()[0].gives_pc, "gone with the first");
+        }
+        db.give_pc_games_to(pc.id, true).unwrap();
         assert!(db.paired_pcs().unwrap()[0].by_itself && db.paired_pcs().unwrap()[0].gives);
         // As that Lodestar pairs one.
         let row = "INSERT INTO sharing_pcs (key, name, address, paired) VALUES (?1, 'Deck', '', 2)";
