@@ -59,7 +59,15 @@ impl Place {
     }
 
     fn about(&self) -> About {
-        About { pc: 1, game: 5, name: "Quest".into(), into: self.roms(), main: self.main.into(), rom: self.rom }
+        About {
+            pc: 1,
+            game: 5,
+            name: "Quest".into(),
+            into: self.roms(),
+            main: self.main.into(),
+            rom: self.rom,
+            proton: None,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {

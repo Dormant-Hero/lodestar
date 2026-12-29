@@ -60,8 +60,8 @@ pub enum Stop {
     NoLinks,
     /// … or nothing on it can be started.
     NoPrograms,
-    /// It is a Windows game: those aren't copied yet.
-    Windows,
+    /// It isn't clear what starts it.
+    NoStart,
     /// Linux is too old to keep the copy in its folder.
     OldLinux,
     /// The folder it goes into isn't there: a drive that isn't plugged in.

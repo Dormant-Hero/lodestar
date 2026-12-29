@@ -105,11 +105,89 @@ fn the_folder_the_player_chose_is_the_next_ones_too() {
     assert!(fs::read_dir(home.join("Games/Quest")).unwrap().next().is_none());
 }
 
+/// A made-up Proton of this PC, `age` days old.
+fn proton(st: &AppState, name: &str, age: i64) -> PathBuf {
+    let dir = format!(".local/share/Steam/compatibilitytools.d/{name}");
+    put(st, &format!("{dir}/version"), format!("{} {name}", 1_790_000_000 - age * 86_400).as_bytes(), 0o644);
+    put(st, &format!("{dir}/proton"), b"#!/bin/sh\n", 0o755).parent().unwrap().to_path_buf()
+}
+
 #[test]
-fn a_windows_game_isnt_copied_yet() {
-    let (mut t, quest) = two("Games/Quest/quest.exe", b"MZ");
+fn a_windows_game_starts_with_a_proton_and_a_windows_folder_of_this_pc() {
+    let (mut t, quest) = two("Games/Quest/bin/quest.exe", b"MZ");
+    let old = proton(&t.lap, "GE-Proton9-1", 300);
+    proton(&t.lap, "GE-Proton10-4", 1);
+    let (home, games) = (t.lap.paths.home.clone(), t.lap.paths.home.join("Games"));
+    // One Windows folder of that name is there, and another game is to get the next.
+    put(&t.lap, &format!("Games/Lodestar/{NAME}/drive_c/x"), b"x", 0o644);
+    let two = games.join(format!("Lodestar/{NAME} 2")).to_string_lossy().into_owned();
+    let env = vec![("WINEPREFIX".into(), two)];
+    let launch = LaunchSpec::Command { program: "umu-run".into(), args: vec!["/x/a.exe".into()], cwd: None, env };
+    t.lap.add_game(NewGame { name: "Another".into(), launch: Some(launch), ..Default::default() }).unwrap();
     t.pick(quest);
-    assert_eq!(plan(&t).as_ref().err(), Some(&End::Here(Stop::Windows)));
+    let found = plan(&t).as_ref().unwrap();
+    assert!(found.pc && found.windows && found.needs.is_none());
+    let look = copies(&t).look.as_ref().unwrap();
+    assert_eq!(look.starts_with().unwrap().name, "GE-Proton10-4", "the newest");
+    t.lap.copy_with_proton(old.clone());
+    // … which stays the player's choice when another folder is picked.
+    t.lap.copy_pc_games_into(&games);
+    assert!(t.until(|t| !copies(t).look.as_ref().unwrap().looking()));
+    let with = copies(&t).look.as_ref().unwrap().starts_with().unwrap().clone();
+    assert_eq!(with.path, old);
+    assert!(t.lap.copy_games());
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    let g = here(&t, NAME).unwrap();
+    assert_eq!((start(&t), g.platform.as_deref()), (&Start::Here(g.id), Some("windows")));
+    let (exe, prefix) = (games.join("Quest/bin/quest.exe"), games.join(format!("Lodestar/{NAME} 3")));
+    // All of it from here: no argument, option or variable came along.
+    assert_eq!(g.launch, Some(windows_launch_with(&exe, &with, &prefix, find_umu(&home), &home)));
+    assert!(g.launch_override.is_none() && g.edits.folder_chosen);
+    assert!(!prefix.exists() && t.lap.launcher.active_games().is_empty(), "nothing is started");
+}
+
+/// The files can come first and Proton later: also after a restart nothing of it is lost.
+#[test]
+fn a_windows_game_waits_for_a_proton() {
+    let (mut t, quest) = two("Games/Quest/quest.exe", b"MZ");
+    if !proton_versions(&t.lap.scan_ctx_here()).is_empty() {
+        return eprintln!("skipped: this system has a Proton of its own");
+    }
+    t.pick(quest);
+    assert!(plan(&t).as_ref().unwrap().needs.as_ref().unwrap().starts_with("Needs Proton"));
+    assert!(copies(&t).look.as_ref().unwrap().starts_with().is_none());
+    assert!(t.lap.copy_games());
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    t.restart();
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    assert_eq!(start(&t), &Start::NoProton);
+    assert!(here(&t, NAME).is_none());
+    proton(&t.lap, "GE-Proton10-4", 1);
+    let (desk, main) = (pc(&t.lap).id, copies(&t).done[0].main.clone());
+    t.lap.copied_starts_with(desk, quest, &main);
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    let g = here(&t, NAME).unwrap();
+    assert_eq!(start(&t), &Start::Here(g.id));
+    assert!(t.lap.db.copies().unwrap().is_empty());
+}
+
+#[test]
+fn a_game_that_nothing_known_starts_isnt_copied() {
+    let entries = vec![Entry { path: "Q/start.lnk".into(), what: What::File { size: 1, time: 0, program: false } }];
+    let listed = Listed { entries, main: "Q/start.lnk".into(), ..Default::default() };
+    assert_eq!(found(listed, Path::new("/nowhere")).err(), Some(End::Here(Stop::NoStart)));
+}
+
+/// What comes with many games isn't offered, and a program of Linux goes first.
+#[test]
+fn windows_programs_are_offered_too() {
+    let t = Two::new(GAMES, GAMES);
+    for p in ["unins000.exe", "a.exe", "data/tool.exe", "_CommonRedist/vcredist_x64.exe", "UnityCrashHandler64.exe"] {
+        put(&t.lap, &format!("Games/Quest/{p}"), b"MZ", 0o644);
+    }
+    put(&t.lap, "Games/Quest/data/quest", &elf(62), 0o755);
+    let dir = t.lap.paths.home.join("Games/Quest");
+    assert_eq!(programs(&dir), ["data/quest", "a.exe", "data/tool.exe"].map(|p| dir.join(p)));
 }
 
 #[test]
@@ -128,7 +206,15 @@ fn arrived(t: &Two, main: &str) -> About {
     put(&t.lap, "Games/Quest/data/tool", &elf(62), 0o755);
     put(&t.lap, "Games/Quest/quest", &elf(62), 0o755);
     let into = t.lap.paths.home.join("Games");
-    let about = About { pc: pc(&t.lap).id, game: 77, name: "Lost Quest".into(), into, main: main.into(), rom: false };
+    let about = About {
+        pc: pc(&t.lap).id,
+        game: 77,
+        name: "Lost Quest".into(),
+        into,
+        main: main.into(),
+        rom: false,
+        proton: None,
+    };
     t.lap.db.add_copy("c1", &about).unwrap();
     about
 }
@@ -230,7 +316,7 @@ fn a_game_whose_pc_is_gone_gets_into_the_library_too() {
     t.lap.add_copied("c1".into(), about);
     let ctx = t.lap.scan_ctx_here();
     let dir = t.lap.paths.home.join("Games/Quest");
-    assert!(matches!(starts(&ctx, &dir, &dir.join("quest")), Starts::With(i) if i.kind == ProgramKind::Linux));
+    assert!(matches!(starts(&ctx, &dir, &dir.join("quest"), None), Starts::With(i) if i.kind == ProgramKind::Linux));
     assert!(t.until(|t| copies(t).adding.is_empty()));
     assert!(here(&t, "Lost Quest").is_some() && copies(&t).done.is_empty());
 }

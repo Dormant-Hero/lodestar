@@ -41,6 +41,8 @@ pub enum GamesAct {
     Saves(i64, GameId),
     /// This program starts the game that was copied.
     StartsWith(i64, GameId, PathBuf),
+    /// The Windows games that are copied start with this Proton.
+    Proton(PathBuf),
     /// What is done was seen, of this PC.
     Seen(i64),
     FailedSeen(i64),
@@ -64,6 +66,7 @@ impl ControllerUi {
             GamesAct::Gives(pc, on) => st.give_games_to(pc, on),
             GamesAct::GivesPc(pc, on) => st.give_pc_games_to(pc, on),
             GamesAct::StartsWith(pc, game, program) => st.copied_starts_with(pc, game, &program),
+            GamesAct::Proton(path) => st.copy_with_proton(path),
             GamesAct::Pick(pc, game) => {
                 let games = st.games_on(pc).unwrap_or_default();
                 let Some(g) = games.iter().find(|g| g.game.told.id == game) else { return };
@@ -226,9 +229,12 @@ fn page_items(st: &mut AppState, pc: &PairedPc) -> Vec<Item> {
                 let its = act(GamesAct::StartsWith(pc.id, d.game, p.clone()));
                 Item::action(d.within(p), its).with_help(format!("This starts {}", d.name))
             })),
+            Start::NoProton => {
+                v.push(Item::action("Look again", act(GamesAct::StartsWith(pc.id, d.game, d.main.clone()))));
+            }
             _ => {}
         }
-        if !d.saves && !matches!(d.start, Start::Which(_)) {
+        if !d.saves && !d.start.is_open() {
             v.push(Item::action(format!("Get the saves of {}", d.name), act(GamesAct::Saves(pc.id, d.game))));
         }
     }
@@ -301,7 +307,7 @@ fn look_items(st: &AppState) -> Vec<Item> {
         v.push(Item::info("Files", names_line(f)));
     }
     if found().next().is_some() {
-        let titles = ["Saves", "Never copied", "Logins"];
+        let titles = ["Saves", "Never copied", "Logins", "Its saves"];
         v.extend(titles.into_iter().zip(notes(look)).map(|(title, note)| Item::info(title, note)));
     }
     for f in found() {
@@ -310,6 +316,15 @@ fn look_items(st: &AppState) -> Vec<Item> {
     let (room, full) = room_line(found());
     if found().next().is_some() {
         v.push(Item::info("Room", room));
+    }
+    if let Some(proton) = look.starts_with() {
+        let at = look.protons.iter().position(|p| p.path == proton.path).unwrap_or(0);
+        let next = look.protons[(at + 1) % look.protons.len()].path.clone();
+        let how = "Windows games start with it. Select it for the next one.";
+        v.push(match look.protons.len() {
+            1 => Item::info("Proton", &proton.name),
+            _ => Item::value("Proton", &proton.name, act(GamesAct::Proton(next))).with_help(how),
+        });
     }
     for plan in &look.plans {
         match &plan.found {

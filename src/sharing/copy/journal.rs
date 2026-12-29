@@ -34,6 +34,9 @@ pub struct About {
     pub main: String,
     /// It is an emulated one: nothing but what those consist of is taken.
     pub rom: bool,
+    /// The Proton here that the player picked for a Windows game. None: the newest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proton: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -391,7 +394,15 @@ mod tests {
     use super::*;
 
     fn about() -> About {
-        About { pc: 1, game: 5, name: "Quest".into(), into: "/roms/snes".into(), main: "q.sfc".into(), rom: true }
+        About {
+            pc: 1,
+            game: 5,
+            name: "Quest".into(),
+            into: "/roms/snes".into(),
+            main: "q.sfc".into(),
+            rom: true,
+            proton: None,
+        }
     }
 
     #[test]
