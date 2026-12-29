@@ -36,6 +36,7 @@ mod supermodel;
 pub mod users;
 mod vita3k;
 pub mod whole;
+mod yuzu;
 
 use saver::Way;
 use whole::NotWhole;

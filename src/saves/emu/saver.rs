@@ -3,7 +3,7 @@
 
 use super::{
     Saves, Unplaced, ares, azahar, flycast, mame, mednafen, mesen, n64, pcsx2, ppsspp, retroarch, shadps4, snes9x,
-    supermodel, vita3k,
+    supermodel, vita3k, yuzu,
 };
 use crate::emulation::detect::{Emulator, Profile};
 use crate::emulation::registry::{self, BuildOpts, Registry};
@@ -47,6 +47,9 @@ const ALL: &[Saver] = &[
     azahar::AZAHAR,
     azahar::LIME3DS,
     azahar::CITRA,
+    yuzu::EDEN,
+    yuzu::CITRON,
+    yuzu::SUDACHI,
 ];
 
 /// The emulator with this id.
