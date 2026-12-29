@@ -30,7 +30,7 @@ pub const CARDS: Maker = Maker {
     platform: "nintendo_gamecube",
     database: "Nintendo - GameCube",
     format: gccard::FORMAT,
-    one_game: None,
+    one_game: Some(gccard::ALONE),
     cards_of,
 };
 

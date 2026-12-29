@@ -164,8 +164,8 @@ pub fn is_card_id(id: GameId) -> bool {
 const NOT_MANY: &str = "Memory cards aren't restored here, as each holds many games' saves: pick one on the Save \
                         backups page to restore it.";
 /// Said over the cards on the Save backups page.
-pub const ABOUT: &str = "Each card holds many games' saves, so it is backed up whole. From a backup of a PCSX2 card you \
-                         can restore one game, or the whole card.";
+pub const ABOUT: &str = "Each card holds many games' saves, so it is backed up whole. From a backup you can restore \
+                         one game, or the whole card.";
 /// Said of a card with no game's saves on it.
 pub const NOTHING: &str = "No game has saves on it now.";
 
