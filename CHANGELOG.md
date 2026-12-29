@@ -20,14 +20,21 @@
 - **RPCS3, Cemu and Wii games in Dolphin (experimental)** are backed up and restored too. This has only been tried with
   made-up games so far, so it still needs testing with real ones.
   - **RPCS3 and Cemu**: the saves of every user or account, together.
-  - **Some PS3 games save under another edition's number.** Lodestar says so when it can't tell, and you can add the save
-    folder yourself. Some also keep progress in the data they install, which isn't backed up.
+  - **Some PS3 games save under another edition's number.** Lodestar says so when it can't tell, and you can add the
+    game's save folders yourself. Some also keep progress in the data they install, which isn't backed up.
   - **Wii U disc images (.wud and .wux)** don't say which game they are. For those you can add the save folder yourself.
 - **Games kept as .chd files are backed up in more emulators (experimental).** Lodestar now reads a game's number from inside
   the file for Dreamcast games in Flycast, PlayStation games in DuckStation and PSP games in PPSSPP. This has only been tried
   with made-up files so far, so it still needs testing with real ones. Where the number still can't be read, Lodestar says
   so as before.
 - When two copies of the same PS3, Wii, Wii U or Dreamcast game share a save, Lodestar tells you.
+- **"Add folder…" now works for games whose saves aren't named like the game file**, for example in Azahar, Eden, shadPS4,
+  Vita3K, RPCS3 and Cemu. Before, Lodestar found nothing in such a folder. The folder you choose is backed up and restored
+  whole. If it may hold other games' saves too, Lodestar doesn't take it and says which folder to choose.
+- When Lodestar can't tell where a game saves and you can add the saves yourself, it now says what to choose for that
+  emulator, and whether with "Add folder…" or "Add file…".
+- After a restore that was cut off, for example by a power cut, Lodestar now also waits for an emulator that was started by
+  a script or another program before it finishes the restore.
 
 ## 0.18.28 — 29 December 2026
 

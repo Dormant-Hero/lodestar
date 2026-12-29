@@ -94,6 +94,7 @@ fn req<'a>(f: &'a F, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
         shared: &|_| false,
         fits_file: &|_| false,
         watch_dirs: vec![],
+        watch_names: vec![],
         steam_appid: None,
         windows: false,
         folder: &f.folder,

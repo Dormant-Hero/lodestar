@@ -1,6 +1,7 @@
 //! Emulated games' saves backed up and restored by whole jobs, in a made-up home with RetroArch.
 
 use super::*;
+use crate::emulation::detect::InstallKind;
 use crate::saves::emu::tests::{Home, home, madeup_home, told_home, write};
 use std::fs;
 
@@ -301,6 +302,52 @@ fn everything_waits_while_a_wrapped_retroarch_is_open() {
     open.wait().unwrap();
     assert!(refused.unwrap_err().contains("Close it first"));
     assert!(matches!(&timed[..], [Done::BackedUp { results, .. }] if results.is_empty()), "{timed:?}");
+}
+
+/// A restore that was cut off is finished only once RetroArch is closed, whatever file started it: the restore wrote down
+/// how it is called.
+#[test]
+fn an_interrupted_restore_waits_while_a_wrapped_retroarch_is_open() {
+    let h = quest();
+    back_up_now(&h, Kind::Manual);
+    let (b, save) = (newest(&h).path, h.ra.join("saves/mGBA/Quest.srm"));
+    fs::write(&save, b"new").unwrap();
+    let journals = h.home.join("lodestar/data/save-backups");
+    let journal = journals.join("restore-journal.json");
+    // What a restore writes down.
+    let (seen, at) = (std::rc::Rc::new(std::cell::RefCell::new(None)), journal.clone());
+    let into = seen.clone();
+    let read_it = move || {
+        let j = fs::read(&at).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+        into.replace_with(|had| j.map(|j| j["watch_names"].clone()).or(had.take()));
+    };
+    WHEN_LOOKED.set(Some(Box::new(read_it)));
+    restore_now(&h, b.clone()).unwrap();
+    WHEN_LOOKED.set(None);
+    let names = seen.take().expect("the journal was there");
+    assert_eq!(names, serde_json::json!(["retroarch"]));
+    // One that is cut off.
+    fs::write(&save, b"new").unwrap();
+    restore::cut_off(&b, &h.home.join("backups"), &journals, &h.home);
+    let mut j: serde_json::Value = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+    j["watch_names"] = names;
+    fs::write(&journal, serde_json::to_vec(&j).unwrap()).unwrap();
+    let exe = h.home.join("store/retroarch");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::copy("/bin/sleep", &exe).unwrap();
+    crate::test_support::chmod_exe(&exe);
+    let mut open = std::process::Command::new(&exe).arg("60").env("HOME", &h.home).spawn().unwrap();
+    let recovered = || {
+        let got = job(&h, Job::Look { game: h.info() });
+        got.into_iter().find_map(|d| if let Done::Recovered(r) = d { Some(r) } else { None }).expect("a recovery")
+    };
+    let waits = recovered();
+    let still = journal.exists();
+    open.kill().unwrap();
+    open.wait().unwrap();
+    assert!(waits.held.is_some_and(|w| w.contains("retroarch")) && !waits.settled && still);
+    assert!(recovered().settled && !journal.exists());
+    assert_eq!(read(&save), "new");
 }
 
 /// Restoring follows the same rules as for other games: only the file it replaces is copied
@@ -876,6 +923,164 @@ fn a_folder_of_the_games_own_comes_back_and_no_other() {
     let why = restore_now(&h, b.path).unwrap_err();
     assert!(why.contains("can't tell where Quest's saves"), "{why}");
     assert_eq!(read(&own), "since");
+}
+
+/// A 3DS game whose number can't be read, in Azahar.
+fn unnumbered() -> Home {
+    let mut h = home("nintendo_3ds", "3ds/Quest.rom", &[]);
+    h.install("azahar", "Azahar", InstallKind::Binary { path: h.home.join("bin/azahar") });
+    h.game.source_id = "quest".into();
+    h
+}
+
+/// A folder the player added for such a game goes back there as it was then, and nowhere else.
+#[test]
+fn an_added_save_folder_comes_back_whole_and_only_there() {
+    const DATA: &str = "sd/Nintendo 3DS/0/0/title/00040000/00ab12cd/data";
+    let mut h = unnumbered();
+    let dir = h.home.join(DATA);
+    let its = |h: &Home| whole::list(&h.home.join(DATA), &[]).unwrap();
+    write(&dir.join("00000001/save"), b"then");
+    fs::create_dir_all(dir.join("empty")).unwrap();
+    write(&dir.join("../content/00000000.app"), b"the game");
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::NoSaves { .. }));
+    let v = view(&h);
+    assert!(v.hint.is_some_and(|h| !h.file && h.text.contains("Add folder…")) && v.not_its.is_empty());
+    // One around it isn't taken, and that is said.
+    h.own = vec![dir.parent().unwrap().to_path_buf()];
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::NoSaves { .. }));
+    let v = view(&h);
+    assert!(v.not_its.len() == 1 && v.not_its[0].0 == h.own[0] && v.own_missing == h.own, "{:?}", v.not_its);
+    h.own = vec![dir.clone()];
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let (b, then) = (newest(&h), its(&h));
+    assert_eq!((b.files, view(&h).changed, view(&h).own_missing), (1, Some(false), vec![]));
+    // What was made since goes, the empty folder comes back, and all of what was here is copied first.
+    write(&dir.join("00000001/save"), b"since");
+    write(&dir.join("new/more"), b"since");
+    fs::remove_dir(dir.join("empty")).unwrap();
+    let since = its(&h);
+    restore_now(&h, b.path.clone()).unwrap();
+    assert_eq!((its(&h), read(&dir.join("00000001/save"))), (then.clone(), "then".into()));
+    let all = store::list_game(&h.home.join("backups"), &h.info().game, &Default::default());
+    let undo = all.into_iter().find(|b| b.kind == Kind::BeforeRestore).expect("the copy made first");
+    restore_now(&h, undo.path).unwrap();
+    assert_eq!((its(&h), read(&dir.join("00000001/save"))), (since, "since".into()));
+    // Also once it is gone.
+    fs::remove_dir_all(&dir).unwrap();
+    restore_now(&h, b.path.clone()).unwrap();
+    assert_eq!((its(&h), read(&dir.join("../content/00000000.app"))), (then.clone(), "the game".into()));
+    // Not when it is the game's no more, nor to another one.
+    let other = h.home.join(DATA.replace("sd/", "sd2/"));
+    write(&other.join("00000001/save"), b"other");
+    for own in [vec![], vec![other.clone()]] {
+        h.own = own;
+        assert!(restore_now(&h, b.path.clone()).unwrap_err().contains("can't tell where"));
+        assert_eq!(read(&other.join("00000001/save")), "other");
+    }
+    // On another PC: only once the same folder is added there.
+    let mut there = unnumbered();
+    let backup = there.home.join("backups/brought.zip");
+    fs::create_dir_all(backup.parent().unwrap()).unwrap();
+    fs::copy(&b.path, &backup).unwrap();
+    assert!(restore_now(&there, backup.clone()).unwrap_err().contains("can't tell where"));
+    assert!(!there.home.join("sd").exists());
+    there.own = vec![there.home.join(DATA)];
+    restore_now(&there, backup).unwrap();
+    assert_eq!(its(&there), then);
+}
+
+/// A PlayStation 3 or PSP save that lost what the console writes with each comes back from a backup that has it.
+#[test]
+fn a_damaged_save_of_any_name_comes_back() {
+    for (def, platform, all) in
+        [("rpcs3", "sony_playstation3", "home/00000001/savedata"), ("ppsspp", "sony_psp", "PSP/SAVEDATA")]
+    {
+        let mut h = home(platform, "x/Quest.rom", &[]);
+        h.install(def, def, InstallKind::Binary { path: h.home.join("bin/emulator") });
+        h.game.source_id = "quest".into();
+        let dir = h.home.join(all).join("QUEST_SAVE");
+        write(&dir.join("PARAM.SFO"), b"sfo");
+        write(&dir.join("data"), b"then");
+        h.own = vec![dir.clone()];
+        assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)), "{def}");
+        let b = newest(&h).path;
+        fs::remove_file(dir.join("PARAM.SFO")).unwrap();
+        fs::write(dir.join("data"), b"broken").unwrap();
+        let v = view(&h);
+        assert!(h.found().is_empty() && v.not_its.len() == 1 && v.not_its[0].1.contains("PARAM.SFO"), "{def}");
+        let undo = restore_now(&h, b.clone()).unwrap().undo.unwrap();
+        assert_eq!((read(&dir.join("PARAM.SFO")), read(&dir.join("data"))), ("sfo".into(), "then".into()), "{def}");
+        restore_now(&h, undo.clone()).unwrap();
+        assert!(!dir.join("PARAM.SFO").exists() && read(&dir.join("data")) == "broken", "{def}");
+        // (That copy doesn't say that it is a save.)
+        assert!(restore_now(&h, undo).is_err(), "{def}");
+        restore_now(&h, b).unwrap();
+        assert_eq!(read(&dir.join("data")), "then", "{def}");
+    }
+}
+
+/// Cemu's folder of a game has one for each account: what was backed up as a whole goes back once its number is known,
+/// and the other way round.
+#[test]
+fn a_wii_u_games_added_folder_and_its_accounts_go_back_as_each_other() {
+    const XML: &str = "<?xml version=\"1.0\"?><app><title_id type=\"hexBinary\">000500001010ab00</title_id></app>";
+    let mut h = home("nintendo_wiiu", "wiiu/Quest/code/quest.rpx", &[]);
+    h.install("cemu", "Cemu", InstallKind::Binary { path: h.home.join("bin/cemu") });
+    h.game.source_id = "quest".into();
+    let user = h.home.join(".local/share/Cemu/mlc01/usr/save/00050000/1010ab00/user");
+    let xml = h.home.join("roms/wiiu/Quest/code/app.xml");
+    let all = ["80000001", "80000005", "common"].map(|a| user.join(a).join("game.sav"));
+    let set = |to: &str| all.iter().for_each(|f| drop(write(f, to.as_bytes())));
+    let now = || all.iter().map(|f| read(f)).collect::<Vec<_>>();
+    set("whole");
+    h.own = vec![user.clone()];
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let whole = newest(&h).path;
+    // The number is known now. The folder still counts as a whole, with the account that was deleted.
+    write(&xml, XML.as_bytes());
+    assert_eq!((h.found().len(), view(&h).own_missing), (3, vec![]));
+    assert!(h.emu().saves(&h.own).restore_notes().is_empty());
+    set("since");
+    restore_now(&h, whole.clone()).unwrap();
+    assert_eq!(now(), ["whole"; 3]);
+    // Taken off the list, only its accounts and what they share count, and the answer says what to do.
+    h.own.clear();
+    set("accounts");
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let accounts = newest(&h).path;
+    assert_eq!(h.found().len(), 2);
+    assert!(restore_now(&h, whole).is_err());
+    assert_eq!(now(), ["accounts"; 3]);
+    // The number isn't known any more: they go back into the added folder, and the rest there stays.
+    fs::remove_file(xml).unwrap();
+    h.own = vec![user];
+    set("since");
+    restore_now(&h, accounts).unwrap();
+    assert_eq!(now(), ["accounts", "since", "accounts"]);
+}
+
+/// With a folder the player added in the same backup, what Lodestar found itself still goes where the game saves now.
+#[test]
+fn an_added_folder_doesnt_hold_back_the_saves_beside_it() {
+    let mut h = home("sony_playstation3", "x/Quest.rom", &[]);
+    h.install("rpcs3", "RPCS3", InstallKind::Binary { path: h.home.join("bin/rpcs3") });
+    h.game.emu.as_mut().unwrap().serial = Some("TEST-12345".into());
+    let all = h.home.join(".config/rpcs3/dev_hdd0/home/00000001/savedata");
+    for d in ["TEST12345A", "TEST99999A"] {
+        write(&all.join(d).join("PARAM.SFO"), b"then");
+    }
+    h.own = vec![all.join("TEST99999A")];
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let b = newest(&h).path;
+    fs::write(all.join("TEST99999A/PARAM.SFO"), b"since").unwrap();
+    let drive = h.home.join("new/dev_hdd0");
+    fs::create_dir_all(drive.join("home/00000001/savedata")).unwrap();
+    let yml = format!("$(EmulatorDir): \"\"\n/dev_hdd0/: {}/\n", drive.display());
+    write(&h.home.join(".config/rpcs3/vfs.yml"), yml.as_bytes());
+    restore_now(&h, b).unwrap();
+    assert_eq!(read(&drive.join("home/00000001/savedata/TEST12345A/PARAM.SFO")), "then");
+    assert_eq!(read(&all.join("TEST99999A/PARAM.SFO")), "then");
 }
 
 /// A backup of one emulator's saves isn't put where another's are.
