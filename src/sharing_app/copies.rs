@@ -171,6 +171,8 @@ pub struct Done {
     /// The folder it was copied into.
     into: PathBuf,
     copy: String,
+    /// The Proton the player picked.
+    proton: Option<PathBuf>,
     /// The player asked for its saves.
     pub saves: bool,
     pub start: Start,
@@ -376,6 +378,7 @@ pub(crate) fn pretend(st: &mut AppState, pc: i64) {
         main: Path::new(into).join(main),
         into: into.into(),
         copy: format!("made-up-{n}"),
+        proton: None,
         saves: false,
         start,
     };
@@ -720,10 +723,12 @@ impl AppState {
         c.left_over.extend(c.rows.iter().filter(|r| gone(r)).map(|r| LeftOver::new(&r.id, &r.about)));
         c.rows.retain(|r| !gone(r));
         c.open.take_if(|o| !here.contains(&o.about().pc));
-        c.done.retain(|d| here.contains(&d.pc));
         c.saves_of.retain(|w| here.contains(&w.0));
         c.failed.retain(|f| here.contains(&f.pc));
         c.look.take_if(|l| !here.contains(&l.pc));
+        for d in c.done.extract_if(.., |d| !here.contains(&d.pc)).collect::<Vec<_>>() {
+            self.give_up_asking(&d);
+        }
     }
 
     /// The PC wasn't there for a long time: are its half copies still wanted?
@@ -790,7 +795,7 @@ impl AppState {
             if self.paired_here(about.pc).contains_key(&about.game) {
                 let _ = self.db.forget_copy(&id);
             } else {
-                self.add_copied(id, about);
+                self.add_copied(id, about, false);
             }
         }
     }
@@ -881,7 +886,7 @@ impl AppState {
                 if let Err(e) = self.db.add_copy(id, about) {
                     log::warn!("sharing: {e:#}");
                 }
-                return self.add_copied(id.into(), about.clone());
+                return self.add_copied(id.into(), about.clone(), true);
             }
             (Ok(main), None) => return self.copy_is_here(id, main, add),
             (Err(end), _) => end,
@@ -917,7 +922,8 @@ impl AppState {
         if let Some(about) = c.row(id).map(|r| r.about.clone()) {
             name = about.name.clone();
             let About { pc, game, name, into, .. } = about;
-            c.done.push(Done { pc, game, name, main, into, copy: id.into(), saves: false, start: Start::Rom });
+            let copy = id.into();
+            c.done.push(Done { pc, game, name, main, into, copy, proton: None, saves: false, start: Start::Rom });
         }
         self.copy_is_gone(id);
         if let Some(dir) = add {

@@ -46,6 +46,8 @@ pub(super) struct Adding {
     /// The copy, as the notes in the library call it.
     pub copy: String,
     pub about: About,
+    /// It was copied just now, and isn't one that was left open.
+    new: bool,
     found: Receiver<Starts>,
 }
 
@@ -186,13 +188,13 @@ impl AppState {
     }
 
     /// A PC game is in its place: into the library with it. (Its program is looked at on the side.)
-    pub(super) fn add_copied(&mut self, copy: String, about: About) {
+    pub(super) fn add_copied(&mut self, copy: String, about: About, new: bool) {
         let (ctx, about_it) = (self.scan_ctx_here(), about.clone());
         let found = aside(self.ctx(), move || {
             let About { into, main, proton, .. } = &about_it;
             starts(&ctx, &own_folder(into, main), &into.join(main), proton.as_deref())
         });
-        self.sharing.copies.adding.push(Adding { copy, about, found });
+        self.sharing.copies.adding.push(Adding { copy, about, new, found });
     }
 
     /// The player says which program starts the game that was copied. (The same one again: there may be a Proton now.)
@@ -203,7 +205,8 @@ impl AppState {
         let Ok(main) = program.strip_prefix(&c.done[at].into) else { return };
         let Some(main) = main.to_str().map(str::to_string) else { return };
         let d = c.done.remove(at);
-        self.add_copied(d.copy, About { pc, game, name: d.name, into: d.into, main, rom: false, proton: None });
+        let about = About { pc, game, name: d.name, into: d.into, main, rom: false, proton: d.proton };
+        self.add_copied(d.copy, about, false);
     }
 
     pub(super) fn poll_added(&mut self) {
@@ -212,18 +215,19 @@ impl AppState {
         c.adding.retain(|a| match came(&a.found) {
             None => true,
             Some(found) => {
-                came_in.push((a.copy.clone(), a.about.clone(), found.unwrap_or(Starts::Which(vec![]))));
+                came_in.push((a.copy.clone(), a.about.clone(), a.new, found.unwrap_or(Starts::Which(vec![]))));
                 false
             }
         });
-        for (copy, about, found) in came_in {
-            self.copied_was_added(copy, about, found);
+        for (copy, about, new, found) in came_in {
+            self.copied_was_added(copy, about, new, found);
         }
     }
 
-    fn copied_was_added(&mut self, copy: String, about: About, found: Starts) {
-        let About { pc, game, name, into, main, .. } = about;
-        let paired = self.sharing.pcs.iter().any(|p| p.id == pc);
+    fn copied_was_added(&mut self, copy: String, about: About, new: bool, found: Starts) {
+        let About { pc, game, name, into, main, proton, .. } = about;
+        let its_pc = self.sharing.pcs.iter().find(|p| p.id == pc).map(|p| p.name.clone());
+        let paired = its_pc.is_some();
         let start = match found {
             Starts::Which(programs) => Start::Which(programs),
             Starts::NoProton => Start::NoProton,
@@ -267,13 +271,27 @@ impl AppState {
         };
         let c = &mut self.sharing.copies;
         c.listings.remove(&pc);
-        // (Without its PC there is no page to ask on.)
-        if paired {
-            c.done.push(Done { pc, game, name, main: into.join(main), into, copy, saves: false, start });
-        } else if start.is_open() {
-            self.notify_long(format!("{name} is copied. Add it with Add Game: it is in {}.", into.display()));
-            self.copied_is_noted(&copy);
+        let d = Done { pc, game, name, main: into.join(main), into, copy, proton, saves: false, start };
+        let line = match (&its_pc, &d.start) {
+            // (Without its PC there is no page to ask on.)
+            (None, _) => return self.give_up_asking(&d),
+            (Some(pc), Start::Which(_)) => format!("{} is copied. Say what starts it: page Games on {pc}.", d.name),
+            (Some(pc), Start::NoProton) => format!("{} is copied, but needs Proton: page Games on {pc}.", d.name),
+            _ => String::new(),
+        };
+        c.done.push(d);
+        if new && !line.is_empty() {
+            self.notify_long(line);
         }
+    }
+
+    /// Nobody will be asked any more what starts it: the player can still add it.
+    pub(super) fn give_up_asking(&mut self, d: &Done) {
+        if d.start.is_open() {
+            let dir = d.dir();
+            self.notify_long(format!("{} is copied. Add it with Add Game: it is in {}.", d.name, dir.display()));
+        }
+        self.copied_is_noted(&d.copy);
     }
 
     fn copied_is_noted(&self, copy: &str) {
@@ -282,11 +300,11 @@ impl AppState {
         }
     }
 
-    /// The player saw what is done: `game`, or all that came from `pc`.
+    /// The player saw what is done: `game`, or all that came from `pc` but those with an open question.
     pub(crate) fn copied_seen(&mut self, pc: i64, game: Option<GameId>) {
-        let seen = |d: &mut Done| d.pc == pc && game.is_none_or(|g| g == d.game);
+        let seen = |d: &mut Done| d.pc == pc && game.map_or(!d.start.is_open(), |g| g == d.game);
         for d in self.sharing.copies.done.extract_if(.., seen).collect::<Vec<_>>() {
-            self.copied_is_noted(&d.copy);
+            self.give_up_asking(&d);
         }
     }
 }

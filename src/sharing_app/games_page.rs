@@ -37,6 +37,8 @@ const SAVES: &str = "Saves aren't part of the copy. Once a game is here you can 
 const PC_SAVES: &str = "Saves aren't part of the copy. Once the game is here you can get them too.";
 /// … when a Windows game is among them: they are mostly in the Windows folder that its first start makes.
 const WINDOWS_SAVES: &str = "To get the saves of a Windows game, start it once on this PC and close it first.";
+/// What it does when the player adds a copied game by hand.
+pub const ADD_MYSELF: &str = "It stays where it was copied to. Add it with Add Game.";
 /// Of each Windows game.
 const WINDOWS: &str = "It may not start here: what its installer set up outside the game's folder, like the Windows registry, \
                        doesn't come along. If it doesn't start, install it here.";
@@ -351,7 +353,7 @@ pub fn programs_line(found: &Found, pc: &str) -> Option<String> {
 /// What is missing here to play it, and what that means.
 pub fn needs_line(found: &Found) -> Option<String> {
     let then = match found {
-        Found { windows: true, .. } => "and gets into your library once Proton is here",
+        Found { windows: true, .. } => "and gets into your library once you have one",
         Found { pc: true, .. } => "but it probably won't start here",
         _ => "but not played yet",
     };

@@ -241,7 +241,7 @@ fn the_player_picks_when_the_file_named_is_no_program() {
         let mut t = Two::new(GAMES, GAMES);
         let about = arrived(&t, main);
         let dir = t.lap.paths.home.join("Games/Quest");
-        t.lap.add_copied("c1".into(), about.clone());
+        t.lap.add_copied("c1".into(), about.clone(), false);
         assert!(t.until(|t| copies(t).done.len() == 1));
         assert_eq!(start(&t), &Start::Which(vec![dir.join("quest"), dir.join("data/tool")]), "{main}");
         assert!(here(&t, "Lost Quest").is_none() && t.lap.db.copies().unwrap().len() == 1);
@@ -321,6 +321,24 @@ fn an_open_question_stays_until_the_player_saw_it() {
     assert!(copies(&t).done.is_empty() && t.lap.db.copies().unwrap().is_empty());
 }
 
+/// Neither "OK to all" nor removing its PC drops it without a word.
+#[test]
+fn an_open_question_ends_only_with_where_the_game_is() {
+    let mut t = Two::new(GAMES, GAMES);
+    let about = arrived(&t, "Quest/readme.txt");
+    let said = |t: &Two| {
+        let dir = t.lap.paths.home.join("Games/Quest").display().to_string();
+        t.lap.toasts.iter().filter(|m| m.text.contains(&dir) && m.text.contains("Add Game")).count()
+    };
+    t.restart();
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    t.lap.copied_seen(about.pc, None);
+    assert_eq!((copies(&t).done.len(), t.lap.db.copies().unwrap().len(), said(&t)), (1, 1, 0));
+    let desk = pc(&t.lap);
+    t.lap.remove_paired_pc(&desk);
+    assert_eq!((copies(&t).done.len(), said(&t)), (0, 1));
+}
+
 /// Its PC is removed at the last moment: the game is here all the same.
 #[test]
 fn a_game_whose_pc_is_gone_gets_into_the_library_too() {
@@ -328,7 +346,7 @@ fn a_game_whose_pc_is_gone_gets_into_the_library_too() {
     let about = arrived(&t, "Quest/quest");
     let desk = pc(&t.lap);
     t.lap.remove_paired_pc(&desk);
-    t.lap.add_copied("c1".into(), about);
+    t.lap.add_copied("c1".into(), about, false);
     let ctx = t.lap.scan_ctx_here();
     let dir = t.lap.paths.home.join("Games/Quest");
     assert!(matches!(starts(&ctx, &dir, &dir.join("quest"), None), Starts::With(i) if i.kind == ProgramKind::Linux));

@@ -10,7 +10,7 @@ use crate::db::sharing::PairedPc;
 use crate::model::GameId;
 use crate::sharing_app::copies::{Done, Found, Plan, Shelf, Stands, Start, end_line, fit_to_show};
 use crate::sharing_app::games_page::{
-    COPY_NOTE, Can, FORGET, Help, OnPage, done_line, found_line, help, may_go_elsewhere, needs_line, notes,
+    ADD_MYSELF, COPY_NOTE, Can, FORGET, Help, OnPage, done_line, found_line, help, may_go_elsewhere, needs_line, notes,
     picked_line, programs_line, room_line, stays_lines, steam_note,
 };
 use egui::{RichText, Ui};
@@ -183,13 +183,21 @@ fn under_way(ui: &mut Ui, st: &AppState, p: &mut GamesPage, pc: &PairedPc, pal: 
             });
             row_separator(ui, pal);
         }
-        let many = done().count() > 1;
-        for (n, d) in done().enumerate() {
+        let clear = || done().filter(|d| !d.start.is_open());
+        let many = clear().count() > 1;
+        for d in done() {
             row(ui, pal, &format!("{} is copied", d.name), &[(d.main.display().to_string(), pal.dim)], |ui| {
+                if d.start.is_open() {
+                    if ui.button("I'll add it myself").on_hover_text(ADD_MYSELF).clicked() {
+                        act = Some(Do::Seen(Some(d.game)));
+                    }
+                    return;
+                }
                 if ui.button("OK").clicked() {
                     act = Some(Do::Seen(Some(d.game)));
                 }
-                if many && n == 0 && ui.button("OK to all").clicked() {
+                if many && clear().next().is_some_and(|first| first.game == d.game) && ui.button("OK to all").clicked()
+                {
                     act = Some(Do::Seen(None));
                 }
                 if let Start::Here(id) = d.start
@@ -199,7 +207,7 @@ fn under_way(ui: &mut Ui, st: &AppState, p: &mut GamesPage, pc: &PairedPc, pal: 
                     act = Some(Do::Play(id));
                 }
                 let tip = format!("Get this game's saves from {} too", pc.name);
-                if !d.saves && !d.start.is_open() && ui.button("Get its saves").on_hover_text(tip).clicked() {
+                if !d.saves && ui.button("Get its saves").on_hover_text(tip).clicked() {
                     act = Some(Do::Saves(d.game));
                 }
             });

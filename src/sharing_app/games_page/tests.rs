@@ -149,7 +149,7 @@ fn a_windows_game_says_what_it_needs() {
     assert!(said.len() == 1 && said[0].1 && said[0].0.starts_with("It may not start here"));
     assert_eq!(needs_line(&f), None);
     f.needs = Some("Needs Proton".into());
-    assert!(needs_line(&f).unwrap().ends_with("gets into your library once Proton is here."));
+    assert!(needs_line(&f).unwrap().ends_with("gets into your library once you have one."));
 }
 
 #[test]
