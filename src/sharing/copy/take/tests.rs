@@ -368,7 +368,8 @@ fn a_cut_while_it_begins_leaves_a_way_on_and_out() {
         for step in 0.. {
             let p = new();
             if !cut_at(step, || drop(p.start())) {
-                assert_eq!(step, 3);
+                // (A PC game's also while the drive is tried.)
+                assert_eq!(step, if p.rom { 3 } else { 5 });
                 break;
             }
             if give_up || step == 0 {

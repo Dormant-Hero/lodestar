@@ -20,6 +20,7 @@ use super::journal::{About, Blocks, Hash, Journal, Phase};
 use super::list::{Entry, List, OURS, Odd, What, marks_a_game, only_a_rom};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;
@@ -236,9 +237,11 @@ fn holds(stage: &Dir, list: &List) -> Result<(), Stop> {
         other => drop(other.map_err(failed)?),
     }
     let any = |f: fn(&What) -> bool| list.entries().iter().any(|e| f(&e.what));
-    let name = plain.as_ref();
+    let name: &OsStr = plain.as_ref();
     if any(|w| matches!(w, What::File { program: true, .. })) {
-        drop(stage.create(name, true).map_err(failed)?);
+        // (One may be left of a try that was cut.)
+        drop(stage.remove(name.as_ref()).and_then(|()| stage.create(name, true)).map_err(failed)?);
+        cut_here();
         let starts = stage.starts(name).map_err(failed)?;
         stage.remove_file(name).map_err(failed)?;
         if !starts {
@@ -246,7 +249,8 @@ fn holds(stage: &Dir, list: &List) -> Result<(), Stop> {
         }
     }
     if any(|w| matches!(w, What::Link(_))) {
-        match stage.link(".", name) {
+        stage.remove(name.as_ref()).map_err(failed)?;
+        match stage.link(".", name).inspect(|()| cut_here()) {
             Err(e) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::ENOTSUP | libc::ENOSYS)) => {
                 return Err(Stop::NoLinks);
             }
