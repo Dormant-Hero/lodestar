@@ -234,6 +234,10 @@ impl SaveSet {
             }
             at = next;
         }
+        // (A name that isn't valid text.)
+        let stored = |p: &PathBuf| p.strip_prefix(self.dir()).is_ok_and(|r| r.to_str().is_some());
+        let (mut at, odd): (Vec<_>, Vec<_>) = at.into_iter().partition(stored);
+        not.extend(odd.into_iter().map(|p| (p, NotWhole::Name)));
         at.sort();
         (at, not)
     }

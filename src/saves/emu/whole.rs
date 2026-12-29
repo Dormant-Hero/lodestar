@@ -24,7 +24,7 @@ pub enum NotWhole {
     NotPlain(String),
     /// A file in it that is never in a backup, by its name.
     Refused(String, Refused),
-    /// A name a backup can't store.
+    /// Its own name, or that of something in it, is one a backup can't store.
     Name,
 }
 
@@ -51,7 +51,7 @@ impl NotWhole {
             }
             NotWhole::Refused(n, Refused::GameFile) => format!("{n} in it is a game file of your library"),
             NotWhole::Refused(n, _) => format!("{n} in it isn't a save file"),
-            NotWhole::Name => "a file in it has a name a backup can't store".into(),
+            NotWhole::Name => "its name, or that of a file in it, can't be stored in a backup".into(),
         }
     }
 }
@@ -119,11 +119,13 @@ fn list_in(dir: &Path, rel: &Path, skip: &[PathBuf], depth: usize, out: &mut Lis
     Ok(())
 }
 
-/// [`list`] of a folder that may be backed up: nothing in it is refused.
+/// [`list`] of a folder that can be backed up: nothing in it is refused, and every file opens.
 pub fn allowed(dir: &Path, skip: &[PathBuf], guard: &Guard) -> Result<Listed, NotWhole> {
     let all = list(dir, skip)?;
     let refused = |f: &PathBuf| Some(NotWhole::Refused(name(f), guard.refuses(&dir.join(f))?));
-    match all.files.iter().find_map(refused) {
+    // (Looked at before the backup is made, so that the player is told why there is none.)
+    let unread = |f: &PathBuf| archive::open_nofollow(&dir.join(f)).err().map(|_| NotWhole::Unread);
+    match all.files.iter().find_map(refused).or_else(|| all.files.iter().find_map(unread)) {
         Some(why) => Err(why),
         None => Ok(all),
     }

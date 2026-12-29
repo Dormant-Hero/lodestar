@@ -608,6 +608,30 @@ fn a_folder_of_the_games_own_is_taken_whole() {
     assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Number("MadeUp".into()))));
 }
 
+/// A whole save with a file that can't be read, and one whose own name isn't text: each is left out and said, and the
+/// game's other save is still backed up.
+#[test]
+fn a_whole_save_a_backup_cant_have_is_said() {
+    use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
+    let h = madeup_home();
+    let saves = h.home.join("MadeUp/SAVES");
+    let odd = saves.join(std::ffi::OsStr::from_bytes(b"TEST12345\xff"));
+    write(&odd.join("PARAM.SFO"), b"save");
+    let closed = saves.join("TEST12345DATA00/setup.ini");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    let l = h.locate().found;
+    let not = |at: &Path, why| walk::Unread { at: at.into(), why: Some(why) };
+    let (named, unread) = (not(&odd, NotWhole::Name), not(&saves.join("TEST12345DATA00"), NotWhole::Unread));
+    if fs::File::open(&closed).is_err() {
+        assert_eq!(l.left(), [unread, named]);
+        assert_eq!(h.found(), ["MadeUp/SAVES/TEST12345SYS/a.iso"]);
+    } else {
+        assert_eq!(l.left(), [named]);
+    }
+    assert!(NotWhole::Unread.line("~/a").contains("something in it can't be read"));
+    assert!(NotWhole::Name.line("~/a").contains("its name, or that of a file in it, can't be stored"));
+}
+
 /// A settings file that is there but can't be read (here: far too large) may name another save folder: the game's saves
 /// aren't taken from the usual one then, and the page says why.
 pub(crate) fn unread_settings_are_said(h: &Home, file: &str) {
