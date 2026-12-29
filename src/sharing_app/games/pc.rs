@@ -11,6 +11,7 @@ use crate::saves::received::No;
 use crate::saves::worker::pcs::its_saves;
 use crate::saves::worker::{Ctx, give_way};
 use crate::saves::{lutris, received};
+use crate::scan::winprefix::win_to_unix;
 use crate::scan::{ScanContext, bottles, faugus};
 use crate::sharing::copy::folder::{Around, Known, Other, Unfit};
 use crate::sharing::copy::give::{Cant, Given};
@@ -73,6 +74,25 @@ fn on_a_windows_drive(p: &Path) -> bool {
     matches!(p.as_os_str().as_encoded_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
 }
 
+/// The prefix that Wine starts `g` in: the one it is told, or its usual one.
+fn prefix_of(g: &Game, home: &Path) -> Option<PathBuf> {
+    let Some(LaunchSpec::Command { program, env, .. }) = &g.launch else { return None };
+    // (Options may name another, which isn't looked into.)
+    if g.launch_override.as_ref().is_some_and(|o| o.command.is_some() || o.options.contains("WINEPREFIX")) {
+        return None;
+    }
+    let told = env.iter().rev().find(|(k, v)| k == "WINEPREFIX" && !v.is_empty()).map(|(_, v)| PathBuf::from(v));
+    let by_wine = Path::new(program).file_name().is_some_and(|n| n == "wine" || n == "wine64");
+    told.or_else(|| by_wine.then(|| home.join(".wine"))).filter(|p| p.is_absolute())
+}
+
+/// The file of `C:\…` in `prefix`. Another letter leads out of the prefix, where nothing tells whose a game is.
+fn on_drive_c(prefix: &Path, program: &Path) -> Option<PathBuf> {
+    let program = program.to_string_lossy();
+    let on_c = program.get(..2).is_some_and(|d| d.eq_ignore_ascii_case("c:"));
+    win_to_unix(prefix, &program).filter(|p| on_c && p.is_file())
+}
+
 /// Whether `g` is started with more than its program, as far as the library knows. (What a shell is given is the program.)
 fn has_options(g: &Game) -> bool {
     let more = match &g.launch {
@@ -128,8 +148,9 @@ pub(super) fn says(g: &Game, allowed: bool) -> Option<PcSays> {
         _ if g.emu.is_some() => return None,
         _ if !allowed => PcSays::Not(No::Off),
         _ if java => PcSays::Not(No::Java),
+        // (What a program that the player added to Steam installed.)
+        _ if within("steamapps") && within("compatdata") => PcSays::Not(No::FolderPrefix),
         _ if within("steamapps") => PcSays::Not(No::FolderStore),
-        _ if within("drive_c") => PcSays::Not(No::FolderPrefix),
         _ => PcSays::Ask,
     })
 }
@@ -141,12 +162,16 @@ struct Look {
     name: String,
     /// Of a game added by hand.
     program: Option<PathBuf>,
+    /// The Windows folder that one is started in.
+    prefix: Option<PathBuf>,
     /// It is started with options.
     options: bool,
     /// The folder the player set.
     set: Option<PathBuf>,
     install_dir: Option<PathBuf>,
     others: Vec<Other>,
+    /// Those whose program is only known as a path on a Windows drive: name, prefix, program.
+    in_prefixes: Vec<(String, PathBuf, PathBuf)>,
     info: GameInfo,
     saves: Ctx,
     scan: ScanContext,
@@ -165,10 +190,12 @@ impl AppState {
             source_id: g.source_id.clone(),
             name: g.display_name().to_string(),
             program: program_of(g).filter(|_| g.source == Source::Manual),
+            prefix: prefix_of(g, &self.paths.home),
             options: has_options(g),
             set: set_folder(g),
             install_dir: g.install_dir.clone(),
             others: others(&self.library.games, g),
+            in_prefixes: in_prefixes(&self.library.games, g, &self.paths.home),
             info,
             saves: self.saves_ctx(),
             scan,
@@ -179,6 +206,13 @@ impl AppState {
             say(look.files(), id, look.name.clone(), &shown, &reply);
         });
     }
+}
+
+/// The library's games but `g` that are started as `C:\…`. (Where that is, is looked up later: it reads folders.)
+fn in_prefixes(games: &[Game], g: &Game, home: &Path) -> Vec<(String, PathBuf, PathBuf)> {
+    let its = |o: &Game| Some((o.display_name().to_string(), prefix_of(o, home)?, program_of(o)?));
+    let others = games.iter().filter(|o| o.installed && o.id != g.id);
+    others.filter_map(its).filter(|(_, _, program)| on_a_windows_drive(program)).collect()
 }
 
 /// The library's games but `g`, and where they are. What a store has of `g` itself is one too.
@@ -203,15 +237,20 @@ fn others(games: &[Game], g: &Game) -> Vec<Other> {
 impl Look {
     fn files(&self) -> Result<Given, Cant> {
         let env = self.saves.env();
-        let (program, known, args) = self.start(&env.lutris).map_err(Cant::Unfit)?;
+        let (mut program, known, args) = self.start(&env.lutris).map_err(Cant::Unfit)?;
         if on_a_windows_drive(&program) {
-            return Err(Cant::Unfit(Unfit::Prefix));
+            let its = self.prefix.as_ref().and_then(|p| on_drive_c(p, &program));
+            program = its.ok_or(Cant::Unfit(Unfit::Prefix))?;
         }
         if is_java(&program) {
             return Err(Cant::Java);
         }
         let saves = its_saves(&self.saves, &env, &self.info);
-        let around = Around { home: self.scan.home.clone(), never: saves.never, others: self.others.clone() };
+        let in_prefixes = self.in_prefixes.iter().filter_map(|(name, prefix, program)| {
+            Some(Other { name: name.clone(), at: vec![on_drive_c(prefix, program)?], store: false })
+        });
+        let others = self.others.iter().cloned().chain(in_prefixes).collect();
+        let around = Around { home: self.scan.home.clone(), never: saves.never, others };
         let kind = program_at(&program).map(|(kind, _)| kind);
         let kind = kind.or_else(|| is_a_script(&program).then_some(ProgramKind::Script));
         // (`python3 /games/Quest/main.py`: no folder that is set makes a program of it.)

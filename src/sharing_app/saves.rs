@@ -507,6 +507,7 @@ fn why_not(no: No, pc: Option<&str>) -> String {
         | No::FolderUnclear
         | No::FolderWide
         | No::FolderPrefix
+        | No::FolderBesideStore
         | No::FolderShared
         | No::FolderStore
         | No::Java

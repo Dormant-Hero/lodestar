@@ -1178,9 +1178,23 @@ fn the_end_line(end: &End, pc: &str) -> String {
                 format!("Its folder on {pc} holds many other things too. Move the game into a folder of its own there.")
             }
             Not::No(No::FolderPrefix) => {
-                format!("On {pc} it is installed inside a Windows folder of Wine or Proton. Copying those comes later.")
+                format!(
+                    "On {pc} the game's files can't be told from the rest of a Windows folder of Wine or Proton. Install \
+                     the game here instead."
+                )
             }
-            Not::No(No::FolderShared) => format!("Another game is in the same folder on {pc}, so it can't be copied."),
+            Not::No(No::FolderBesideStore) => {
+                format!(
+                    "On {pc} a store's launcher is in the same Windows folder, so this may be that store's game. Install \
+                     it here instead."
+                )
+            }
+            Not::No(No::FolderShared) => {
+                format!(
+                    "Another game is in the same folder on {pc}. If this only sets that game up, copy the game itself. \
+                     Otherwise install it here."
+                )
+            }
             Not::No(No::FolderStore) => "It belongs to a store's launcher. Install it from there.".into(),
             Not::No(No::Java) => "Java games can't be copied yet.".into(),
             Not::No(No::Another) => {

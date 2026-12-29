@@ -134,6 +134,49 @@ fn a_game_that_plain_wine_starts_is_found() {
     }
 }
 
+/// `wine "C:\\Quest\\quest.exe"`: that is in the prefix it is started in.
+#[test]
+fn a_path_on_the_windows_drive_is_found_in_its_prefix() {
+    let mut t = both_allowed();
+    put(&t.desk, "one/drive_c/Program Files/Quest/Quest.exe", b"MZ");
+    put(&t.desk, ".wine/drive_c/Quest/quest.exe", b"MZ");
+    put(&t.desk, ".wine/drive_c/users/me/Quest/quest.exe", b"MZ");
+    put(&t.desk, "d/Quest/quest.exe", b"MZ");
+    let d = t.desk.paths.home.join(".wine/dosdevices");
+    fs::create_dir_all(&d).unwrap();
+    std::os::unix::fs::symlink(t.desk.paths.home.join("d"), d.join("d:")).unwrap();
+    let one = vec![("WINEPREFIX".to_string(), t.desk.paths.home.join("one").display().to_string())];
+    let gone = Err(Not::No(No::FolderPrefix));
+    for (n, (by, path, env, wanted)) in [
+        ("wine", "C:\\Program Files\\quest\\quest.exe", one.clone(), Ok("Quest/Quest.exe".to_string())),
+        ("wine", "C:\\Quest\\quest.exe", vec![], Ok("Quest/quest.exe".to_string())),
+        ("wine", "C:\\users\\me\\Quest\\quest.exe", vec![], gone.clone()),
+        ("wine", "C:\\Quest\\quest.exe", one, gone.clone()),
+        ("wine", "D:\\Quest\\quest.exe", vec![], gone.clone()),
+        ("wine", "C:\\Quest\\quest.exe", vec![("WINEPREFIX".into(), ".wine".into())], gone),
+        // (Nothing tells that this starts a Windows program: it isn't told of.)
+        ("another-tool", "C:\\Quest\\quest.exe", vec![], Err(Not::No(No::NotThere))),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let launch = LaunchSpec::Command { program: by.into(), args: vec![path.into()], cwd: None, env };
+        let id = game(&mut t.desk, Source::Manual, &n.to_string(), "Quest", launch, Path::new(""));
+        assert_eq!(asked(&mut t, id).map(|l| l.main), wanted, "{n}: {path}");
+        t.desk.db.delete(id).unwrap();
+        t.desk.reload_library();
+    }
+    // Another game that is known by such a path is seen in the folder too.
+    put(&t.desk, ".wine/drive_c/Quest/other.exe", b"MZ");
+    let mut add = |name: &str, path: &str| {
+        let launch = LaunchSpec::Command { program: "wine".into(), args: vec![path.into()], cwd: None, env: vec![] };
+        game(&mut t.desk, Source::Manual, name, name, launch, Path::new(""))
+    };
+    let quest = add("Quest", "C:\\Quest\\quest.exe");
+    add("Other", "C:\\Quest\\other.exe");
+    assert_eq!(asked(&mut t, quest), Err(Not::No(No::FolderShared)));
+}
+
 /// Add Game notes the program's folder as the game's. That isn't the player's word.
 #[test]
 fn a_folder_add_game_noted_is_not_taken_for_the_players_choice() {
@@ -207,6 +250,7 @@ fn the_folder_a_game_is_in_decides() {
         ("Second", "Games/Two/second", No::FolderShared),
         ("In Steam", "lib/steamapps/common/X/x", No::FolderStore),
         ("In Wine", "wine/drive_c/X/x", No::FolderPrefix),
+        ("In Steam's", "lib/steamapps/compatdata/7/pfx/drive_c/X/x.exe", No::FolderPrefix),
         ("With Wine", "Games/With Wine/x", No::FolderPrefix),
         ("Of GOG", "Games/G/x", No::FolderStore),
     ] {
@@ -283,6 +327,43 @@ fn launchers_games_are_found_by_their_own_files() {
         let g = game(&mut t.desk, Source::Lutris, id, &format!("Lutris {id}"), url(id.parse().unwrap()), &dir);
         assert_eq!(asked(&mut t, g), Err(Not::No(no)), "{id}");
     }
+}
+
+/// What an installer put into a prefix of Faugus: that folder goes, and nothing around it. Its settings program is an
+/// entry of its own there.
+#[test]
+fn a_game_in_a_prefix_goes_without_the_prefix() {
+    let mut t = both_allowed();
+    let at = "Faugus/football/drive_c";
+    let own = format!("{at}/Program Files (x86)/SP Football 2026");
+    let exe = put(&t.desk, &format!("{own}/FB_2026.exe"), b"MZ");
+    let settings = put(&t.desk, &format!("{own}/Settings.exe"), b"MZ");
+    put(&t.desk, &format!("{own}/data/a.pak"), b"x");
+    for other in
+        ["../user.reg", "../system.reg", "users/me/Documents/x.txt", "windows/x.dll", "Program Files/Other/o.exe"]
+    {
+        put(&t.desk, &format!("{at}/{other}"), b"private");
+    }
+    let of =
+        |id: &str, exe: &Path| serde_json::json!({"gameid": id, "title": id, "path": exe, "prefix": "", "runner": ""});
+    let list = serde_json::json!([of("f", &exe), of("s", &settings)]);
+    put(&t.desk, ".local/share/faugus-launcher/games.json", list.to_string().as_bytes());
+    let mut add = |id: &str, name: &str| {
+        let launch = command(Path::new("faugus-launcher"), &["--game", id]);
+        game(&mut t.desk, Source::Faugus, id, name, launch, exe.parent().unwrap())
+    };
+    let (football, its_settings) = (add("f", "Football 2026"), add("s", "Football 2026 Settings"));
+    let l = asked(&mut t, football).unwrap();
+    let mut all = paths(&l);
+    all.sort_unstable();
+    let its = ["FB_2026.exe", "Settings.exe", "data/a.pak"].map(|p| format!("SP Football 2026/{p}"));
+    assert_eq!((all, l.main.as_str()), (its.iter().map(String::as_str).collect(), its[0].as_str()));
+    assert!(l.kept.is_empty());
+    // The settings alone are no game.
+    assert_eq!(asked(&mut t, its_settings), Err(Not::No(No::FolderShared)));
+    // With a store's launcher beside it, nobody can tell whose it is.
+    put(&t.desk, &format!("{at}/Program Files (x86)/Battle.net/x"), b"x");
+    assert_eq!(asked(&mut t, football), Err(Not::No(No::FolderBesideStore)));
 }
 
 #[test]

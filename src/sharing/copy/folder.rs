@@ -2,7 +2,7 @@
 //! program: its folder may be one below the game's (`bin/x64`), or one with everything else in it too (`~/Downloads`).
 //! So nothing is guessed wider than what is surely the game's, and each folder is looked at where links lead.
 
-use crate::addgame::{is_for_many, is_generic, norm_name};
+use crate::addgame::{is_excluded_program, is_for_many, is_generic, is_windows_name, norm_name};
 use crate::emulation::detect::xdg_user_dir;
 use crate::saves::lutris::{BIN_DIRS, too_broad};
 use std::collections::HashSet;
@@ -21,8 +21,10 @@ pub enum Unfit {
     Unclear,
     /// The folder is one for many things: the home folder, a drive, `Downloads`.
     Wide,
-    /// It is in a Windows folder of Wine or Proton, or holds one.
+    /// It is in a Windows folder of Wine or Proton, at a place that isn't one game's alone; or it holds one.
     Prefix,
+    /// It is in one that a store's launcher is in too.
+    BesideStore,
     /// Another game of the library is in it.
     Shared,
     /// A store's launcher keeps it.
@@ -210,6 +212,7 @@ const FOR_MANY: &[&str] = &[
     "apps",
     "software",
     "roms",
+    "emulators",
     "backup",
     "backups",
     "temp",
@@ -235,6 +238,76 @@ const FOR_MANY: &[&str] = &[
     "游戏",
     "遊戲",
     "게임",
+];
+/// Where Windows' programs go, on its drive.
+const PROGRAMS: &[&str] = &["program files", "program files (x86)"];
+/// Folders on that drive which are Windows' own, or a person's.
+const OF_WINDOWS: &[&str] = &[
+    "windows",
+    "windows.old",
+    "users",
+    "documents and settings",
+    "programdata",
+    "perflogs",
+    "$recycle.bin",
+    "recycler",
+    "system volume information",
+];
+/// What the folders among the programs begin with that are Windows' too.
+const ITS_PROGRAMS: &[&str] = &["common files", "internet explorer", "windows", "microsoft", "installshield"];
+/// Folders that store launchers put their games in, or are in themselves.
+const OF_STORES: &[&str] = &[
+    "epic games",
+    "origin games",
+    "amazon games",
+    "gog galaxy",
+    "ubisoft game launcher",
+    "riot games",
+    "battle.net",
+    "hoyoplay",
+    "mihoyo launcher",
+    "steam",
+];
+/// What a store's launcher puts into the folder of its game, and what stays there without it: Epic's, EA's,
+/// Battle.net's, Ubisoft's.
+const BY_A_STORE: &[&str] =
+    &[".egstore", "__Installer", ".build.info", ".battle.net", "uplay_install.manifest", "uplay_install.state"];
+/// Where those launchers are, among the programs, on the drive or among its games.
+const LAUNCHERS: &[&str] = &[
+    "Battle.net",
+    "Ubisoft/Ubisoft Game Launcher",
+    "Electronic Arts/EA Desktop",
+    "EA Desktop",
+    "Origin",
+    "Epic Games/Launcher",
+    "Rockstar Games/Launcher",
+    "GOG Galaxy",
+    "Amazon Games",
+    "HoYoPlay",
+    "miHoYo Launcher",
+    "Riot Games",
+    // (Proton makes `Steam/steamapps` and more itself.)
+    "Steam/steamapps/common",
+    "Steam/package",
+];
+/// What those keep elsewhere on the drive.
+const THEIR_FILES: &[&str] =
+    &["ProgramData/Battle.net/Agent/product.db", "ProgramData/Riot Games/RiotClientInstalls.json"];
+/// What a second entry for the same game is called, besides its name.
+const ITS_TOOLS: &[&str] = &[
+    "settings",
+    "setting",
+    "config",
+    "configuration",
+    "configurator",
+    "options",
+    "setup",
+    "launcher",
+    "editor",
+    "benchmark",
+    "tool",
+    "tools",
+    "updater",
 ];
 /// So far above its program a folder called like the game is looked for.
 const HIGHEST: usize = 4;
@@ -468,6 +541,114 @@ fn in_a_prefix(p: &Path) -> bool {
     p.components().any(|c| c.as_os_str().eq_ignore_ascii_case("drive_c")) || p.ancestors().any(is_a_prefix)
 }
 
+/// The Windows drive of the prefix that `p` is in, and the way from there.
+fn on_the_drive(p: &Path) -> Option<(PathBuf, Vec<String>)> {
+    let parts: Vec<_> = p.iter().collect();
+    let at = parts.iter().rposition(|n| n.eq_ignore_ascii_case("drive_c"))?;
+    Some((parts[..=at].iter().collect(), parts[at + 1..].iter().map(|n| n.to_string_lossy().to_lowercase()).collect()))
+}
+
+/// The Windows drive that `p` is on, by its name alone.
+fn drive_as_written(p: &Path) -> Option<PathBuf> {
+    let parts: Vec<_> = p.iter().collect();
+    let by_letter = parts.windows(2).rposition(|n| n[0] == "dosdevices" && n[1].eq_ignore_ascii_case("c:"));
+    let by_letter = by_letter.map(|at| parts[..at + 2].iter().collect());
+    on_the_drive(p).map(|(drive, _)| drive).or(by_letter)
+}
+
+/// `way` in `dir`, whatever its capitals are there.
+fn there(dir: &Path, way: &str) -> Option<PathBuf> {
+    way.split('/').try_fold(dir.to_path_buf(), |at, name| {
+        let exact = at.join(name);
+        if exact.symlink_metadata().is_ok() {
+            return Some(exact);
+        }
+        let mut all = std::fs::read_dir(&at).ok()?.flatten();
+        all.find(|e| e.file_name().eq_ignore_ascii_case(name)).map(|e| e.path())
+    })
+}
+
+/// Whether a store's launcher is on this Windows drive.
+fn has_a_launcher(drive: &Path) -> bool {
+    let places = ["Program Files", "Program Files (x86)", "Games"].iter().filter_map(|d| there(drive, d));
+    let mut places = std::iter::once(drive.to_path_buf()).chain(places);
+    // (Amazon's is in a person's folders.)
+    let users = there(drive, "users").and_then(|u| std::fs::read_dir(u).ok()).into_iter().flatten().flatten();
+    places.any(|d| LAUNCHERS.iter().any(|l| there(&d, l).is_some()))
+        || THEIR_FILES.iter().any(|f| there(drive, f).is_some())
+        || users.into_iter().any(|u| there(&u.path(), "AppData/Local/Amazon Games").is_some())
+}
+
+/// Whether the prefix `p` is itself on the Windows drive of another.
+fn in_a_prefix_above(p: &Path) -> bool {
+    p.iter().any(|n| n.eq_ignore_ascii_case("drive_c"))
+}
+
+/// Why `dir` (links followed), which is in a prefix, can't be one game's by its place there.
+fn no_place_for_one(dir: &Path) -> Option<Unfit> {
+    let Some((drive, way)) = on_the_drive(dir) else { return Some(Unfit::Prefix) };
+    let way: Vec<&str> = way.iter().map(String::as_str).collect();
+    let own = match way[..] {
+        [] => return Some(Unfit::Prefix),
+        [top, ..] if OF_WINDOWS.contains(&top) => return Some(Unfit::Prefix),
+        [top, ref own @ ..] if PROGRAMS.contains(&top) => own,
+        ref own => own,
+    };
+    let of_windows = match own {
+        [] => true,
+        ["microsoft games", more @ ..] => more.is_empty(),
+        [first, ..] => ITS_PROGRAMS.iter().any(|w| first.starts_with(w)),
+    };
+    // (A prefix in a prefix.)
+    let mut up_to_the_drive = dir.ancestors().take_while(|d| *d != drive);
+    let in_another = drive.parent().is_some_and(in_a_prefix_above);
+    if of_windows || in_another || up_to_the_drive.clone().any(is_a_prefix) {
+        return Some(Unfit::Prefix);
+    }
+    let marked = |d: &Path| BY_A_STORE.iter().any(|n| d.join(n).symlink_metadata().is_ok());
+    if own.iter().any(|n| OF_STORES.contains(n)) || up_to_the_drive.any(marked) {
+        return Some(Unfit::Store);
+    }
+    if has_a_launcher(&drive) {
+        return Some(Unfit::BesideStore);
+    }
+    (!may_be_one(dir)).then_some(Unfit::Prefix)
+}
+
+/// Whether an installer made `dir` for the program that is right in it: a folder where those go, and none with other
+/// programs in folders of their own, as a maker of several has. (What comes with many games is none.)
+fn by_an_installer(dir: &Path, program: &Path) -> bool {
+    let Some((_, way)) = on_the_drive(dir) else { return false };
+    let way: Vec<&str> = way.iter().map(String::as_str).collect();
+    let its_place = match way[..] {
+        [top, _] => PROGRAMS.contains(&top) || ["games", "gog games"].contains(&top),
+        _ => false,
+    };
+    // (Not all of it: the game's folder may have thousands.)
+    fn has_one(d: &Path, deep: usize) -> bool {
+        let is_a_program =
+            |p: &Path| is_windows_name(p) && !is_excluded_program(&p.file_stem().unwrap_or_default().to_string_lossy());
+        std::fs::read_dir(d).into_iter().flatten().flatten().any(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => deep > 0 && has_one(&e.path(), deep - 1),
+            _ => is_a_program(&e.path()),
+        })
+    }
+    let mut below = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir());
+    its_place && program.parent() == Some(dir) && !below.any(|d| !is_bin(&d) && has_one(&d, 2))
+}
+
+/// Whether `p` is in a prefix that Steam keeps: those are beside its games.
+fn in_steams_prefix(p: &Path) -> bool {
+    p.iter().any(|n| n.eq_ignore_ascii_case("compatdata"))
+}
+
+/// Whether an entry called `other` is for a tool of the game `name`: `Quest Settings`.
+fn is_its_tool(other: &str, name: &str) -> bool {
+    let (other, name) = (said(other), said(name));
+    let more = other.strip_prefix(&name[..]).filter(|_| !name.is_empty());
+    more.is_some_and(|more| !more.is_empty() && more.iter().all(|w| ITS_TOOLS.contains(&w.as_str())))
+}
+
 impl Around {
     /// The home folder, as it is written and where it leads.
     fn homes(&self) -> Vec<PathBuf> {
@@ -510,11 +691,29 @@ impl Around {
             || !d.file_name().is_some_and(shows)
     }
 
+    /// Whether `d` is in a hidden folder of another person. (On a drive the player may well have such a folder.)
+    fn hidden_at_anothers(&self, d: &Path) -> bool {
+        let usual = as_usual(d);
+        let at_home = self.homes().iter().any(|h| usual.starts_with(h));
+        !at_home && ["/home", "/root"].iter().any(|h| usual.starts_with(h)) && !d.iter().all(shows)
+    }
+
+    /// The same for one in a prefix, wherever that is: launchers keep them in folders that don't show.
+    fn wide_inside(&self, d: &Path) -> bool {
+        self.hidden_at_anothers(d)
+            || is_a_drive(d)
+            || OF_A_PERSON.iter().any(|n| d.join(n).symlink_metadata().is_ok())
+            || !d.file_name().is_some_and(shows)
+    }
+
     /// The folder of the game `name`, by what the folders `program` is in are called. None: only the player can say.
     fn by_name(&self, name: &str, program: &Path) -> Option<PathBuf> {
         let stem = program.file_stem().unwrap_or_default().to_string_lossy();
         let named = |d: &Path| d.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let its = |d: &&Path| called_like(&named(d), name, &stem);
+        // (Not the prefix, which launchers call like the game.)
+        let drive = on_the_drive(program).map(|(drive, _)| drive);
+        let within = |d: &Path| drive.as_ref().is_none_or(|drive| d != drive && d.starts_with(drive));
+        let its = |d: &&Path| within(d) && called_like(&named(d), name, &stem);
         let base = above_programs(program);
         // (`Linux Tycoon`, whose name is a program folder's. Not beside an Unreal game's `Engine`: it needs that.)
         let below = || program.ancestors().skip(1).take_while(|d| *d != base).filter(|_| !base.join("Engine").is_dir());
@@ -528,16 +727,20 @@ impl Around {
             let is_me = self.home.file_name().is_some_and(|me| norm_name(&me.to_string_lossy()) == norm_name(&dir));
             dir.chars().count() >= 5 && !is_me && !says_nothing(&dir) && norm_name(&dir) == norm_name(&stem)
         };
-        by_the_game.or_else(|| Some(&*base).filter(by_its_program)).map(Path::to_path_buf)
+        let by_its_place = |d: &&Path| !says_nothing(&named(d)) && by_an_installer(d, program);
+        let by_base = || Some(&*base).filter(|d| by_its_program(d) || by_its_place(d));
+        by_the_game.or_else(by_base).map(Path::to_path_buf)
     }
 
     /// Why `dir` (links followed) isn't to be copied for the game `name` with this `program`.
     fn refuses(&self, dir: &Path, program: &Path, name: &str) -> Option<Unfit> {
         if dir.iter().any(|n| n.eq_ignore_ascii_case("steamapps")) {
-            return Some(Unfit::Store);
+            // (What the player installed with a program they added to Steam isn't Steam's.)
+            return Some(if in_steams_prefix(dir) { Unfit::Prefix } else { Unfit::Store });
         }
-        if in_a_prefix(dir) {
-            return Some(Unfit::Prefix);
+        let inside = in_a_prefix(dir);
+        if inside && let Some(no) = no_place_for_one(dir) {
+            return Some(no);
         }
         // (Said first: a folder further in, like `bin`, may be too wide a name besides.)
         let homes = self.homes();
@@ -546,7 +749,8 @@ impl Around {
         if self.others.iter().any(|o| o.store && in_a_stores(o)) {
             return Some(Unfit::Store);
         }
-        if self.wide(dir, name) {
+        let wide = if inside { self.wide_inside(dir) } else { self.wide(dir, name) };
+        if wide {
             return Some(Unfit::Wide);
         }
         let never = self.never.iter().flat_map(|n| ways(n));
@@ -560,7 +764,7 @@ impl Around {
             if o.store && at.iter().any(|p| p.starts_with(dir)) {
                 return Some(Unfit::Store);
             }
-            let same = norm_name(&o.name) == norm_name(name) || at.contains(program);
+            let same = norm_name(&o.name) == norm_name(name) || at.contains(program) || is_its_tool(&o.name, name);
             if !same && at.iter().any(|p| p.starts_with(dir)) {
                 found = Some(Unfit::Shared);
             }
@@ -573,9 +777,17 @@ impl Around {
         if !program.is_absolute() {
             return Err(Unfit::Unclear);
         }
+        let written = drive_as_written(program);
         let program = program.canonicalize().map_err(|_| Unfit::Gone)?;
         if !program.is_file() {
             return Err(Unfit::Gone);
+        }
+        let inside = in_a_prefix(&program);
+        // (Behind a link nothing says any more where on that Windows drive it is.)
+        let real_drive = on_the_drive(&program).map(|(drive, _)| drive);
+        let led_away = written.is_some_and(|w| w.canonicalize().ok() != real_drive);
+        if led_away || inside && !is_windows_name(&program) {
+            return Err(Unfit::Prefix);
         }
         let holds = |d: &PathBuf| program.starts_with(d) && program != **d;
         let real = |d: &Path| d.canonicalize().ok().filter(|d| holds(d));
@@ -822,7 +1034,7 @@ mod tests {
     #[test]
     fn a_link_doesnt_make_a_folder_fit() {
         let mut pc = Pc::new(&["quest", "Downloads/quest", "Games/Two/quest", "Games/Two/other", ".mozilla/x/quest"]);
-        pc.file("wine/drive_c/Quest/quest.exe");
+        pc.file("wine/drive_c/users/me/Quest/quest.exe");
         pc.file("lib/steamapps/common/Quest/quest");
         pc.other("Other", "Games/Two/other", false);
         for (to, link, no) in [
@@ -830,7 +1042,7 @@ mod tests {
             ("Downloads", "Games/B", Unfit::Wide),
             (".mozilla/x", "Games/C", Unfit::Wide),
             ("Games/Two", "Games/D", Unfit::Shared),
-            ("wine/drive_c/Quest", "Games/E", Unfit::Prefix),
+            ("wine/drive_c/users/me/Quest", "Games/E", Unfit::Prefix),
             ("lib/steamapps/common/Quest", "Games/F", Unfit::Store),
         ] {
             symlink(pc.at(to), pc.at(link)).unwrap();
@@ -870,6 +1082,204 @@ mod tests {
         // (A store's game without a real folder says nothing of the others.)
         pc.other("Odd", "Games", true);
         assert_eq!(pc.of("Games/Quest 2/r", NOTHING).as_deref(), Ok("Games/Quest 2"));
+    }
+
+    /// A game that an installer put into a prefix: its own folder, wherever the prefix is.
+    #[test]
+    fn a_games_own_folder_in_a_prefix_is_found() {
+        for prefix in ["Faugus/quest", ".wine", ".local/share/bottles/bottles/Quest", "P/pfx"] {
+            for (program, dir) in [
+                ("Program Files (x86)/Quest v1.2/bin/x64/start.exe", "Program Files (x86)/Quest v1.2"),
+                ("Program Files/Maker/Quest/quest.exe", "Program Files/Maker/Quest"),
+                ("GOG Games/Quest/quest.exe", "GOG Games/Quest"),
+                ("Quest/quest.exe", "Quest"),
+                ("Program Files (x86)/Microsoft Games/Quest/quest.exe", "Program Files (x86)/Microsoft Games/Quest"),
+                // (By its place: an installer's folder with the program right in it.)
+                ("Program Files/Red Lantern/rl.exe", "Program Files/Red Lantern"),
+            ] {
+                let pc = Pc::new(&[&format!("{prefix}/drive_c/{program}"), &format!("{prefix}/user.reg")]);
+                pc.file(&format!("{prefix}/drive_c/users/me/AppData/x"));
+                // (All of that is Proton's.)
+                for its in ["steamclient.dll", "steam.exe", "config/x", "steamapps/libraryfolders.vdf"] {
+                    pc.file(&format!("{prefix}/drive_c/Program Files (x86)/Steam/{its}"));
+                }
+                pc.file(&format!("{prefix}/drive_c/ProgramData/EA Desktop/x"));
+                let dir = format!("{prefix}/drive_c/{dir}");
+                let program = format!("{prefix}/drive_c/{program}");
+                assert_eq!(pc.of(&program, NOTHING).as_deref(), Ok(&*dir), "{program}");
+                for known in [Known::Set(pc.at(&dir)), Known::Launcher(vec![pc.at(prefix), pc.at(&dir)])] {
+                    assert_eq!(pc.of(&program, &known).as_deref(), Ok(&*dir), "{program}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_else_of_a_prefix_is_ever_a_game() {
+        let not = [
+            ("quest.exe", Unfit::Prefix),
+            ("Program Files/quest.exe", Unfit::Prefix),
+            ("windows/system32/quest.exe", Unfit::Prefix),
+            ("Windows/Quest/quest.exe", Unfit::Prefix),
+            ("ProgramData/Quest/quest.exe", Unfit::Prefix),
+            ("users/me/Quest/quest.exe", Unfit::Prefix),
+            ("users/me/AppData/Local/Programs/Quest/quest.exe", Unfit::Prefix),
+            ("Program Files/Common Files/Quest/quest.exe", Unfit::Prefix),
+            ("Program Files/Microsoft Quest/quest.exe", Unfit::Prefix),
+            ("Program Files/Microsoft Games/quest.exe", Unfit::Prefix),
+            ("Quest/pfx/drive_c/users/me/Quest/quest.exe", Unfit::Prefix),
+            ("users/me/x/drive_c/Quest/quest.exe", Unfit::Prefix),
+            ("Games/quest.exe", Unfit::Prefix),
+            ("Program Files/Epic Games/Quest/quest.exe", Unfit::Store),
+            ("Program Files (x86)/Ubisoft/Ubisoft Game Launcher/games/Quest/quest.exe", Unfit::Store),
+            ("Program Files/Tools/x.exe", Unfit::Unclear),
+            ("Program Files/Maker/Lantern/x.exe", Unfit::Unclear),
+            ("Program Files/Maker/bin/x.exe", Unfit::Unclear),
+            // (Right on the drive the player makes folders too, and other languages have other names for Windows'.)
+            ("Abandonware/x.exe", Unfit::Unclear),
+            ("Games/Emulators/x.exe", Unfit::Prefix),
+            ("Dokumente/x.exe", Unfit::Unclear),
+            ("Programme/x.exe", Unfit::Unclear),
+            ("Program Files/Maker/Games/Poker/x.exe", Unfit::Unclear),
+        ];
+        for (program, no) in not {
+            let pc = Pc::new(&[&format!("quest/drive_c/{program}")]);
+            assert_eq!(pc.of(&format!("quest/drive_c/{program}"), NOTHING), Err(no), "{program}");
+        }
+        // Whatever the player or a launcher says.
+        let pc = Pc::new(&["quest/drive_c/users/me/Quest/quest.exe", "quest/user.reg"]);
+        for dir in ["quest", "quest/drive_c", "quest/drive_c/users", "quest/drive_c/users/me/Quest"] {
+            for known in [Known::Set(pc.at(dir)), Known::Launcher(vec![pc.at(dir)])] {
+                assert_eq!(pc.of("quest/drive_c/users/me/Quest/quest.exe", &known), Err(Unfit::Prefix), "{dir}");
+            }
+        }
+        // A maker's folder with another program in it. (What comes with many games is none.)
+        let pc =
+            Pc::new(&["p/drive_c/Program Files/Maker/x.exe", "p/drive_c/Program Files/Maker/redist/vcredist_x64.exe"]);
+        assert_eq!(
+            pc.of("p/drive_c/Program Files/Maker/x.exe", NOTHING).as_deref(),
+            Ok("p/drive_c/Program Files/Maker")
+        );
+        pc.file("p/drive_c/Program Files/Maker/Other/bin/x64/other.exe");
+        assert_eq!(pc.of("p/drive_c/Program Files/Maker/x.exe", NOTHING), Err(Unfit::Unclear));
+        // A prefix in the game's folder, with the game in no prefix of its own.
+        let pc = Pc::new(&["p/drive_c/Quest/quest.exe", "p/drive_c/Quest/pfx/drive_c/x"]);
+        assert_eq!(pc.of("p/drive_c/Quest/quest.exe", NOTHING), Err(Unfit::Prefix));
+        // A person's folder, whatever it is called.
+        let pc = Pc::new(&["p/drive_c/Quest/quest.exe", "p/drive_c/Quest/NTUSER.DAT"]);
+        assert_eq!(pc.of("p/drive_c/Quest/quest.exe", NOTHING), Err(Unfit::Wide));
+        // A Linux program has no business there.
+        let pc = Pc::new(&["quest/drive_c/Quest/quest"]);
+        assert_eq!(pc.of("quest/drive_c/Quest/quest", NOTHING), Err(Unfit::Prefix));
+    }
+
+    #[test]
+    fn a_stores_game_in_a_prefix_is_refused() {
+        let quest = "p/drive_c/Program Files/Quest/quest.exe";
+        for (beside, no) in [
+            ("p/drive_c/Program Files (x86)/Battle.net/x", Unfit::BesideStore),
+            ("p/drive_c/Program Files/Electronic Arts/EA Desktop/x", Unfit::BesideStore),
+            ("p/drive_c/Riot Games/x", Unfit::BesideStore),
+            ("p/drive_c/Program Files (x86)/Steam/steamapps/common/Y/y", Unfit::BesideStore),
+            ("p/drive_c/Program Files (x86)/Steam/package/x", Unfit::BesideStore),
+            ("p/drive_c/program files (x86)/battle.net/x", Unfit::BesideStore),
+            ("p/drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/x", Unfit::BesideStore),
+            ("p/drive_c/Program Files (x86)/Origin/x", Unfit::BesideStore),
+            ("p/drive_c/Program Files (x86)/Epic Games/Launcher/x", Unfit::BesideStore),
+            ("p/drive_c/Program Files/Rockstar Games/Launcher/x", Unfit::BesideStore),
+            ("p/drive_c/Program Files (x86)/GOG Galaxy/x", Unfit::BesideStore),
+            ("p/drive_c/Program Files/HoYoPlay/x", Unfit::BesideStore),
+            ("p/drive_c/Program Files/miHoYo Launcher/x", Unfit::BesideStore),
+            ("p/drive_c/Games/Battle.net/x", Unfit::BesideStore),
+            ("p/drive_c/ProgramData/Battle.net/Agent/product.db", Unfit::BesideStore),
+            ("p/drive_c/users/me/AppData/Local/Amazon Games/x", Unfit::BesideStore),
+            ("p/drive_c/Program Files/Quest/.build.info", Unfit::Store),
+            ("p/drive_c/Program Files/Quest/uplay_install.manifest", Unfit::Store),
+            ("p/drive_c/Program Files/Quest/.egstore/x", Unfit::Store),
+            ("p/drive_c/Program Files/Quest/__Installer/x", Unfit::Store),
+        ] {
+            let mut pc = Pc::new(&[quest]);
+            assert!(pc.of(quest, NOTHING).is_ok());
+            pc.file(beside);
+            assert_eq!(pc.of(quest, NOTHING), Err(no), "{beside}");
+            pc = Pc::new(&[quest]);
+            pc.other("Its shop's", "p/drive_c/Program Files/Quest", true);
+            assert_eq!(pc.of(quest, NOTHING), Err(Unfit::Store));
+        }
+    }
+
+    /// The marks of a store may be above the folder of the program.
+    #[test]
+    fn a_stores_mark_above_counts() {
+        let pc = Pc::new(&["p/drive_c/Games/Three/Game/Quest/quest.exe", "p/drive_c/Games/Three/__Installer/x"]);
+        assert_eq!(pc.of("p/drive_c/Games/Three/Game/Quest/quest.exe", NOTHING), Err(Unfit::Store));
+        let pc = Pc::new(&["p/drive_c/Program Files/miHoYo Launcher/games/Quest/quest.exe"]);
+        assert_eq!(pc.of("p/drive_c/Program Files/miHoYo Launcher/games/Quest/quest.exe", NOTHING), Err(Unfit::Store));
+        // What a program the player added to Steam installed isn't Steam's, but isn't copied either.
+        let pc = Pc::new(&["lib/steamapps/compatdata/7/pfx/drive_c/Quest/quest.exe"]);
+        assert_eq!(pc.of("lib/steamapps/compatdata/7/pfx/drive_c/Quest/quest.exe", NOTHING), Err(Unfit::Prefix));
+    }
+
+    /// A Windows drive that is a link has another name where it leads, and a game may lead out of it.
+    #[test]
+    fn behind_a_link_the_rules_of_a_prefix_hold() {
+        let pc = Pc::new(&[
+            "big/wine/users/me/Desktop/Quest/quest.exe",
+            "big/wine/ProgramData/Quest/quest.exe",
+            "big/wine/Program Files/Quest/quest.exe",
+            "ssd/Quest/quest.exe",
+            "q/drive_c/Program Files (x86)/Battle.net/x",
+            "real/drive_c/Quest/quest.exe",
+        ]);
+        std::fs::create_dir_all(pc.at("p")).unwrap();
+        symlink(pc.at("big/wine"), pc.at("p/drive_c")).unwrap();
+        symlink(pc.at("ssd/Quest"), pc.at("q/drive_c/Quest")).unwrap();
+        for way in ["users/me/Desktop/Quest", "ProgramData/Quest", "Program Files/Quest"] {
+            for known in [Known::Nothing, Known::Set(pc.at(&format!("p/drive_c/{way}")))] {
+                assert_eq!(pc.of(&format!("p/drive_c/{way}/quest.exe"), &known), Err(Unfit::Prefix), "{way}");
+            }
+        }
+        assert_eq!(pc.of("q/drive_c/Quest/quest.exe", NOTHING), Err(Unfit::Prefix));
+        // By the drive's letter, and into another prefix.
+        for p in ["p", "real"] {
+            std::fs::create_dir_all(pc.at(p).join("dosdevices")).unwrap();
+            symlink("../drive_c", pc.at(p).join("dosdevices/c:")).unwrap();
+        }
+        assert_eq!(pc.of("p/dosdevices/c:/users/me/Desktop/Quest/quest.exe", NOTHING), Err(Unfit::Prefix));
+        assert_eq!(pc.of("real/dosdevices/c:/Quest/quest.exe", NOTHING).as_deref(), Ok("real/drive_c/Quest"));
+        symlink(pc.at("real/drive_c/Quest"), pc.at("q/drive_c/Another")).unwrap();
+        assert_eq!(pc.of("q/drive_c/Another/quest.exe", NOTHING), Err(Unfit::Prefix));
+        // The prefix itself behind one is as any.
+        symlink(pc.at("real"), pc.at("linked")).unwrap();
+        assert_eq!(pc.of("linked/drive_c/Quest/quest.exe", NOTHING).as_deref(), Ok("real/drive_c/Quest"));
+    }
+
+    /// A prefix may be in a folder that doesn't show, on another drive too, but not in another person's.
+    #[test]
+    fn another_persons_hidden_folders_are_refused() {
+        let pc = Pc::new(&[]);
+        let hidden = |p: &str| pc.around.hidden_at_anothers(Path::new(p));
+        assert!(hidden("/home/other-person/.wine/drive_c/Quest"));
+        assert!(!hidden("/mnt/ssd/.prefixes/q/drive_c/Quest"));
+        assert!(!pc.around.hidden_at_anothers(&pc.at(".wine/drive_c/Quest")));
+        // (The test's folder is on no drive that begins there.)
+        let there = Pc::new(&["../../ssd/.prefixes/q/drive_c/Quest/quest.exe"]);
+        assert!(there.of("../../ssd/.prefixes/q/drive_c/Quest/quest.exe", NOTHING).is_ok());
+    }
+
+    /// `Quest` and `Quest Settings` are one game; `Quest` and `Quest 2` aren't.
+    #[test]
+    fn a_games_own_tool_is_no_other_game() {
+        for (other, ok) in
+            [("Quest Settings", true), ("Quest Config Tool", true), ("Quest 2", false), ("Settings", false)]
+        {
+            for quest in ["p/drive_c/Program Files/Quest/quest.exe", "Games/Quest/quest.exe"] {
+                let mut pc = Pc::new(&[quest]);
+                pc.other(other, quest.replace("quest.exe", "other.exe").as_str(), false);
+                let got = pc.of(quest, NOTHING);
+                assert_eq!(got.err(), (!ok).then_some(Unfit::Shared), "{other}");
+            }
+        }
     }
 
     #[test]
