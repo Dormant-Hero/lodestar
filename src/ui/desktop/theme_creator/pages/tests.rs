@@ -136,9 +136,12 @@ fn a_variant_cant_take_the_name_of_another() {
 
 #[test]
 fn a_new_variant_leaves_one_that_cant_be_read_alone() {
-    let file =
-        ThemeFile::deserialize_table(&toml::from_str("[variants]\nVariant = 3").expect("TOML")).expect("a theme");
-    assert_eq!(free_name("Variant", |k| has_variant(&file, k)), "Variant2");
+    let mut page = Frames::new(Page::Choices);
+    let text = TWO_VARIANTS.replace("Grid = 3", "Variant = 3");
+    page.d.doc = Some(Doc::new("t".into(), "/nonexistent/pages".into(), &text).expect("a theme"));
+    page.click("＋ New variant");
+    assert_eq!(page.d.layer, variant("Variant2"));
+    assert!(page.d.doc.as_ref().expect("a theme").text().expect("saves").contains("Variant = 3"));
 }
 
 #[test]
@@ -231,6 +234,18 @@ fn changes_go_to_the_right_one_of_two_renamed_at_once() {
 }
 
 #[test]
+fn a_variant_that_is_another_one_renamed_is_not_the_changed_one() {
+    let mut page = Frames::new(Page::Choices);
+    page.d.layer = variant("Big");
+    page.edit_file(|text| {
+        let text = text.replace("variants.Wheel", "variants.Round").replace("variants.Big", "variants.Wheel");
+        text.replace("opacity = 0.5", "opacity = 0.3")
+    });
+    assert_eq!(page.variants(), [("Round", 0.25), ("Wheel", 0.3)]);
+    assert_eq!(page.d.layer, Layer::Base);
+}
+
+#[test]
 fn undo_and_redo_lead_back_to_where_changes_went() {
     let mut page = Frames::new(Page::Choices);
     page.d.layer = variant("Big");
@@ -290,9 +305,11 @@ fn a_new_font_cant_take_the_name_of_another() {
         set_font(&mut f.fonts, "title", Some("fonts/title.ttf".into()));
         set_font(&mut f.fonts, "very_light", Some("fonts/light.ttf".into()));
     });
+    let odd = ThemeFile::deserialize_table(&toml::from_str("[fonts]\nodd = 3").expect("TOML")).expect("a theme");
+    page.d.doc.as_mut().expect("a theme").file.fonts.unread = odd.fonts.unread;
     let before = fonts(&page);
     let mut typed = "another name, like “medium”";
-    for (name, taken) in [("Title", "title"), ("BOLD", "bold"), (" Very light ", "very_light")] {
+    for (name, taken) in [("Title", "title"), ("BOLD", "bold"), (" Very light ", "very_light"), ("Odd", "odd")] {
         page.type_name(typed, name);
         page.click("＋ Add a font name");
         assert_eq!(fonts(&page), before, "{name}");
