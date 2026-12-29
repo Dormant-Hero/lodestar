@@ -662,6 +662,11 @@ impl AppState {
             if at > now || put_off || !here || self.sharing.exchanges.has(pc.id, a.here) {
                 continue;
             }
+            // (As above, but in a Lodestar of its own: that is no try.)
+            if crate::saves::turn::a_game_plays(&self.paths.data_dir.join("save-backups")) {
+                w.tried.insert(a.news.theirs, (tries, now + TRIES[0]));
+                continue;
+            }
             let wait = TRIES.get(tries).copied().unwrap_or(Duration::from_secs(APART as u64));
             w.tried.insert(a.news.theirs, (tries + 1, now + wait));
             self.sharing.exchanges.add(Todo::Get(Pair {

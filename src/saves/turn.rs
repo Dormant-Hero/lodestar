@@ -52,6 +52,11 @@ fn take(dir: &Path, name: &str, how: libc::c_int) -> Option<Turn> {
     (!held).then_some(Turn(None))
 }
 
+/// Such a game runs, also one that went ahead (or a restore is under way).
+pub fn a_game_plays(dir: &Path) -> bool {
+    [TURN, FILES].iter().any(|name| take(dir, name, libc::LOCK_EX).is_none())
+}
+
 /// How often a start went ahead so far: the length of the file, as that stays.
 fn ahead(dir: &Path) -> u64 {
     std::fs::metadata(dir.join(FILES)).map_or(0, |m| m.len())

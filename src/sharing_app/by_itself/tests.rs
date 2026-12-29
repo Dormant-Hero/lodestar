@@ -130,6 +130,30 @@ fn with_always_the_saves_come_without_a_click_once_nothing_is_played() {
     assert_eq!(t.desk.backups_of(quest).iter().filter(|b| b.may_go).count(), 1, "what was there is kept");
 }
 
+/// The same while a game runs that was started from a desktop shortcut, however long.
+#[test]
+fn saves_that_come_by_themselves_wait_for_a_game_from_a_shortcut() {
+    let mut t = Two::new(GAMES, GAMES);
+    t.by_itself();
+    let from = pc(&t.lap).id;
+    t.lap.take_from(from, true);
+    save(&t.desk, "quest", "slot.sav", "one");
+    let dir = t.lap.paths.data_dir.join("save-backups");
+    let game = crate::saves::turn::playing(&dir, Duration::ZERO, || {}).unwrap();
+    t.played(QUEST);
+    assert!(t.until(|t| !news(&t.lap).is_empty()));
+    t.for_a_while(TRIES[0] * 2);
+    assert_eq!(read(&t.lap, "quest", "slot.sav"), None);
+    assert!(notices(&t.lap).is_empty(), "nothing went wrong");
+    assert!(with(&t.lap).unwrap().tried.values().all(|(tries, _)| *tries == 0), "it is no try");
+    drop(game);
+    let game = crate::saves::turn::going_ahead(&dir).unwrap();
+    assert!(crate::saves::turn::a_game_plays(&dir));
+    drop(game);
+    assert!(t.until(|t| read(&t.lap, "quest", "slot.sav").as_deref() == Some("one")));
+    t.settle();
+}
+
 /// "Always" is no answer for when both PCs were played on.
 #[test]
 fn both_played_it_asks_once_and_replaces_nothing() {
