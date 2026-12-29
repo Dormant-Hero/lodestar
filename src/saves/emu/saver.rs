@@ -1,7 +1,10 @@
 //! What Lodestar knows of one emulator's saves. Each emulator has a file of its own beside this one, with a
 //! [`Saver`] in it and a line in [`ALL`]. One that isn't here is said not to be known yet: nothing is guessed.
 
-use super::{Saves, Unplaced, dolphin, duckstation, melonds, mgba, pcsx2, ppsspp, retroarch};
+use super::{
+    Saves, Unplaced, ares, dolphin, duckstation, flycast, mame, mednafen, melonds, mesen, mgba, n64, pcsx2, ppsspp,
+    retroarch, snes9x, supermodel,
+};
 use crate::emulation::detect::{Emulator, Profile};
 use crate::emulation::registry::{self, BuildOpts, Registry};
 use crate::model::{EmuRef, Game, GameAction};
@@ -25,8 +28,25 @@ pub struct Saver {
 /// What launch options move an emulator's folders with.
 const HOMES: &[&str] = &["HOME=", "XDG_CONFIG_HOME=", "XDG_DATA_HOME=", "DOLPHIN_EMU_USERPATH="];
 
-const ALL: &[Saver] =
-    &[retroarch::SAVER, pcsx2::SAVER, ppsspp::SAVER, melonds::SAVER, mgba::SAVER, dolphin::SAVER, duckstation::SAVER];
+const ALL: &[Saver] = &[
+    retroarch::SAVER,
+    pcsx2::SAVER,
+    ppsspp::SAVER,
+    melonds::SAVER,
+    mgba::SAVER,
+    dolphin::SAVER,
+    duckstation::SAVER,
+    snes9x::SAVER,
+    mesen::SAVER,
+    mednafen::SAVER,
+    ares::SAVER,
+    supermodel::SAVER,
+    flycast::SAVER,
+    mame::SAVER,
+    n64::MUPEN_SAVER,
+    n64::RMG_SAVER,
+    n64::GOPHER_SAVER,
+];
 
 /// The emulator with this id.
 pub fn of(id: &str) -> Option<Saver> {

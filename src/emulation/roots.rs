@@ -32,6 +32,10 @@
 use super::detect::{Emulator, InstallKind};
 use std::path::{Path, PathBuf};
 
+// (Used by the save backups of emulators with a folder per title, which come next.)
+#[allow(dead_code)]
+pub mod saves;
+
 /// How an install's folders were worked out (shown in the report and the BIOS panel).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Where {

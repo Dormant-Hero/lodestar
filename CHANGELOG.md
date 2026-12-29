@@ -27,6 +27,11 @@
 - **GameCube games played in Dolphin** are backed up and restored too, each with its own save files.
 - **So are PlayStation games played in DuckStation**, when each game has a memory card of its own, as DuckStation sets it up.
 - **Memory cards that several games share in DuckStation or Dolphin** are backed up as one, like PCSX2's, and restored whole.
+- **Ten more emulators (experimental): Snes9x, Mesen, Mednafen, ares, Mupen64Plus, RMG, gopher64, Flycast, Supermodel and
+  MAME.** Lodestar finds the saves where each emulator's settings put them. This has only been tried with made-up games so
+  far, so it still needs testing with real ones.
+- Where Lodestar can't be sure which saves are a game's, it says so and backs up nothing for it by itself. You can add the
+  save folder yourself. This is so for Dreamcast games kept as .chd files, for example.
 
 ### Fixes
 - A damaged Switch game file could close Lodestar while it looked for games. It is passed over now.
