@@ -288,8 +288,8 @@ pub struct Offered {
     pub offers: Vec<super::aim::Offer>,
     /// The saves in two places.
     pub two: Vec<super::aim::Two>,
-    /// The users of its emulator whose saves it changes.
-    pub users: Vec<String>,
+    /// Of its emulator: the users whose saves it changes, and saves with another file name here.
+    pub said: Vec<String>,
 }
 
 /// A game's save folders as the dialog shows them.
@@ -873,13 +873,18 @@ fn do_job(
                 let (game, aim) = with_offers(game.clone(), &env, m, &idx);
                 let super::aim::Aim { roots, left, offers, two, places } = aim;
                 found.offers = offers;
-                found.count = newer_beside(&game, &env, m, &backup);
+                let twins = match (&places.emu, &roots) {
+                    (Some(e), Ok(at)) => super::emu::twins::of(e, &backup, &idx, at, &left, &game.off),
+                    _ => Default::default(),
+                };
+                found.count = newer_beside(&game, &env, m, &backup, &twins.away);
                 if let Ok(roots) = roots {
                     found.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
                     if !idx.whole.is_empty() {
                         found.emulated.push(WHOLE_FOLDER.into());
                     }
                     found.emulated.extend(users_said(&places, &idx, &roots, &game.off));
+                    found.emulated.extend(twins.said);
                     found.emulated.extend(shared_note(&game, idx, roots, &left));
                     found.two = two;
                     found.left = left.into_iter().map(|l| (l.at, l.why)).collect();
@@ -893,12 +898,15 @@ fn do_job(
             let of = |(g, b): (GameInfo, PathBuf)| {
                 let idx = archive::read_index(&b).ok()?;
                 let (g, aim) = with_offers(g, &env, m, &idx);
-                let (two, users) = match &aim.roots {
+                let (two, mut said) = match &aim.roots {
                     Ok(roots) => (aim.two, users_said(&aim.places, &idx, roots, &g.off)),
                     Err(_) => Default::default(),
                 };
-                let offered = Offered { id: g.id, backup: b, offers: aim.offers, two, users };
-                (!offered.offers.is_empty() || !offered.two.is_empty() || !offered.users.is_empty()).then_some(offered)
+                if let (Some(e), Ok(at)) = (&aim.places.emu, &aim.roots) {
+                    said.extend(super::emu::twins::of(e, &b, &idx, at, &aim.left, &g.off).said);
+                }
+                let offered = Offered { id: g.id, backup: b, offers: aim.offers, two, said };
+                (!offered.offers.is_empty() || !offered.two.is_empty() || !offered.said.is_empty()).then_some(offered)
             };
             let asked = games.iter().map(|g| g.id).zip(backups.iter().cloned()).collect();
             send(Done::Offers { asked, found: games.into_iter().zip(backups).filter_map(of).collect() });
@@ -1144,6 +1152,12 @@ impl Restoring<'_> {
             (None, Some(saves), Some(guard), Ok(at)) => whole_folders(saves, guard, &skip, at, index, &env.home),
             _ => Ok(None),
         };
+        // A save that is here under another name too, which the emulator might go on using.
+        let twins = match (&places.emu, &now_at) {
+            (Some(saves), Ok(at)) => super::emu::twins::of(saves, backup, index, at, &left, &skip),
+            _ => Default::default(),
+        };
+        let together = together.map(|t| with_twins(t, &twins.away));
         let (rest, as_seen) = match together {
             Ok(v) => v.map(|t| (t.rest, t.as_seen)).unzip(),
             Err(why) => return (Err(why), false),
@@ -1240,6 +1254,7 @@ impl Restoring<'_> {
             r.from_other_pc = came().filter(|p| std::fs::symlink_metadata(p).is_ok()).count();
             r.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
             r.emulated.extend(now_at.ok().and_then(|at| shared_note(game, index.clone(), at, &left)));
+            r.unsure = twins.unsure;
         }
         (result, start_first)
     }
@@ -1250,6 +1265,17 @@ struct Together {
     rest: restore::Rest,
     /// Nothing is in them yet but what was there and what comes.
     as_seen: Box<dyn Fn() -> bool>,
+}
+
+/// … and the files `away` go.
+fn with_twins(together: Option<Together>, away: &[PathBuf]) -> Option<Together> {
+    if away.is_empty() {
+        return together;
+    }
+    let none = || Together { rest: Default::default(), as_seen: Box::new(|| true) };
+    let mut t = together.unwrap_or_else(none);
+    t.rest.files.extend(away.iter().cloned());
+    Some(t)
 }
 
 /// … for the memory card `card`, a folder, which becomes the one in the backup `index`. None: one of them is a file.
@@ -1640,8 +1666,8 @@ fn with_offers(mut g: GameInfo, env: &Env, m: Option<&Manifest>, idx: &archive::
     (g, aim)
 }
 
-/// The saves here that are newer than every file of `backup`, and not in it.
-fn newer_beside(g: &GameInfo, env: &Env, m: Option<&Manifest>, backup: &Path) -> usize {
+/// The saves here that are newer than every file of `backup`, and not in it. But for those that go `away` with it.
+fn newer_beside(g: &GameInfo, env: &Env, m: Option<&Manifest>, backup: &Path, away: &[PathBuf]) -> usize {
     let Ok(idx) = archive::read_index(backup) else { return 0 };
     let l = find::locate(g, env, m);
     let (idx, windows) = (where_now(idx, &l, g, env, m).0, g.ignores_case(l.prefix.is_some()));
@@ -1649,7 +1675,7 @@ fn newer_beside(g: &GameInfo, env: &Env, m: Option<&Manifest>, backup: &Path) ->
     let its: HashSet<PathBuf> = idx.files.iter().filter_map(|f| file_now(&idx, f, windows)).collect();
     let time = |p: &Path| std::fs::symlink_metadata(p).map_or(0, |m| std::os::unix::fs::MetadataExt::mtime(&m));
     let here = l.found.roots.iter().flat_map(|(root, files)| files.iter().map(move |f| root.join(f)));
-    here.filter(|p| !its.contains(p) && time(p) > newest).count()
+    here.filter(|p| !its.contains(p) && !away.contains(p) && time(p) > newest).count()
 }
 
 /// A backup's list with its folders where a restore would put them now (the game may run in another

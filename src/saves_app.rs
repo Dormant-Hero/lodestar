@@ -1855,7 +1855,7 @@ impl AppState {
                     backup: b.clone(),
                     offers: vec![offer.clone()],
                     two: vec![],
-                    users: vec![],
+                    said: vec![],
                 })
                 .collect(),
         );
@@ -1887,11 +1887,11 @@ impl AppState {
     /// The same for several games.
     fn offers_notes(&self) -> Option<String> {
         let found = self.saves.offers.as_ref()?.found.as_ref()?;
-        let line = |Offered { id, offers, two, users, .. }: &Offered| {
+        let line = |Offered { id, offers, two, said, .. }: &Offered| {
             let name = self.saves_game(*id)?.display_name();
             let home = &self.paths.home;
             let both =
-                offers_line(offers, home).into_iter().chain(two_line(two, false, home)).chain(users.iter().cloned());
+                offers_line(offers, home).into_iter().chain(two_line(two, false, home)).chain(said.iter().cloned());
             Some(both.map(|l| format!("{name}: {l}")).collect::<Vec<_>>())
         };
         let lines: Vec<String> = found.iter().filter_map(line).flatten().collect();
@@ -2277,7 +2277,8 @@ impl AppState {
                     Ok(r) if r.same => {
                         let left = left_folders_note(&r, &self.paths.home);
                         let two = two_line(&r.two, true, &self.paths.home);
-                        Went::Same { notes: left.unwrap_or_default(), two: two.unwrap_or_default(), settings }
+                        let more: Vec<String> = r.unsure.into_iter().chain(two).collect();
+                        Went::Same { notes: left.unwrap_or_default(), two: more.join(" "), settings }
                     }
                     // (For one game, its question said the rest.)
                     Ok(r) => {
@@ -2286,7 +2287,7 @@ impl AppState {
                         let mut told = vec![notes_told(&r, &self.paths.home)];
                         told.retain(|n| !n.is_empty());
                         for all in [&mut notes, &mut told] {
-                            all.extend(r.emulated.iter().cloned());
+                            all.extend(r.unsure.iter().chain(&r.emulated).cloned());
                         }
                         Went::Restored { notes: notes.join(" "), told: told.join(" "), settings }
                     }
@@ -2326,8 +2327,9 @@ impl AppState {
                             t = format!("Nothing to restore. {}", crate::saves::SETTINGS_BACKUP);
                         }
                         let two = two_line(&r.two, true, &self.paths.home);
+                        let unsure = r.unsure.iter().cloned();
                         for note in
-                            two.into_iter().chain(left).chain(left_alone_note(r)).chain(self.saves.fuller.take())
+                            unsure.chain(two).chain(left).chain(left_alone_note(r)).chain(self.saves.fuller.take())
                         {
                             t.push(' ');
                             t.push_str(&note);
@@ -2336,6 +2338,7 @@ impl AppState {
                     }
                     Ok(r) => {
                         let mut t = restored_line(&name, settings);
+                        r.unsure.iter().for_each(|u| t.push_str(&format!(" {u}")));
                         if r.undo.is_some() {
                             let added = if r.whole { "" } else { " (files this restore added stay)" };
                             t.push_str(&format!(

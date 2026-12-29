@@ -1225,7 +1225,7 @@ fn a_save_that_goes_to_another_user_is_said() {
         game.off.extend_from_slice(off);
         let got = job(&h, Job::Offers { games: vec![game], backups: vec![b.clone()] });
         let found = got.into_iter().find_map(|d| if let Done::Offers { found, .. } = d { Some(found) } else { None });
-        found.unwrap().into_iter().flat_map(|o| o.users).collect::<Vec<_>>()
+        found.unwrap().into_iter().flat_map(|o| o.said).collect::<Vec<_>>()
     };
     assert_eq!(several(&[]), said);
     assert!(several(&[user.join("savedata/TEST12345")]).is_empty(), "left out");
@@ -1268,4 +1268,128 @@ fn a_save_two_copies_of_a_game_share_is_said() {
     h.alike = Alike::of(&games).others(&h.game).iter().map(|g| (**g).clone()).collect();
     let save = write(&h.home.join(".config/ppsspp/PSP/SAVEDATA/TEST12345DATA00/a"), b"save");
     assert!(h.emu().shared_note(&[save]).unwrap().contains("Quest (translated)"));
+}
+
+/// A GameCube game in Dolphin; its folder for saves.
+fn in_dolphin() -> (Home, PathBuf) {
+    use crate::emulation::detect::InstallKind;
+    let mut h = home("nintendo_gamecube", "gc/Quest.iso", &[]);
+    h.install("dolphin", "Dolphin", InstallKind::Binary { path: h.home.join("bin/dolphin-emu") });
+    h.game.emu.as_mut().unwrap().serial = Some("GTSE01".into());
+    h.game.source_id = "quest".into();
+    let dir = h.home.join(".local/share/dolphin-emu/GC/USA/Card A");
+    (h, dir)
+}
+
+/// A save called `name` inside, with `text` in it.
+fn gci(name: &str, text: &str) -> Vec<u8> {
+    let mut head = [0u8; 0x40];
+    head[..6].copy_from_slice(b"GTSE01");
+    head[8..8 + name.len()].copy_from_slice(name.as_bytes());
+    // (What comes after the name's end doesn't count.)
+    head[0x27] = text.len() as u8;
+    [&head[..], text.as_bytes()].concat()
+}
+
+fn asked(h: &Home, backup: PathBuf) -> Beside {
+    let got = job(h, Job::Newer { game: h.info(), backup });
+    got.into_iter().find_map(|d| if let Done::Newer { found, .. } = d { Some(found) } else { None }).expect("an answer")
+}
+
+#[test]
+fn a_gamecube_save_isnt_left_in_two_files() {
+    let (h, dir) = in_dolphin();
+    let (then, now, other) = (dir.join("Finished.gci"), dir.join("01-GTSE-data.gci"), dir.join("01-GTSE-more.gci"));
+    write(&then, &gci("data", "then"));
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let b = newest(&h).path;
+    assert_eq!(asked(&h, b.clone()).emulated, Vec::<String>::new());
+    // The game made it anew, under the name Dolphin gives it.
+    fs::remove_file(&then).unwrap();
+    write(&now, &gci("data", "now!!"));
+    write(&other, &gci("more", "more"));
+    for f in [&now, &other] {
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        fs::File::options().write(true).open(f).unwrap().set_modified(later).unwrap();
+    }
+    let q = asked(&h, b.clone());
+    assert!(q.emulated.len() == 1 && q.emulated[0].contains("“01-GTSE-data.gci”"), "{:?}", q.emulated);
+    assert_eq!(q.count, 1, "the other save stays, and is said");
+    // Also when the newest backups of several games go back.
+    let got = job(&h, Job::Offers { games: vec![h.info()], backups: vec![b.clone()] });
+    let found = got.into_iter().find_map(|d| if let Done::Offers { found, .. } = d { Some(found) } else { None });
+    assert_eq!(found.unwrap().remove(0).said, q.emulated);
+    let r = restore_now(&h, b.clone()).unwrap();
+    assert_eq!((r.put_away, r.whole, r.unsure), (1, false, vec![]));
+    assert_eq!(fs::read(&then).unwrap(), gci("data", "then"));
+    assert!(!now.exists() && other.exists());
+    // And back again.
+    restore_now(&h, r.undo.unwrap()).unwrap();
+    assert_eq!(fs::read(&now).unwrap(), gci("data", "now!!"));
+    assert!(!then.exists() && other.exists());
+}
+
+#[test]
+fn a_gamecube_save_left_out_stays_in_its_file() {
+    let (mut h, dir) = in_dolphin();
+    let (then, now) = (dir.join("Finished.gci"), dir.join("01-GTSE-data.gci"));
+    // Both in the backup: both come back.
+    write(&then, &gci("data", "then"));
+    write(&now, &gci("data", "then too"));
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let both = newest(&h).path;
+    write(&then, &gci("data", "since"));
+    assert_eq!(restore_now(&h, both).unwrap().put_away, 0);
+    assert_eq!((fs::read(&then).unwrap(), fs::read(&now).unwrap()), (gci("data", "then"), gci("data", "then too")));
+    // The player left out the one that is here.
+    fs::remove_file(&now).unwrap();
+    write(&then, &gci("data", "alone"));
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let one = newest(&h).path;
+    write(&now, &gci("data", "mine"));
+    h.off = vec![now.clone()];
+    write(&then, &gci("data", "since"));
+    let r = restore_now(&h, one.clone()).unwrap();
+    assert_eq!(r.put_away, 0);
+    assert!(r.unsure.len() == 1 && r.unsure[0].starts_with("“01-GTSE-data.gci” holds a save"), "{:?}", r.unsure);
+    assert_eq!(asked(&h, one.clone()).emulated, r.unsure);
+    assert_eq!(fs::read(&now).unwrap(), gci("data", "mine"));
+    // … or the one in the backup: nothing comes for the one here.
+    h.off = vec![then];
+    let _ = restore_now(&h, one);
+    assert_eq!(fs::read(&now).unwrap(), gci("data", "mine"));
+}
+
+#[test]
+fn a_playstation_card_of_another_name_is_said() {
+    use crate::emulation::detect::InstallKind;
+    use crate::saves::emu::ps1card::tests::card;
+    let mut h = home("sony_playstation", "psx/Quest (USA).chd", &[]);
+    h.install("duckstation", "DuckStation", InstallKind::Binary { path: h.home.join("bin/duckstation-qt") });
+    h.game.emu.as_mut().unwrap().serial = Some("SLUS-12345".into());
+    h.game.source_id = "quest".into();
+    let dir = h.home.join(".local/share/duckstation/memcards");
+    let (then, now) = (dir.join("Quest (USA)_1.mcd"), dir.join("My Quest_1.mcd"));
+    write(&then, &card(&["BASLUS-12345QUEST"]));
+    // (Another game's.)
+    write(&dir.join("Racer_1.mcd"), &card(&["BASLUS-54321RACER"]));
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let b = newest(&h).path;
+    assert_eq!(asked(&h, b.clone()).emulated, Vec::<String>::new());
+    fs::remove_file(&then).unwrap();
+    write(&now, &card(&["BASLUS-12345QUEST", "BASLUS-12345QUEST2"]));
+    let said = asked(&h, b.clone()).emulated;
+    assert!(said.len() == 1 && said[0].contains("“Quest (USA)_1.mcd”, and there is also “My Quest_1.mcd”"), "{said:?}");
+    let r = restore_now(&h, b.clone()).unwrap();
+    assert_eq!((r.put_away, then.exists()), (0, true));
+    assert_eq!(r.unsure, said, "the result says so too");
+    // The restored one may be the newer one by its time.
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    fs::File::options().write(true).open(&now).unwrap().set_modified(old).unwrap();
+    assert_eq!(asked(&h, b.clone()).emulated, said);
+    let r = restore_now(&h, b.clone()).unwrap();
+    assert!(r.same && r.unsure == said, "{r:?}");
+    h.off = vec![now.clone()];
+    assert_eq!(asked(&h, b).emulated, Vec::<String>::new(), "an older one the player left out");
+    assert_eq!(fs::read(&now).unwrap(), card(&["BASLUS-12345QUEST", "BASLUS-12345QUEST2"]), "the one here stays");
 }
