@@ -33,6 +33,16 @@ pub const FORMAT: Format = Format {
     is_system: |_| false,
 };
 
+/// The name of the save a frame of the list is about.
+fn name(frame: &[u8]) -> &[u8] {
+    frame[10..31].split(|b| *b == 0).next().unwrap_or_default()
+}
+
+/// … as [`Save::folder`] has it.
+fn shown(name: &[u8]) -> String {
+    String::from_utf8_lossy(name).into_owned()
+}
+
 /// The card `b`, its saves by name ("BASLUS-12345QUEST").
 fn read(b: &[u8]) -> Card {
     if b.len() as u64 != SIZE {
@@ -46,8 +56,6 @@ fn read(b: &[u8]) -> Card {
     }
     let entry = |i: usize| &b[i * FRAME..(i + 1) * FRAME];
     let save = |i: usize| {
-        let f = entry(i);
-        let name = f[10..31].split(|b| *b == 0).next().unwrap_or_default();
         // (The card has no dates: what is in its blocks tells one version from another.)
         let (mut sum, mut at, mut size) = (Sha256::new(), i, 0);
         while (1..=BLOCKS).contains(&at) && size < BLOCKS {
@@ -56,10 +64,7 @@ fn read(b: &[u8]) -> Card {
             at = usize::from(u16::from_le_bytes([entry(at)[8], entry(at)[9]])) + 1;
         }
         let version = sum.finalize()[..8].try_into().unwrap_or_default();
-        Save {
-            folder: String::from_utf8_lossy(name).into_owned(),
-            files: vec![("data".into(), (size * BLOCK) as u32, version)],
-        }
+        Save { folder: shown(name(entry(i))), files: vec![("data".into(), (size * BLOCK) as u32, version)] }
     };
     let mut saves: Vec<Save> = (1..=BLOCKS).filter(|i| entry(*i)[..4] == [FIRST, 0, 0, 0]).map(save).collect();
     saves.sort_by(|a, b| a.folder.cmp(&b.folder));
@@ -74,6 +79,18 @@ pub fn saves(path: &Path) -> Option<Vec<String>> {
         Card::Not => None,
     }
 }
+
+/// How one game goes back on a card.
+pub const ALONE: super::card::alone::Alone = super::card::alone::Alone {
+    put: put::put,
+    check: proof::check,
+    is_there: proof::is_there,
+    delete_in: "DuckStation (Tools, Memory Card Editor)",
+    folders: false,
+};
+
+pub mod proof;
+pub mod put;
 
 #[cfg(test)]
 pub(crate) mod tests;
