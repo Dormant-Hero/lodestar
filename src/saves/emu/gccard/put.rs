@@ -167,7 +167,7 @@ pub fn put(here: Vec<u8>, backup: Vec<u8>, named: &[String]) -> Result<Vec<u8>, 
     let from = Image::open(backup).ok_or(No::Backup)?;
     let mut card = Image::open(here).ok_or(No::Card)?;
     if from.head()[ENCODING] != card.head()[ENCODING] {
-        return Err(No::Kept);
+        return Err(No::Writing);
     }
     let same_card = from.head()[CARD] == card.head()[CARD];
     let mut going = vec![];

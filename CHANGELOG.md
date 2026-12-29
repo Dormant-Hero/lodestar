@@ -18,8 +18,8 @@
   DuckStation and Dolphin.
   - When Lodestar isn't sure of a card, such as a damaged one, it changes nothing and says why. The whole card can still
     be restored.
-  - A few GameCube games' saves only work on the card they were made on. If that card was formatted since, only the whole
-    card can go back.
+  - A few GameCube games' saves only work on the card they were made on. If the card there now is another one, or was
+    formatted since, only the whole card can go back.
 
 ## 0.18.30 — 29 December 2026
 

@@ -41,8 +41,10 @@ pub enum No {
     Backup,
     /// Something was being written on the card here when it stopped (`true`), or on the backup's.
     CutOff(bool),
-    /// A game takes such a save only on the card it was made on, and the one here isn't that any more.
+    /// A game takes such a save only on the card it was made on, and the one here is another, or was formatted since.
     Tied,
+    /// Names on one of the two cards are in Japanese writing, and on the other they aren't.
+    Writing,
     /// The game keeps its saves in a way that isn't known to go back alone.
     Kept,
 }
@@ -71,9 +73,13 @@ impl No {
             No::CutOff(false) => "Something was being saved on the card when this backup was made, so one game alone \
                                   can't be taken from it safely. Choose another backup, or restore the whole card."
                 .into(),
-            No::Tied => {
-                "This game's saves only work on the card they were made on, and the card here was formatted since \
-                         then. The whole card can still be restored."
+            No::Tied => "This game's saves only work on the card they were made on. The card here is another one, or \
+                         was formatted since. The whole card can still be restored."
+                .into(),
+            No::Writing => {
+                "One of the two cards, the one here or the one in the backup, is for Japanese games and the \
+                            other isn't, so one game alone can't go from one to the other. The whole card can still \
+                            be restored."
                     .into()
             }
             No::Kept => "This game's saves are kept in a way Lodestar can't put back alone. The whole card can still \

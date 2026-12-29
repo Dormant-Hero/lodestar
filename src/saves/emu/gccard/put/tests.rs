@@ -284,7 +284,7 @@ fn a_card_that_doesnt_add_up_is_left_alone() {
     }
     assert_eq!(put(good.clone(), good.clone(), &names(&["GAAE01 none"])), Err(No::Backup));
     // Names on it are written in another way.
-    assert_eq!(put(good.clone(), head(0x24, 1), &names(&[QUEST])), Err(No::Kept));
+    assert_eq!(put(good.clone(), head(0x24, 1), &names(&[QUEST])), Err(No::Writing));
 }
 
 /// Two saves that can't be told apart by the name the player is shown.
