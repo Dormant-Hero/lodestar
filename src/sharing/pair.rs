@@ -106,6 +106,11 @@ impl From<wire::Error> for Error {
 /// `name` as another PC sent it, fit to be shown: one short line without characters that show as
 /// nothing or turn the text around. None when nothing is left.
 pub fn clean_name(name: &str) -> Option<String> {
+    clean_text(name, NAME)
+}
+
+/// … at most `most` characters of it.
+pub fn clean_text(name: &str, most: usize) -> Option<String> {
     let odd = |c: char| {
         c.is_control()
             || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
@@ -114,7 +119,7 @@ pub fn clean_name(name: &str) -> Option<String> {
     };
     let shown: String = name.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !odd(*c)).collect();
     let words = shown.split_whitespace().collect::<Vec<_>>().join(" ");
-    let short: String = words.chars().take(NAME).collect();
+    let short: String = words.chars().take(most).collect();
     let short = short.trim_end();
     (!short.is_empty()).then(|| short.to_string())
 }

@@ -929,6 +929,9 @@ impl AppState {
                 let _ = reply.send(Err(no));
             }
             // (No game is given yet, and so none is asked for: the page for it comes next.)
+            Asked::Installed { reply } => {
+                let _ = reply.send(Err(No::Off));
+            }
             Asked::Files { reply, .. } => {
                 let _ = reply.send(Err(No::Off));
             }

@@ -104,7 +104,7 @@ impl There {
 
 impl Source for There {
     fn files(&self) -> Result<Listed, End> {
-        self.wait(&self.asker.game_files(self.game))
+        self.wait(&self.asker.files_to_copy(self.game))
     }
 
     fn piece(&self, list: &str, w: Want) -> Result<Option<Vec<u8>>, End> {

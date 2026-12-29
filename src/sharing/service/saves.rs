@@ -6,7 +6,7 @@
 //! then, so that a PC that is gone is told from a busy one.
 
 use super::super::copy::give::{Given, Reader};
-use super::super::games::Told;
+use super::super::games::{Shown, Told};
 use super::super::link::Link;
 use super::super::wire;
 use super::links::{Answer, HELLO, Request};
@@ -69,6 +69,8 @@ pub enum Asked {
     News { games: Vec<(GameId, String)>, reply: Sender<Result<(), No>> },
     /// Whether `game`'s saves are others than the `known`: which.
     Newer { game: GameId, known: Option<String>, reply: Sender<Result<Option<State>, No>> },
+    /// Which games are installed, to be copied there.
+    Installed { reply: Sender<Result<Vec<Shown>, No>> },
     /// The files of `game`, to be copied there.
     #[allow(dead_code)] // (Until the page for it is there: every PC is told no.)
     Files { game: GameId, reply: Sender<Result<Arc<Given>, No>> },
@@ -150,25 +152,14 @@ impl Asker {
 
     pub fn games(&self) -> Answered<Vec<Told>> {
         self.ask(|link| {
-            let mut all = vec![];
-            let mut long = 0;
-            loop {
-                send(link, &Request::Games { from: all.len() })?;
-                match answer_of(link, WAIT_MOST)? {
-                    Ok(Answer::Games { games, more }) => {
-                        let none = games.is_empty();
-                        long += serde_json::to_vec(&games).map_or(MOST_LIST, |v| v.len());
-                        if long > MOST_LIST {
-                            return Err(wire::Error::Unknown);
-                        }
-                        all.extend(games);
-                        if !more || none || all.len() > MOST_GAMES {
-                            return Ok(Ok(all));
-                        }
-                    }
-                    other => return refusal(other),
-                }
-            }
+            whole(
+                link,
+                |from| Request::Games { from },
+                |a| match a {
+                    Answer::Games { games, more } => Ok((games, more)),
+                    other => Err(Box::new(other)),
+                },
+            )
         })
     }
 
@@ -365,6 +356,8 @@ pub(super) struct Answering<'a> {
     pub from: PublicKey,
     /// The games, while they are being told in pieces.
     pub told: Vec<Told>,
+    /// … those that may be copied, likewise.
+    pub shown: Vec<Shown>,
     /// The last games it asked for the files of, to copy them, with the name of each list.
     pub lists: Vec<(String, Reader)>,
 }
@@ -403,7 +396,8 @@ impl Answering<'_> {
                 if from == 0 {
                     self.told = self.app(link, |reply| Asked::Games { reply })?.unwrap_or_default();
                 }
-                self.piece(from)
+                let (games, more) = some(&self.told, from);
+                Answer::Games { games, more }
             }
             Request::Saves { game, known } => {
                 match self.app(link, |reply| Asked::Saves { game, known, reply })?.unwrap_or(Err(No::Failed)) {
@@ -430,25 +424,55 @@ impl Answering<'_> {
                     Err(no) => Answer::No(no),
                 }
             }
-            Request::Files { game } => self.files(link, game)?,
+            Request::Installed { from } => self.installed(link, from)?,
+            Request::Files { game, now } => self.files(link, game, now)?,
             Request::More { list, from } => self.more(&list, from),
             Request::Piece { list, file, from, size } => return self.piece_of(link, &list, file, from, size),
         };
         link.within(HELLO);
         wire::send(link, &answer)
     }
+}
 
-    /// The games from the one at `from` on, as many as go in one message.
-    fn piece(&self, from: usize) -> Answer {
-        let (mut games, mut size) = (vec![], 0);
-        for t in self.told.iter().skip(from) {
-            size += serde_json::to_vec(t).map_or(0, |v| v.len());
-            if size > LIST_PIECE && !games.is_empty() {
-                break;
-            }
-            games.push(t.clone());
+/// Those of `all` from the one at `from` on, as many as go in one message; and whether there are more.
+pub(super) fn some<T: Clone + serde::Serialize>(all: &[T], from: usize) -> (Vec<T>, bool) {
+    let (mut part, mut size) = (vec![], 0);
+    for t in all.iter().skip(from) {
+        size += serde_json::to_vec(t).map_or(0, |v| v.len());
+        if size > LIST_PIECE && !part.is_empty() {
+            break;
         }
-        Answer::Games { more: from + games.len() < self.told.len(), games }
+        part.push(t.clone());
+    }
+    let more = from.saturating_add(part.len()) < all.len();
+    (part, more)
+}
+
+/// A list of games, asked for piece by piece: `want` from a place on, and `read` what came.
+pub(super) fn whole<T: serde::Serialize>(
+    link: &mut Link,
+    want: impl Fn(usize) -> Request,
+    read: impl Fn(Answer) -> Result<(Vec<T>, bool), Box<Answer>>,
+) -> Result<Result<Vec<T>, Not>, wire::Error> {
+    let (mut all, mut long) = (vec![], 0);
+    loop {
+        send(link, &want(all.len()))?;
+        let (part, more) = match answer_of(link, WAIT_MOST)? {
+            Ok(a) => match read(a) {
+                Ok(got) => got,
+                Err(other) => return refusal(Ok(*other)),
+            },
+            Err(not) => return refusal(Err(not)),
+        };
+        let none = part.is_empty();
+        long += serde_json::to_vec(&part).map_or(MOST_LIST, |v| v.len());
+        if long > MOST_LIST {
+            return Err(wire::Error::Unknown);
+        }
+        all.extend(part);
+        if !more || none || all.len() > MOST_GAMES {
+            return Ok(Ok(all));
+        }
     }
 }
 
