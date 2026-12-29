@@ -195,7 +195,7 @@ fn saves_and_what_lodestar_changed_stay() {
     put(&t.desk, "Games/Q/saves/1.sav", b"progress");
     put(&t.desk, "Games/Q/net.ini", b"token=a8f3Kd93jfLs02mXq7Zt");
     let l = asked(&mut t, quest).unwrap();
-    assert_eq!(paths(&l), ["Q/quest"]);
+    assert_eq!(paths(&l), ["Q/quest", "Q/saves"], "the folder is there, and empty");
     let kept: Vec<_> = l.kept.iter().map(|k| (k.path.as_str(), k.why)).collect();
     assert_eq!(kept, [("Q/net.ini", Why::Login), ("Q/saves/1.sav", Why::Save)]);
 }

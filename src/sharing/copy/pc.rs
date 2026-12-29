@@ -11,7 +11,7 @@ use super::{edat, logins};
 use crate::addgame::{is_a_script, program_at};
 use crate::emulation::bios;
 use crate::game_files::Ours;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{File, Metadata};
 use std::io::{self, Read};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -118,6 +118,17 @@ impl PcGame {
             } else {
                 given.push(dir.clone(), Entry { path, what: What::Link(to) })?;
             }
+        }
+        // Where only saves were, the game may look for the folder.
+        let of_saves = given.kept.iter().filter(|k| k.why == Why::Save);
+        let folders: BTreeSet<String> = of_saves.filter_map(|k| Some(k.path.rsplit_once('/')?.0.to_string())).collect();
+        let mut there = HashSet::new();
+        for e in &given.entries {
+            there.extend(e.path.match_indices('/').map(|(i, _)| e.path[..i].to_string()));
+        }
+        for path in folders.into_iter().filter(|f| !there.contains(f)) {
+            let at = dir.parent().unwrap_or(dir).join(&path);
+            given.push(at, Entry { path, what: What::Folder })?;
         }
         given.started()
     }
@@ -448,6 +459,17 @@ mod tests {
         let stay: Vec<&str> = kept(&g).iter().map(|k| k.0).collect();
         assert_eq!(stay, ["a/exdata/x.edat", "dev_flash", "mlc01", "nand/system/x.nca", "scph1001.bin"]);
         assert_eq!(paths(&g), ["data/x.edat", "nand/map.dat"]);
+    }
+
+    /// The other PC gets an empty one: some games don't make it themselves.
+    #[test]
+    fn a_folder_with_only_saves_is_there_still() {
+        let mut m = Made::new(&["saves/slot/1.sav", "own/1.sav", "own/readme"]);
+        m.game.saves = [m.at("saves/slot/1.sav"), m.at("own/1.sav")].into();
+        let g = m.given();
+        assert_eq!(paths(&g), ["own/readme", "saves/slot"]);
+        let slot = g.entries.iter().find(|e| e.path == "Quest/saves/slot").unwrap();
+        assert_eq!(slot.what, What::Folder);
     }
 
     /// Added as `/bin/bash start.sh`, as it has no mark.
