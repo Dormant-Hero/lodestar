@@ -410,7 +410,7 @@ fn merge_edits(into: &UserEdits, from: &UserEdits) -> UserEdits {
         return into.clone();
     };
     for (k, v) in b {
-        if matches!(k.as_str(), "install_dir" | "installed" | "install_size") {
+        if matches!(k.as_str(), "install_dir" | "folder_chosen" | "installed" | "install_size") {
             continue;
         }
         let default = d.get(&k);

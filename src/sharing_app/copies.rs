@@ -393,7 +393,7 @@ fn came<T>(rx: &Receiver<T>) -> Option<Option<T>> {
 }
 
 impl AppState {
-    fn scan_ctx_here(&self) -> ScanContext {
+    pub(super) fn scan_ctx_here(&self) -> ScanContext {
         let mut ctx = ScanContext::from_config(&self.config);
         ctx.home = self.paths.home.clone();
         ctx
@@ -1110,7 +1110,7 @@ fn the_end_line(end: &End, pc: &str) -> String {
             Not::No(No::Running) => format!("A game runs on {pc}."),
             Not::No(No::FolderUnclear) => {
                 format!(
-                    "It isn't clear which folder the game is in. On {pc}, set this game's folder first (Edit, Folder)."
+                    "It isn't clear which folder the game is in. On {pc}, choose this game's folder first (Edit, Installation)."
                 )
             }
             Not::No(No::FolderWide) => {

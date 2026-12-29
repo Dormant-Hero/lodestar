@@ -63,6 +63,37 @@ fn paths(l: &Listed) -> Vec<&str> {
     l.entries.iter().map(|e| e.path.as_str()).collect()
 }
 
+/// Add Game notes the program's folder as the game's. That isn't the player's word.
+#[test]
+fn a_folder_add_game_noted_is_not_taken_for_the_players_choice() {
+    let mut t = both_allowed();
+    let add = |t: &mut Two, name: &str, program: &str| {
+        let p = put(&t.desk, program, ELF);
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        let info = crate::addgame::detect_program_in(&t.desk.scan_ctx_here(), &p).unwrap();
+        assert_eq!(info.install_dir.as_deref(), p.parent());
+        let new = crate::edit_app::NewGame {
+            name: name.into(),
+            launch: info.launch,
+            install_dir: info.install_dir,
+            ..Default::default()
+        };
+        t.desk.add_game(new).unwrap()
+    };
+    put(&t.desk, "Kram/letter.txt", b"mine");
+    let stray = add(&mut t, "Tin Robots", "Kram/start");
+    assert_eq!(asked(&mut t, stray), Err(Not::No(No::FolderUnclear)));
+    put(&t.desk, "Games/Quest/data/a.pak", b"a.pak");
+    let quest = add(&mut t, "Quest", "Games/Quest/bin/x64/quest");
+    let got = asked(&mut t, quest).unwrap();
+    assert!(paths(&got).contains(&"Quest/data/a.pak"), "{:?}", paths(&got));
+    // In Edit the player says that this very folder is it.
+    let mut edits = t.desk.library.get(stray).unwrap().edits.clone();
+    edits.folder_chosen = true;
+    t.desk.set_edits(stray, edits);
+    assert!(paths(&asked(&mut t, stray).unwrap()).contains(&"Kram/letter.txt"));
+}
+
 #[test]
 fn a_pc_game_goes_only_by_the_second_permission() {
     let mut t = Two::new(GAMES, GAMES);
@@ -122,7 +153,7 @@ fn the_folder_a_game_is_in_decides() {
     put(&t.desk, "Games/Set/a.pak", b"x");
     let set = |t: &mut Two, dir: &str| {
         let dir = t.desk.paths.home.join(dir);
-        let edits = crate::model::UserEdits { install_dir: Some(dir), ..Default::default() };
+        let edits = crate::model::UserEdits { install_dir: Some(dir), folder_chosen: true, ..Default::default() };
         t.desk.db.set_edits(g, &edits).unwrap();
         t.desk.reload_library();
     };

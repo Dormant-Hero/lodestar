@@ -27,7 +27,7 @@ fn is_a_store(s: Source) -> bool {
 }
 
 /// The program a game that was added by hand starts.
-fn program_of(g: &Game) -> Option<PathBuf> {
+pub(in crate::sharing_app) fn program_of(g: &Game) -> Option<PathBuf> {
     let launch = g.launch.as_ref()?;
     match program_key(launch)? {
         // (`/bin/bash /games/Quest/start.sh`: a script that isn't marked as a program is added so.)
@@ -39,6 +39,12 @@ fn program_of(g: &Game) -> Option<PathBuf> {
         ProgKey::Exe(p) => Some(p),
         _ => None,
     }
+}
+
+/// The folder the player set for `g`. What Add Game notes is only where the program is, not the player's word.
+fn set_folder(g: &Game) -> Option<PathBuf> {
+    let by_hand = g.edits.folder_chosen || (g.source != Source::Manual && g.edits.install_dir.is_some());
+    g.install_dir.clone().filter(|d| by_hand && d.is_absolute())
 }
 
 /// Whether `g` is started with more than its program, as far as the library knows. (What a shell is given is the program.)
@@ -126,7 +132,7 @@ impl AppState {
             name: g.display_name().to_string(),
             program: program_of(g).filter(|_| g.source == Source::Manual),
             options: has_options(g),
-            set: g.edits.install_dir.clone(),
+            set: set_folder(g),
             install_dir: g.install_dir.clone(),
             others: others(&self.library.games, g),
             info,

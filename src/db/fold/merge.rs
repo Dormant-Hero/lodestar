@@ -67,6 +67,7 @@ pub(super) fn edits(to: &mut UserEdits, mut from: UserEdits, same: SamePictures)
         game_options,
         hdr,
         install_dir,
+        folder_chosen,
         installed,
         install_size,
         launch_via,
@@ -118,6 +119,10 @@ pub(super) fn edits(to: &mut UserEdits, mut from: UserEdits, same: SamePictures)
     }
     to.game_options = options;
     to.hdr |= hdr;
+    // (It says something of the folder it came with.)
+    if to.install_dir.is_none() || to.install_dir == install_dir {
+        to.folder_chosen |= folder_chosen;
+    }
     fill("install_dir", &mut to.install_dir, install_dir, k);
     fill("installed", &mut to.installed, installed, k);
     fill("install_size", &mut to.install_size, install_size, k);

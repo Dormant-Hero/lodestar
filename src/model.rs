@@ -722,6 +722,9 @@ pub struct UserEdits {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hdr: bool,
     pub install_dir: Option<PathBuf>,
+    /// The player said in Edit that this is the game's folder. (Add Game notes a folder too: the program's.)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folder_chosen: bool,
     pub installed: Option<bool>,
     pub install_size: Option<u64>,
     /// The launcher Play uses when several have the game (`Install::via`); None = the scanner's.
