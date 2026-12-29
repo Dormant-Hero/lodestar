@@ -1164,6 +1164,16 @@ fn an_added_folders_accounts_dont_cost_each_other_their_saves() {
     let second = write(&user.join("80000002/game.sav"), b"second");
     fs::write(&first, b"since").unwrap();
     write(&user.join("80000001/new.sav"), b"since");
+    // (Said before, but not of an account without saves.)
+    let stay = |h: &Home, b: &Path| said_before(h, b).iter().any(|l| l.contains("stay as they are"));
+    assert!(stay(&h, &b));
+    fs::rename(&second, h.home.join("away")).unwrap();
+    assert!(!stay(&h, &b));
+    fs::rename(h.home.join("away"), &second).unwrap();
+    // The same where the folder isn't added.
+    let own = std::mem::take(&mut h.own);
+    assert!(stay(&h, &b));
+    h.own = own;
     let undo = restore_now(&h, b).unwrap().undo.unwrap();
     assert_eq!((read(&first), read(&second)), ("then".into(), "second".into()));
     assert!(!user.join("80000001/new.sav").exists());

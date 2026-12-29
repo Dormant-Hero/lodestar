@@ -13,6 +13,7 @@
 - **A save folder you added and took off again** no longer blocks a backup that also has others. The others go back, and
   Lodestar says what to do for that one.
 - The game page now says when a save folder you added isn't backed up, and why.
+- The question before a restore now says that save folders the backup has nothing of, such as another account's, stay.
 
 ## 0.18.29 — 29 December 2026
 

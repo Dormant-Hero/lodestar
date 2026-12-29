@@ -60,6 +60,21 @@ pub fn others(saves: &Saves, idx: &Index, roots: &[RootRec], skip: &[PathBuf]) -
     out.into_iter().collect()
 }
 
+/// Save folders of the game are here that the backup has nothing of, another account's for one: a restore leaves them,
+/// and so does going back to the copy made before one that brought them.
+pub fn stay(saves: &Saves, idx: &Index, roots: &[RootRec], skip: &[PathBuf]) -> Option<String> {
+    let to: Vec<PathBuf> = idx.files.iter().filter_map(|f| at(roots, f.root, &f.rel)).collect();
+    let stays = |d: &PathBuf| {
+        !skip.iter().any(|s| d.starts_with(s))
+            && !to.iter().any(|f| f.starts_with(d))
+            && whole::list(d, skip).is_ok_and(|l| !l.files.is_empty())
+    };
+    let any = saves.sets.iter().chain(&saves.inside).any(|s| s.folders().0.iter().any(stays));
+    any.then(|| {
+        "Save folders of this game that the backup has nothing of, such as another account's, stay as they are.".into()
+    })
+}
+
 /// Why what the backup has at `w` can't go into `dir`, where an emulator numbers its save folders and has each for one
 /// user, or part of the game, for good ([`SaveSet::for_good`]): it was someone else's.
 pub fn anothers(saves: &Saves, w: &WholeRec, dir: &Path) -> Option<String> {
