@@ -55,6 +55,9 @@ pub struct Game {
     /// The store Lutris installed it from and its id there (`service`, `service_id`: "gog",
     /// "1207664663"), lowercase.
     pub service: Option<(String, String)>,
+    /// What starts it, and Lutris's name for what runs it ("wine", "linux").
+    pub exe: Option<PathBuf>,
+    pub runner: String,
 }
 
 /// Program folders a game's .exe is often in, below the game's own folder.
@@ -129,7 +132,7 @@ fn game_in(inst: &Install, home: &Path, id: i64) -> Option<Game> {
         e.ancestors().skip(1).take_while(|a| *a != d.as_path() && a.starts_with(d)).for_each(|a| add(Some(a.into())));
     }
     let prefix_games = prefix.as_ref().map_or(0, |p| prefix_users(inst, &conn, home, p));
-    Some(Game { prefix, folders, around, prefix_games, service })
+    Some(Game { prefix, folders, around, prefix_games, service, exe, runner: runner.to_lowercase() })
 }
 
 /// `d` is the prefix `p`, or a folder it is in.
