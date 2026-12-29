@@ -76,9 +76,16 @@ fn what_starts_a_windows_game_is_no_option() {
         let LaunchSpec::Command { program, args, env, cwd } = its.clone() else { panic!() };
         let more = [args.clone(), vec!["-fullscreen".into()]].concat();
         let more = LaunchSpec::Command { program: program.clone(), args: more, env: env.clone(), cwd: cwd.clone() };
+        let run = [args.clone(), vec!["run".into()]].concat();
+        let run = LaunchSpec::Command { program: program.clone(), args: run, env: env.clone(), cwd: cwd.clone() };
+        // (umu has fixes for that game.)
+        let mut fixes = env.clone();
+        fixes.iter_mut().find(|(k, _)| k == "GAMEID").unwrap().1 = "umu-1091500".into();
+        let fixes = LaunchSpec::Command { program: program.clone(), args: args.clone(), env: fixes, cwd: cwd.clone() };
         let var = [env, vec![("DXVK_HUD".into(), "1".into())]].concat();
         let var = LaunchSpec::Command { program, args, env: var, cwd };
-        for (k, (launch, options)) in [(its, false), (more, true), (var, true)].into_iter().enumerate() {
+        let all = [(its, false), (more, true), (run, true), (fixes, true), (var, true)];
+        for (k, (launch, options)) in all.into_iter().enumerate() {
             let name = format!("Quest {n}{k}");
             let id = game(&mut t.desk, Source::Manual, &name, &name, launch, exe.parent().unwrap());
             let mut edits = t.desk.library.get(id).unwrap().edits.clone();
@@ -90,6 +97,40 @@ fn what_starts_a_windows_game_is_no_option() {
             t.desk.db.delete(id).unwrap();
             t.desk.reload_library();
         }
+    }
+}
+
+/// `wine quest.exe`: the file is found the way Wine finds it.
+#[test]
+fn a_game_that_plain_wine_starts_is_found() {
+    let mut t = both_allowed();
+    let exe = put(&t.desk, "Games/Quest/quest.exe", b"MZ");
+    let dir = exe.parent().unwrap().to_path_buf();
+    let by_z = format!("Z:{}", exe.display().to_string().replace('/', "\\"));
+    let here = Ok("Quest/quest.exe".to_string());
+    let inside = Err(Not::No(No::FolderPrefix));
+    let unclear = Err(Not::No(No::FolderUnclear));
+    for (n, (program, cwd, wanted)) in [
+        ("quest.exe", Some(dir.clone()), here.clone()),
+        (".\\quest.exe", Some(dir.clone()), here.clone()),
+        (&*by_z, None, here),
+        ("C:\\Quest\\quest.exe", Some(dir.clone()), inside),
+        ("quest.exe", None, unclear),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let launch = LaunchSpec::Command { program: "wine".into(), args: vec![program.into()], cwd, env: vec![] };
+        let name = format!("Quest {n}");
+        let id = game(&mut t.desk, Source::Manual, &name, &name, launch, &dir);
+        let mut edits = t.desk.library.get(id).unwrap().edits.clone();
+        edits.folder_chosen = true;
+        t.desk.set_edits(id, edits);
+        let got = asked(&mut t, id);
+        assert!(got.as_ref().map_or(true, |l| !l.options), "{program}");
+        assert_eq!(got.map(|l| l.main), wanted, "{program}");
+        t.desk.db.delete(id).unwrap();
+        t.desk.reload_library();
     }
 }
 

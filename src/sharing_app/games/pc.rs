@@ -36,7 +36,10 @@ pub(in crate::sharing_app) fn program_of(g: &Game) -> Option<PathBuf> {
             let its = args.iter().map(PathBuf::from).find(|a| a.is_absolute());
             Some(its.unwrap_or(p))
         }
-        ProgKey::Exe(p) => Some(p),
+        ProgKey::Exe(p) => {
+            let LaunchSpec::Command { cwd, .. } = launch else { return Some(p) };
+            Some(as_wine_sees(p, cwd.as_deref()))
+        }
         _ => None,
     }
 }
@@ -47,27 +50,43 @@ fn set_folder(g: &Game) -> Option<PathBuf> {
     g.install_dir.clone().filter(|d| by_hand && d.is_absolute())
 }
 
-/// Variables and arguments of [`crate::addgame::windows_launch`].
-const PROTON: &[&str] = &[
-    "WINEPREFIX",
-    "GAMEID",
-    "PROTONPATH",
-    "STEAM_COMPAT_DATA_PATH",
-    "STEAM_COMPAT_CLIENT_INSTALL_PATH",
-    "run",
-    "msiexec",
-    "/i",
-];
+/// The variables and first arguments of [`crate::addgame::windows_launch`].
+const PROTON_ENV: &[&str] = &["WINEPREFIX", "PROTONPATH", "STEAM_COMPAT_DATA_PATH", "STEAM_COMPAT_CLIENT_INSTALL_PATH"];
+const PROTON_ARGS: &[&str] = &["run", "msiexec", "/i"];
+
+/// The file that Wine or Proton is given as `program`: `Z:\` is this PC's own root, and another path begins where it is
+/// started.
+fn as_wine_sees(program: PathBuf, cwd: Option<&Path>) -> PathBuf {
+    if program.is_absolute() || !is_windows_name(&program) {
+        return program;
+    }
+    let plain = program.to_string_lossy().replace('\\', "/");
+    match (plain.strip_prefix("Z:/").or(plain.strip_prefix("z:/")), cwd.filter(|c| c.is_absolute())) {
+        (Some(its), _) => Path::new("/").join(its),
+        (None, Some(cwd)) if !on_a_windows_drive(&program) => cwd.join(plain),
+        _ => program,
+    }
+}
+
+/// `C:\…`: a place in a prefix.
+fn on_a_windows_drive(p: &Path) -> bool {
+    matches!(p.as_os_str().as_encoded_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
+}
 
 /// Whether `g` is started with more than its program, as far as the library knows. (What a shell is given is the program.)
 fn has_options(g: &Game) -> bool {
     let more = match &g.launch {
-        Some(LaunchSpec::Command { program, args, env, .. }) if g.source == Source::Manual => {
+        Some(LaunchSpec::Command { program, args, env, cwd }) if g.source == Source::Manual => {
             let its = program_of(g).unwrap_or_else(|| program.into());
             // (What Add Game sets to start a Windows game with Proton is made anew on the other PC.)
             let windows = is_windows_name(&its);
-            let of_proton = |k: &str| windows && PROTON.contains(&k);
-            env.iter().any(|(k, _)| !of_proton(k)) || args.iter().any(|a| Path::new(a) != its && !of_proton(a))
+            let of_proton = |(k, v): &(String, String)| {
+                windows && (PROTON_ENV.contains(&k.as_str()) || (k == "GAMEID" && v == "umu-default"))
+            };
+            let is_it = |a: &String| as_wine_sees(a.into(), cwd.as_deref()) == its;
+            let at = args.iter().position(is_it).unwrap_or(0);
+            let before = |(n, a): (usize, &String)| windows && n < at && PROTON_ARGS.contains(&a.as_str());
+            !env.iter().all(of_proton) || args.iter().enumerate().any(|a| !is_it(a.1) && !before(a))
         }
         _ => false,
     };
@@ -185,6 +204,9 @@ impl Look {
     fn files(&self) -> Result<Given, Cant> {
         let env = self.saves.env();
         let (program, known, args) = self.start(&env.lutris).map_err(Cant::Unfit)?;
+        if on_a_windows_drive(&program) {
+            return Err(Cant::Unfit(Unfit::Prefix));
+        }
         if is_java(&program) {
             return Err(Cant::Java);
         }
