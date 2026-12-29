@@ -530,7 +530,7 @@ fn cant_line(cant: &Cant, game: &str, pc: &str) -> String {
     match cant {
         Cant::Here(no) => why_not(*no, None),
         Cant::Bad(why) => format!("The saves of {pc} can't be used: {why}."),
-        Cant::StartFirst => format!("Start {game} once on this PC, then get its saves."),
+        Cant::StartFirst => format!("Start {game} once on this PC and close it, then get its saves."),
         Cant::Where => "It isn't clear where its saves go on this PC. Add the folder in the game's Save backups, then \
                         try again."
             .into(),
@@ -817,6 +817,7 @@ impl AppState {
         self.saves_went(pc, game, &went, true);
         let name = self.name_of(game);
         if let Went::Not(why) = &went {
+            self.saves_didnt_come(pc, game);
             // (Not why: it may name a folder.)
             log::info!("sharing: saves of {name} not taken ({} characters of reason)", why.len());
         }

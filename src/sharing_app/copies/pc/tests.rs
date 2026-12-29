@@ -144,6 +144,12 @@ fn a_windows_game_starts_with_a_proton_and_a_windows_folder_of_this_pc() {
     assert_eq!(g.launch, Some(windows_launch_with(&exe, &with, &prefix, find_umu(&home), &home)));
     assert!(g.launch_override.is_none() && g.edits.folder_chosen);
     assert!(!prefix.exists() && t.lap.launcher.active_games().is_empty(), "nothing is started");
+    // Its saves can be asked for again when they couldn't come before its first start.
+    let desk = pc(&t.lap).id;
+    t.lap.saves_of_copied(desk, quest);
+    assert!(copies(&t).done[0].saves);
+    t.lap.saves_didnt_come(desk, g.id);
+    assert!(!copies(&t).done[0].saves);
 }
 
 /// The files can come first and Proton later: also after a restart nothing of it is lost.

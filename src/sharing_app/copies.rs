@@ -649,6 +649,12 @@ impl AppState {
         self.ctx().request_repaint();
     }
 
+    /// The saves of `game` of this library didn't come from `pc`: they can be asked for again.
+    pub(super) fn saves_didnt_come(&mut self, pc: i64, game: GameId) {
+        let its = |d: &&mut Done| d.pc == pc && matches!(d.start, Start::Here(id) if id == game);
+        self.sharing.copies.done.iter_mut().filter(its).for_each(|d| d.saves = false);
+    }
+
     /// Why the saves the player wants of games from `pc` can't be asked for yet; true: the player has to do something.
     fn saves_wait(&self, pc: &PairedPc) -> Option<(String, bool)> {
         if self.sharing_needs_backups() {
