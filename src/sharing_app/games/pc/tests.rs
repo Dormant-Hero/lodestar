@@ -232,6 +232,30 @@ fn a_script_is_whats_after_the_shell() {
     assert!(matches!(l.entries[0].what, What::File { program: true, .. }));
 }
 
+/// Starting them on another PC takes more than their files, so they say so instead of "it isn't clear".
+#[test]
+fn java_games_have_a_reason_of_their_own() {
+    let mut t = both_allowed();
+    let jar = put(&t.desk, "Games/J/quest.jar", b"PK");
+    let own = put(&t.desk, "Games/J/jre/bin/java", ELF);
+    let (dir, jar) = (jar.parent().unwrap().to_path_buf(), jar.to_str().unwrap().to_string());
+    for (name, program, args) in [
+        ("Java", "/usr/bin/java", vec!["-Xmx2G", "-jar", &jar]),
+        ("By its name", "java", vec!["-jar", &jar]),
+        ("Its own", own.to_str().unwrap(), vec!["-cp", &jar, "Main"]),
+        ("With a wrapper", "gamemoderun", vec!["java", "-jar", &jar]),
+        ("The file itself", &jar, vec![]),
+    ] {
+        let g = game(&mut t.desk, Source::Manual, name, name, command(Path::new(program), &args), &dir);
+        assert_eq!(told(&mut t, g), Some(PcSays::Not(No::Java)), "{name}");
+        assert_eq!(asked(&mut t, g), Err(Not::No(No::Java)), "{name}");
+    }
+    let lap = pc(&t.desk).id;
+    t.desk.give_pc_games_to(lap, false);
+    let g = id(&t.desk, "Java");
+    assert_eq!(told(&mut t, g), Some(PcSays::Not(No::Off)));
+}
+
 /// An AppImage lies in a folder with others, and is all there is of the game.
 #[test]
 fn an_appimage_goes_alone() {

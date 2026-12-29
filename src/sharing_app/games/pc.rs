@@ -41,10 +41,28 @@ fn program_of(g: &Game) -> Option<PathBuf> {
     }
 }
 
+/// Whether this is Java itself, or a game's file for it.
+fn is_java(program: &Path) -> bool {
+    let name = program.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    ["java", "javaw", "java.exe", "javaw.exe"].contains(&name.as_str()) || name.ends_with(".jar")
+}
+
+/// `java -jar quest.jar`, also with Java in the game's own folder or a wrapper before it.
+fn by_java(g: &Game) -> bool {
+    match &g.launch {
+        Some(LaunchSpec::Command { program, args, .. }) => {
+            is_java(Path::new(program)) || args.iter().any(|a| a == "-jar")
+        }
+        _ => false,
+    }
+}
+
 /// What another PC is told of `g`: whether it can ask for its files. `allowed`: it may have PC games. (By the library
 /// alone: its folder is looked at when it asks.) None: it isn't one that is copied.
 pub(super) fn says(g: &Game, allowed: bool) -> Option<PcSays> {
+    let java = g.source == Source::Manual && by_java(g);
     let program = match g.source {
+        Source::Manual if java => None,
         Source::Lutris | Source::Faugus | Source::Bottles => None,
         Source::Manual => Some(program_of(g)?),
         _ => return None,
@@ -56,6 +74,7 @@ pub(super) fn says(g: &Game, allowed: bool) -> Option<PcSays> {
     Some(match () {
         _ if g.emu.is_some() => return None,
         _ if !allowed => PcSays::Not(No::Off),
+        _ if java => PcSays::Not(No::Java),
         _ if within("steamapps") => PcSays::Not(No::FolderStore),
         _ if within("drive_c") => PcSays::Not(No::FolderPrefix),
         _ => PcSays::Ask,
@@ -129,6 +148,9 @@ impl Look {
     fn files(&self) -> Result<Given, Cant> {
         let env = self.saves.env();
         let (program, known) = self.start(&env.lutris).map_err(Cant::Unfit)?;
+        if is_java(&program) {
+            return Err(Cant::Java);
+        }
         let saves = its_saves(&self.saves, &env, &self.info);
         let around = Around { home: self.scan.home.clone(), never: saves.never, others: self.others.clone() };
         let kind = program_at(&program).map(|(kind, _)| kind);

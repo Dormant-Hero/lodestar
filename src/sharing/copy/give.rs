@@ -79,6 +79,8 @@ pub enum Cant {
     Installed,
     /// A PC game whose folder isn't to be copied.
     Unfit(Unfit),
+    /// Java runs it.
+    Java,
     /// What Lodestar itself changed in its folder can't be told.
     Failed,
 }

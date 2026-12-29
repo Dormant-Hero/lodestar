@@ -503,7 +503,8 @@ fn why_not(no: No, pc: Option<&str>) -> String {
         | No::FolderWide
         | No::FolderPrefix
         | No::FolderShared
-        | No::FolderStore => format!("{on} doesn't send them. Update Lodestar on both PCs."),
+        | No::FolderStore
+        | No::Java => format!("{on} doesn't send them. Update Lodestar on both PCs."),
     }
 }
 

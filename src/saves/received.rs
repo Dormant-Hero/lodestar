@@ -70,6 +70,8 @@ pub enum No {
     FolderShared,
     /// … or a store's launcher keeps it: the game comes from there.
     FolderStore,
+    /// A PC game that Java runs: starting those on another PC isn't known yet.
+    Java,
     Failed,
     /// (What a newer Lodestar says.)
     #[serde(other)]
