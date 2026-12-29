@@ -164,12 +164,13 @@ fn launchers_games_are_found_by_their_own_files() {
         let row = "INSERT INTO games VALUES (?1, 'L', 'l', ?2, 'l-1', ?3, ?4, '5')";
         c.execute(row, rusqlite::params![id, dir.to_str().unwrap(), runner, service]).unwrap();
     }
-    let yml = format!("game:\n  exe: {}\n", exe.display());
+    let yml = format!("game:\n  exe: {}\n  args: -window\n", exe.display());
     put(&t.desk, ".local/share/lutris/games/l-1.yml", yml.as_bytes());
     let url = |id: i64| LaunchSpec::Url(format!("lutris:rungameid/{id}"));
     let l1 = game(&mut t.desk, Source::Lutris, "1", "Of Lutris", url(1), &dir);
     let l = asked(&mut t, l1).unwrap();
     assert_eq!((paths(&l), l.main.as_str()), (vec!["L/l.pak", "L/Client/l"], "L/Client/l"));
+    assert!(l.options);
     for (id, no) in [("2", No::FolderStore), ("3", No::FolderUnclear), ("9", No::FolderUnclear)] {
         let g = game(&mut t.desk, Source::Lutris, id, &format!("Lutris {id}"), url(id.parse().unwrap()), &dir);
         assert_eq!(asked(&mut t, g), Err(Not::No(no)), "{id}");
@@ -229,7 +230,30 @@ fn a_script_is_whats_after_the_shell() {
     let s = game(&mut t.desk, Source::Manual, "s", "Script", shell, script.parent().unwrap());
     let l = asked(&mut t, s).unwrap();
     assert_eq!((paths(&l), l.main.as_str()), (vec!["S/start.sh"], "S/start.sh"));
+    assert_eq!((l.options, l.made_for), (false, None));
     assert!(matches!(l.entries[0].what, What::File { program: true, .. }));
+}
+
+/// The other PC hears that there are start options, and not one letter of them.
+#[test]
+fn start_options_are_only_said_to_be_there() {
+    let mut t = both_allowed();
+    let elf = |machine: u8| [b"\x7fELF\x02\x01\x01".to_vec(), vec![0; 11], vec![machine, 0]].concat();
+    let g = by_hand(&mut t.desk, "Quest by hand", "Games/Quest/quest");
+    let program = put(&t.desk, "Games/Quest/quest", &elf(183));
+    let l = asked(&mut t, g).unwrap();
+    assert_eq!((l.options, l.made_for.as_deref()), (false, Some("aarch64")));
+    let over = crate::model::LaunchOverride { options: "SECRET=hunter2 %command%".into(), ..Default::default() };
+    t.desk.db.set_launch_override(g, Some(&over)).unwrap();
+    t.desk.reload_library();
+    let l = asked(&mut t, g).unwrap();
+    assert!(l.options && !format!("{l:?}").contains("hunter2"));
+    let with = command(&program, &["-login", "hunter2"]);
+    let g = game(&mut t.desk, Source::Manual, "other", "With arguments", with, program.parent().unwrap());
+    t.desk.db.delete(id(&t.desk, "Quest by hand")).unwrap();
+    t.desk.reload_library();
+    let l = asked(&mut t, g).unwrap();
+    assert!(l.options && !format!("{l:?}").contains("hunter2"));
 }
 
 /// Starting them on another PC takes more than their files, so they say so instead of "it isn't clear".

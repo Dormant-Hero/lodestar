@@ -299,6 +299,21 @@ fn elf_with(wide: bool, e_type: u16, interp: bool, flags_1: u64) -> Vec<u8> {
 }
 
 #[test]
+fn the_processor_a_program_is_for() {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path().join("game");
+    for (order, machine, name) in
+        [(1, [62, 0], Some("x86_64")), (1, [3, 0], Some("x86")), (2, [0, 183], Some("aarch64")), (1, [9, 9], None)]
+    {
+        let head = [b"\x7fELF\x02".to_vec(), vec![order, 1], vec![0; 11], machine.to_vec()].concat();
+        std::fs::write(&p, head).unwrap();
+        assert_eq!(detect::made_for(&p), name);
+    }
+    std::fs::write(&p, "#!/bin/sh\necho a script that is long enough\n").unwrap();
+    assert_eq!(detect::made_for(&p), None);
+}
+
+#[test]
 fn shared_libraries_are_documents_but_pie_programs_run() {
     const DF_1_PIE: u64 = 0x0800_0000;
     let t = tempfile::tempdir().unwrap();

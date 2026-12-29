@@ -8,7 +8,7 @@ use super::folder::{Unfit, is_a_drive, is_a_prefix};
 use super::give::{Cant, Given, INSTALLED, Kept, Why, is_data, time};
 use super::list::{Entry, MOST_ENTRIES, What, a_keys_name, fits, leading_out};
 use super::{edat, logins};
-use crate::addgame::{is_a_script, program_at};
+use crate::addgame::{is_a_script, made_for, program_at};
 use crate::emulation::bios;
 use crate::game_files::Ours;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -203,6 +203,7 @@ impl PcGame {
         let on_linux = |p: &Path| program_at(p).is_some_and(|(kind, _)| kind.is_linux());
         // (What starts the game may have been added without the mark, as a script for the shell.)
         let program = if p == self.program {
+            given.made_for = made_for(&p).map(str::to_string);
             on_linux(&p) || is_a_script(&p)
         } else {
             m.permissions().mode() & 0o111 != 0

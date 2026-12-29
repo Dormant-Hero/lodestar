@@ -33,6 +33,10 @@ pub struct Given {
     pub kept: Vec<Kept>,
     /// Files that go, but may be saves.
     pub maybe_saves: Vec<String>,
+    /// The processor a PC game's program is made for ([`crate::addgame::made_for`]).
+    pub made_for: Option<String>,
+    /// It is started with options here. They aren't told: a password may be among them.
+    pub options: bool,
     /// A PC game's folder: its files are only opened in there.
     pub(in crate::sharing) base: Option<PathBuf>,
 }

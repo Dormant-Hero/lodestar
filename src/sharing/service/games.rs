@@ -44,6 +44,10 @@ pub struct Listed {
     pub maybe_saves: Vec<String>,
     /// So many names of these three weren't told.
     pub unnamed: usize,
+    /// The processor its program is made for, if that PC knows it.
+    pub made_for: Option<String>,
+    /// It is started with options there, which aren't told.
+    pub options: bool,
 }
 
 /// A piece of a file. None: the file isn't that one any more.
@@ -96,7 +100,18 @@ impl Asker {
             send(link, &Request::Files { game, now })?;
             loop {
                 match answer_of(link, WAIT_MOST)? {
-                    Ok(Answer::Files { list, entries, main, left, kept, maybe_saves, unnamed, more }) => {
+                    Ok(Answer::Files {
+                        list,
+                        entries,
+                        main,
+                        left,
+                        kept,
+                        maybe_saves,
+                        unnamed,
+                        made_for,
+                        options,
+                        more,
+                    }) => {
                         let none = entries.is_empty();
                         text += serde_json::to_vec(&entries).map_or(MOST_TEXT, |v| v.len());
                         all.entries.extend(entries);
@@ -104,6 +119,7 @@ impl Asker {
                             return Err(wire::Error::Unknown);
                         }
                         (all.list, all.main, all.unnamed) = (list, main, unnamed);
+                        (all.made_for, all.options) = (made_for.map(|m| fit_to_show(&m)), options);
                         all.left = left.iter().map(|n| fit_to_show(n)).collect();
                         all.kept = kept.into_iter().map(|k| Kept { path: fit_to_show(&k.path), why: k.why }).collect();
                         all.maybe_saves = maybe_saves.iter().map(|n| fit_to_show(n)).collect();
@@ -271,7 +287,18 @@ fn some_files(list: &str, given: &Given, from: usize) -> Answer {
     let maybe_saves: Vec<String> = given.maybe_saves.iter().take_while(|n| fits(n)).cloned().collect();
     let all = given.left.len() + given.kept.len() + given.maybe_saves.len();
     let unnamed = all - left.len() - kept.len() - maybe_saves.len();
-    Answer::Files { list: list.into(), more, entries, main: given.main.clone(), left, kept, maybe_saves, unnamed }
+    Answer::Files {
+        list: list.into(),
+        more,
+        entries,
+        main: given.main.clone(),
+        left,
+        kept,
+        maybe_saves,
+        unnamed,
+        made_for: given.made_for.clone(),
+        options: given.options,
+    }
 }
 
 #[cfg(test)]
