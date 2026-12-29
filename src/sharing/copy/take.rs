@@ -28,6 +28,8 @@ use std::time::{Duration, SystemTime};
 
 /// How much is asked for at a time: saves for another game go in between.
 pub const BLOCK: u64 = if cfg!(test) { 16 } else { 8 << 20 };
+/// A file from this size on is on the drive before the next one is begun.
+const LARGE: u64 = BLOCK / 2;
 /// Room left on the drive, and what putting a game in its place takes.
 pub const MARGIN: u64 = 1 << 30;
 const PLACING: u64 = 64 << 20;
@@ -552,8 +554,11 @@ impl Copy {
 
     fn write(&mut self, want: Want, bytes: &[u8]) -> io::Result<()> {
         if self.open.as_ref().is_none_or(|(n, _)| *n != want.file) {
-            // (Little by little, so that a large game isn't all written in one go at the end.)
-            if let Some((_, f)) = self.open.take() {
+            // (Little by little, so that a large game isn't all written in one go at the end. Not for a small file: a
+            // game can have many of them, and each would be waited for.)
+            if let Some((n, f)) = self.open.take()
+                && self.list.entries()[n].size() >= LARGE
+            {
                 f.sync_data()?;
             }
             let file = self.open_or_make(want.file)?;
