@@ -592,6 +592,12 @@ pub fn unfinished_for(journal_dir: &Path, its: impl Fn(&Path) -> bool) -> bool {
     any_unfinished(journal_dir, |j| j.entries.iter().any(|e| its(&e.dest)))
 }
 
+/// An interrupted restore is still to be finished, and needs this backup: it puts it back, or it may be the copy of what
+/// was there before. (Which copy that is, it doesn't say.)
+pub fn needs(journal_dir: &Path, backup: &Path, kind: Kind) -> bool {
+    any_unfinished(journal_dir, |j| kind == Kind::BeforeRestore || j.backup == backup)
+}
+
 fn any_unfinished(journal_dir: &Path, is: impl Fn(&Journal) -> bool) -> bool {
     let waiting = (1..100).map(|n| waiting_path(journal_dir, n));
     std::iter::once(journal_path(journal_dir)).chain(waiting).filter(|p| p.exists()).any(|p| {

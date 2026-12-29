@@ -604,8 +604,11 @@ impl DesktopUi {
             let keep = self
                 .host(ctx, st, Win::Settings, |me, ctx, st| {
                     let keep = d.as_mut().is_some_and(|d| me.settings_dialog(ctx, st, d));
-                    if me.dlg.update && super::own_window::in_own_window(ctx) {
-                        me.dlg.update = super::update_ui::update_dialog(ctx, st, &pal, &fam);
+                    if super::own_window::in_own_window(ctx) {
+                        if me.dlg.update {
+                            me.dlg.update = super::update_ui::update_dialog(ctx, st, &pal, &fam);
+                        }
+                        super::remove_backup::show(ctx, st, &pal, &fam);
                     }
                     keep
                 })
@@ -633,6 +636,9 @@ impl DesktopUi {
             ctx.request_repaint();
         }
         let in_settings = self.dlg.settings.is_some() && self.own_windows_on(ctx, st);
+        if !in_settings {
+            super::remove_backup::show(ctx, st, &pal, &fam);
+        }
         if self.dlg.update && !in_settings && !super::update_ui::update_dialog(ctx, st, &pal, &fam) {
             self.dlg.update = false;
         }

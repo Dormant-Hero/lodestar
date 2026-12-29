@@ -19,6 +19,7 @@ pub use given::{given_line, not_its};
 mod learn;
 mod numbers;
 pub use numbers::{NUMBER_OTHER, NUMBER_SAME, NumberAsk};
+pub mod remove;
 mod schedule;
 
 #[derive(Default)]
@@ -133,6 +134,8 @@ pub struct SavesState {
     pub locked_at: Option<std::time::Instant>,
     /// The memory cards here (cards.rs).
     cards: cards::Cards,
+    /// A backup the player removes (remove.rs).
+    removing: remove::Removing,
 }
 
 /// While a game's page is open, how often it looks whether the saves changed (by sizes and times only).
@@ -2233,6 +2236,7 @@ impl AppState {
         self.learn_timer();
         self.poll_folder_picker();
         self.poll_choosing();
+        self.poll_removing();
         self.look_for_folder();
         self.finish_restore();
         // (What took so long is over.)
@@ -2291,6 +2295,7 @@ impl AppState {
                 self.use_backup_folder(Some(to));
             }
             Done::Folder(Err(e)) => self.notify_error(format!("The backup folder couldn't be made: {e}")),
+            Done::Removed { backup, result } => self.backup_removed(&backup, result),
             Done::Totals(t) => {
                 let was_away = self.saves.totals.as_ref().is_some_and(|t| t.away.is_some());
                 let back = t.away.is_none() && was_away;

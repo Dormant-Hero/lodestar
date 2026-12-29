@@ -538,7 +538,11 @@ impl ControllerUi {
 
     /// Per frame: the menus showing save backups follow the backup thread's answers (and a
     /// game starting or closing).
-    pub(super) fn refresh_saves(&mut self, st: &AppState) {
+    pub(super) fn refresh_saves(&mut self, st: &mut AppState) {
+        // (However the question was closed.)
+        if st.remove_question().is_some() && !self.menus.iter().any(|m| m.kind == MenuKind::RemoveBackup) {
+            st.keep_asked();
+        }
         let shows = |k: &MenuKind| {
             matches!(
                 k,
@@ -551,6 +555,7 @@ impl ControllerUi {
                     | MenuKind::BackupsPage
                     | MenuKind::BackupsGame(_)
                     | MenuKind::BackupContents(_)
+                    | MenuKind::RemoveBackup
                     | MenuKind::RestorePick
                     | MenuKind::GivePick
             )
@@ -584,7 +589,7 @@ impl ControllerUi {
                 s.contents.len(),
                 s.contents.values().filter(|r| !matches!(r, Err(w) if w.is_empty())).count(),
             ),
-            (&s.notice, &s.newer, st.offers_found()),
+            (&s.notice, &s.newer, st.offers_found(), st.remove_question()),
             (st.config.save_backups.enabled, &st.config.save_backups.cloud_sources),
             &s.cloud_counts,
             st.launcher.active_games(),

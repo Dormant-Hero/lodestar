@@ -823,14 +823,14 @@ impl Tidy {
         for (name, bytes) in &self.over_game {
             parts.push(format!(
                 "{name}'s save backups ({}) are over your limit per game. Those left are always kept. To make room, \
-                 delete the ones you don't need from the backup folder yourself.",
+                 remove the ones you don't need on the Save backups page.",
                 super::size_label(*bytes)
             ));
         }
         if let Some(b) = self.over_total {
             parts.push(format!(
                 "Your save backups ({}) are over your total limit. Those left are always kept. To make room, \
-                 delete the ones you don't need from the backup folder yourself.",
+                 remove the ones you don't need on the Save backups page.",
                 super::size_label(b)
             ));
         }

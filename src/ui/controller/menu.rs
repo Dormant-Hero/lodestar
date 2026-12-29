@@ -251,6 +251,9 @@ pub enum Act {
     BackupsGame(String),
     /// A backup on it: what it holds, and Restore this backup.
     BackupContents(std::path::PathBuf),
+    /// Remove this backup: ask first, and that question's Remove.
+    AskRemoveBackup(std::path::PathBuf),
+    RemoveBackup,
     /// "Restore latest for several games": tick games, then the question.
     RestorePickMenu,
     /// Pick the game to restore these backups to (their key), or take that back.
@@ -447,6 +450,8 @@ pub enum MenuKind {
     SharedGame,
     BackupsGame(String),
     BackupContents(std::path::PathBuf),
+    /// "Remove this backup?" over it.
+    RemoveBackup,
     /// "Restore latest for several games" and its question.
     RestorePick,
     GivePick,

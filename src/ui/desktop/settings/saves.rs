@@ -293,6 +293,7 @@ fn backups_list(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pal) {
                             p.open_backups.remove(&path);
                         }
                     }
+                    Some(BackupClick::Remove(path)) => st.ask_remove(&path),
                     Some(BackupClick::Restore(b)) => {
                         if let Some(id) = e.id {
                             p.restore = Some((id, Some(b.path)));

@@ -313,8 +313,8 @@ fn games_word(n: usize) -> String {
 }
 
 /// The testing hook: `game` picks the first game, `card` the first memory card, `ticked` ticks the first three, `ask` asks
-/// about the first game's newest backup, `many` about the ticked games.
-fn debug_hook(page: &mut BackupsPage, entries: &[BackedUp], cards: &[BackedUp], st: &AppState) {
+/// about the first game's newest backup, `many` about the ticked games, `remove` asks to remove the newest.
+fn debug_hook(page: &mut BackupsPage, entries: &[BackedUp], cards: &[BackedUp], st: &mut AppState) {
     let Some(what) = page.debug.clone() else { return };
     let has = |w: &str| what.split('-').any(|x| x == w);
     let entries = if has("card") { cards } else { entries };
@@ -336,6 +336,12 @@ fn debug_hook(page: &mut BackupsPage, entries: &[BackedUp], cards: &[BackedUp], 
         && let (Some(id), Some(b)) = (e.id, e.latest())
     {
         page.ask = Some(Ask::one(id, &e.name, b));
+    }
+    if has("remove")
+        && let Some(e) = entries.iter().find(|e| Some(&e.key) == page.sel.as_ref()).or(entries.first())
+        && let Some(b) = e.backups.first()
+    {
+        st.ask_remove(&b.path);
     }
     if has("many") {
         let picked: Vec<&BackedUp> = entries.iter().filter(|e| page.checked.contains(&e.key)).collect();
@@ -846,6 +852,7 @@ fn game_panel(
     }
     match backup_list(ui, &st.saves.contents, &st.paths.home, &e.backups, open, e.id.is_some(), blocked || busy, pal) {
         Some(BackupClick::Contents(p, show)) => *click = Some(Click::Contents(p, show)),
+        Some(BackupClick::Remove(p)) => st.ask_remove(&p),
         Some(BackupClick::Restore(backup)) => {
             if let Some(id) = e.id {
                 *click = Some(Click::Ask(Ask::one(id, &e.name, &backup)));
@@ -880,6 +887,8 @@ pub(super) enum BackupClick {
     Contents(PathBuf, bool),
     /// Restore… (asked about first, by the caller).
     Restore(Box<Backup>),
+    /// Remove this backup… (asked about first: `AppState::ask_remove`).
+    Remove(PathBuf),
 }
 
 /// A game's backups, newest first, one card each: when, how it was made, its files and size,
@@ -908,11 +917,21 @@ pub(super) fn backup_list(
             if shown {
                 row_separator(ui, pal);
                 contents(ui, read, home, &b.path, pal);
+                if remove_button(ui, pal) {
+                    click = Some(BackupClick::Remove(b.path.clone()));
+                }
             }
         });
         ui.add_space(6.0);
     }
     click
+}
+
+/// Under what a backup holds.
+fn remove_button(ui: &mut Ui, pal: &Pal) -> bool {
+    let margin = egui::Margin { left: 14, right: 14, top: 0, bottom: 10 };
+    let text = RichText::new(crate::saves_app::remove::ACTION).size(12.5).color(pal.dim);
+    egui::Frame::new().inner_margin(margin).show(ui, |ui| ui.button(text).clicked()).inner
 }
 
 /// What backups hold, as read so far (`SavesState::contents`: an empty error while reading).

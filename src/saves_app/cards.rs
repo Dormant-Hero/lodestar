@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::emulation::registry::{self, Registry};
-use crate::saves::emu::card::saved::{Saved, saved_in};
+use crate::saves::emu::card::saved::{self, Saved, saved_in};
 use crate::saves::emu::card::{self, CardFile, Maker, On};
 use crate::saves::emu::ps2card::{self, Compared, Save};
 use crate::saves::emu::{Unplaced, foldercard};
@@ -384,6 +384,12 @@ fn look(reg: &Registry, titles: &Titles) -> Vec<Card> {
     card::cards(reg).into_iter().map(found).collect()
 }
 
+/// The games on the card in the backup at `path`, made under `key`. None: it can't be told. (Reads it.)
+pub(super) fn games_in(path: &Path, key: &str, titles: &Titles) -> Option<Vec<String>> {
+    let (card, m) = saved::of_backup(path, key)?;
+    Some(in_order(names_of(card.saves.iter().map(|s| s.folder.as_str()), titles, m).into_values()))
+}
+
 /// What a restore of `backup` over the card at `file` changes.
 fn changes(backup: &Path, file: &Path, titles: &Titles, m: &Maker) -> Answer {
     let then = saved_in(backup, file, m).ok_or(Blind::Backup)?;
@@ -609,7 +615,7 @@ impl AppState {
     }
 
     /// The titles of the library's games that may save on cards, by number. (No two consoles have the same ones.)
-    fn card_titles(&self) -> Titles {
+    pub(super) fn card_titles(&self) -> Titles {
         let of = |g: &Game| {
             let e = g.emu.as_ref().filter(|e| card::is_platform(&e.platform))?;
             Some((crate::emulation::romdb::norm_serial(e.serial.as_deref()?), g.display_name().to_string()))

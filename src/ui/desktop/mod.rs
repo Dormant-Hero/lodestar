@@ -46,6 +46,7 @@ mod own_window;
 mod pad;
 mod persist;
 mod random;
+mod remove_backup;
 mod rich;
 mod romm_ui;
 mod saves_ui;

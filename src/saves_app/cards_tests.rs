@@ -776,3 +776,33 @@ fn a_new_card_doesnt_push_out_the_last_backup_of_a_games_saves() {
     }
     assert_eq!(on_each(&mut w, id).len(), 2);
 }
+
+/// The question before a card's backup is removed names every game on it, and those with no other backup.
+#[test]
+fn removing_a_cards_backup_names_the_games_on_it() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1))]);
+    let id = cards(&w)[0];
+    play(&mut w, 1);
+    let quest = [("save", 10, 2)];
+    put(&w.home.join(CARDS).join("Mcd001.ps2"), &made_card(8, true, &[SYSTEM, ("BASLUS-12345QUEST", &quest)]));
+    play(&mut w, 1);
+    listed(&mut w);
+    let says = |w: &mut World, path: &Path| {
+        w.st.ask_remove(path);
+        for _ in 0..500 {
+            w.st.poll_saves();
+            if let Some(q) = w.st.remove_question().filter(|q| q.ready) {
+                return q.text;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("not ready: {:?}", w.st.remove_question());
+    };
+    let all = w.st.backups_of(id);
+    assert_eq!(all.len(), 2);
+    let text = says(&mut w, &all[1].path);
+    assert!(text.contains("with the saves of: Quest, Racer."), "{text}");
+    assert!(text.contains("No other backup of this card has the saves of: Racer."), "{text}");
+    let text = says(&mut w, &all[0].path);
+    assert!(text.contains("with the saves of: Quest.") && !text.contains("No other backup"), "{text}");
+}

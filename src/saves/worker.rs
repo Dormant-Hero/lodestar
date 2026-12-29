@@ -177,6 +177,8 @@ pub enum Job {
     },
     /// One game's saves out of a memory card's backup, back on the card.
     OneGame(Box<one_game::Ask>),
+    /// The player removes this backup.
+    Remove(Box<Backup>),
     /// A game's save folders and backups (the Save backups dialog / menu).
     Look { game: GameInfo },
     /// Which of these games' saves (by key) changed since they were last looked at in full, by their
@@ -242,6 +244,7 @@ impl Job {
             Job::ForPc(ask) => std::slice::from_mut(&mut ask.game),
             Job::OneGame(ask) => std::slice::from_mut(&mut ask.card),
             Job::Totals { .. }
+            | Job::Remove(_)
             | Job::Contents { .. }
             | Job::CheckList { .. }
             | Job::Recover
@@ -472,6 +475,11 @@ pub enum Done {
         start_first: bool,
         tidy: Tidy,
     },
+    /// [`Job::Remove`]; Err: it is still there, and why.
+    Removed {
+        backup: Box<Backup>,
+        result: Result<(), String>,
+    },
     Looked {
         id: GameId,
         view: View,
@@ -671,6 +679,7 @@ fn emulator_open(g: &GameInfo, home: &Path, last: &mut Option<(Vec<PathBuf>, boo
 }
 
 pub mod bring;
+mod remove;
 
 const LOCKED: &str = "another Lodestar is busy with save backups; try again in a moment";
 
@@ -816,6 +825,10 @@ fn do_job(
             let to = if again { dir.clone() } else { store::folder_in(&dir) };
             let made = super::away::make(&ctx.paths.data_dir, &to);
             send(Done::Folder(made.map(|()| (dir, to)).map_err(|e| e.to_string())));
+        }
+        Job::Remove(backup) => {
+            let result = remove::remove(ctx, &backup);
+            send(Done::Removed { backup, result });
         }
         Job::Recover => store::clean_parts(&ctx.folder),
         Job::Finish { .. } => {}
@@ -1470,6 +1483,7 @@ fn refuse(job: Job, send: &dyn Fn(Done)) {
             send(Done::BackedUp { kind, results, open, unread, tidy: Tidy::default(), away: None });
         }
         Job::Restore { game, .. } => send(not_restored(&game, format!("Nothing was changed: {LOCKED}."))),
+        Job::Remove(backup) => send(Done::Removed { backup, result: Err(LOCKED.into()) }),
         Job::ForPc(ask) => pcs::busy(*ask),
         Job::OneGame(ask) => send(not_restored(&ask.card, format!("Nothing was changed: {LOCKED}."))),
         Job::ItchLook { ways, .. } => {
@@ -2531,7 +2545,7 @@ mod tests {
         assert_eq!(process_in(&proc_root, &w2).as_deref(), Some("editor"));
     }
 
-    fn test_ctx(root: &Path) -> Ctx {
+    pub(super) fn test_ctx(root: &Path) -> Ctx {
         Ctx {
             folder: root.join("backups"),
             chosen: false,
