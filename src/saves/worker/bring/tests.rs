@@ -78,6 +78,7 @@ impl Home {
             scan: Default::default(),
             online: false,
             cloud_backed: vec![],
+            turn: None,
         }
     }
     fn ways(&self) -> Ways {

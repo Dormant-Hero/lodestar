@@ -32,6 +32,7 @@ fn job(h: &Home, job: Job) -> Vec<Done> {
         scan: Default::default(),
         online: false,
         cloud_backed: vec![],
+        turn: None,
     };
     let got = std::cell::RefCell::new(vec![]);
     do_job(&ctx, job, &mut None, &Default::default(), &|d| got.borrow_mut().push(d), &|| false);
@@ -1325,6 +1326,39 @@ fn a_restore_waits_for_a_game_started_from_a_shortcut() {
     drop(game);
     restore_now(&h, b).unwrap();
     assert_eq!(read(&save), then);
+}
+
+/// A restore hangs early, and a game from a shortcut goes ahead, is played and closed: then what it saved stays.
+#[test]
+fn a_restore_that_hung_doesnt_replace_what_was_played_since() {
+    use crate::saves::turn;
+    use std::os::unix::ffi::OsStrExt;
+    let h = quest();
+    back_up_now(&h, Kind::Manual);
+    let (b, save) = (newest(&h).path, h.ra.join("saves/mGBA/Quest.srm"));
+    let dir = h.home.join("lodestar/data/save-backups");
+    // (Reading a pipe waits until someone writes to it.)
+    let pipe = dir.join("restored-by-hand.json");
+    let c = std::ffi::CString::new(pipe.as_os_str().as_bytes()).unwrap();
+    // SAFETY: a path that ends in a zero byte.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    let short = std::time::Duration::from_millis(100);
+    let r = std::thread::scope(|s| {
+        let restore = s.spawn(|| restore_now(&h, b.clone()));
+        while turn::restoring(&dir).is_some() {
+            assert!(!restore.is_finished());
+            std::thread::sleep(short);
+        }
+        let game = turn::playing(&dir, short, || {}).expect("it goes ahead");
+        fs::write(&save, b"played since").unwrap();
+        drop(game);
+        fs::write(&pipe, b"{}").unwrap();
+        restore.join().unwrap()
+    });
+    assert!(r.unwrap_err().contains(turn::TOO_LONG));
+    assert_eq!(read(&save), "played since");
+    restore_now(&h, b).unwrap();
+    assert_ne!(read(&save), "played since");
 }
 
 /// Whose folder an added one is in is said too, where the number may be another user's since.

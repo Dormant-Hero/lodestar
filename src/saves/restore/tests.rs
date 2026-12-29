@@ -26,14 +26,14 @@ fn put(p: &Path, b: &[u8]) {
 }
 
 /// Every file and folder under `dir` (links as their target text), for exact before/after.
-/// (Without the lock file, which says nothing.)
+/// (Without the lock files, which say nothing.)
 fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut out = BTreeMap::new();
     fn go(d: &Path, base: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
         let Ok(rd) = fs::read_dir(d) else { return };
         for e in rd.flatten() {
             let p = e.path();
-            if p.ends_with("data/turn") {
+            if p.ends_with("data/turn") || p.ends_with("data/turn-files") {
                 continue;
             }
             let rel = p.strip_prefix(base).unwrap().to_path_buf();
@@ -125,6 +125,7 @@ fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
         exact: vec![],
         never: vec![f.folder.clone(), f.journal.clone()],
         idle,
+        turn: None,
         now: 2_000,
         out: &[],
         rest: None,
@@ -352,9 +353,57 @@ fn a_journal_from_another_computer_or_unreadable_is_set_aside() {
     let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
     assert!(r.broken && r.settled);
     let kept: Vec<_> = fs::read_dir(&f.journal).unwrap().flatten().map(|e| e.file_name()).collect();
-    let kept: Vec<_> = kept.into_iter().filter(|n| n != "turn").collect();
+    let kept: Vec<_> = kept.into_iter().filter(|n| n != "turn" && n != "turn-files").collect();
     assert_eq!(kept.len(), 2, "both set aside, never removed: {kept:?}");
     assert!(recover(&f.journal, &|_: &Watched| Ok(())).is_none());
+}
+
+/// A start waited for long and went ahead: nothing is replaced then, also not by a restore that was cut off. Once files
+/// are being replaced, nothing goes ahead.
+#[test]
+fn nothing_is_replaced_once_a_start_went_ahead() {
+    let f = fx();
+    let before = snapshot(&f.home);
+    // (While the restore got ready, right after it looked for the last time.)
+    for ended in [true, false] {
+        let (looks, ahead) = (std::cell::Cell::new(0), std::cell::RefCell::new(None));
+        let look = || {
+            looks.set(looks.get() + 1);
+            assert!(looks.get() <= 2, "no file was replaced");
+            if looks.get() == 2 {
+                let game = turn::going_ahead(&f.journal).expect("nothing is replaced yet");
+                // (It may have been played and closed by now.)
+                *ahead.borrow_mut() = (!ended).then_some(game);
+            }
+            Ok(())
+        };
+        let r = restore(&req(&f, &look), Faults::default());
+        assert!(matches!(&r, Err(Error::Running(why)) if why == turn::TOO_LONG), "{r:?}");
+        assert_eq!(snapshot(&f.home), before);
+    }
+    // One that begins while that game runs.
+    let ahead = turn::going_ahead(&f.journal).unwrap();
+    let r = restore(&req(&f, &|| panic!("refused at once")), Faults::default());
+    assert!(matches!(r, Err(Error::Running(_))));
+    drop(ahead);
+    // One that was cut off.
+    let looks = std::cell::Cell::new(0);
+    let look = || {
+        looks.set(looks.get() + 1);
+        // (The first two are before it replaces anything.)
+        assert!(looks.get() <= 2 || turn::going_ahead(&f.journal).is_none(), "not while files are replaced");
+        Ok(())
+    };
+    assert!(restore(&req(&f, &look), Faults { fail: None, crash: Some(Point::Place(1)) }).is_err());
+    assert!(looks.get() > 2);
+    let half = snapshot(&f.saves);
+    let ahead = turn::going_ahead(&f.journal).unwrap();
+    let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
+    assert!(r.held.is_some() && !r.settled);
+    assert_eq!(snapshot(&f.saves), half);
+    drop(ahead);
+    assert!(recover(&f.journal, &|_: &Watched| Ok(())).unwrap().settled);
+    assert_eq!(fs::read(f.saves.join("a.sav")).unwrap(), b"old slot A");
 }
 
 /// A save written after the undo backup (by something the running check missed) is never

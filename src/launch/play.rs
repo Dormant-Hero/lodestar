@@ -81,8 +81,8 @@ pub fn publish_headless(paths: &Paths, config: &Config) {
     crate::emulation::registry::refresh(&crate::scan::ScanContext::from_config(config));
 }
 
-/// The longest `--play` waits for a restore under way.
-const SAVES_WAIT: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(120) };
+/// The longest `--play` waits for a restore under way that hasn't replaced anything yet.
+const SAVES_WAIT: Duration = if cfg!(test) { Duration::from_millis(200) } else { turn::LONG };
 
 /// `lodestar --play <id_arg>`.
 pub fn run(paths: &Paths, config: &Config, id_arg: &str) -> anyhow::Result<PlayReport> {
@@ -366,12 +366,18 @@ mod tests {
         let marker = dir.path().join("launched");
         let mut db = Db::open(&paths.db_file()).unwrap();
         let g = sh_game(&mut db, "Restored", &format!("touch '{}'", marker.display()));
-        let restore = turn::restoring(&paths.data_dir.join("save-backups")).unwrap();
+        let saves = paths.data_dir.join("save-backups");
+        let restore = turn::restoring(&saves).unwrap();
+        let files = restore.replaces().unwrap();
         let e = run(&paths, &Config::default(), &g.id.to_string()).unwrap_err().to_string();
         assert!(e.contains("still being restored"), "{e}");
         std::thread::sleep(Duration::from_millis(300));
         assert!(!marker.exists(), "the game wasn't started");
         assert_eq!(db.get(g.id).unwrap().unwrap().play_count, 0);
+        // It hangs before it replaced anything: the game goes ahead.
+        drop(files);
+        run(&paths, &Config::default(), &g.id.to_string()).unwrap();
+        assert!(marker.exists());
         drop(restore);
     }
 

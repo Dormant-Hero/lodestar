@@ -8,7 +8,8 @@
 //!   "<A> is running. Close it and start <B>?" — `confirm_switch()` (Close & start) /
 //!   `cancel_switch()`.
 //!
-//! A game doesn't start while saves are being put back either: it waits, and then starts by itself.
+//! A game doesn't start while saves are being put back either: it waits, and then starts by itself. When that takes long
+//! and nothing was replaced yet, it starts without them.
 //!
 //! Also `AppState::launch_status(id)`: the line UIs show while a launch is on its way
 //! ("Starting Diablo IV via Battle.net… sign in there if asked", "Closing A to start B…").
@@ -151,6 +152,13 @@ impl AppState {
         self.switch.pending.as_ref().filter(|p| p.saves).map(|p| p.next)
     }
 
+    /// The start that waits has waited for long.
+    #[cfg(test)]
+    pub(crate) fn waited_long(&mut self) {
+        let p = self.switch.pending.as_mut().unwrap();
+        p.since = p.since.checked_sub(crate::saves::turn::LONG).unwrap();
+    }
+
     /// Per frame, after the launcher's events: start the waiting game once the running one is
     /// gone; drop a prompt whose running game ended meanwhile.
     pub(crate) fn advance_switch(&mut self) {
@@ -162,7 +170,10 @@ impl AppState {
                 None => self.cancel_switch(),
             }
         }
-        if self.starts_after_saves().is_some_and(|id| self.waits_for_saves(id).is_some()) {
+        if let Some(p) = self.switch.pending.as_ref().filter(|p| p.saves)
+            && self.waits_for_saves(p.next).is_some()
+            && !(p.since.elapsed() >= crate::saves::turn::LONG && self.goes_ahead_of_saves(p.next))
+        {
             self.ctx().request_repaint_after(Duration::from_millis(100));
             return;
         }

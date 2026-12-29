@@ -369,6 +369,7 @@ fn put_back(ctx: &Ctx, ask: &Ask, running: &Mutex<HashSet<GameId>>) -> Result<re
         exact: vec![dir.to_path_buf()],
         never: ctx.never(),
         idle: &idle,
+        turn: ctx.turn.as_deref(),
         now: now(),
         out: &[],
         rest: rest.as_ref(),

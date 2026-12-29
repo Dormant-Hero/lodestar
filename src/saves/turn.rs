@@ -2,15 +2,25 @@
 //! own, which the Lodestar that restores knows nothing of. Both lock one file, a restore for itself alone, such games
 //! together. The system lets go of a lock when its program ends, however that happens: what a crash leaves behind keeps
 //! nothing from starting.
+//!
+//! A restore may hang before it replaced anything, as when the drive of the backup folder doesn't answer. So it locks a
+//! second file right before the first one it replaces. A start that has waited [`LONG`] takes that one instead, and
+//! goes ahead: then nothing is replaced.
 
 use std::fs::File;
 use std::os::fd::AsRawFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Said when a restore has to wait for such a game.
 pub const PLAYED: &str = "Close the game that was started from a shortcut first: saves are never restored while a game \
                           runs.";
+
+/// Said when a start didn't wait any longer.
+pub const TOO_LONG: &str = "A game was started before any file was replaced. Once it is closed, try again.";
+
+/// A start waits this long for a restore that hasn't replaced anything yet.
+pub const LONG: Duration = Duration::from_secs(120);
 
 /// Kept for as long as it lasts. (None in it: the file can't be locked here, and nothing is held up for that.)
 #[derive(Debug)]
@@ -26,10 +36,13 @@ impl Drop for Turn {
     }
 }
 
+const TURN: &str = "turn";
+const FILES: &str = "turn-files";
+
 /// `dir`: `<data>/save-backups`. None: the other holds it.
-fn take(dir: &Path, how: libc::c_int) -> Option<Turn> {
+fn take(dir: &Path, name: &str, how: libc::c_int) -> Option<Turn> {
     let _ = std::fs::create_dir_all(dir);
-    let file = File::options().create(true).truncate(false).write(true).open(dir.join("turn"));
+    let file = File::options().create(true).truncate(false).write(true).open(dir.join(name));
     let Ok(f) = file else { return Some(Turn(None)) };
     // SAFETY: flock on a file this owns.
     if unsafe { libc::flock(f.as_raw_fd(), how | libc::LOCK_NB) } == 0 {
@@ -39,23 +52,67 @@ fn take(dir: &Path, how: libc::c_int) -> Option<Turn> {
     (!held).then_some(Turn(None))
 }
 
-/// For a restore. None: such a game runs.
-pub fn restoring(dir: &Path) -> Option<Turn> {
-    take(dir, libc::LOCK_EX)
+/// How often a start went ahead so far: the length of the file, as that stays.
+fn ahead(dir: &Path) -> u64 {
+    std::fs::metadata(dir.join(FILES)).map_or(0, |m| m.len())
 }
 
-/// For such a game, once no restore is under way; `waits` is called when it has to wait. None: one still is after `most`.
+/// Whoever only looks holds a file for no longer than that.
+fn patient(take: impl Fn() -> Option<Turn>) -> Option<Turn> {
+    (0..5).find_map(|n| {
+        std::thread::sleep(Duration::from_millis(if n == 0 { 0 } else { 20 }));
+        take()
+    })
+}
+
+/// A restore, for as long as it lasts.
+#[derive(Debug)]
+pub struct Restore {
+    dir: PathBuf,
+    ahead: u64,
+    _turn: Turn,
+}
+
+/// None: such a game runs.
+pub fn restoring(dir: &Path) -> Option<Restore> {
+    let _turn = patient(|| take(dir, TURN, libc::LOCK_EX))?;
+    Some(Restore { dir: dir.to_path_buf(), ahead: ahead(dir), _turn })
+}
+
+impl Restore {
+    /// From right before the first file it replaces until all are in their place. None: a start went ahead of it, also
+    /// when that game has ended by now.
+    pub fn replaces(&self) -> Option<Turn> {
+        patient(|| take(&self.dir, FILES, libc::LOCK_EX)).filter(|_| ahead(&self.dir) == self.ahead)
+    }
+}
+
+/// For a start that has waited long: the restore under way replaces nothing any more, and no other does until this is
+/// dropped. None: one replaces files right now.
+pub fn going_ahead(dir: &Path) -> Option<Turn> {
+    let turn = take(dir, FILES, libc::LOCK_SH)?;
+    turn.0.as_ref()?.set_len(ahead(dir) + 1).ok()?;
+    Some(turn)
+}
+
+/// For such a game, once no restore is under way; `waits` is called when it has to wait. After `most` it goes ahead,
+/// unless files are being replaced. None: they still are after as long again.
 pub fn playing(dir: &Path, most: Duration, waits: impl FnOnce()) -> Option<Turn> {
     let start = Instant::now();
     let mut waits = Some(waits);
     loop {
-        if let Some(turn) = take(dir, libc::LOCK_SH) {
+        if let Some(turn) = take(dir, TURN, libc::LOCK_SH) {
             return Some(turn);
         }
         if let Some(say) = waits.take() {
             say();
         }
-        if start.elapsed() >= most {
+        if start.elapsed() >= most
+            && let Some(turn) = going_ahead(dir)
+        {
+            return Some(turn);
+        }
+        if start.elapsed() >= most * 2 {
             return None;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -79,7 +136,18 @@ mod tests {
         assert!(restoring(&dir).is_none());
         drop(games);
         let restore = restoring(&dir).expect("they ended");
+        let files = restore.replaces().expect("nothing went ahead");
         assert!(play(&mut said).is_none() && said);
+        drop(files);
+        // One that hasn't replaced anything after a while doesn't any more.
+        let ahead = play(&mut said).expect("it goes ahead");
+        assert!(restore.replaces().is_none());
+        // Nor once that game has ended: it may have saved. The next one does.
+        drop(ahead);
+        assert!(restore.replaces().is_none());
+        drop(restore);
+        let restore = restoring(&dir).unwrap();
+        assert!(restore.replaces().is_some());
         // It starts by itself once the restore is done.
         let ends = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(100));

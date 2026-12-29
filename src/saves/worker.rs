@@ -50,6 +50,8 @@ pub struct Ctx {
     pub online: bool,
     /// The cloud sources whose games are backed up with the others too.
     pub cloud_backed: Vec<crate::saves::CloudSource>,
+    /// A restore's, while it is done.
+    pub turn: Option<Arc<super::turn::Restore>>,
 }
 
 impl Ctx {
@@ -744,6 +746,20 @@ fn do_job(
         }
         one_game::clean(&dir);
     }
+    // A start that goes ahead of a restore is noted from here on, before the backup folder is looked at: that may hang.
+    let restores = match &job {
+        Job::Restore { game, .. } => Some(game),
+        Job::OneGame(ask) => Some(&ask.card),
+        _ => None,
+    };
+    let mut its = None;
+    if let Some(game) = restores {
+        let Some(turn) = super::turn::restoring(&ctx.journal_dir()) else {
+            return send(not_restored(game, format!("{} Nothing was changed.", super::turn::PLAYED)));
+        };
+        its = Some(Ctx { turn: Some(Arc::new(turn)), ..ctx.clone() });
+    }
+    let ctx = its.as_ref().unwrap_or(ctx);
     // Before anything is read, written or restored under a game's number: whether it is its own.
     if job.games_mut().iter().any(|g| g.number.is_some()) {
         let m = the_list(ctx, list);
@@ -1267,6 +1283,7 @@ impl Restoring<'_> {
             exact: folders_exact,
             never: ctx.never(),
             idle: &idle,
+            turn: ctx.turn.as_deref(),
             now: at,
             out: &out,
             rest: rest.as_ref(),
@@ -2528,6 +2545,7 @@ mod tests {
             scan: Default::default(),
             online: false,
             cloud_backed: vec![],
+            turn: None,
         }
     }
 

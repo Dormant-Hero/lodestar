@@ -10,7 +10,8 @@
   - If you added single files of a Ryujinx save by hand before, add the save's folder instead. Lodestar says which one.
 - **Play waits while saves are being put back.** If you press Play during a restore, or while saves from your other PC are
   put in place, the game starts by itself once they are all there. Before, it could start with some old and some new saves.
-  A game started from a desktop shortcut waits too.
+  A game started from a desktop shortcut waits too. When the restore takes more than two minutes and hasn't replaced
+  anything yet, such as when the backup folder's drive doesn't answer, the game starts and nothing is replaced.
 - **A save folder you added and took off again** no longer blocks a backup that also has others. The others go back, and
   Lodestar says what to do for that one.
 - The game page now says when a save folder you added isn't backed up, and why.

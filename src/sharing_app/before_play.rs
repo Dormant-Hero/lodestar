@@ -192,6 +192,10 @@ impl AppState {
     pub(crate) fn newer_saves_gate(&mut self, id: GameId, action: Option<usize>, spec: Option<LaunchSpec>) -> bool {
         // (Another start replaces the one that waits.)
         self.drop_start();
+        // (None would be put in their place now.)
+        if self.went_ahead_of_saves() {
+            return true;
+        }
         let pcs = self.pcs_by_itself();
         if pcs.is_empty() || self.sharing.service.is_none() || self.launcher.active_games().contains(&id) {
             return true;

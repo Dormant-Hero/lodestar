@@ -104,6 +104,7 @@ fn req<'a>(f: &'a F, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
         exact: vec![],
         never: vec![f.folder.clone(), f.journal.clone()],
         idle,
+        turn: None,
         now: 2_000,
         out: &[],
         rest: None,
