@@ -868,6 +868,9 @@ fn do_job(
                     }
                     let users = places.emu.iter().filter_map(|e| super::emu::users::line(e, &idx, &roots, &game.off));
                     found.emulated.extend(users);
+                    if let Some(e) = &places.emu {
+                        found.emulated.extend(super::emu::users::others(e, &idx, &roots, &game.off));
+                    }
                     found.emulated.extend(shared_note(&game, idx, roots, &left));
                     found.two = two;
                     found.left = left.into_iter().map(|l| (l.at, l.why)).collect();

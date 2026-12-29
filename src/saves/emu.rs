@@ -210,6 +210,8 @@ pub struct SaveSet {
     core: &'static str,
     /// The user or profile of the emulator whose they are, as the player is told. Empty: it has none.
     who: String,
+    /// The emulator may give the user's folder to a new one, once this user is deleted.
+    reused: bool,
 }
 
 impl SaveSet {
@@ -221,12 +223,18 @@ impl SaveSet {
             pattern: Pattern::new(dir, &names.replace("{id}", id), false),
             core,
             who: String::new(),
+            reused: false,
         })
     }
 
     /// … of this user or profile.
     pub fn of(self, who: String) -> SaveSet {
         SaveSet { who, ..self }
+    }
+
+    /// … whose folder may be another's later ([`users::others`]).
+    pub fn reused(self) -> SaveSet {
+        SaveSet { reused: true, ..self }
     }
 
     pub fn dir(&self) -> &PathBuf {

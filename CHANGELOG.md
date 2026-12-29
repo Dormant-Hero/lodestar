@@ -37,8 +37,9 @@
   save folder yourself. This is so for Dreamcast games kept as .chd files, for example.
 - **shadPS4, Vita3K, Azahar and Eden (experimental)**, and with them Lime3DS, Citra, Citron and Sudachi. The saves of every
   user or profile in the emulator are backed up and restored together, and Lodestar names the users whose saves a restore
-  would change. If a user from the backup isn't in the emulator any more, nothing is restored and Lodestar says why.
-  This has only been tried with made-up games so far, so it still needs testing with real ones.
+  would change. If a Vita3K user's number belongs to someone else now, Lodestar names both. If a user from the backup isn't
+  in the emulator any more, nothing is restored and Lodestar says why. This has only been tried with made-up games so far,
+  so it still needs testing with real ones.
 - Some Switch and 3DS game files don't say which game they are, for example compressed 3DS games. For those you can add the
   save folder yourself.
 - When two copies of the same PSP, PS Vita, PS4, 3DS or Switch game share a save, Lodestar tells you.
