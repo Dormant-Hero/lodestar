@@ -60,7 +60,7 @@ impl ControllerUi {
             GamesAct::Pick(pc, game) => {
                 let games = st.games_on(pc).unwrap_or_default();
                 let Some(g) = games.iter().find(|g| g.game.told.id == game) else { return };
-                st.look_into(pc, vec![g.game.clone()], None);
+                st.look_into(pc, vec![g.game.clone()]);
                 let m = Menu::new(MenuKind::SharedGame, g.game.told.name.clone(), look_items(st), now);
                 self.menus.push(m.wide());
             }
@@ -84,7 +84,7 @@ impl ControllerUi {
             GamesAct::Forget(copy) => self.done_with(st, |st| st.forget_copy(&copy)),
             GamesAct::Saves(pc, game) => st.saves_of_copied(pc, game),
             GamesAct::Seen(pc) => {
-                st.sharing.copies.done.retain(|d| d.pc != pc);
+                st.copied_seen(pc, None);
                 if st.saves_are_over(pc) {
                     st.saves_seen(pc);
                 }

@@ -6,6 +6,7 @@ use crate::model::GameId;
 use crate::saves::archive::GameRef;
 use crate::saves::changes::Seen;
 use crate::saves::received::note::Note;
+use crate::sharing::copy::journal::About;
 use crate::sharing::identity::PublicKey;
 use anyhow::{Context, Result};
 use rusqlite::{OptionalExtension, params};
@@ -60,7 +61,8 @@ pub(super) const CREATE: &str = "CREATE TABLE IF NOT EXISTS sharing_pcs (
     CREATE TABLE IF NOT EXISTS sharing_copies (
         copy TEXT PRIMARY KEY,
         pc INTEGER NOT NULL,
-        paused INTEGER NOT NULL DEFAULT 0
+        paused INTEGER NOT NULL DEFAULT 0,
+        about TEXT
     );";
 
 /// What a library from an earlier Lodestar lacks: from before saves went by themselves, before games were copied, or before PC games were.
@@ -70,6 +72,9 @@ pub(super) fn upgrade(conn: &rusqlite::Connection) -> Result<()> {
         if !conn.prepare("SELECT 1 FROM pragma_table_info('sharing_pcs') WHERE name = ?1")?.exists([column])? {
             conn.execute_batch(&format!("ALTER TABLE sharing_pcs ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0;"))?;
         }
+    }
+    if !conn.prepare("SELECT 1 FROM pragma_table_info('sharing_copies') WHERE name = 'about'")?.exists([])? {
+        conn.execute_batch("ALTER TABLE sharing_copies ADD COLUMN about TEXT;")?;
     }
     Ok(())
 }
@@ -104,6 +109,16 @@ pub struct PairedPc {
     pub gives: bool,
     /// … also PC games, which are programs: a permission of its own. (Nothing without the first.)
     pub gives_pc: bool,
+}
+
+/// A game that is copied from a paired PC.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Copying {
+    pub copy: String,
+    pub pc: i64,
+    pub paused: bool,
+    /// Of a PC game, which no scan finds: kept until the library has it.
+    pub about: Option<About>,
 }
 
 /// A game here that is known to be one of a paired PC's, or none.
@@ -260,14 +275,21 @@ impl super::Db {
     /// The games that are being copied to this PC, in their order: which copy, from which PC, and whether the player
     /// paused it. (The rest is in the copy's own notes, `sharing::copy::journal`. One that isn't here is of a PC that
     /// was removed.)
-    pub fn copies(&self) -> Result<Vec<(String, i64, bool)>> {
-        let mut st = self.conn.prepare("SELECT copy, pc, paused FROM sharing_copies ORDER BY rowid")?;
-        let all = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    pub fn copies(&self) -> Result<Vec<Copying>> {
+        let mut st = self.conn.prepare("SELECT copy, pc, paused, about FROM sharing_copies ORDER BY rowid")?;
+        let all = st.query_map([], |r| {
+            let about = r.get::<_, Option<String>>(3)?.and_then(|a| serde_json::from_str(&a).ok());
+            Ok(Copying { copy: r.get(0)?, pc: r.get(1)?, paused: r.get(2)?, about })
+        })?;
         Ok(all.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn add_copy(&self, copy: &str, pc: i64) -> Result<()> {
-        self.conn.execute("INSERT OR REPLACE INTO sharing_copies (copy, pc) VALUES (?1, ?2)", params![copy, pc])?;
+    pub fn add_copy(&self, copy: &str, about: &About) -> Result<()> {
+        let kept = (!about.rom).then(|| serde_json::to_string(about)).transpose()?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO sharing_copies (copy, pc, about) VALUES (?1, ?2, ?3)",
+            params![copy, about.pc, kept],
+        )?;
         Ok(())
     }
 
@@ -481,7 +503,8 @@ mod tests {
             db.conn
                 .execute_batch(
                     "ALTER TABLE sharing_pcs DROP COLUMN by_itself; ALTER TABLE sharing_pcs DROP COLUMN gives;
-                     ALTER TABLE sharing_pcs DROP COLUMN gives_pc;
+                     ALTER TABLE sharing_pcs DROP COLUMN gives_pc; ALTER TABLE sharing_copies DROP COLUMN about;
+                     INSERT INTO sharing_copies (copy, pc) VALUES ('old', 1);
                      DROP TABLE sharing_tells; DROP TABLE sharing_news;",
                 )
                 .unwrap();
@@ -489,6 +512,8 @@ mod tests {
         let db = Db::open(&path).unwrap();
         let pc = db.paired_pcs().unwrap().remove(0);
         assert_eq!((pc.key, pc.takes, pc.by_itself, pc.gives, pc.gives_pc), (laptop, true, false, false, false));
+        let old = Copying { copy: "old".into(), pc: 1, paused: false, about: None };
+        assert_eq!(db.copies().unwrap(), [old]);
         db.share_by_itself(pc.id, true).unwrap();
         db.give_games_to(pc.id, true).unwrap();
         assert!(!db.paired_pcs().unwrap()[0].gives_pc, "a permission of its own");
@@ -516,11 +541,14 @@ mod tests {
         let (a, b) = (key(), key());
         db.add_paired_pc(&a, "Desktop", "", 1).unwrap();
         db.add_paired_pc(&b, "Deck", "", 1).unwrap();
-        for (copy, pc) in [("z", 1), ("a", 2), ("m", 1)] {
-            db.add_copy(copy, pc).unwrap();
+        let about = |pc, rom| About { pc, game: 5, name: "Q".into(), into: "/g".into(), main: "Q/q".into(), rom };
+        for (copy, pc, rom) in [("z", 1, true), ("a", 2, true), ("m", 1, false)] {
+            db.add_copy(copy, &about(pc, rom)).unwrap();
         }
         db.pause_copy("a", true).unwrap();
-        let of = |c: &str, pc, paused| (c.to_string(), pc, paused);
+        // (An emulated game is found by a scan, so nothing more is kept of it.)
+        let of =
+            |c: &str, pc, paused| Copying { copy: c.into(), pc, paused, about: (c == "m").then(|| about(pc, false)) };
         assert_eq!(db.copies().unwrap(), [of("z", 1, false), of("a", 2, true), of("m", 1, false)]);
         db.forget_copy("z").unwrap();
         db.remove_paired_pc(&b).unwrap();

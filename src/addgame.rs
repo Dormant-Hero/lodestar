@@ -42,7 +42,9 @@ pub mod programs;
 mod tests;
 
 pub use detect::{default_prefix, flatpak_apps, norm_name, proton_for_prefix, proton_versions, windows_launch};
-pub(crate) use detect::{default_prefix_in, find_umu, is_a_script, made_for, program_at, windows_launch_with};
+pub(crate) use detect::{
+    default_prefix_in, detect_program_in, find_umu, is_a_script, made_for, program_at, windows_launch_with,
+};
 pub use import::prefix_of;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

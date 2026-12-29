@@ -57,7 +57,7 @@ fn found(sizes: &[u64], left: &[&str], free: Option<u64>) -> Found {
     };
     let left = left.iter().map(|l| l.to_string()).collect();
     let listed = Listed { entries: sizes.iter().enumerate().map(file).collect(), left, ..Default::default() };
-    Found { listed, into: "/home/me/ROMs/psx".into(), free, needs: None }
+    Found { listed, pc: false, into: "/home/me/ROMs/psx".into(), free, needs: None }
 }
 
 #[test]

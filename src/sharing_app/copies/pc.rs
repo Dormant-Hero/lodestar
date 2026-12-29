@@ -1,0 +1,208 @@
+//! PC games that are copied here: where they go, and how they get into the library.
+//!
+//! The other PC only names the file that starts the game. How it is started is worked out here, from that file, as Add
+//! Game does it: never a command, an option or a variable from there. Nothing is started before the player presses Play.
+
+use super::{Done, Found, Start, aside, came};
+use crate::addgame::{ProgramInfo, detect_program_in, program_at};
+use crate::app::AppState;
+use crate::edit_app::NewGame;
+use crate::model::{Art, GameId};
+use crate::saves::restore::free_space;
+use crate::scan::ScanContext;
+use crate::sharing::copy::journal::About;
+use crate::sharing::copy::list::{Entry, What};
+use crate::sharing::copy::run::End;
+use crate::sharing::copy::take::Stop;
+use crate::sharing::service::Listed;
+use crossbeam_channel::Receiver;
+use std::path::{Path, PathBuf};
+
+/// Where the player wants PC games (kv). Not there: `~/Games`.
+const FOLDER: &str = "sharing_pc_games_folder";
+/// So many programs are offered when it isn't clear which one starts the game.
+const MOST: usize = 12;
+/// How far they are looked for: folders deep, and files.
+const DEEPEST: usize = 6;
+const MOST_FILES: usize = 50_000;
+
+/// What was found of a game that is here.
+pub(super) enum Starts {
+    With(Box<ProgramInfo>),
+    /// The file the other PC named is no program of Linux: these are.
+    Which(Vec<PathBuf>),
+}
+
+/// A game that is here, and gets into the library.
+pub(super) struct Adding {
+    /// The copy, as the notes in the library call it.
+    pub copy: String,
+    pub about: About,
+    found: Receiver<Starts>,
+}
+
+/// The folder of the game itself, of the one it was copied into.
+pub fn own_folder(into: &Path, main: &str) -> PathBuf {
+    into.join(main.split('/').next().unwrap_or_default())
+}
+
+/// Whether a program for this processor ([`crate::addgame::made_for`]) runs here.
+fn runs_here(made_for: &str) -> bool {
+    let here = std::env::consts::ARCH;
+    made_for == here || matches!((here, made_for), ("x86_64", "x86") | ("aarch64", "arm"))
+}
+
+/// What the other PC says of a PC game, and that it goes into a folder of its own in `into`.
+pub(super) fn found(listed: Listed, into: &Path) -> Result<Found, End> {
+    let starts = |e: &Entry| e.path == listed.main && matches!(e.what, What::File { program: true, .. });
+    if !listed.entries.iter().any(starts) {
+        return Err(End::Here(Stop::Windows));
+    }
+    // (Said now: when the copy begins it is looked at again.)
+    if own_folder(into, &listed.main).symlink_metadata().is_ok() {
+        let name = listed.main.split('/').next().unwrap_or_default();
+        return Err(End::Here(Stop::Taken(name.into())));
+    }
+    let other = listed.made_for.as_deref().filter(|m| !runs_here(m));
+    let needs = other.map(|m| format!("It is made for another kind of processor ({m})"));
+    Ok(Found { pc: true, into: into.to_path_buf(), free: free_space(into), needs, listed })
+}
+
+/// How the game in `dir` is started, by what `main` is here.
+fn starts(ctx: &ScanContext, dir: &Path, main: &Path) -> Starts {
+    // (A menu entry would bring a command of the other PC's along.)
+    match detect_program_in(ctx, main) {
+        Ok(info) if info.kind.is_linux() => Starts::With(Box::new(info)),
+        _ => Starts::Which(programs(dir)),
+    }
+}
+
+/// The programs in `dir`, those highest up first. Links aren't followed.
+fn programs(dir: &Path) -> Vec<PathBuf> {
+    let (mut level, mut found, mut files) = (vec![dir.to_path_buf()], vec![], 0);
+    for _ in 0..DEEPEST {
+        let mut below = vec![];
+        for d in &level {
+            let mut names: Vec<_> = std::fs::read_dir(d).into_iter().flatten().flatten().collect();
+            names.sort_by_key(std::fs::DirEntry::file_name);
+            for e in names {
+                files += 1;
+                match e.file_type() {
+                    _ if found.len() >= MOST || files > MOST_FILES => return found,
+                    Ok(t) if t.is_dir() => below.push(e.path()),
+                    Ok(t) if t.is_file() && program_at(&e.path()).is_some_and(|(k, runs)| k.is_linux() && runs) => {
+                        found.push(e.path());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        level = below;
+    }
+    found
+}
+
+impl AppState {
+    /// Where PC games go.
+    pub(super) fn pc_games_folder(&self) -> PathBuf {
+        let kept = self.db.kv_get(FOLDER).map(PathBuf::from).filter(|p| p.is_absolute());
+        kept.unwrap_or_else(|| self.paths.home.join("Games"))
+    }
+
+    /// The player had a game copied into this one: the next goes there too.
+    pub(super) fn keep_pc_games_folder(&self, dir: &Path) {
+        if let Some(dir) = dir.to_str()
+            && let Err(e) = self.db.kv_set(FOLDER, dir)
+        {
+            log::warn!("sharing: the folder for games couldn't be kept: {e:#}");
+        }
+    }
+
+    /// A PC game is in its place: into the library with it. (Its program is looked at on the side.)
+    pub(super) fn add_copied(&mut self, copy: String, about: About) {
+        let (ctx, about_it) = (self.scan_ctx_here(), about.clone());
+        let found = aside(self.ctx(), move || {
+            starts(&ctx, &own_folder(&about_it.into, &about_it.main), &about_it.into.join(&about_it.main))
+        });
+        self.sharing.copies.adding.push(Adding { copy, about, found });
+    }
+
+    /// The player says which program starts the game that was copied.
+    pub(crate) fn copied_starts_with(&mut self, pc: i64, game: GameId, program: &Path) {
+        let c = &mut self.sharing.copies;
+        let asks = |d: &Done| (d.pc, d.game) == (pc, game) && matches!(d.start, Start::Which(_));
+        let Some(at) = c.done.iter().position(asks) else { return };
+        let Ok(main) = program.strip_prefix(&c.done[at].into) else { return };
+        let Some(main) = main.to_str().map(str::to_string) else { return };
+        let d = c.done.remove(at);
+        self.add_copied(d.copy, About { pc, game, name: d.name, into: d.into, main, rom: false });
+    }
+
+    pub(super) fn poll_added(&mut self) {
+        let c = &mut self.sharing.copies;
+        let mut came_in = vec![];
+        c.adding.retain(|a| match came(&a.found) {
+            None => true,
+            Some(found) => {
+                came_in.push((a.copy.clone(), a.about.clone(), found.unwrap_or(Starts::Which(vec![]))));
+                false
+            }
+        });
+        for (copy, about, found) in came_in {
+            self.copied_was_added(copy, about, found);
+        }
+    }
+
+    fn copied_was_added(&mut self, copy: String, about: About, found: Starts) {
+        let About { pc, game, name, into, main, .. } = about;
+        let paired = self.sharing.pcs.iter().any(|p| p.id == pc);
+        let start = match found {
+            Starts::Which(programs) => Start::Which(programs),
+            Starts::With(info) => {
+                let new = NewGame {
+                    name: name.clone(),
+                    launch: info.launch,
+                    art: Art { icon: info.icon, ..Default::default() },
+                    // (All of it, not only the program's folder: that is known here.)
+                    install_dir: Some(own_folder(&into, &main)),
+                    platform: Some("linux".into()),
+                    ..Default::default()
+                };
+                // (Why not is said there; it is tried again at the next start.)
+                let Some(id) = self.add_game(new) else { return };
+                if paired {
+                    // (So nobody has to say which game its saves are of.)
+                    self.pick_game(pc, id, Some((game, &name)));
+                }
+                self.copied_is_noted(&copy);
+                self.notify_long(format!("{name} is copied, and in your library."));
+                Start::Here(id)
+            }
+        };
+        let c = &mut self.sharing.copies;
+        c.listings.remove(&pc);
+        // (Without its PC there is no page to ask on.)
+        if paired {
+            c.done.push(Done { pc, game, name, main: into.join(main), into, copy, saves: false, start });
+        } else if let Start::Which(_) = start {
+            self.notify_long(format!("{name} is copied. Add it with Add Game: it is in {}.", into.display()));
+        }
+    }
+
+    fn copied_is_noted(&self, copy: &str) {
+        if let Err(e) = self.db.forget_copy(copy) {
+            log::warn!("sharing: {e:#}");
+        }
+    }
+
+    /// The player saw what is done: `game`, or all that came from `pc`.
+    pub(crate) fn copied_seen(&mut self, pc: i64, game: Option<GameId>) {
+        let seen = |d: &mut Done| d.pc == pc && game.is_none_or(|g| g == d.game);
+        for d in self.sharing.copies.done.extract_if(.., seen).collect::<Vec<_>>() {
+            self.copied_is_noted(&d.copy);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

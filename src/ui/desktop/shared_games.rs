@@ -419,7 +419,7 @@ fn do_it(ui: &Ui, st: &mut AppState, p: &mut GamesPage, act: Option<Do>) {
             let games = st.games_on(p.pc).unwrap_or_default();
             let picked = games.iter().filter(|g| p.ticked.contains(&g.game.told.id));
             let picked = picked.map(|g| g.game.clone()).collect();
-            st.look_into(p.pc, picked, None);
+            st.look_into(p.pc, picked);
         }
         Some(Do::Copy) => {
             if st.copy_games() {
@@ -437,7 +437,7 @@ fn do_it(ui: &Ui, st: &mut AppState, p: &mut GamesPage, act: Option<Do>) {
         Some(Do::Drop(id)) => st.drop_copy(&id),
         Some(Do::Forget(id)) => st.forget_copy(&id),
         Some(Do::Saves(game)) => st.saves_of_copied(p.pc, game),
-        Some(Do::Seen(game)) => st.sharing.copies.done.retain(|d| d.pc != p.pc || game.is_some_and(|g| g != d.game)),
+        Some(Do::Seen(game)) => st.copied_seen(p.pc, game),
         Some(Do::SavesSeen) => st.saves_seen(p.pc),
         Some(Do::FailedSeen) => st.sharing.copies.failed.retain(|f| f.pc != p.pc),
     }
