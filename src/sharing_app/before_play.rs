@@ -379,6 +379,11 @@ impl AppState {
         self.sharing.before_play.pass = None;
     }
 
+    /// Another start replaces the one that waits.
+    pub(crate) fn replace_start(&mut self) {
+        self.drop_start();
+    }
+
     /// The start that waits isn't made. Saves that are being put in their place are, in full.
     fn drop_start(&mut self) -> Option<Start> {
         let start = self.sharing.before_play.start.take()?;

@@ -367,6 +367,27 @@ fn a_start_ends_a_click_that_waits_for_the_other_pc() {
     assert_eq!(went(&t.lap), [(QUEST.to_string(), Went::Not("Close it on this PC first.".into()))]);
 }
 
+/// Play on another game while a start waits for its saves: that start is given up, also when the new one has to wait.
+#[test]
+fn a_start_that_waits_replaces_the_one_before() {
+    let mut t = two();
+    let (from, racer) = (pc(&t.lap).id, id(&t.lap, "Racer"));
+    t.lap.take_from(from, true);
+    on_desk(&t, "one");
+    play(&mut t.lap, QUEST);
+    assert!(t.lap.sharing.before_play.start.is_some());
+    t.lap.saves.restoring = Some(racer);
+    play(&mut t.lap, "Racer");
+    assert!(t.lap.sharing.before_play.start.is_none());
+    assert_eq!(t.lap.starts_after_saves(), Some(racer));
+    t.lap.saves.restoring = None;
+    t.settle();
+    t.lap.advance_switch();
+    // (It asks the other PC for newer saves first.)
+    assert!(t.until(|t| t.lap.sharing.before_play.start.is_none()));
+    assert_eq!((starts(&mut t.lap, "Racer"), starts(&mut t.lap, QUEST)), (1, 0));
+}
+
 /// They come already as Play is pressed: the start waits for them, and that PC isn't said to be away.
 #[test]
 fn a_start_waits_for_saves_that_are_on_their_way() {

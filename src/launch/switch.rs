@@ -134,6 +134,8 @@ impl AppState {
         let Some(line) = self.waits_for_saves(id) else { return true };
         // (One that waits for its saves from another PC starts by itself already.)
         if !self.start_waits_for_a_pc(id) {
+            // (It replaces another start that waits.)
+            self.replace_start();
             self.cancel_switch();
             let since = Instant::now();
             self.switch.pending =
