@@ -115,7 +115,7 @@ pub(super) fn time(m: &Metadata) -> i64 {
 }
 
 /// Folders emulators install games in: what is there belongs to that PC and its account.
-const INSTALLED: &[&str] = &["dev_hdd0", "dev_flash", "ux0", "ur0", "nand", "mlc01", "mlc"];
+pub(super) const INSTALLED: &[&str] = &["dev_hdd0", "dev_flash", "ux0", "ur0", "nand", "mlc01", "mlc"];
 /// … and those that hold what never leaves.
 const PRIVATE_FOLDERS: &[&str] = &["bios", "firmware", "keys", "licenses", "license", "exdata"];
 

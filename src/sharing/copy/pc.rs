@@ -5,7 +5,7 @@
 //! Lodestar changed a file itself (OptiScaler), the game's own goes in its place.
 
 use super::folder::{Unfit, is_a_drive, is_a_prefix};
-use super::give::{Cant, Given, Kept, Why, is_data, time};
+use super::give::{Cant, Given, INSTALLED, Kept, Why, is_data, time};
 use super::list::{Entry, MOST_ENTRIES, What, a_keys_name, fits, leading_out};
 use super::{edat, logins};
 use crate::addgame::{is_a_script, program_at};
@@ -36,7 +36,7 @@ fn open(p: &Path) -> io::Result<File> {
 }
 
 /// Whether the file is a console's key, licence or BIOS file.
-fn is_private(f: &File, p: &Path, name: &str, size: u64) -> bool {
+fn is_private(f: &File, p: &Path, path: &str, name: &str, size: u64) -> bool {
     // Names a PC game may well use, for its keyboard or a scene: what is in them decides.
     if name == "keys.txt" {
         // (Not asked of the BIOS files: there it is one by its name, an emulator's.)
@@ -47,7 +47,9 @@ fn is_private(f: &File, p: &Path, name: &str, size: u64) -> bool {
     let of_a_console = match name {
         "act.dat" => size == 4152,
         "work.bin" => size == 512,
-        _ => a_keys_name(name) || (edat::is_one(name) && !is_data(f, name)),
+        // (A Switch's firmware, and a PlayStation's BIOS whatever its checksum. `path`, as its folder counts too.)
+        _ if name.ends_with(".nca") || (name.starts_with("scph") && name.ends_with(".bin")) => true,
+        _ => a_keys_name(name) || (edat::is_one(path) && !is_data(f, path)),
     };
     of_a_console || (bios::could_be_one(name, size) && bios::identify_file(p).is_some())
 }
@@ -84,10 +86,14 @@ impl PcGame {
                     continue;
                 };
                 let folder = || m.is_dir() && logins::is_a_folder(&name.to_string_lossy());
+                // (An emulator that somebody added as a game: what is installed in it, its firmware.)
+                let installed = m.is_dir() && INSTALLED.iter().any(|f| name.eq_ignore_ascii_case(f));
                 if name.to_str().is_none() || !fits(&path) {
                     given.keep(path, Why::Other);
                 } else if folder() || (!m.is_dir() && logins::by_name(&path)) {
                     given.keep(path, Why::Login);
+                } else if installed && !name.eq_ignore_ascii_case("nand") && !name.eq_ignore_ascii_case("mlc") {
+                    given.keep(path, Why::Private);
                 } else if m.is_symlink() {
                     match std::fs::read_link(&p).ok().and_then(|to| to.to_str().map(str::to_string)) {
                         Some(to) => links.push((path, to)),
@@ -169,7 +175,7 @@ impl PcGame {
         }
         let why = match open(&p) {
             Err(_) => Some(Why::Unread),
-            Ok(f) if is_private(&f, &p, &name, m.len()) => Some(Why::Private),
+            Ok(f) if is_private(&f, &p, &path, &name, m.len()) => Some(Why::Private),
             Ok(f) if logins::is_read(&path, m.len()) => match logins::holds_one(&f, m.len()) {
                 Ok(false) => None,
                 Ok(true) => Some(Why::Login),
@@ -423,6 +429,25 @@ mod tests {
         );
         let at = g.entries.iter().position(|e| e.path == "Quest/dxgi.dll").unwrap();
         assert_eq!(Reader::new(Arc::new(g)).read(at, 0, 14).unwrap(), b"the game's own");
+    }
+
+    /// An emulator that was added as a game.
+    #[test]
+    fn what_is_installed_in_an_emulator_stays() {
+        let m = Made::new(&[
+            "dev_flash/sys/x.sprx",
+            "mlc01/usr/x",
+            "nand/system/x.nca",
+            "nand/map.dat",
+            "scph1001.bin",
+            "a/exdata/x.edat",
+        ]);
+        m.put("data/x.edat", &[b'm'; 256]);
+        let g = m.given();
+        assert!(kept(&g).iter().all(|k| k.1 == Why::Private));
+        let stay: Vec<&str> = kept(&g).iter().map(|k| k.0).collect();
+        assert_eq!(stay, ["a/exdata/x.edat", "dev_flash", "mlc01", "nand/system/x.nca", "scph1001.bin"]);
+        assert_eq!(paths(&g), ["data/x.edat", "nand/map.dat"]);
     }
 
     /// Added as `/bin/bash start.sh`, as it has no mark.
