@@ -484,6 +484,7 @@ fn why_not(no: No, pc: Option<&str>) -> String {
         No::Unread => format!("Not all of its save folders on {on} can be read."),
         No::WholeGame => "Its save is a copy of the whole game.".into(),
         No::OnCard => format!("It saves on a memory card on {on}. {CARDS}"),
+        No::NotYet => "Saves the way its emulator keeps them can't be shared between your PCs yet.".into(),
         No::Program => "There is a program among its saves, and programs are never sent.".into(),
         No::Running => format!("Close it on {on} first."),
         No::JustChanged => format!("It saved on {on} just now. Try again in a minute."),

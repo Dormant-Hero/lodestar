@@ -8,6 +8,7 @@ use crate::saves::aim::Offer;
 use crate::saves::archive::Kind;
 use crate::saves::find::GameInfo;
 use crate::saves::manifest::{Checked, Meta};
+use crate::saves::walk::Unread;
 use crate::saves::worker::{Ctx, Done, Job, Outcome, Totals, View, Worker};
 use std::path::{Path, PathBuf};
 
@@ -256,16 +257,20 @@ fn open_note(open: &[GameId], name: Option<&str>, card: bool) -> Option<String> 
 }
 
 /// The folders of a game's saves that Lodestar can't read, for its page and after a backup.
-pub fn unread_note(folders: &[PathBuf], home: &Path) -> Option<String> {
-    let shown: Vec<String> = folders.iter().map(|p| crate::saves::short_path(p, home)).collect();
+pub fn unread_note(folders: &[Unread], home: &Path) -> Option<String> {
+    let short = |u: &Unread| crate::saves::short_path(&u.at, home);
+    let (whole, cant): (Vec<&Unread>, Vec<&Unread>) = folders.iter().partition(|u| u.why.is_some());
+    let mut said: Vec<String> = whole.iter().filter_map(|u| Some(u.why.as_ref()?.line(&short(u)))).collect();
+    let shown: Vec<String> = cant.iter().map(|u| short(u)).collect();
     let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
-    Some(match shown.as_slice() {
-        [] => return None,
+    said.extend(match shown.as_slice() {
+        [] => None,
         // (A memory card.)
-        [one] if folders[0].is_file() => format!("Lodestar can't read {one}, so it isn't backed up."),
-        [one] => format!("Lodestar can't read the folder {one}, so nothing in it is backed up."),
-        more => format!("Lodestar can't read these folders, so nothing in them is backed up: {}.", names(more)),
-    })
+        [one] if cant[0].at.is_file() => Some(format!("Lodestar can't read {one}, so it isn't backed up.")),
+        [one] => Some(format!("Lodestar can't read the folder {one}, so nothing in it is backed up.")),
+        more => Some(format!("Lodestar can't read these folders, so nothing in them is backed up: {}.", names(more))),
+    });
+    (!said.is_empty()).then(|| said.join(" "))
 }
 
 /// The emulators found (which look for them it was, 0: none yet), and the game's own choice of
@@ -2317,10 +2322,11 @@ impl AppState {
                     Ok(r) => {
                         let mut t = restored_line(&name, settings);
                         if r.undo.is_some() {
-                            t.push_str(
+                            let added = if r.whole { "" } else { " (files this restore added stay)" };
+                            t.push_str(&format!(
                                 " The saves you had are kept as a \"Before a restore\" backup: restore it to put them \
-                                 back (files this restore added stay).",
-                            );
+                                 back{added}."
+                            ));
                         }
                         let notes = restore_notes(r, &self.paths.home);
                         if !notes.is_empty() {
@@ -2671,7 +2677,7 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
     }
     if !last.unread.is_empty() {
         let who: Vec<&str> = last.unread.iter().map(|(_, n, _)| n.as_str()).collect();
-        t.push_str(&format!(" Not complete, as Lodestar can't read a folder of its saves: {}.", names(&who)));
+        t.push_str(&format!(" Not complete, as Lodestar can't back up a folder of its saves: {}.", names(&who)));
     }
     let mut out = vec![];
     if cloud > 0 {
@@ -3709,11 +3715,11 @@ mod tests {
         settle(&mut st);
         let home = st.paths.home.clone();
         assert_eq!(unread_note(&st.page_saves(id).unwrap().unread, &home).as_deref(), Some(note));
-        assert_eq!(st.latest_backup(id).unwrap().lacks(), " · a folder couldn't be read");
+        assert_eq!(st.latest_backup(id).unwrap().lacks(), " · a folder couldn't be backed up");
         st.back_up_all_saves();
         settle(&mut st);
         let toast = st.toasts.iter().last().unwrap().text.clone();
-        assert!(toast.contains("Not complete, as Lodestar can't read a folder of its saves"), "{toast}");
+        assert!(toast.contains("Not complete, as Lodestar can't back up a folder of its saves"), "{toast}");
         assert_eq!(st.saves.last_all.as_ref().unwrap().unread.len(), 1);
         std::fs::set_permissions(&deep, std::fs::Permissions::from_mode(0o755)).unwrap();
     }

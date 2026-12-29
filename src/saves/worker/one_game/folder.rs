@@ -92,10 +92,10 @@ pub(super) fn put(ask: &Ask, card: &Path, journal_dir: &Path) -> Result<Option<N
     let go = to_go(&here, &new);
     let at = |v: Vec<PathBuf>| v.into_iter().filter(|p| ask.folders.iter().any(|f| p.starts_with(f)));
     let rest = restore::Rest {
-        dir: card.to_path_buf(),
-        keep: vec![],
+        card: Some(card.to_path_buf()),
         files: at(go.files).map(|p| card.join(p)).collect(),
         folders: at(go.folders).map(|p| card.join(p)).collect(),
+        ..Default::default()
     };
     let expected = Expected::new(card, &before, &new);
     let at = card.to_path_buf();

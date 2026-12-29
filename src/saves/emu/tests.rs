@@ -1,5 +1,5 @@
 use super::*;
-use crate::emulation::detect::InstallKind;
+use crate::emulation::detect::{Emulator, InstallKind};
 use crate::model::GameRom;
 use crate::saves::find::{self, Env, GameInfo, Located};
 use std::fs;
@@ -53,6 +53,11 @@ pub(crate) fn home(platform: &str, rom: &str, cores: &[&str]) -> Home {
 }
 
 impl Home {
+    /// This emulator instead of RetroArch.
+    pub(crate) fn install(&mut self, def: &str, name: &str, kind: InstallKind) {
+        let e = &mut self.reg.emulators[0];
+        (e.id, e.def, e.name, e.kind) = (def.into(), def.into(), name.into(), kind);
+    }
     pub(crate) fn emu(&self) -> EmuGame {
         EmuGame {
             game: Arc::new(self.game.clone()),
@@ -73,7 +78,7 @@ impl Home {
         find::locate(&self.info(), &self.env(), None)
     }
     /// The save files found, by their path in the home folder.
-    fn found(&self) -> Vec<String> {
+    pub(crate) fn found(&self) -> Vec<String> {
         let l = self.locate();
         let files = l.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f)));
         let mut v: Vec<String> =
@@ -81,7 +86,7 @@ impl Home {
         v.sort();
         v
     }
-    fn unplaced(&self) -> Option<Unplaced> {
+    pub(crate) fn unplaced(&self) -> Option<Unplaced> {
         self.locate().emu.unwrap().unplaced
     }
     pub(crate) fn save(&self, rel: &str) {
@@ -223,7 +228,7 @@ fn a_save_folder_that_isnt_there_now_is_said() {
     h.save("mGBA/Quest.srm");
     let card = h.home.join("card/saves");
     write(&h.ra.join("retroarch.cfg"), format!("savefile_directory = \"{}\"\n", card.display()).as_bytes());
-    assert_eq!((h.unplaced(), h.found()), (Some(Unplaced::Away), vec![]));
+    assert_eq!((h.unplaced(), h.found()), (Some(Unplaced::Away("RetroArch".into())), vec![]));
     write(&card.join("mGBA/Quest.srm"), b"save");
     assert_eq!((h.unplaced(), h.found()), (None, vec!["card/saves/mGBA/Quest.srm".to_string()]));
 }
@@ -470,4 +475,134 @@ fn cores_are_found_by_their_files_name() {
         assert!(ids.contains(&id) && cores::of(id).is_some(), "{id}");
     }
     assert_eq!(cores::of("/c/mgba_libretro.dll").map(|c| c.library), Some("mGBA"));
+}
+
+/// An emulator that keeps a folder for each save, named after the game's number. (In PPSSPP's place, which has a
+/// profile for the game.)
+fn made_up() -> saver::Saver {
+    fn place(way: &saver::Way, out: &mut Saves) -> Result<(), Unplaced> {
+        way.unmoved(|a| a.starts_with("--saves"))?;
+        let id = way.e.serial.clone().unwrap_or_default();
+        let dir = real(&way.reg.home.join("MadeUp/SAVES"));
+        out.sets.push(SaveSet::new(dir, "{id}*", &id, "MadeUp").ok_or(Unplaced::Number("MadeUp".into()))?);
+        Ok(())
+    }
+    saver::Saver { id: "ppsspp", name: "MadeUp", program: "madeup", place }
+}
+
+/// A game of [`made_up`]'s, with a save of its own and one of another game.
+pub(crate) fn madeup_home() -> Home {
+    saver::MADE_UP.set(Some(made_up()));
+    let mut h = home("sony_psp", "psp/Quest.iso", &[]);
+    h.install("ppsspp", "MadeUp", InstallKind::Binary { path: h.home.join("bin/madeup") });
+    h.game.emu.as_mut().unwrap().serial = Some("TEST12345".into());
+    h.game.source_id = "quest".into();
+    for f in
+        ["TEST12345DATA00/PARAM.SFO", "TEST12345DATA00/setup.ini", "TEST12345SYS/a.iso", "TEST54321DATA00/PARAM.SFO"]
+    {
+        write(&h.home.join("MadeUp/SAVES").join(f), b"save");
+    }
+    h
+}
+
+/// A game whose save's name has the game's sum in it, and a title only its emulator knows. Another game's is beside it.
+pub(crate) fn told_home() -> Home {
+    fn place(way: &saver::Way, out: &mut Saves) -> Result<(), Unplaced> {
+        let dir = real(&way.reg.home.join("MadeUp/files"));
+        out.told.push(Told::named(dir, "*-1A2B3C4D.eep", "MadeUp").unwrap());
+        Ok(())
+    }
+    let mut h = madeup_home();
+    saver::MADE_UP.set(Some(saver::Saver { place, ..made_up() }));
+    h.game.emu.as_mut().unwrap().serial = None;
+    for f in ["QUEST-1A2B3C4D.eep", "RACER-5E6F7A8B.eep", "QUEST-1A2B3C4D.cfg", "more/QUEST-1A2B3C4D.eep"] {
+        write(&h.home.join("MadeUp/files").join(f), b"save");
+    }
+    h
+}
+
+#[test]
+fn a_file_is_told_by_part_of_its_name() {
+    let named = |n: &str| Told::named("/s".into(), n, "MadeUp");
+    for n in ["*.eep", "*-1A2B.eep", "a/1A2B3C4D.eep", "1A2B3C4D", "1A2B3C4D.*", "????.eep", "*-????????.eep"] {
+        assert_eq!(named(n), None, "{n}");
+    }
+    let has = |n: &str, f: &str| named(n).unwrap().has(Path::new(f));
+    assert!(has("*-1A2B3C4D.eep", "/s/A (Title)-1A2B3C4D.eep") && !has("*-1A2B3C4D.eep", "/s/a/x-1A2B3C4D.eep"));
+    assert!(has("Q.????.sav", "/s/Q.0a1b.sav") && !has("Q.????.sav", "/s/Q.v1.0a1b.sav"));
+    assert!(has("Q [[]a].??.sav", "/s/Q [a].01.sav"));
+    let mut h = told_home();
+    assert_eq!((h.found(), h.unplaced()), (vec!["MadeUp/files/QUEST-1A2B3C4D.eep".to_string()], None));
+    h.off = vec![h.home.join("MadeUp/files/QUEST-1A2B3C4D.eep")];
+    assert_eq!(h.found(), Vec::<String>::new());
+}
+
+#[test]
+fn only_the_settings_asked_for_are_read() {
+    let t = tempfile::tempdir().unwrap();
+    let text = "\u{feff}[Login]\nToken = made-up\n[core]\nslota = 8\nSlotA = 1\n; SlotB = 2\n[Other]\nSlotB = 3\nPath=a = b \n";
+    let f = write(&t.path().join("x.ini"), text.as_bytes());
+    let got = saver::settings(&f, [("Core", "SlotA"), ("Core", "SlotB"), ("Other", "Path")]);
+    assert_eq!(got, [Some("8".into()), None, Some("a = b".into())]);
+    assert_eq!(saver::settings(&t.path().join("gone.ini"), [("Core", "SlotA")]), [None]);
+}
+
+#[test]
+fn a_save_set_has_only_what_is_named_after_the_game() {
+    let dir = || PathBuf::from("/s");
+    let never = [("{id}*", ""), ("{id}*", "AB"), ("{id}", "*"), ("{id}", "../../a"), ("*", "TEST12345")];
+    for (names, id) in never.into_iter().chain([("**/{id}", "TEST12345")]) {
+        assert_eq!(SaveSet::new(dir(), names, id, "MadeUp"), None, "{names} {id}");
+    }
+    let set = |names| SaveSet::new(dir(), names, "TEST12345", "MadeUp").unwrap();
+    let has = |names, f: &str| set(names).has(Path::new(f));
+    assert!(has("{id}*", "/s/TEST12345DATA/x/y") && has("{id}*", "/s/TEST12345/x"));
+    for f in ["/s/TEST12345", "/s/TEST1234/x", "/s/OTHER/TEST12345/x", "/s", "/TEST12345/x", "/s/TEST12345/../OTHER/x"]
+    {
+        assert!(!has("{id}*", f), "{f}");
+    }
+    assert!(has("*/{id}", "/s/user/TEST12345/x") && !has("*/{id}", "/s/user/OTHER/x"));
+    let of = |f: &str| set("*/{id}*").folder_of(Path::new(f));
+    let folder = Some(PathBuf::from("/s/user/TEST12345DATA"));
+    assert!(of("/s/user/TEST12345DATA/x/y") == folder && of("/s/user/TEST12345DATA") == folder);
+    assert_eq!(of("/s/user"), None);
+}
+
+#[test]
+fn a_folder_of_the_games_own_is_taken_whole() {
+    let mut h = madeup_home();
+    let its = ["DATA00/PARAM.SFO", "DATA00/setup.ini", "SYS/a.iso"].map(|f| format!("MadeUp/SAVES/TEST12345{f}"));
+    assert_eq!((h.found(), h.unplaced()), (its.to_vec(), None));
+    // One with a key in it isn't backed up at all, nor one that is a link. The others are.
+    let saves = h.home.join("MadeUp/SAVES");
+    let key = write(&saves.join("TEST12345SYS/deep/prod.keys"), b"key");
+    let link = saves.join("TEST12345LINK");
+    std::os::unix::fs::symlink(h.home.join("roms"), &link).unwrap();
+    write(&saves.join("TEST12345.txt"), b"beside them");
+    let l = h.locate().found;
+    assert_eq!(h.found(), its[..2]);
+    let refused = NotWhole::Refused("prod.keys".into(), guard::Refused::Private);
+    let not = |at: &Path, why| walk::Unread { at: at.into(), why: Some(why) };
+    let link_too = not(&link, NotWhole::NotPlain("TEST12345LINK".into()));
+    assert_eq!(l.left(), [link_too, not(&saves.join("TEST12345SYS"), refused)]);
+    assert_eq!(l.whole.iter().map(|w| w.dir.clone()).collect::<Vec<_>>(), [saves.join("TEST12345DATA00")]);
+    // Left out by the player: one of them, and a file in one.
+    h.off = vec![saves.join("TEST12345DATA00"), key, link];
+    assert_eq!((h.found(), h.locate().found.left()), (its[2..].to_vec(), vec![]));
+    h.off.clear();
+    fs::remove_dir_all(saves.join("TEST12345SYS/deep")).unwrap();
+    // Too large together, though none is by itself.
+    for dir in ["DATA00", "SYS"] {
+        let f = fs::File::create(saves.join(format!("TEST12345{dir}/big"))).unwrap();
+        f.set_len(whole::LARGEST / 2).unwrap();
+    }
+    let l = h.locate().found;
+    assert!(l.roots.is_empty() && l.whole.is_empty());
+    assert!(l.left().contains(&not(&saves, NotWhole::TooLarge)), "{:?}", l.left());
+    // Its number isn't known, or the saves are somewhere else.
+    h.reg.emulators[0].args = "--saves=/elsewhere".into();
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Arguments)));
+    h.reg.emulators[0].args.clear();
+    h.game.emu.as_mut().unwrap().serial = None;
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Number("MadeUp".into()))));
 }

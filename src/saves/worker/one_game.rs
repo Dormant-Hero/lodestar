@@ -311,7 +311,7 @@ fn put_back(ctx: &Ctx, ask: &Ask, running: &Mutex<HashSet<GameId>>) -> Result<re
     let backup = &made.dir.join(MADE_BACKUP);
     let written = made.back_up(ask, emu, dir, &ctx.paths.home, backup).map_err(staged)?;
 
-    let guard = guard::Guard::of(emu);
+    let guard = guard::Guard::of(emu, &saves);
     let place = |i: &archive::Index| {
         let roots: Vec<archive::RootRec> = i
             .roots

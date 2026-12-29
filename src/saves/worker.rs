@@ -4,18 +4,19 @@
 
 use super::archive::{self, Kind};
 use super::changes::{AllSeen, Seen};
-use super::emu::foldercard;
+use super::emu::{foldercard, whole};
 use super::find::known::{self, Judged, Lists};
 use super::find::{self, Env, GameInfo};
 use super::learn::look as learn;
 use super::manifest::{self, Checked, Manifest, Meta};
 use super::restore::{self, Recovered, Restored};
 use super::store::{self, Backup, Limits, Tidy};
+use super::walk::Unread;
 use crate::model::GameId;
 use crate::saves::CloudSource;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use parking_lot::Mutex;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -357,8 +358,8 @@ pub struct View {
     pub unplaced: Option<super::emu::Unplaced>,
     /// … and how many files were left out: too large, or not saves.
     pub refused: usize,
-    /// Its folders that can't be read: what is in them isn't backed up.
-    pub unread: Vec<PathBuf>,
+    /// Its folders that can't be read, or be backed up whole: what is in them isn't backed up.
+    pub unread: Vec<Unread>,
     /// … and what else to know of its saves.
     pub emulated: Vec<String>,
     /// What the folders the player added are, and which those were (None: there is none).
@@ -429,7 +430,7 @@ pub enum Done {
         /// The games whose emulator was still open then: it may hold a newer save in memory.
         open: Vec<GameId>,
         /// The folders of a game's saves that couldn't be read: what is in them isn't backed up.
-        unread: Vec<(GameId, Vec<PathBuf>)>,
+        unread: Vec<(GameId, Vec<Unread>)>,
         tidy: Tidy,
         away: Option<Away>,
     },
@@ -862,6 +863,9 @@ fn do_job(
                 found.count = newer_beside(&game, &env, m, &backup);
                 if let Ok(roots) = roots {
                     found.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
+                    if !idx.whole.is_empty() {
+                        found.emulated.push(WHOLE_FOLDER.into());
+                    }
                     found.emulated.extend(shared_note(&game, idx, roots, &left));
                     found.two = two;
                     found.left = left.into_iter().map(|l| (l.at, l.why)).collect();
@@ -1111,13 +1115,24 @@ impl Restoring<'_> {
                 roots.push(root);
             }
         }
-        // A memory card that is a folder becomes the backup's.
+        let guard = game.emu.as_ref().map(|e| {
+            let saves = places.emu.clone().unwrap_or_default();
+            super::emu::guard::Guard::of(e, &saves)
+        });
+        // A memory card that is a folder becomes the backup's, and so does a folder that is one save.
         let card = places.emu.as_ref().and_then(|e| e.card_path());
-        let (rest, expected) = match card.as_deref().map_or(Ok(None), |c| whole_card(c, index)) {
-            Ok(v) => v.unzip(),
+        let skip: Vec<PathBuf> = game.off.iter().chain(&env.never).cloned().collect();
+        let together = match (card.as_deref(), &places.emu, &guard, &now_at) {
+            (Some(c), ..) => whole_card(c, index),
+            (None, Some(saves), Some(guard), Ok(at)) => whole_folders(saves, guard, &skip, at, index, &env.home),
+            _ => Ok(None),
+        };
+        let (rest, as_seen) = match together {
+            Ok(v) => v.map(|t| (t.rest, t.as_seen)).unzip(),
             Err(why) => return (Err(why), false),
         };
         roots.extend(card);
+        roots.extend(rest.iter().flat_map(|r| r.sets.iter().cloned()));
         let mut watch = Watch::of(&roots, dirs.clone(), game.steam_appid, &env.home);
         watch.named = places.emu.as_ref().and_then(|e| Watch::named(e, &env.home));
         let idle = || -> Result<(), String> {
@@ -1127,11 +1142,15 @@ impl Restoring<'_> {
                 return Err(format!("Close {} first: saves are never restored while the game runs.", game.game.name));
             }
             busy_check(running, &watch)?;
-            let as_seen = expected.as_ref().is_none_or(foldercard::Expected::holds);
-            if as_seen { Ok(()) } else { Err(one_game::CHANGED.into()) }
+            match &as_seen {
+                Some(holds) if !holds() && places.emu.as_ref().is_some_and(|e| e.is_card()) => {
+                    Err(one_game::CHANGED.into())
+                }
+                Some(holds) if !holds() => Err("The save folder here was changed just now. Try again.".into()),
+                _ => Ok(()),
+            }
         };
         // The backup is read again and checked by the restore: it must still be the same one.
-        let guard = game.emu.as_ref().map(super::emu::guard::Guard::of);
         let place = |i: &archive::Index| {
             if i.roots != index.roots || i.files != index.files {
                 return Err(restore::Error::Unreadable("it changed while it was read".into()));
@@ -1209,9 +1228,16 @@ impl Restoring<'_> {
     }
 }
 
-/// What else goes when the memory card `card`, a folder, becomes the one in the backup `index`, and what may be
-/// there until then. None: one of them is a file. (`emu::Saves::place` sees that both are.)
-fn whole_card(card: &Path, index: &archive::Index) -> Result<Option<(restore::Rest, foldercard::Expected)>, String> {
+/// What else a restore does for folders that go back whole.
+struct Together {
+    rest: restore::Rest,
+    /// Nothing is in them yet but what was there and what comes.
+    as_seen: Box<dyn Fn() -> bool>,
+}
+
+/// … for the memory card `card`, a folder, which becomes the one in the backup `index`. None: one of them is a file.
+/// (`emu::Saves::place` sees that both are.)
+fn whole_card(card: &Path, index: &archive::Index) -> Result<Option<Together>, String> {
     let Some(then) = foldercard::in_backup(card, index).filter(|_| !card.is_file()) else { return Ok(None) };
     let unread = |_| {
         "Something on the memory card here can't be read, so it can't be replaced. Nothing was changed.".to_string()
@@ -1219,9 +1245,76 @@ fn whole_card(card: &Path, index: &archive::Index) -> Result<Option<(restore::Re
     let now = foldercard::sums(card).map_err(unread)?;
     let go = foldercard::to_go(&foldercard::list(card).map_err(unread)?, &then);
     let at = |v: Vec<PathBuf>| v.into_iter().map(|p| card.join(p)).collect();
-    let (dir, keep) = (card.to_path_buf(), foldercard::block(card));
-    let rest = restore::Rest { dir, keep, files: at(go.files), folders: at(go.folders) };
-    Ok(Some((rest, foldercard::Expected::new(card, &now, &then))))
+    let (dir, keep) = (Some(card.to_path_buf()), foldercard::block(card));
+    let rest = restore::Rest { card: dir, keep, files: at(go.files), folders: at(go.folders), ..Default::default() };
+    let expected = foldercard::Expected::new(card, &now, &then);
+    Ok(Some(Together { rest, as_seen: Box::new(move || expected.holds()) }))
+}
+
+/// … for the folders of the backup `index`, in `roots` now, that are one save each. None: it has none. What is in
+/// `skip` is left as it is.
+fn whole_folders(
+    saves: &super::emu::Saves,
+    guard: &super::emu::guard::Guard,
+    skip: &[PathBuf],
+    roots: &[archive::RootRec],
+    index: &archive::Index,
+    home: &Path,
+) -> Result<Option<Together>, String> {
+    let bad = || "The backup doesn't say which of its folders belong together. Nothing was changed.".to_string();
+    let at = |root: usize, rel: &str| Some(Path::new(&roots.get(root)?.path).join(archive::plain_rel(rel)?));
+    let skipped = |p: &Path| skip.iter().any(|s| p.starts_with(s));
+    let mut then: BTreeMap<PathBuf, (HashMap<PathBuf, String>, Vec<PathBuf>)> = BTreeMap::new();
+    for w in &index.whole {
+        let dir = at(w.root, &w.rel).ok_or_else(bad)?;
+        if !saves.sets.iter().any(|s| s.folder_of(&dir).as_ref() == Some(&dir)) {
+            return Err(super::aim::not_its(&dir, false).to_string());
+        }
+        let empty = w.empty.iter().map(|e| archive::plain_rel(e)).collect::<Option<Vec<_>>>().ok_or_else(bad)?;
+        if !skipped(&dir) {
+            then.insert(dir, (HashMap::new(), empty));
+        }
+    }
+    for f in &index.files {
+        let to = at(f.root, &f.rel).ok_or_else(bad)?;
+        match then.iter_mut().find(|(d, _)| to.starts_with(d)) {
+            _ if skipped(&to) => {}
+            Some((d, (files, _))) => {
+                files.insert(to.strip_prefix(d).unwrap_or(&to).to_path_buf(), f.sha256.clone());
+            }
+            None if saves.sets.iter().any(|s| s.has(&to)) => return Err(bad()),
+            None => {}
+        }
+    }
+    then.retain(|_, (files, _)| !files.is_empty());
+    if then.is_empty() {
+        return Ok(None);
+    }
+    let (mut rest, mut expected, mut bytes) = (restore::Rest::default(), whole::Expected::new(skip), 0u64);
+    for (dir, (files, empty)) in then {
+        let cant = |why: whole::NotWhole| {
+            format!(
+                "The save folder {} can't be backed up first, so it isn't replaced: {}. Nothing was changed.",
+                super::short_path(&dir, home),
+                why.why()
+            )
+        };
+        let now = whole::allowed(&dir, skip, guard).map_err(cant)?;
+        bytes = bytes.saturating_add(now.bytes);
+        if bytes > whole::LARGEST {
+            return Err(cant(whole::NotWhole::TooLarge));
+        }
+        expected.add(&dir, &now, &files).map_err(cant)?;
+        let (gone, folders) = whole::to_go(&now, &files.into_keys().collect(), &empty);
+        rest.files.extend(gone.iter().map(|f| dir.join(f)));
+        rest.folders.extend(folders.iter().map(|f| dir.join(f)));
+        rest.empty.extend(empty.iter().map(|f| dir.join(f)).filter(|f| !f.is_dir()));
+        if !now.files.is_empty() {
+            rest.undo.push(archive::Whole { dir: dir.clone(), empty: now.empty });
+        }
+        rest.sets.push(dir);
+    }
+    Ok(Some(Together { rest, as_seen: Box::new(move || expected.holds()) }))
 }
 
 /// Which of the folders found are the player's own, for the backup to say so.
@@ -1481,7 +1574,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         left_out: files == 0 && left && !gone,
         unplaced: l.emu.and_then(|s| s.unplaced),
         refused: l.found.refused,
-        unread: l.found.unread,
+        unread: l.found.left(),
         emulated,
     }
 }
@@ -1702,12 +1795,12 @@ fn back_up_into(
     backed: &[CloudSource],
     made: &mut Vec<PathBuf>,
     seen: &mut Vec<(String, Seen)>,
-    unread: &mut Vec<(GameId, Vec<PathBuf>)>,
+    unread: &mut Vec<(GameId, Vec<Unread>)>,
 ) -> Outcome {
     let l = find::locate(g, env, m);
     unread.retain(|(id, _)| *id != g.id);
     if !l.found.unread.is_empty() && find::left_out(&l, g, backed).is_none() {
-        unread.push((g.id, l.found.unread.clone()));
+        unread.push((g.id, l.found.left()));
     }
     if !g.on_change {
         return back_up_found(g, env, &l, folder, kind, now, backed, made, None);
@@ -1774,8 +1867,14 @@ fn back_up_found(
         return o;
     }
     // A memory card that is a folder, with a restore that was cut off: some of its files are old and some new.
+    // (So may a folder be that is one save.)
+    let journals = env.data.join("save-backups");
     let card = l.emu.as_ref().and_then(|e| e.card_path()).filter(|c| c.is_dir());
-    if card.is_some_and(|c| restore::unfinished_in(&env.data.join("save-backups"), &c)) {
+    let sets = l.emu.iter().flat_map(|e| &e.sets).collect::<Vec<_>>();
+    let half = |p: &Path| sets.iter().any(|s| s.has(p));
+    if card.is_some_and(|c| restore::unfinished_in(&journals, &c))
+        || !sets.is_empty() && restore::unfinished_for(&journals, half)
+    {
         return Outcome::Failed(
             "a restore of it was interrupted and has to be finished first. Lodestar does that once no game is running"
                 .into(),
@@ -1810,9 +1909,14 @@ fn back_up_found(
     };
     // An emulated game: never a ROM, BIOS file or key, whatever found it.
     if let Some(e) = &g.emu {
-        let refused: usize = plan.roots.iter_mut().map(|r| e.keep_allowed(&r.path, &mut r.files)).sum();
+        let saves = l.emu.clone().unwrap_or_default();
+        let refused: usize = plan.roots.iter_mut().map(|r| e.keep_allowed(&saves, &r.path, &mut r.files)).sum();
         if refused > 0 {
             log::info!("save backups: {}: {refused} file(s) left out: not saves", g.game.name);
+            // (When it was looked at, nothing in them was refused.)
+            if !l.found.whole.is_empty() {
+                return Outcome::Changing(CHANGED_FOLDER.into());
+            }
         }
         plan.roots.retain(|r| !r.files.is_empty());
     }
@@ -1864,6 +1968,7 @@ fn back_up_found(
         store_name: g.store_name(),
         added: added_roots(g, l),
         partial: !l.found.unread.is_empty(),
+        whole: l.found.whole.clone(),
         there: env.chosen,
         ..Default::default()
     };
@@ -1882,10 +1987,12 @@ fn back_up_found(
                 let _ = std::fs::remove_file(&path);
                 return Outcome::Same;
             }
-            // (A memory card that is a folder: its files belong together, and each was read by itself.)
-            if l.emu.as_ref().is_some_and(super::emu::Saves::is_card) && !as_found(g, env, &idx) {
+            // (A memory card that is a folder, or a save that is one: its files belong together, and each was read by itself.)
+            let card = l.emu.as_ref().is_some_and(super::emu::Saves::is_card);
+            if (card || !l.found.whole.is_empty()) && !as_found(g, env, &l.found.unread, &idx) {
                 let _ = std::fs::remove_file(&path);
-                return Outcome::Changing("the memory card changed while it was copied".into());
+                let what = if card { "the memory card changed while it was copied" } else { CHANGED_FOLDER };
+                return Outcome::Changing(what.into());
             }
             let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             made.push(path);
@@ -1907,10 +2014,16 @@ fn back_up_found(
     }
 }
 
-/// What is found of the game's saves now is what the backup `idx` has.
-fn as_found(g: &GameInfo, env: &Env, idx: &archive::Index) -> bool {
+/// Said before a restore of folders that are one save each.
+const WHOLE_FOLDER: &str = "The save folder goes back whole, as it was then: files the game made in it since go too.";
+
+/// Why no backup was made of a folder that is one save.
+const CHANGED_FOLDER: &str = "its save folder changed while it was copied";
+
+/// What is found of the game's saves now is what the backup `idx` has (`unread`: folders left out of it).
+fn as_found(g: &GameInfo, env: &Env, unread: &[PathBuf], idx: &archive::Index) -> bool {
     let l = find::locate(g, env, None);
-    l.found.unread.is_empty() && !changed_since(&l.found, idx, &[], g.ignores_case(false), &Hashes::default())
+    l.found.unread == unread && !changed_since(&l.found, idx, &[], g.ignores_case(false), &Hashes::default())
 }
 
 /// What may be writing a game's saves: [`process_in`] looks for it.
@@ -1924,32 +2037,24 @@ pub struct Watch {
     /// Wine's default prefix (`~/.wine`), when a save folder is in it: Wine run without
     /// WINEPREFIX uses it.
     pub default_prefix: Option<PathBuf>,
-    /// An emulator by its name, whatever started it, and the home folder its settings are in.
+    /// Emulators by their names, whatever started them, and the home folder their settings are in.
     pub named: Option<Named>,
 }
 
 /// [`Watch::named`].
 #[derive(Clone, Debug)]
 pub struct Named {
-    /// How its program's name starts, in lower case.
-    pub program: &'static str,
+    /// How their programs' names start, in lower case.
+    pub programs: Vec<&'static str>,
     pub home: PathBuf,
 }
 
 impl Watch {
-    /// [`Watch::named`] for a game with these saves, when they are RetroArch's, or on one of PCSX2's cards: a
-    /// wrapper or a start script runs another file than the one Lodestar knows, and a Flatpak has no scope of
-    /// its own without systemd.
+    /// [`Watch::named`] for a game with these saves, when Lodestar knows its emulator's saves: a wrapper or a start
+    /// script runs another file than the one Lodestar knows, and a Flatpak has no scope of its own without systemd.
     fn named(saves: &super::emu::Saves, home: &Path) -> Option<Named> {
-        let known = |p: &PathBuf| p.to_string_lossy().to_lowercase().contains("retroarch");
-        let program = if saves.is_card() {
-            super::emu::pcsx2::ID
-        } else if !saves.files.is_empty() || saves.programs.iter().any(known) {
-            "retroarch"
-        } else {
-            return None;
-        };
-        Some(Named { program, home: home.to_path_buf() })
+        let programs = saves.called.clone();
+        (!programs.is_empty()).then(|| Named { programs, home: home.to_path_buf() })
     }
 
     pub fn of(roots: &[PathBuf], mut dirs: Vec<PathBuf>, steam_appid: Option<u64>, home: &Path) -> Watch {
@@ -2007,7 +2112,7 @@ pub fn process_in(proc_root: &Path, w: &Watch) -> Option<String> {
             let is = |n: &str| n.trim_start_matches('.').to_lowercase().starts_with(program);
             is(&comm) || exe.is_some_and(|n| is(&n))
         };
-        let by_name = w.named.as_ref().is_some_and(|n| called(n.program));
+        let by_name = w.named.as_ref().is_some_and(|n| n.programs.iter().any(|p| called(p)));
         let wine = w.default_prefix.is_some() && comm.starts_with("wine");
         // One that has ended keeps its name until its parent notices, but has no program any more.
         let ended = |exe: &std::io::Result<PathBuf>| {
@@ -2169,7 +2274,7 @@ mod tests {
     #[test]
     fn a_retroarch_or_wine_that_has_ended_is_not_seen() {
         let t = tempfile::tempdir().unwrap();
-        let named = Named { program: "retroarch", home: t.path().into() };
+        let named = Named { programs: vec!["retroarch"], home: t.path().into() };
         let w = Watch { named: Some(named), default_prefix: Some(t.path().into()), ..Default::default() };
         for name in ["retroarch", "wineserver"] {
             let exe = t.path().join(name);
@@ -2210,7 +2315,7 @@ mod tests {
         };
         let home = PathBuf::from("/home/x");
         let w = Watch { dirs: vec!["/nix/store/a-with-cores/bin/retroarch".into()], ..Default::default() };
-        let named = Watch { named: Some(Named { program: "retroarch", home }), ..w.clone() };
+        let named = Watch { named: Some(Named { programs: vec!["retroarch"], home }), ..w.clone() };
         for (n, comm, exe) in [
             ("wrapper", "retroarch", "/nix/store/b-bare/bin/retroarch"),
             ("wrapped", ".retroarch-wrap", "/nix/store/c/bin/.retroarch-wrapped"),
@@ -2228,7 +2333,7 @@ mod tests {
         // PCSX2, for its memory cards.
         let pcsx2 = mk("pcsx2", "AppRun", "/tmp/.mount_z/usr/bin/pcsx2-qt", "/home/x");
         assert_eq!(process_in(&pcsx2, &named), None);
-        let of = Named { program: crate::saves::emu::pcsx2::ID, home: "/home/x".into() };
+        let of = Named { programs: vec!["melonds", "pcsx2"], home: "/home/x".into() };
         assert_eq!(process_in(&pcsx2, &Watch { named: Some(of), ..w }).as_deref(), Some("AppRun"));
     }
 
@@ -2820,8 +2925,9 @@ mod tests {
             let (mut made, mut seen, mut unread) = Default::default();
             let r = back_up_into(&g, &env, None, &folder, Kind::Manual, now, &[], &mut made, &mut seen, &mut unread);
             assert!(if now == 5_000 { matches!(r, Outcome::Made(_)) } else { r == Outcome::Same }, "{r:?}");
-            assert_eq!(unread, [(g.id, vec![deep.clone()])]);
-            assert_eq!(look(&g, &env, None, &folder, false).unread, std::slice::from_ref(&deep));
+            let left = [Unread { at: deep.clone(), why: None }];
+            assert_eq!(unread, [(g.id, left.to_vec())]);
+            assert_eq!(look(&g, &env, None, &folder, false).unread, left);
             assert_eq!(list().iter().map(|b| (b.files, b.partial)).collect::<Vec<_>>(), [(1, true)]);
         }
         mode(0o755);
