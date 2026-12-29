@@ -25,8 +25,11 @@
 - **Games played in PPSSPP, melonDS and mGBA** are backed up and restored, each with its own saves. (melonDS and mGBA in
   RetroArch were already.) This is new and still needs testing with real games.
 - **GameCube games played in Dolphin** are backed up and restored too, each with its own save files.
+  If a save has another file name here than in the backup, that file is backed up and taken away, as Dolphin uses only one.
   This is new and still needs testing with real games.
 - **So are PlayStation games played in DuckStation**, when each game has a memory card of its own, as DuckStation sets it up.
+  If the game also has a card here with another name than the one in the backup, Lodestar tells you that DuckStation may go
+  on using that one, and what to do.
   This is new and still needs testing with real games.
 - **Memory cards that several games share in DuckStation or Dolphin** are backed up as one, like PCSX2's, and restored whole.
   This is new and still needs testing with real games.
