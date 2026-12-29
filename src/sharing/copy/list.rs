@@ -67,7 +67,7 @@ pub enum Odd {
     Path(String),
     /// Twice in the list, or a file here and a folder there.
     Twice(String),
-    /// A link that leads out of the game.
+    /// A link that leads out of the game, or out of the folder of it that it is in.
     Link(String),
     /// Nothing an emulated game consists of: a link, a program, a key, a BIOS file.
     NotARom(String),
@@ -99,10 +99,12 @@ fn parts(path: &str) -> Option<Vec<&str>> {
     (path.len() <= LONGEST_PATH && parts.len() <= DEEPEST && parts.iter().all(plain)).then_some(parts)
 }
 
-/// Whether the link at `path` stays in the game at every step, also through others. `steps`: how many are left.
+/// Whether the link at `path` stays at every step, also through others, in the game and in the folder right in that
+/// which it is in: a PC game is one folder, and beside it are the player's other games. `steps`: how many are left.
 fn stays(path: &str, links: &HashMap<&str, &str>, steps: &mut usize) -> bool {
     let mut at: Vec<&str> = path.split('/').collect();
     let Some(first) = at.pop().and_then(|_| links.get(path)) else { return false };
+    let outermost = usize::from(!at.is_empty());
     let mut followed = 1;
     let mut left: Vec<&str> = first.rsplit('/').collect();
     let fine = |to: &str| !to.is_empty() && !to.starts_with('/') && !to.contains('\0') && to.len() <= LONGEST_PATH;
@@ -115,9 +117,10 @@ fn stays(path: &str, links: &HashMap<&str, &str>, steps: &mut usize) -> bool {
         match part {
             "" | "." => {}
             ".." => {
-                if at.pop().is_none() {
+                if at.len() <= outermost {
                     return false;
                 }
+                at.pop();
             }
             name => {
                 at.push(name);
@@ -321,7 +324,7 @@ pub(super) mod tests {
             file("tracks/one.bin", 10),
             file("tracks/deep/two.bin", 20),
             folder("saves"),
-            link("tracks/latest.bin", "../tracks/deep/./two.bin"),
+            link("tracks/latest.bin", "deep/../deep/./two.bin"),
             link("lib.so", "tracks/latest.bin"),
         ])
         .unwrap();
@@ -389,14 +392,25 @@ pub(super) mod tests {
         for to in ["/etc/passwd", "", "..", "../x", "sub/../../x", "a\0b", "sub/../../in/file"] {
             assert_eq!(odd(vec![file("sub/file", 1), link("l", to)]), Odd::Link("l".into()), "{to}");
         }
-        // Through another one: `up` leads to the game's own folder, so `up/..` is out.
-        let through = vec![file("a/b/f", 1), link("a/b/up", "../.."), link("l", "a/b/up/../x")];
+        // Through another one: `up` leads to `a`, so `up/../..` is out.
+        let through = vec![file("a/b/f", 1), link("a/b/up", ".."), link("l", "a/b/up/../../x")];
         assert_eq!(odd(through), Odd::Link("l".into()));
         // In a circle.
         assert!(matches!(odd(vec![link("a", "b"), link("b", "a")]), Odd::Link(_)));
         assert_eq!(odd(vec![link("a", "a")]), Odd::Link("a".into()));
         // To what isn't there, or a folder above, all inside.
-        assert!(List::check(vec![link("a", "gone"), link("s/top", ".."), link("s/t", "top/a")]).is_ok());
+        assert!(List::check(vec![link("s/a", "gone"), link("s/d/top", ".."), link("s/t", "d/top/a")]).is_ok());
+    }
+
+    /// Beside a PC game's folder are the player's other ones.
+    #[test]
+    fn a_link_stays_in_the_folder_it_is_in() {
+        for to in ["..", "../Other/save", "d/../../Other", "d/up/../../Other"] {
+            let game = vec![file("Quest/d/f", 1), link("Quest/d/up", ".."), link("Quest/l", to)];
+            assert_eq!(odd(game), Odd::Link("Quest/l".into()), "{to}");
+        }
+        assert_eq!(odd(vec![link("Quest/d/top", "../..")]), Odd::Link("Quest/d/top".into()));
+        assert!(List::check(vec![file("Quest/d/f", 1), link("Quest/d/l", "../d/f"), link("Quest/all", ".")]).is_ok());
     }
 
     #[test]
