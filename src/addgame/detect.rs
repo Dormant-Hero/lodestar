@@ -69,11 +69,14 @@ pub(crate) fn program_at(path: &Path) -> Option<(ProgramKind, bool)> {
         ProgramKind::Linux if is_shared_library(path, &bytes) => None,
         k @ (ProgramKind::Linux | ProgramKind::AppImage) => Some((k, exec)),
         ProgramKind::Script => exec.then_some((ProgramKind::Script, true)),
-        ProgramKind::Windows => {
-            matches!(ext_lower(path).as_str(), "exe" | "bat" | "msi").then_some((ProgramKind::Windows, true))
-        }
+        ProgramKind::Windows => is_windows_name(path).then_some((ProgramKind::Windows, true)),
         ProgramKind::Desktop | ProgramKind::Flatpak => None,
     }
+}
+
+/// Whether a file of this name is started with Proton. (By the name alone.)
+pub(crate) fn is_windows_name(path: &Path) -> bool {
+    matches!(ext_lower(path).as_str(), "exe" | "bat" | "msi")
 }
 
 /// Whether it is a script, marked as a program or not: a shell that is given it asks for no mark.

@@ -63,6 +63,36 @@ fn paths(l: &Listed) -> Vec<&str> {
     l.entries.iter().map(|e| e.path.as_str()).collect()
 }
 
+/// Every Windows game has a Proton and a Windows folder there. Those are no options that are missing here.
+#[test]
+fn what_starts_a_windows_game_is_no_option() {
+    let mut t = both_allowed();
+    let exe = put(&t.desk, "Games/Quest/quest.exe", b"MZ");
+    put(&t.desk, "Games/Quest/data/a.pak", b"a.pak");
+    let proton = crate::addgame::ProtonVersion { name: "P".into(), path: "/p".into() };
+    let home = t.desk.paths.home.clone();
+    for (n, umu) in [Some("umu-run".to_string()), None].into_iter().enumerate() {
+        let its = crate::addgame::windows_launch_with(&exe, &proton, Path::new("/prefix"), umu, &home);
+        let LaunchSpec::Command { program, args, env, cwd } = its.clone() else { panic!() };
+        let more = [args.clone(), vec!["-fullscreen".into()]].concat();
+        let more = LaunchSpec::Command { program: program.clone(), args: more, env: env.clone(), cwd: cwd.clone() };
+        let var = [env, vec![("DXVK_HUD".into(), "1".into())]].concat();
+        let var = LaunchSpec::Command { program, args, env: var, cwd };
+        for (k, (launch, options)) in [(its, false), (more, true), (var, true)].into_iter().enumerate() {
+            let name = format!("Quest {n}{k}");
+            let id = game(&mut t.desk, Source::Manual, &name, &name, launch, exe.parent().unwrap());
+            let mut edits = t.desk.library.get(id).unwrap().edits.clone();
+            edits.folder_chosen = true;
+            t.desk.set_edits(id, edits);
+            let got = asked(&mut t, id).unwrap();
+            assert_eq!((got.options, got.main.as_str()), (options, "Quest/quest.exe"), "{name}");
+            assert!(got.entries.iter().all(|e| !matches!(e.what, What::File { program: true, .. })));
+            t.desk.db.delete(id).unwrap();
+            t.desk.reload_library();
+        }
+    }
+}
+
 /// Add Game notes the program's folder as the game's. That isn't the player's word.
 #[test]
 fn a_folder_add_game_noted_is_not_taken_for_the_players_choice() {

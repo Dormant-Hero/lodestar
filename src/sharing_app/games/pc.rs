@@ -1,7 +1,7 @@
 //! PC games this PC gives: what is told of them, and finding their files.
 
 use super::say;
-use crate::addgame::{ProgKey, ProgramKind, is_a_script, program_at, program_key};
+use crate::addgame::{ProgKey, ProgramKind, is_a_script, is_windows_name, program_at, program_key};
 use crate::app::AppState;
 use crate::db::sharing::PairedPc;
 use crate::game_files;
@@ -47,12 +47,27 @@ fn set_folder(g: &Game) -> Option<PathBuf> {
     g.install_dir.clone().filter(|d| by_hand && d.is_absolute())
 }
 
+/// Variables and arguments of [`crate::addgame::windows_launch`].
+const PROTON: &[&str] = &[
+    "WINEPREFIX",
+    "GAMEID",
+    "PROTONPATH",
+    "STEAM_COMPAT_DATA_PATH",
+    "STEAM_COMPAT_CLIENT_INSTALL_PATH",
+    "run",
+    "msiexec",
+    "/i",
+];
+
 /// Whether `g` is started with more than its program, as far as the library knows. (What a shell is given is the program.)
 fn has_options(g: &Game) -> bool {
     let more = match &g.launch {
         Some(LaunchSpec::Command { program, args, env, .. }) if g.source == Source::Manual => {
-            let shell = program_of(g).is_some_and(|p| p != Path::new(program));
-            !env.is_empty() || args.len() > usize::from(shell)
+            let its = program_of(g).unwrap_or_else(|| program.into());
+            // (What Add Game sets to start a Windows game with Proton is made anew on the other PC.)
+            let windows = is_windows_name(&its);
+            let of_proton = |k: &str| windows && PROTON.contains(&k);
+            env.iter().any(|(k, _)| !of_proton(k)) || args.iter().any(|a| Path::new(a) != its && !of_proton(a))
         }
         _ => false,
     };
