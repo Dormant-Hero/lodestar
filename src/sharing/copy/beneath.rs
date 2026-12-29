@@ -98,6 +98,14 @@ pub(super) mod drives {
         Ok(())
     }
 
+    pub fn symlinks() -> bool {
+        true
+    }
+
+    pub fn programs() -> bool {
+        true
+    }
+
     /// Where the tests cut a copy off.
     pub fn cut_here() {}
 }
@@ -109,6 +117,8 @@ pub(super) mod drives {
     thread_local! {
         /// (renames that don't replace, two names for one file)
         pub static CAN: Cell<(bool, bool)> = const { Cell::new((true, true)) };
+        /// (links, programs that can be started)
+        pub static KEEPS: Cell<(bool, bool)> = const { Cell::new((true, true)) };
         /// Whether two names of one file have the same number, and the longest name.
         pub static SAME_NUMBER: Cell<bool> = const { Cell::new(true) };
         pub static LONGEST: Cell<usize> = const { Cell::new(255) };
@@ -147,6 +157,14 @@ pub(super) mod drives {
 
     pub fn links() -> bool {
         CAN.get().1
+    }
+
+    pub fn symlinks() -> bool {
+        KEEPS.get().0
+    }
+
+    pub fn programs() -> bool {
+        KEEPS.get().1
     }
 }
 
@@ -210,9 +228,23 @@ impl Dir {
         if file.metadata()?.is_file() { Ok(file) } else { Err(odd()) }
     }
 
+    /// Whether the file `name` right in this folder can be started. (Not where the drive doesn't keep that of a file,
+    /// or was plugged in so that nothing on it may be.)
+    pub fn starts(&self, name: &OsStr) -> io::Result<bool> {
+        let name = plain(name)?;
+        // SAFETY: a valid C string, only read.
+        match done(unsafe { libc::faccessat(self.0.as_raw_fd(), name.as_ptr(), libc::X_OK, 0) }) {
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => Ok(false),
+            other => other.map(|()| drives::programs()),
+        }
+    }
+
     /// A link `name` right in this folder that says `to`.
     pub fn link(&self, to: &str, name: &OsStr) -> io::Result<()> {
         let (to, name) = (CString::new(to).map_err(|_| odd())?, plain(name)?);
+        if !drives::symlinks() {
+            return Err(io::Error::from_raw_os_error(libc::EPERM));
+        }
         // SAFETY: valid C strings, only read.
         done(unsafe { libc::symlinkat(to.as_ptr(), self.0.as_raw_fd(), name.as_ptr()) })
     }

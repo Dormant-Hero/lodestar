@@ -6,13 +6,14 @@
 
 use super::super::copy::give::{Given, NoPiece, Reader};
 use super::super::copy::list::{Entry, MOST_ENTRIES};
+use super::super::copy::take::Want;
 use super::super::find::new_announced_name;
 use super::super::games::Shown;
 use super::super::link::Link;
 use super::super::pair::clean_text;
 use super::super::wire;
 use super::links::{Answer, HELLO, Request};
-use super::saves::{Answered, Answering, Asked, Asker, LIST, PIECE, STALLED, WAIT_MOST};
+use super::saves::{Answered, Answering, Asked, Asker, LIST, Not, PIECE, STALLED, WAIT_MOST};
 use super::saves::{answer_of, refusal, send, some, whole};
 use crate::model::GameId;
 use crate::saves::received::No;
@@ -30,7 +31,7 @@ const LISTS: usize = 4;
 /// What a game consists of there. Nothing of it is checked yet.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Listed {
-    /// Its name there, for [`Asker::piece`]: only as long as the connection lasts.
+    /// Its name there, for [`Asker::pieces`]: only as long as the connection lasts.
     pub list: String,
     pub entries: Vec<Entry>,
     /// What starts it.
@@ -38,6 +39,9 @@ pub struct Listed {
     /// The files that stay there: BIOS files, keys, licences.
     pub left: Vec<String>,
 }
+
+/// A piece of a file. None: the file isn't that one any more.
+pub type Piece = Result<Option<Vec<u8>>, Not>;
 
 /// The longest name of a game or a file that is shown.
 const LONGEST: usize = 200;
@@ -106,24 +110,37 @@ impl Asker {
         })
     }
 
-    /// `size` bytes of a file of `list` ([`Listed::list`]), by its place there. None: the file isn't that one any more.
-    pub fn piece(&self, list: String, file: usize, from: u64, size: usize) -> Answered<Option<Vec<u8>>> {
+    /// Pieces of the files of `list` ([`Listed::list`]), up to the first that doesn't come. All are asked for before the
+    /// first answer is read, so they are to be few enough for the questions to go through at once.
+    pub fn pieces(&self, list: String, wants: Vec<Want>) -> Answered<Vec<Piece>> {
         self.ask(move |link| {
-            send(link, &Request::Piece { list, file, from, size })?;
-            match answer_of(link, WAIT_MOST)? {
-                Ok(Answer::Piece) => {
-                    let mut bytes = vec![0; size];
-                    for part in bytes.chunks_mut(PIECE) {
-                        link.within(STALLED);
-                        link.read_exact(part)?;
-                    }
-                    Ok(Ok(Some(bytes)))
-                }
-                Ok(Answer::Changed) => Ok(Ok(None)),
-                other => refusal::<Option<Vec<u8>>>(other),
+            for w in &wants {
+                send(link, &Request::Piece { list: list.clone(), file: w.file, from: w.from, size: w.size })?;
             }
+            let mut all: Vec<Piece> = vec![];
+            for w in &wants {
+                let piece = match answer_of(link, WAIT_MOST)? {
+                    Ok(Answer::Piece) => Ok(Some(bytes(link, w.size)?)),
+                    Ok(Answer::Changed) => Ok(None),
+                    other => refusal(other)?,
+                };
+                // (The others have to be read all the same.)
+                if all.last().is_none_or(|p| matches!(p, Ok(Some(_)))) {
+                    all.push(piece);
+                }
+            }
+            Ok(Ok(all))
         })
     }
+}
+
+fn bytes(link: &mut Link, size: usize) -> Result<Vec<u8>, wire::Error> {
+    let mut bytes = vec![0; size];
+    for part in bytes.chunks_mut(PIECE) {
+        link.within(STALLED);
+        link.read_exact(part)?;
+    }
+    Ok(bytes)
 }
 
 impl Answering<'_> {
