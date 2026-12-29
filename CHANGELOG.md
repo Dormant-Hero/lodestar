@@ -23,7 +23,11 @@
   - **Some PS3 games save under another edition's number.** Lodestar says so when it can't tell, and you can add the save
     folder yourself. Some also keep progress in the data they install, which isn't backed up.
   - **Wii U disc images (.wud and .wux)** don't say which game they are. For those you can add the save folder yourself.
-- When two copies of the same PS3, Wii or Wii U game share a save, Lodestar tells you.
+- **Games kept as .chd files are backed up in more emulators (experimental).** Lodestar now reads a game's number from inside
+  the file for Dreamcast games in Flycast, PlayStation games in DuckStation and PSP games in PPSSPP. This has only been tried
+  with made-up files so far, so it still needs testing with real ones. Where the number still can't be read, Lodestar says
+  so as before.
+- When two copies of the same PS3, Wii, Wii U or Dreamcast game share a save, Lodestar tells you.
 
 ## 0.18.28 — 29 December 2026
 
