@@ -635,45 +635,19 @@ impl CreatorDlg {
     }
 
     fn undo(&mut self) {
-        let place = self.place();
-        if let Some(to) = self.doc.as_mut().and_then(|d| d.undo_from(&place)) {
-            self.go_to(to);
+        if let Some(d) = &mut self.doc
+            && d.undo()
+        {
             self.after_history();
         }
     }
 
     fn redo(&mut self) {
-        let place = self.place();
-        if let Some(to) = self.doc.as_mut().and_then(|d| d.redo_from(&place)) {
-            self.go_to(to);
+        if let Some(d) = &mut self.doc
+            && d.redo()
+        {
             self.after_history();
         }
-    }
-
-    /// The change just made may have given a variant another name, or taken it out.
-    fn follow_variants(&mut self) {
-        let place = self.place();
-        if let Some(doc) = &mut self.doc {
-            let to = doc.follow_change(&place);
-            self.go_to(to);
-        }
-    }
-
-    /// The change just made led here from `before`: undoing it leads back.
-    fn note_move(&mut self, before: doc::Place) {
-        let now = self.place();
-        if let Some(doc) = &mut self.doc {
-            doc.note_move(before, now);
-        }
-    }
-
-    fn place(&self) -> doc::Place {
-        doc::Place { layer: self.layer.clone(), variant: self.pv.variant.clone() }
-    }
-
-    fn go_to(&mut self, place: doc::Place) {
-        self.layer = place.layer;
-        self.pv.variant = place.variant;
     }
 
     fn after_history(&mut self) {

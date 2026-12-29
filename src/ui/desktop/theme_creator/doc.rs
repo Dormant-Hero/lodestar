@@ -1,7 +1,7 @@
 //! The theme being edited: its file, where it lives, undo / redo, and what is saved.
 
 use super::fields::{self, Row, Widget};
-use super::ops::{self, Layer};
+use super::ops;
 use crate::theme::paths::ThemeFolder;
 use crate::theme::render::expr::{each_written, newer_form};
 use crate::theme::render::merge_element;
@@ -17,31 +17,6 @@ const MAX_UNDO: usize = 300;
 struct Step {
     file: ThemeFile,
     label: String,
-    /// Where the creator was after the change and where taking the step leads it back to, when
-    /// the change moved it.
-    moved: Option<(Place, Place)>,
-}
-
-/// Where changes go to, and the variant the preview shows.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Place {
-    pub layer: Layer,
-    pub variant: Option<String>,
-}
-
-impl Place {
-    /// This place of `before` in `after`, the theme after a change. What a variant that is gone
-    /// was changed in is the whole theme.
-    fn follow(&self, before: &ThemeFile, after: &ThemeFile) -> Place {
-        let variant = self.variant.clone().and_then(|v| Layer::Variant(v).follow(before, after));
-        Place {
-            layer: self.layer.follow(before, after).unwrap_or_default(),
-            variant: match variant {
-                Some(Layer::Variant(v)) => Some(v),
-                _ => None,
-            },
-        }
-    }
 }
 
 pub(crate) struct Doc {
@@ -150,7 +125,7 @@ impl Doc {
         }
         let merge = tag.is_some() && self.last_tag.as_deref() == tag && !self.undo.is_empty();
         if !merge {
-            self.undo.push(Step { file: before, label: label.to_string(), moved: None });
+            self.undo.push(Step { file: before, label: label.to_string() });
             if self.undo.len() > MAX_UNDO {
                 self.undo.remove(0);
             }
@@ -174,7 +149,7 @@ impl Doc {
     pub fn undo(&mut self) -> bool {
         let Some(step) = self.undo.pop() else { return false };
         let now = std::mem::replace(&mut self.file, step.file);
-        self.redo.push(Step { file: now, label: step.label, moved: None });
+        self.redo.push(Step { file: now, label: step.label });
         self.refill();
         self.last_tag = None;
         self.rev += 1;
@@ -184,40 +159,11 @@ impl Doc {
     pub fn redo(&mut self) -> bool {
         let Some(step) = self.redo.pop() else { return false };
         let now = std::mem::replace(&mut self.file, step.file);
-        self.undo.push(Step { file: now, label: step.label, moved: None });
+        self.undo.push(Step { file: now, label: step.label });
         self.refill();
         self.last_tag = None;
         self.rev += 1;
         true
-    }
-
-    /// Undo with the creator at `place`: where it is then. None when there is nothing to undo.
-    pub fn undo_from(&mut self, place: &Place) -> Option<Place> {
-        let moved = self.undo.last()?.moved.clone();
-        self.undo();
-        Some(moved_on(place, moved, &self.file, self.redo.last_mut()?))
-    }
-
-    /// The same for redo.
-    pub fn redo_from(&mut self, place: &Place) -> Option<Place> {
-        let moved = self.redo.last()?.moved.clone();
-        self.redo();
-        Some(moved_on(place, moved, &self.file, self.undo.last_mut()?))
-    }
-
-    /// The last change led the creator from `before` to `now`.
-    pub fn note_move(&mut self, before: Place, now: Place) {
-        if let Some(step) = self.undo.last_mut() {
-            step.moved = (now != before).then_some((now, before));
-        }
-    }
-
-    /// Where the creator is after the last change, made at `place`.
-    pub fn follow_change(&mut self, place: &Place) -> Place {
-        match self.undo.last_mut() {
-            Some(step) => moved_on(place, None, &self.file, step),
-            None => place.clone(),
-        }
     }
 
     /// The file was put back to an earlier state, which was filled when it was current: the
@@ -248,23 +194,6 @@ impl Doc {
         self.saved = file;
         self.older = false;
     }
-}
-
-/// Where the creator goes from `place` with the change to `after` that `back` takes back, which
-/// notes it. `moved` is where the same change led to earlier: a variant that was gone meanwhile
-/// is what changes go to again, unless something else was chosen since.
-fn moved_on(place: &Place, moved: Option<(Place, Place)>, after: &ThemeFile, back: &mut Step) -> Place {
-    let mut to = place.follow(&back.file, after);
-    if let Some((from, there)) = moved {
-        if place.layer == from.layer {
-            to.layer = there.layer;
-        }
-        if place.variant == from.variant {
-            to.variant = there.variant;
-        }
-    }
-    back.moved = (to != *place).then(|| (to.clone(), place.clone()));
-    to
 }
 
 /// The text `file`, read from the table `raw`, is saved as. Its `[theme] needs` names the newest

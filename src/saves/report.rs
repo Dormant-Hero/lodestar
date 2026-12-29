@@ -316,7 +316,6 @@ pub fn run(paths: &Paths, config: &Config) -> i32 {
         scan: config.scan.clone(),
         online: false,
         cloud_backed: c.cloud_backed(),
-        turn: None,
     };
     let mut env = ctx.env();
     env.read_steam_cloud(games.iter().filter_map(|g| g.steam_appid().map(u64::from)));

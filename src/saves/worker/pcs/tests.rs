@@ -67,7 +67,6 @@ fn pc(id: &str) -> Pc {
         scan: Default::default(),
         online: false,
         cloud_backed: vec![],
-        turn: None,
     };
     // (Its number in the launcher is another on each PC.)
     let game = GameInfo {

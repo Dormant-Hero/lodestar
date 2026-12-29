@@ -45,7 +45,7 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
 }
 
 /// A user, by the name in its `user.xml` too: Vita3K gives a new user the number of one that was deleted.
-pub fn called(dir: &Path, number: &str) -> String {
+fn called(dir: &Path, number: &str) -> String {
     let text = roots::saves::if_there(&dir.join("user.xml")).unwrap_or_default();
     let doc = roxmltree::Document::parse(&text).ok();
     named::user(doc.as_ref().and_then(|d| d.root_element().attribute("name")).unwrap_or_default().trim(), number)

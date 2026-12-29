@@ -58,7 +58,7 @@ pub struct Game {
 }
 
 /// Program folders a game's .exe is often in, below the game's own folder.
-pub(super) const BIN_DIRS: &[&str] = &["bin", "bin32", "bin64", "binaries", "system", "x64", "x86", "win32", "win64"];
+pub(crate) const BIN_DIRS: &[&str] = &["bin", "bin32", "bin64", "binaries", "system", "x64", "x86", "win32", "win64"];
 
 /// Lutris's game `id` (`source_id`), read from the Lutris that runs it (the Flatpak's, or the
 /// native one's): each numbers its games itself, so the same id is another game in the other.
@@ -140,7 +140,7 @@ pub fn holds(d: &Path, p: &Path) -> bool {
 /// A folder that holds more than one game: the system's (`/usr/bin`, `/opt` …), home or one
 /// above it, a hidden one in home (`~/.local`), or home's own folders for programs or files
 /// (`~/bin`, `~/Games`, `~/Downloads` …). A native game started from `/usr/bin` has no folder.
-fn too_broad(p: &Path, home: &Path) -> bool {
+pub(crate) fn too_broad(p: &Path, home: &Path) -> bool {
     const SYSTEM: &[&str] =
         &["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/var", "/proc", "/sys", "/dev", "/boot"];
     const HOME_DIRS: &[&str] = &["bin", "games", "desktop", "downloads", "documents", "applications", "appimages"];

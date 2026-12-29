@@ -8,7 +8,6 @@ use crate::db::Db;
 use crate::game_options::{self, Caps, LaunchEnv};
 use crate::history::Ended;
 use crate::model::*;
-use crate::saves::turn;
 use anyhow::anyhow;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -81,9 +80,6 @@ pub fn publish_headless(paths: &Paths, config: &Config) {
     crate::emulation::registry::refresh(&crate::scan::ScanContext::from_config(config));
 }
 
-/// The longest `--play` waits for a restore under way that hasn't replaced anything yet.
-const SAVES_WAIT: Duration = if cfg!(test) { Duration::from_millis(200) } else { turn::LONG };
-
 /// `lodestar --play <id_arg>`.
 pub fn run(paths: &Paths, config: &Config, id_arg: &str) -> anyhow::Result<PlayReport> {
     let id: GameId = id_arg
@@ -99,17 +95,12 @@ pub fn run(paths: &Paths, config: &Config, id_arg: &str) -> anyhow::Result<PlayR
     if let Some(p) = crate::optiscaler::before_launch(&paths.data_dir, id, game.install_dir.as_deref()) {
         return Err(anyhow!("{} Open Lodestar to choose what to do.", p.why));
     }
-    // Another Lodestar may be putting saves back. Until the game ends, none does.
-    let wait = || eprintln!("Saves are being restored. {} starts once they are in place.", game.display_name());
-    let turn = turn::playing(&paths.data_dir.join("save-backups"), SAVES_WAIT, wait);
-    let turn = turn.ok_or_else(|| anyhow!("Saves are still being restored. Try again once that is done."))?;
     publish_headless(paths, config);
     let ctx = egui::Context::default();
     let mut l = Launcher::with_log_dir(&ctx, paths.cache_dir.join("logs"));
     // Store clients: minimised while the game runs, closed after it when Lodestar started them.
     l.set_hygiene(super::hygiene::HygieneConfig::from_settings(&config.launchers));
     let report = play(&db, config, &game, &mut l, &mut |line| eprintln!("{line}"));
-    drop(turn);
     // Long enough for a Steam Lodestar started to finish its cloud sync and be closed (at most 2 min).
     // One that installs an update for longer stays open.
     l.finish_hygiene(Duration::from_secs(150));
@@ -351,40 +342,6 @@ mod tests {
         assert!(e.contains("changed") && e.contains("Open Lodestar"), "{e}");
         std::thread::sleep(Duration::from_millis(300));
         assert!(!marker.exists(), "the game wasn't started");
-    }
-
-    #[test]
-    fn a_desktop_shortcut_launch_waits_for_a_restore() {
-        const NAME: &str = "launch::play::tests::a_desktop_shortcut_launch_waits_for_a_restore";
-        // It publishes this computer's emulators, which every other test would see.
-        if !crate::test_support::alone(NAME) {
-            crate::test_support::run_alone(NAME).unwrap_or_else(|out| panic!("{out}"));
-            return;
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths {
-            home: dir.path().join("home"),
-            config_dir: dir.path().join("config"),
-            data_dir: dir.path().join("data"),
-            cache_dir: dir.path().join("cache"),
-        };
-        paths.ensure();
-        let marker = dir.path().join("launched");
-        let mut db = Db::open(&paths.db_file()).unwrap();
-        let g = sh_game(&mut db, "Restored", &format!("touch '{}'", marker.display()));
-        let saves = paths.data_dir.join("save-backups");
-        let restore = turn::restoring(&saves).unwrap();
-        let files = restore.replaces().unwrap();
-        let e = run(&paths, &Config::default(), &g.id.to_string()).unwrap_err().to_string();
-        assert!(e.contains("still being restored"), "{e}");
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(!marker.exists(), "the game wasn't started");
-        assert_eq!(db.get(g.id).unwrap().unwrap().play_count, 0);
-        // It hangs before it replaced anything: the game goes ahead.
-        drop(files);
-        run(&paths, &Config::default(), &g.id.to_string()).unwrap();
-        assert!(marker.exists());
-        drop(restore);
     }
 
     #[test]

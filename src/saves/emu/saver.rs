@@ -3,12 +3,11 @@
 
 use super::{
     Saves, Unplaced, ares, azahar, cemu, dolphin, duckstation, flycast, mame, mednafen, melonds, mesen, mgba, n64,
-    pcsx2, ppsspp, retroarch, rpcs3, ryujinx, shadps4, snes9x, supermodel, vita3k, yuzu,
+    pcsx2, ppsspp, retroarch, rpcs3, shadps4, snes9x, supermodel, vita3k, yuzu,
 };
 use crate::emulation::detect::{Emulator, Profile};
 use crate::emulation::registry::{self, BuildOpts, Registry};
 use crate::model::{EmuRef, Game, GameAction};
-use crate::scan::emulation::identify::{disc_number, is_chd};
 use std::path::{Path, PathBuf};
 
 /// One emulator.
@@ -57,7 +56,6 @@ const ALL: &[Saver] = &[
     yuzu::SUDACHI,
     rpcs3::SAVER,
     cemu::SAVER,
-    ryujinx::SAVER,
 ];
 
 /// The emulator with this id.
@@ -76,11 +74,6 @@ pub fn said(made: &str) -> String {
     #[cfg(not(test))]
     let more: Option<Saver> = None;
     if ALL.iter().chain(&more).any(|s| s.name == made) { made.to_string() } else { format!("RetroArch's {made} core") }
-}
-
-#[cfg(test)]
-pub(crate) fn ids() -> impl Iterator<Item = &'static str> {
-    ALL.iter().map(|s| s.id)
 }
 
 #[cfg(test)]
@@ -146,15 +139,13 @@ impl Way<'_> {
     }
 
     /// The number of the game this way starts, as its file has it ("ULUS-12345"). Only a file the library hasn't
-    /// read (a `.chd`, another ROM of the game) is opened for it.
+    /// read yet (another ROM of the game) is opened for it.
     pub fn number(&self) -> Option<String> {
         let scanned = self.game.emu.as_ref().filter(|e| e.rom == self.e.rom);
-        let inside = |look: bool| look.then(|| disc_number(&self.e.rom))?;
-        // (The number the library has for a `.chd` goes by the file's name alone.)
-        inside(is_chd(&self.e.rom))
-            .or_else(|| self.e.serial.clone())
-            .or_else(|| scanned?.serial.clone())
-            .or_else(|| inside(scanned.is_none()))
+        self.e.serial.clone().or_else(|| scanned?.serial.clone()).or_else(|| {
+            let size = std::fs::metadata(&self.e.rom).ok().filter(|m| m.is_file() && scanned.is_none())?.len();
+            crate::scan::emulation::identify::probe_file(&self.e.rom, size).serial
+        })
     }
 
     /// [`settings`] of one of the emulator's files. Err: it is there, but can't be read.

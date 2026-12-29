@@ -305,15 +305,8 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
                 UNKNOWN_GAME
             };
             row(ui, pal, text, &more, |ui| {
-                // Right by the message (the same button is under Advanced). Not where it wouldn't help.
-                let file = v.hint.as_ref().is_some_and(|h| h.file);
-                if v.unplaced.is_some() && v.hint.is_none() {
-                } else if file {
-                    asked.add_file = ui
-                        .add_enabled(d.pick.is_none(), egui::Button::new("Add file…"))
-                        .on_hover_text("A save file of this game that Lodestar should back up")
-                        .clicked();
-                } else if ui
+                // Right by the message (the same button is under Advanced).
+                if ui
                     .add_enabled(d.pick.is_none(), egui::Button::new("Add folder…"))
                     .on_hover_text("A folder with this game's saves that Lodestar should back up")
                     .clicked()
@@ -379,8 +372,7 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
     }
     if let Some(why) = v.unplaced.as_ref().filter(|_| v.folders.is_empty()) {
         ui.add_space(4.0);
-        let how = v.hint.as_ref().map(|h| h.text.as_str()).unwrap_or_default();
-        hint_text(ui, format!("{} {how}", why.line()).trim_end(), pal);
+        hint_text(ui, &format!("{} You can add the folder yourself.", why.line()), pal);
     }
     if v.guessed {
         ui.add_space(4.0);
@@ -482,7 +474,6 @@ fn own_folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &P
                         }
                         let mut sub = match v.folders.iter().find(|f| &f.path == p) {
                             Some(f) => holds_text(v, p, f),
-                            None if v.not_its.iter().any(|(d, _)| d == p) => "Not backed up".into(),
                             None if v.own_missing.contains(p) => "No saves here yet".into(),
                             None => "Backed up with a folder above".into(),
                         };
@@ -492,10 +483,6 @@ fn own_folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &P
                         folder_row(ui, p, (home, prefix), &[(sub, pal.dim)], RowButton::Remove, pal, asked);
                     }
                 });
-                for (p, why) in &v.not_its {
-                    ui.add_space(4.0);
-                    hint_text(ui, &format!("{}: {why}", short_path(p, home)), pal);
-                }
                 ui.add_space(6.0);
             }
             if !d.off.is_empty() {
