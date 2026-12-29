@@ -2381,6 +2381,7 @@ mod tests {
                 };
             }
             let mut open = c.spawn().unwrap();
+            wait_for_name(&open, "sleep");
             let seen = process_in(Path::new("/proc"), &w);
             open.kill().unwrap();
             open.wait().unwrap();
@@ -2388,6 +2389,17 @@ mod tests {
         };
         assert_eq!(seen(false).as_deref(), Some("sleep"));
         assert_eq!(seen(true), None);
+    }
+
+    /// Wait until `program` is the program called `name`: for a moment after `spawn` came back, `/proc` still shows the
+    /// one that started it.
+    fn wait_for_name(program: &std::process::Child, name: &str) {
+        let start = std::time::Instant::now();
+        let comm = format!("/proc/{}/comm", program.id());
+        while fs::read_to_string(&comm).unwrap().trim() != name {
+            assert!(start.elapsed().as_secs() < 20, "{name} doesn't start");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 
     /// One that has ended says nothing of its home folder or prefix any more, but keeps its name until its parent
@@ -2403,6 +2415,7 @@ mod tests {
             crate::test_support::chmod_exe(&exe);
             let mut its = std::process::Command::new(&exe);
             let mut open = its.arg("60").env("HOME", t.path()).spawn().unwrap();
+            wait_for_name(&open, name);
             // (Only this process: others run on the computer.)
             let proc_root = t.path().join(format!("proc-{name}"));
             fs::create_dir(&proc_root).unwrap();
