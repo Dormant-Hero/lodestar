@@ -2,7 +2,7 @@
 //! program: its folder may be one below the game's (`bin/x64`), or one with everything else in it too (`~/Downloads`).
 //! So nothing is guessed wider than what is surely the game's, and each folder is looked at where links lead.
 
-use crate::addgame::{is_for_many, norm_name};
+use crate::addgame::{is_for_many, is_generic, norm_name};
 use crate::emulation::detect::xdg_user_dir;
 use crate::saves::lutris::{BIN_DIRS, too_broad};
 use std::collections::HashSet;
@@ -102,31 +102,83 @@ const PARTS: &[&str] = &[
     "retail",
     "builds",
 ];
-/// Words that a game's name may begin with, and that are what people call folders of their own.
+/// Words that a game's name may have in it, and that are what people call folders of their own.
 const COMMON: &[&str] = &[
     "archive",
+    "art",
+    "books",
+    "code",
     "collection",
+    "company",
+    "demo",
+    "demos",
+    "design",
+    "dev",
     "disk",
+    "download",
     "drive",
     "family",
     "files",
+    "folder",
+    "garden",
+    "godot",
+    "health",
     "home",
+    "house",
+    "job",
+    "learning",
+    "life",
     "media",
+    "mine",
     "misc",
+    "money",
     "movie",
     "movies",
     "music",
+    "new",
+    "notes",
+    "office",
+    "old",
+    "other",
+    "paper",
+    "papers",
     "personal",
     "photo",
     "photos",
     "private",
+    "project",
+    "projects",
+    "recipes",
+    "retro",
+    "runtime",
+    "sandbox",
     "school",
     "secret",
+    "secrets",
+    "server",
+    "setup",
     "share",
     "shared",
     "storage",
+    "stories",
+    "story",
+    "studio",
     "stuff",
+    "tax",
+    "taxes",
+    "test",
+    "tests",
+    "tool",
+    "tools",
+    "travel",
+    "unity",
+    "university",
+    "unreal",
+    "video",
+    "videos",
     "work",
+    "world",
+    "writing",
 ];
 /// What is put behind a game's name in its folder's.
 const ADDED: &[&str] = &["gog", "goty", "linux", "windows", "win", "game", "portable"];
@@ -149,6 +201,7 @@ const FOR_MANY: &[&str] = &[
     "music",
     "public",
     "templates",
+    "download",
     "dropbox",
     "nextcloud",
     "onedrive",
@@ -213,20 +266,54 @@ fn is_bin(p: &Path) -> bool {
 fn is_a_build(name: &str) -> bool {
     match &words(name)[..] {
         [first] => first == "bin",
-        // (`X Rebirth` and `Win That War` are games.)
+        // (`X4`, `X Rebirth` and `Win That War` are games.)
         [first, next, ..] => {
             BUILDS.contains(&first.as_str())
-                && (first == "bin" || first.starts_with("lin") || next.starts_with(|c: char| c.is_ascii_digit()))
+                && (first == "bin" || first.starts_with("lin") || ["32", "64", "86"].contains(&next.as_str()))
         }
         [] => false,
     }
+}
+
+/// A letter without its accent: `Pokémon` is `Pokemon` in many folders.
+fn plain(c: char) -> char {
+    const LETTERS: &[(&str, char)] = &[
+        ("àáâãäå", 'a'),
+        ("èéêë", 'e'),
+        ("ìíîï", 'i'),
+        ("òóôõöō", 'o'),
+        ("ùúûüū", 'u'),
+        ("ç", 'c'),
+        ("ñ", 'n'),
+        ("ÀÁÂÃÄÅ", 'A'),
+        ("ÈÉÊË", 'E'),
+        ("ÌÍÎÏ", 'I'),
+        ("ÒÓÔÕÖŌ", 'O'),
+        ("ÙÚÛÜŪ", 'U'),
+        ("Ç", 'C'),
+        ("Ñ", 'N'),
+    ];
+    LETTERS.iter().find(|(with, _)| with.contains(c)).map_or(c, |l| l.1)
+}
+
+/// The words of a name with its Roman numbers as others write them: `DARK SOULS III` is `Dark Souls 3`.
+fn said(name: &str) -> Vec<String> {
+    const ROMAN: &[&str] =
+        &["ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv", "xv", "xvi"];
+    let mut all = words(name);
+    for w in all.iter_mut().skip(1) {
+        if let Some(n) = ROMAN.iter().position(|r| r == w) {
+            *w = (n + 2).to_string();
+        }
+    }
+    all
 }
 
 /// The words of a name, lower case: `TheWitcher3_GOG` has four.
 fn words(name: &str) -> Vec<String> {
     let mut all: Vec<String> = vec![];
     let mut last = None::<char>;
-    for c in name.chars().filter(|c| !matches!(c, '\'' | '\u{2019}')) {
+    for c in name.chars().filter(|c| !matches!(c, '\'' | '\u{2019}')).map(plain) {
         if !c.is_alphanumeric() {
             last = None;
             continue;
@@ -258,10 +345,23 @@ fn run(words: &[String], whole: &str) -> Option<(usize, usize)> {
     })
 }
 
-/// Whether a folder of the name `dir` is called like the game `game`: the same, with something added (`Quest v1.2`),
-/// shortened (`The Witcher 3`, `KCD2`), but never by a part of a word.
-fn called_like(dir: &str, game: &str) -> bool {
-    let (mut d, g) = (words(dir), words(game));
+/// Whether a folder of this name says nothing of a game: many things are called so.
+fn says_nothing(name: &str) -> bool {
+    let name = name.to_lowercase();
+    // (`X4` is two words here.)
+    let is_a_letter = |w: &str| w.len() == 1 && w.starts_with(char::is_alphabetic);
+    let is = |n: &str| [PARTS, COMMON, FOR_MANY, BIN_DIRS, MORE_BIN_DIRS].iter().any(|l| l.contains(&n));
+    is(&name)
+        || is_generic(&name)
+        || is_a_build(&name)
+        || words(&name).iter().all(|w| is(w) || (is_generic(w) && !is_a_letter(w)))
+}
+
+/// Whether a folder of the name `dir` is called like the game `game`, which a program called `program` starts: the same,
+/// with something added (`Quest v1.2`), shortened (`The Witcher 3`, `KCD2`), but never by a part of a word. One word of
+/// several is only enough when the program is called so too: `Code` is no name for Code Vein.
+fn called_like(dir: &str, game: &str, program: &str) -> bool {
+    let (mut d, g) = (said(dir), said(game));
     let whole = g.concat();
     // (What shops and packers put behind a name, but for a game that is called so.)
     while d.len() > 1 && d.concat() != whole && d.last().is_some_and(|w| ADDED.contains(&w.as_str())) {
@@ -274,37 +374,40 @@ fn called_like(dir: &str, game: &str) -> bool {
     if its == whole {
         return true;
     }
-    let lower = dir.to_lowercase();
-    let says_nothing = |n: &str| [PARTS, COMMON, FOR_MANY, BIN_DIRS, MORE_BIN_DIRS].iter().any(|l| l.contains(&n));
-    if says_nothing(&lower) || says_nothing(&its) || is_a_build(&lower) {
+    if says_nothing(dir) || says_nothing(&its) {
         return false;
     }
     let first = usize::from(g.len() > 1 && ["the", "a", "an"].contains(&g[0].as_str()));
     let size = |s: &str| s.chars().count();
-    // (Not three letters somewhere in the name of something else.)
-    let holds = |whole: &str| match run(&d, whole) {
-        Some((0, _)) => size(whole) >= 3,
-        Some(_) => size(whole) >= 6,
-        None => size(whole) >= 6 && its.starts_with(whole),
+    let program = said(program).concat();
+    // (Not three letters somewhere in the name of something else, nor `Home Videos` for a game called Home.)
+    let holds = |g: &[String]| {
+        let whole = g.concat();
+        let (from, n) = match run(&d, &whole) {
+            Some((0, n)) if size(&whole) >= 3 => (0, n),
+            Some((from, n)) if size(&whole) >= 6 => (from, n),
+            None if size(&whole) >= 6 && its.starts_with(&whole) => return true,
+            _ => return false,
+        };
+        let more = d[..from].iter().chain(&d[from + n..]);
+        let is_more = |w: &String| w.len() == 1 || w.starts_with(char::is_numeric) || ADDED.contains(&w.as_str());
+        g.len() > 1 || more.into_iter().all(is_more) || program.starts_with(&whole)
     };
-    if holds(&whole) || holds(&g[first..].concat()) {
+    if holds(&g) || holds(&g[first..]) {
         return true;
     }
     let short = match run(&g, &its) {
-        Some((from, n)) if from <= first => n > 1 || size(&its) >= 4,
-        Some((_, n)) => n > 1 || size(&its) >= 6,
+        Some((_, 1)) => {
+            let long = size(&its) >= 4 || (size(&its) >= 2 && its.ends_with(|c: char| c.is_ascii_digit()));
+            long && program.starts_with(&its)
+        }
+        Some(_) => true,
         None => false,
     };
     // (Its first letters: a number stays one.)
-    let letter = |w: &String| match w.as_str() {
-        "ii" => "2".into(),
-        "iii" => "3".into(),
-        "iv" => "4".into(),
-        "v" => "5".into(),
-        "vi" => "6".into(),
-        "vii" => "7".into(),
-        w if w.starts_with(char::is_numeric) => w.to_string(),
-        w => w.chars().take(1).collect(),
+    let letter = |w: &String| match w.starts_with(char::is_numeric) {
+        true => w.clone(),
+        false => w.chars().take(1).collect(),
     };
     short || (size(&its) >= 3 && g.len() >= 3 && its == g.iter().map(letter).collect::<String>())
 }
@@ -410,21 +513,22 @@ impl Around {
     /// The folder of the game `name`, by what the folders `program` is in are called. None: only the player can say.
     fn by_name(&self, name: &str, program: &Path) -> Option<PathBuf> {
         let stem = program.file_stem().unwrap_or_default().to_string_lossy();
-        let its = |d: &&Path| {
-            let dir = d.file_name().unwrap_or_default().to_string_lossy();
-            called_like(&dir, name) || (dir.chars().count() >= 5 && called_like(&dir, &stem))
-        };
+        let named = |d: &Path| d.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let its = |d: &&Path| called_like(&named(d), name, &stem);
         let base = above_programs(program);
-        if its(&&*base) {
-            return Some(base);
-        }
         // (`Linux Tycoon`, whose name is a program folder's. Not beside an Unreal game's `Engine`: it needs that.)
-        let below = program.ancestors().skip(1).take_while(|d| *d != base);
-        if let Some(d) = below.filter(|_| !base.join("Engine").is_dir()).find(its) {
-            return Some(d.to_path_buf());
-        }
+        let below = || program.ancestors().skip(1).take_while(|d| *d != base).filter(|_| !base.join("Engine").is_dir());
         // (`BioShock 2/SP/Builds/Binaries`.)
-        base.ancestors().skip(1).take(HIGHEST).find(its).map(Path::to_path_buf)
+        let above = || base.ancestors().skip(1).take(HIGHEST);
+        let by_the_game = Some(&*base).filter(its).or_else(|| below().find(its)).or_else(|| above().find(its));
+        // (The library may have another name for it than its maker.)
+        let by_its_program = |d: &&Path| {
+            let dir = named(d);
+            // (`Robin/robin.sh` is the player's own.)
+            let is_me = self.home.file_name().is_some_and(|me| norm_name(&me.to_string_lossy()) == norm_name(&dir));
+            dir.chars().count() >= 5 && !is_me && !says_nothing(&dir) && norm_name(&dir) == norm_name(&stem)
+        };
+        by_the_game.or_else(|| Some(&*base).filter(by_its_program)).map(Path::to_path_buf)
     }
 
     /// Why `dir` (links followed) isn't to be copied for the game `name` with this `program`.
@@ -476,7 +580,14 @@ impl Around {
         let holds = |d: &PathBuf| program.starts_with(d) && program != **d;
         let real = |d: &Path| d.canonicalize().ok().filter(|d| holds(d));
         // (Why it can't be copied says more than that nobody knows.)
-        let unclear = || self.refuses(&above_programs(&program), &program, name).unwrap_or(Unfit::Unclear);
+        let unclear = || {
+            let why = |d: &Path| self.refuses(d, &program, name);
+            match why(&above_programs(&program)) {
+                // (Only the one above is: the folder it is in can still be set.)
+                Some(Unfit::Wide) if program.parent().and_then(why) != Some(Unfit::Wide) => Unfit::Unclear,
+                no => no.unwrap_or(Unfit::Unclear),
+            }
+        };
         let dir = match known {
             Known::Set(dir) => real(dir).ok_or(Unfit::Unclear)?,
             // (The outermost it has that is called like the game: a launcher may only know the folder the program is in,
@@ -485,7 +596,8 @@ impl Around {
                 let mut dirs: Vec<PathBuf> = dirs.iter().filter_map(|d| real(d)).collect();
                 dirs.sort_by_key(|d| d.components().count());
                 let its = |d: &PathBuf| {
-                    called_like(&d.file_name().unwrap_or_default().to_string_lossy(), name)
+                    let stem = program.file_stem().unwrap_or_default().to_string_lossy();
+                    called_like(&d.file_name().unwrap_or_default().to_string_lossy(), name, &stem)
                         && self.refuses(d, &program, name).is_none()
                 };
                 dirs.into_iter().find(its).or_else(|| self.by_name(name, &program)).ok_or_else(unclear)?
@@ -808,25 +920,33 @@ mod tests {
 
     #[test]
     fn a_folder_is_called_like_the_game_by_whole_words() {
-        for (dir, game) in [
-            ("Quest", "Quest"),
-            ("quest", "Quest™"),
-            ("Quest v1.2", "Quest"),
-            ("quest-linux-1.4", "Quest"),
-            ("TheWitcher3_GOG", "The Witcher 3: Wild Hunt"),
-            ("The Witcher 3", "The Witcher 3: Wild Hunt"),
-            ("Witcher 3", "The Witcher 3: Wild Hunt"),
-            ("Skyrim", "The Elder Scrolls V: Skyrim"),
-            ("KCD2", "Kingdom Come: Deliverance II"),
-            ("Baldurs Gate 3", "Baldur's Gate 3"),
-            ("HollowKnightSilksong", "Hollow Knight: Silksong"),
-            ("stardewvalley", "Stardew Valley"),
-            ("Home", "Home"),
-            ("Red", "Red"),
-            ("Quest_linux", "Quest"),
-            ("Big Game", "Big Game"),
+        for (dir, game, program) in [
+            ("Quest", "Quest", "q"),
+            ("quest", "Quest™", "q"),
+            ("Quest v1.2", "Quest", "q"),
+            ("quest-linux-1.4", "Quest", "q"),
+            ("Quest_linux", "Quest", "q"),
+            ("Quest Deluxe", "Quest", "Quest.x86_64"),
+            ("TheWitcher3_GOG", "The Witcher 3: Wild Hunt", "w"),
+            ("The Witcher 3", "The Witcher 3: Wild Hunt", "w"),
+            ("Witcher 3", "The Witcher 3: Wild Hunt", "w"),
+            ("Skyrim", "The Elder Scrolls V: Skyrim", "SkyrimSE"),
+            ("KCD2", "Kingdom Come: Deliverance II", "w"),
+            ("Baldurs Gate 3", "Baldur's Gate 3", "bg3"),
+            ("HollowKnightSilksong", "Hollow Knight: Silksong", "h"),
+            ("stardewvalley", "Stardew Valley", "s"),
+            ("Dark Souls 3", "DARK SOULS III", "d"),
+            ("Final Fantasy 7", "Final Fantasy VII", "f"),
+            ("Civilization 6", "Sid Meier's Civilization VI", "c"),
+            ("Quake 3 Arena", "Quake III Arena", "q"),
+            ("Pokemon", "Pokémon", "p"),
+            ("X4", "X4", "X4"),
+            ("X4 Foundations v7.5", "X4: Foundations", "X4"),
+            ("Home", "Home", "h"),
+            ("Red", "Red", "r"),
+            ("Big Game", "Big Game", "b"),
         ] {
-            assert!(called_like(dir, game), "{dir} for {game}");
+            assert!(called_like(dir, game, program), "{dir} for {game}");
         }
         for (dir, game) in [
             ("old", "Gold Rush"),
@@ -840,19 +960,59 @@ mod tests {
             ("build", "Building Dreams"),
             ("Build", "Build a Farm"),
             ("Home", "Home Sweet Home"),
+            ("Home Videos", "Home"),
             ("Photos", "Photos of Us"),
+            ("Code", "Code Vein"),
+            ("Papers", "Papers, Please"),
+            ("Unity", "Unity of Command II"),
+            ("Project", "Project Zomboid"),
+            ("Game Dev", "Game Dev Tycoon"),
+            ("Sandbox", "Universe Sandbox"),
+            ("Test", "Test Drive"),
+            ("Robin", "Robin the Brave"),
             ("Dokumente", "Quest"),
             ("Old Games", "Gold Rush"),
             ("home_linux", "Home Sweet Home"),
-            ("Robin", "Quest"),
             ("bin", "Bin Diver"),
             ("linux-x64", "Linux Tycoon"),
             ("", "Quest"),
             ("Quest", ""),
             ("---", "!!!"),
         ] {
-            assert!(!called_like(dir, game), "{dir} for {game}");
+            assert!(!called_like(dir, game, "start"), "{dir} for {game}");
         }
+        // (The program begins so by chance too.)
+        assert!(!called_like("Code", "Code Vein", "CodeVein") && !called_like("Papers", "Papers, Please", "papers"));
+    }
+
+    /// What starts a game is often called something that says nothing of it.
+    #[test]
+    fn a_programs_name_only_counts_when_it_says_something() {
+        let given =
+            ["Game Dev/game.x86_64", "New Folder/new.sh", "Test files/test.x86_64", "Stuff/stuff", "Private/private"];
+        let pc = Pc::new(&given.map(|p| format!("disk/{p}")).each_ref().map(|p| &**p));
+        for p in given {
+            assert_eq!(pc.of(&format!("disk/{p}"), NOTHING), Err(Unfit::Unclear), "{p}");
+        }
+        for part in ["client/client.exe", "Launcher/Launcher.exe", "server/server", "runtime/runtime"] {
+            let program = format!("Games/Quest/{part}");
+            pc.file(&program);
+            assert_eq!(pc.of(&program, NOTHING).as_deref(), Ok("Games/Quest"), "{part}");
+        }
+        // The library has another name for it.
+        pc.file("Games/Lantern/lantern");
+        assert_eq!(pc.of("Games/Lantern/lantern", NOTHING).as_deref(), Ok("Games/Lantern"));
+    }
+
+    /// The folder a program is in is no folder for many things because the one above is.
+    #[test]
+    fn a_program_folder_right_among_others_isnt_wide() {
+        let pc = Pc::new(&["Downloads/linux-x64/quest", "Games/X4/X4"]);
+        assert_eq!(pc.of("Downloads/linux-x64/quest", NOTHING), Err(Unfit::Unclear));
+        let set = Known::Set(pc.at("Downloads/linux-x64"));
+        assert_eq!(pc.of("Downloads/linux-x64/quest", &set).as_deref(), Ok("Downloads/linux-x64"));
+        let its = pc.around.folder_of("X4: Foundations", &pc.at("Games/X4/X4"), NOTHING);
+        assert_eq!(its.map(|i| i.dir), Ok(pc.at("Games/X4")));
     }
 
     /// Whatever the folder for a build is called, the game isn't cut down to it.
