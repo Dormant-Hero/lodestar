@@ -56,7 +56,7 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
     let (folder, ends) = console(&way.e.platform).ok_or_else(|| Unplaced::Shared(way.emu.name.clone()))?;
     let settings = [named::beside(way), Some(named::system_data(way, "ares"))];
     let settings = settings.into_iter().flatten().map(|d| d.join("settings.bml")).find(|f| f.exists());
-    let settings = settings.map(|f| named::text(way, &f)).transpose()?.flatten();
+    let settings = settings.map(|f| way.settings_text(&f)).transpose()?.flatten();
     let dir = named::folder(way, settings.and_then(|t| saves_setting(&t)), &way.reg.home)?.map(|d| d.join(folder));
     for f in &way.started {
         // (A game that is a folder has its saves in it, under other names.)

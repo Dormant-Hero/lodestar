@@ -52,7 +52,7 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
     let home = &way.reg.home;
     let cfg = roots::saves::config_folder(way.emu, home, "flycast").join("emu.cfg");
     let wanted = [("config", "PerGameVmu"), ("config", "Dreamcast.VMUPath"), ("config", "Dreamcast.SavePath")];
-    let [own_card, cards, arcade] = named::settings(way, &cfg, wanted)?;
+    let [own_card, cards, arcade] = way.settings(&cfg, wanted)?;
     let usual = real(&named::data(way, "flycast"));
     let dir = |set: Option<String>| -> Result<PathBuf, Unplaced> {
         Ok(real(&named::folder(way, set, &roots::base(way.emu, home).home)?.unwrap_or_else(|| usual.clone())))
@@ -69,7 +69,7 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
     for f in &way.started {
         let number = title_id::dreamcast(f).ok_or_else(|| Unplaced::Number(way.emu.name.clone()))?;
         // (A game's own settings are in a part named by its number.)
-        let [its] = named::settings(way, &cfg, [(&number, "config.PerGameVmu")])?;
+        let [its] = way.settings(&cfg, [(&number, "config.PerGameVmu")])?;
         let own = its.or_else(|| own_card.clone()).map(|v| is_on(&v));
         let card = number.replace([' ', '/', '\\', ':', '*', '?', '|', '<', '>', '"'], "_") + "_vmu_save_A1.bin";
         let file = f.file_name().and_then(|n| n.to_str()).unwrap_or_default();

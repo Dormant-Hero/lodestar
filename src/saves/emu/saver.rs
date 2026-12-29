@@ -154,7 +154,7 @@ impl Way<'_> {
     /// [`Self::settings`].
     pub fn settings_text(&self, file: &Path) -> Result<Option<String>, Unplaced> {
         match read(file) {
-            Some(b) => Ok(Some(String::from_utf8_lossy(&b).into_owned())),
+            Some(b) => Ok(Some(String::from_utf8_lossy(&b).trim_start_matches('\u{feff}').to_string())),
             None => self.gone(file).map(|()| None),
         }
     }

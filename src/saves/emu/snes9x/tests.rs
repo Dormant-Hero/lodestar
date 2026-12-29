@@ -1,5 +1,5 @@
 use super::super::Unplaced;
-use super::super::tests::{Home, home, write};
+use super::super::tests::{Home, home, unread_settings_are_said, write};
 use crate::emulation::detect::InstallKind;
 use std::path::Path;
 
@@ -36,6 +36,13 @@ fn saves_are_beside_the_rom_or_in_the_folder_set() {
     assert_eq!(h.unplaced(), Some(Unplaced::Away("Snes9x".into())), "not there now");
     put("my #1 saves");
     assert_eq!((h.found(), h.unplaced()), (own("my #1 saves"), None));
+}
+
+#[test]
+fn settings_that_cant_be_read_are_said() {
+    let h = quest(native);
+    write(&h.home.join("roms/snes/Quest v1.1.srm"), b"save");
+    unread_settings_are_said(&h, ".config/snes9x/snes9x.conf");
 }
 
 #[test]

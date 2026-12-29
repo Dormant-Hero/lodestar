@@ -19,7 +19,7 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
         return Err(named::unknown(way));
     }
     let conf = roots::saves::config_folder(way.emu, &way.reg.home, "snes9x").join("snes9x.conf");
-    let [set] = named::settings(way, &conf, [("Files", "SRAMDirectory")])?;
+    let [set] = way.settings(&conf, [("Files", "SRAMDirectory")])?;
     // (`##` is how it writes a `#`.)
     let set = set.map(|v| v.trim_matches('"').replace("##", "#"));
     let home = roots::base(way.emu, &way.reg.home).home;

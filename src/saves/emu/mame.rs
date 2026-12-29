@@ -38,7 +38,7 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
     let home = roots::base(way.emu, &way.reg.home).home;
     let own = home.join(".mame");
     let ini = own.join("mame.ini");
-    let [main, paths] = read(&named::text(way, &ini)?.unwrap_or_default(), ["nvram_directory", "inipath"]);
+    let [main, paths] = read(&way.settings_text(&ini)?.unwrap_or_default(), ["nvram_directory", "inipath"]);
     // A console, a source file or a game can have settings of its own over these. (Those in a folder that hangs on
     // where MAME is started aren't seen.)
     let paths = paths.iter().flat_map(|p| p.split(';')).map(|p| detect::expand_home(p.trim(), &home));
@@ -46,7 +46,7 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
     folders.extend(folders.clone().iter().map(|d| d.join("source")));
     for p in folders.iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten().map(|e| e.path()) {
         if named::ending(&p) == "ini"
-            && let [Some(its)] = read(&named::text(way, &p)?.unwrap_or_default(), ["nvram_directory"])
+            && let [Some(its)] = read(&way.settings_text(&p)?.unwrap_or_default(), ["nvram_directory"])
             && Some(&its) != main.as_ref()
         {
             return Err(named::unknown(way));

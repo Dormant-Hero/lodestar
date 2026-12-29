@@ -81,5 +81,5 @@ fn a_link_to_a_program_elsewhere_and_settings_that_cant_be_read() {
     assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Away("ares".into()))));
     std::fs::remove_file(h.home.join("opt/ares/settings.bml")).unwrap();
     std::fs::create_dir(h.home.join("opt/ares/settings.bml")).unwrap();
-    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Emulator("ares".into()))));
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Settings("ares".into()))));
 }
