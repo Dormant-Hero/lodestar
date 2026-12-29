@@ -96,6 +96,53 @@ pub fn system_data(way: &Way, sub: &str) -> PathBuf {
     }
 }
 
+/// The folder `f` of an emulator's settings ([`roots::saves`]). Err: they can't be read, or it isn't there now.
+pub fn there(way: &Way, f: Option<roots::saves::Folder>) -> Result<PathBuf, Unplaced> {
+    let f = f.ok_or_else(|| unknown(way))?;
+    if f.away() { Err(Unplaced::Away(way.emu.name.clone())) } else { Ok(f.path) }
+}
+
+/// Err when the player's own working folder, program or variables may send an emulator to other folders than the usual
+/// ones, its data in `data` and its settings in `config`.
+pub fn in_the_usual_folders(way: &Way, data: &str, config: &str) -> Result<(), Unplaced> {
+    // (These look for a portable copy's folder where they are started, as a rule the program's. A program of the
+    // player's own has its own.)
+    let cwd = way.game.launch_override.as_ref().is_some_and(|o| o.cwd.is_some())
+        || !["", "{EmulatorDir}"].contains(&way.profile.cwd.trim());
+    if cwd || way.profile.program.is_some() {
+        return Err(Unplaced::Arguments);
+    }
+    let b = roots::base(way.emu, &way.reg.home);
+    let usual = self::data(way, data) == b.data.join(data)
+        && roots::saves::config_folder(way.emu, &way.reg.home, config) == b.config.join(config);
+    let portable = roots::user_dir(way.emu, &way.reg.home).is_some_and(|u| u.how == roots::Where::Portable);
+    if usual || portable { Ok(()) } else { Err(unknown(way)) }
+}
+
+/// The folders in `dir` whose name `is` what it should be. Err: one is a link, or `dir` can't be read, so there may be
+/// more than can be told.
+pub fn folders(way: &Way, dir: &Path, is: impl Fn(&str) -> bool) -> Result<Vec<String>, Unplaced> {
+    let all = match std::fs::read_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        all => all.and_then(|all| all.collect::<std::io::Result<Vec<_>>>()).map_err(|_| unknown(way))?,
+    };
+    let mut names = vec![];
+    for (name, e) in all.iter().filter_map(|e| Some((e.file_name().into_string().ok().filter(|n| is(n))?, e))) {
+        match e.file_type() {
+            Ok(t) if t.is_dir() => names.push(name),
+            Ok(t) if t.is_file() => {}
+            _ => return Err(unknown(way)),
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// A user's folder, in the emulators that number them.
+pub fn is_number(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit())
+}
+
 type Seen<T> = HashMap<PathBuf, (u64, Option<SystemTime>, T)>;
 
 /// What was read from game files, each once as long as it doesn't change.

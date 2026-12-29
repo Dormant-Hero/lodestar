@@ -29,6 +29,7 @@ mod ppsspp;
 pub mod ps2card;
 pub mod retroarch;
 pub mod saver;
+mod shadps4;
 mod snes9x;
 mod supermodel;
 pub mod whole;
@@ -111,7 +112,11 @@ pub enum Unplaced {
     /// Its emulator (its name) names a save after the game file and something that can't be worked out, and another
     /// game here has a file of the same name ([`Told::or_a_namesakes`]).
     Namesake(String),
-    /// The player's own arguments or launch options may put its saves elsewhere.
+    /// The profile, or user, the saves are of isn't in the emulator (its name) any more.
+    Profile(String),
+    /// The emulator (its name) keeps the game's saves in another kind of folder now than then.
+    Moved(String),
+    /// The player's own arguments, launch options, working folder or program may put its saves elsewhere.
     Arguments,
     /// The save folder of the emulator's settings isn't there: its name. RetroArch would use its usual one,
     /// and a save left there from before would pass for the newest.
@@ -142,9 +147,16 @@ impl Unplaced {
                 "Another game here has a game file of the same name, and Lodestar can't tell which of the two a save in \
                  {e} is of. Choose this game's own with \"Add file…\"."
             ),
+            Unplaced::Profile(e) => format!(
+                "Some of this game's saves are of a profile that isn't in {e} any more, and {e} wouldn't find them. \
+                 Lodestar leaves those alone."
+            ),
+            Unplaced::Moved(e) => format!(
+                "{e} keeps this game's saves in another kind of folder now, and doesn't read the one these are of."
+            ),
             Unplaced::Arguments => {
-                "This game starts with arguments or launch options of its own that may change where \
-                                    it saves, so Lodestar can't tell where."
+                "This game starts with arguments, launch options, a working folder or a program of its own that may \
+                 change where it saves, so Lodestar can't tell where."
                     .into()
             }
             Unplaced::Away(e) => format!(
@@ -205,8 +217,7 @@ impl SaveSet {
     /// Those that are there, and what may be one but can't be looked into.
     fn folders(&self) -> (Vec<PathBuf>, Vec<(PathBuf, NotWhole)>) {
         let (mut at, mut not) = (vec![self.dir().clone()], vec![]);
-        let last = self.pattern.rest.len().saturating_sub(1);
-        for (n, part) in self.pattern.rest.iter().enumerate() {
+        for part in &self.pattern.rest {
             let mut next = vec![];
             for d in at {
                 let names = match std::fs::read_dir(&d).and_then(|r| r.collect::<std::io::Result<Vec<_>>>()) {
@@ -221,9 +232,8 @@ impl SaveSet {
                     let p = d.join(&name);
                     match walk::kind_of(&p) {
                         Kind::Dir => next.push(p),
-                        Kind::Other if n == last => {
-                            not.push((p, NotWhole::NotPlain(name.to_string_lossy().into_owned())))
-                        }
+                        // (What may be one is behind it.)
+                        Kind::Other => not.push((p, NotWhole::NotPlain(name.to_string_lossy().into_owned()))),
                         _ => {}
                     }
                 }
@@ -295,6 +305,8 @@ pub struct Saves {
     pub files: Vec<SaveFile>,
     pub sets: Vec<SaveSet>,
     pub told: Vec<Told>,
+    /// Folders that would be the game's, but that its emulator doesn't use now, and why.
+    unused: Vec<(SaveSet, Unplaced)>,
     /// Why Play's own way isn't among them.
     pub unplaced: Option<Unplaced>,
     /// The names its files are started under, without their endings.
@@ -735,7 +747,8 @@ impl Saves {
         let other = dirs.iter().find(|(_, c)| !reads(c)).map(|(_, c)| *c);
         let mut dirs: Vec<&PathBuf> = dirs.into_iter().filter(|(_, c)| reads(c)).map(|(d, _)| d).collect();
         dirs.dedup();
-        match (dirs.as_slice(), other, &self.unplaced) {
+        let unused = self.unused.iter().find(|(s, _)| files.iter().any(|f| s.has(&s.dir().join(f))));
+        match (dirs.as_slice(), other, unused.map(|(_, why)| why).or(self.unplaced.as_ref())) {
             ([one], ..) => Ok(one.to_path_buf()),
             ([], Some(now), _) if !then.is_empty() => {
                 let then: Vec<String> = then.iter().map(|t| saver::said(t)).collect();
