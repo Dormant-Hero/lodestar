@@ -647,3 +647,17 @@ pub(crate) fn unread_settings_are_said(h: &Home, file: &str) {
         None => std::fs::remove_file(&path).unwrap(),
     }
 }
+
+#[test]
+fn discs_with_one_code_share_their_saves_whoever_made_them() {
+    let numbers = |platform: &str, serial: &str| {
+        let mut g = home(platform, "a/Quest.iso", &[]).game;
+        g.emu.as_mut().unwrap().serial = Some(serial.into());
+        stems(&g)
+    };
+    for platform in ["nintendo_wii", "nintendo_wiiu"] {
+        assert_eq!(numbers(platform, "RTSE01"), numbers(platform, "RTSE02"));
+        assert_ne!(numbers(platform, "RTSE01"), numbers(platform, "RTSP01"));
+    }
+    assert_ne!(numbers("sony_playstation3", "TEST-12345"), numbers("sony_playstation3", "TEST-12346"));
+}

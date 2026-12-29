@@ -72,14 +72,29 @@ pub struct Alike<'a> {
 
 /// The consoles whose emulators name a save after the game's number, whatever its file is called, and whose numbers the
 /// library knows. (On others, a changed game keeps the number of the one it is made from.)
-const BY_NUMBER: &[&str] = &["sony_psp", "sony_vita", "sony_playstation4", "nintendo_3ds", "nintendo_switch"];
+const BY_NUMBER: &[&str] = &[
+    "sony_psp",
+    "sony_vita",
+    "sony_playstation3",
+    "sony_playstation4",
+    "nintendo_3ds",
+    "nintendo_switch",
+    "nintendo_wii",
+    "nintendo_wiiu",
+];
 
 /// The names a game's files are saved under, as far as its own files tell, and its number.
 fn stems(g: &Game) -> HashSet<String> {
     let stem = |r: roms::Rom| Some(r.path.file_stem()?.to_string_lossy().to_lowercase());
     // (No file's name has a slash in it.)
     let numbered = g.emu.as_ref().filter(|e| BY_NUMBER.contains(&e.platform.as_str()));
-    let number = numbered.and_then(|e| Some(format!("{}/{}", e.platform, e.serial.as_deref()?.trim())));
+    let number = numbered.and_then(|e| {
+        let number = e.serial.as_deref()?.trim();
+        // (After a disc's code comes who made it, and its saves don't go by that.)
+        let code =
+            if ["nintendo_wii", "nintendo_wiiu"].contains(&e.platform.as_str()) { number.get(..4) } else { None };
+        Some(format!("{}/{}", e.platform, code.unwrap_or(number)))
+    });
     roms::list(g).into_iter().filter_map(stem).chain(number.filter(|n| !n.ends_with('/'))).collect()
 }
 
