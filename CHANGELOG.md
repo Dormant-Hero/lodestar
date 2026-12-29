@@ -23,6 +23,10 @@
   - This has only been tried with made-up games so far, so it still needs testing.
 - Games from other stores, games installed inside a Wine or Proton folder, and Java games can't be copied yet.
 
+### Fixes
+- **Windows games you add yourself start without umu too.** With only a Proton installed, a new game ended with an error
+  because its Windows folder wasn't there yet.
+
 ## 0.18.30 — 29 December 2026
 
 ### Save backups
