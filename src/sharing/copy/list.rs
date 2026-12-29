@@ -1,7 +1,7 @@
 //! What a game consists of, as the other PC says it, and the check of that before the first byte is asked for.
 //! None of it is trusted: one entry that isn't as it should be refuses the whole game.
 
-use super::edat;
+use super::{edat, logins};
 use crate::emulation::bios;
 use crate::saves::emu::guard;
 use serde::{Deserialize, Serialize};
@@ -71,6 +71,8 @@ pub enum Odd {
     Link(String),
     /// Nothing an emulated game consists of: a link, a program, a key, a BIOS file.
     NotARom(String),
+    /// Something of a PC game that never leaves a PC: a login, a key.
+    Private(String),
     /// A PC game is one folder with everything in it: there is more, no folder, or one that doesn't show.
     NotAFolder,
 }
@@ -138,6 +140,18 @@ fn stays(path: &str, links: &HashMap<&str, &str>, steps: &mut usize) -> bool {
     true
 }
 
+/// The links of `all` (where each is, and what it says) that lead out of the game, for the PC that has it to leave out.
+pub fn leading_out(all: &[(String, String)]) -> Vec<String> {
+    let links: HashMap<&str, &str> = all.iter().map(|(at, to)| (at.as_str(), to.as_str())).collect();
+    let mut steps = MOST_STEPS;
+    links.keys().filter(|l| !stays(l, &links, &mut steps)).map(|l| l.to_string()).collect()
+}
+
+/// Whether `path` is one a list may have.
+pub fn fits(path: &str) -> bool {
+    parts(path).is_some()
+}
+
 /// The endings in the save backups' list that are only settings: a game may have such a file of its own.
 const SETTINGS: &[&str] = &["cfg", "ini", "toml", "opt"];
 /// Tickets, disc keys and licences those don't have to know, as they never are saves.
@@ -147,12 +161,16 @@ const LICENCE_FILES: &[&str] = &["cetk", "work.bin", "cert.bin"];
 /// Keys, licences, firmware and BIOS files by their name (lower case): they never leave a PC, and none is taken. (Not a
 /// PS3 game's `.edat`: [`edat`] tells those apart.)
 pub fn never_named(name: &str) -> bool {
+    a_keys_name(name) || bios::table().any(|b| !b.file.is_empty() && b.base_name().eq_ignore_ascii_case(name))
+}
+
+/// The same without the BIOS files: many of those have names like `exec.bin`, which a PC game may have too.
+pub fn a_keys_name(name: &str) -> bool {
     let ending = name.rsplit_once('.').map_or("", |(_, e)| e);
     guard::PRIVATE.contains(&name)
         || (guard::PRIVATE_ENDINGS.contains(&ending) && !SETTINGS.contains(&ending) && ending != "edat")
         || LICENCES.contains(&ending)
         || LICENCE_FILES.contains(&name)
-        || bios::table().any(|b| !b.file.is_empty() && b.base_name().eq_ignore_ascii_case(name))
 }
 
 /// Whether there is only what an emulated game may consist of. (Before [`List::check`], as it is quick.)
@@ -167,6 +185,20 @@ pub fn only_a_rom(entries: &[Entry]) -> Result<(), Odd> {
     };
     entries.iter().find(|e| !fits(e)).map_or(Ok(()), |e| Err(Odd::NotARom(e.path.clone())))
 }
+
+/// Whether nothing in the list of a PC game is one of those that stay, by its name. (What is in a file only the PC that
+/// has it can tell before it is sent.)
+pub fn only_a_pc_game(entries: &[Entry]) -> Result<(), Odd> {
+    let stays = |e: &&Entry| {
+        let name = e.path.rsplit('/').next().unwrap_or_default().to_lowercase();
+        let file = matches!(e.what, What::File { .. });
+        (file && logins::by_name(&e.path)) || (file && a_keys_name(&name) && !MAY_BE_A_GAMES.contains(&name.as_str()))
+    };
+    entries.iter().find(stays).map_or(Ok(()), |e| Err(Odd::Private(e.path.clone())))
+}
+
+/// Names of keys and licences that a PC game may well use, for its keyboard or a scene: what is in them decides.
+pub const MAY_BE_A_GAMES: &[&str] = &["keys.txt", "act.dat", "work.bin"];
 
 /// Whether the scan takes a folder for a game or an update because of this name in it (`folder_game` in
 /// `scan/emulation/walk.rs`).

@@ -676,3 +676,31 @@ fn the_mount_table_tells_a_drive_from_the_folder_it_is_mounted_on() {
     assert_eq!(u.0, "/mnt/games");
     assert_eq!(m("/elsewhere").as_deref(), Some("/ btrfs /dev/nvme0n1p2 /"));
 }
+
+/// What another PC isn't given of a game, or gets as it was.
+#[test]
+fn what_is_lodestars_in_a_folder_is_known() {
+    let f = fixture();
+    let (data, root) = (f._tmp.path().join("data"), f.root.canonicalize().unwrap());
+    let bin = root.join("Bin");
+    let ours = || ours_in(&data, &root).unwrap();
+    assert!(ours().is_empty(), "nothing was ever installed");
+    f.install(&Faults::default()).unwrap();
+    let Ours::Replaced(kept) = ours()[&bin.join("libxess.dll")].clone() else { panic!() };
+    assert_eq!(std::fs::read(kept).unwrap(), b"the game's own xess");
+    for added in ["dxgi.dll", "OptiScaler.ini", "D3D12_Optiscaler/D3D12Core.dll"] {
+        assert_eq!(ours().get(&bin.join(added)), Some(&Ours::Added), "{added}");
+    }
+    assert_eq!(ours().len(), 4);
+    assert!(ours_in(&data, &root.join("Bin/Data")).unwrap().is_empty(), "another folder");
+    // An update of the game put its own there; settings are the player's to change.
+    std::fs::write(bin.join("libxess.dll"), b"an update's").unwrap();
+    std::fs::write(bin.join("OptiScaler.ini"), b"[Mine]\n").unwrap();
+    assert_eq!(ours().get(&bin.join("libxess.dll")), None);
+    assert_eq!(ours().get(&bin.join("OptiScaler.ini")), Some(&Ours::Added));
+    // A newer one the player put there is still the mod's, not the game's.
+    std::fs::write(bin.join("dxgi.dll"), b"newer opti").unwrap();
+    assert_eq!(ours().get(&bin.join("dxgi.dll")), Some(&Ours::AddedAndChanged));
+    std::fs::write(f.store.journal_path(), b"{").unwrap();
+    assert!(ours_in(&data, &root).is_err(), "nothing is guessed");
+}

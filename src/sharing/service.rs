@@ -141,6 +141,8 @@ struct Inner {
     questions: Sender<Question>,
     /// The PCs that may copy games from here.
     gives: Mutex<BTreeSet<PublicKey>>,
+    /// … PC games too.
+    gives_pc: Mutex<BTreeSet<PublicKey>>,
     /// A game runs here: copying one waits.
     playing: AtomicBool,
     commands: Sender<Command>,
@@ -194,6 +196,7 @@ impl Service {
             events,
             questions,
             gives: Mutex::default(),
+            gives_pc: Mutex::default(),
             playing: AtomicBool::new(false),
             commands,
             wake: s.wake,
@@ -250,6 +253,11 @@ impl Service {
     /// Which paired PCs may copy games from this one: none before this is called.
     pub fn set_gives(&self, to: BTreeSet<PublicKey>) {
         *self.inner.gives.lock() = to;
+    }
+
+    /// … and which of them PC games too: none before this is called.
+    pub fn set_gives_pc(&self, to: BTreeSet<PublicKey>) {
+        *self.inner.gives_pc.lock() = to;
     }
 
     /// A game runs on this PC, or none does any more.
@@ -379,6 +387,7 @@ impl Inner {
     fn forget(&self, key: &PublicKey) {
         self.paired.write().remove(key);
         self.gives.lock().remove(key);
+        self.gives_pc.lock().remove(key);
         self.links.lock().end_of(key);
         self.calls.lock().remove(key);
         self.changed();

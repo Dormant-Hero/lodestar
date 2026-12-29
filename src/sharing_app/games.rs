@@ -11,9 +11,10 @@ use crate::saves::received::No;
 use crate::saves::worker::give_way;
 use crate::scan::ScanContext;
 use crate::scan::emulation::roots::{Env, Layout, Root, collect};
+use crate::sharing::copy::folder::Unfit;
 use crate::sharing::copy::give::{Cant, Given};
 use crate::sharing::copy::list::What;
-use crate::sharing::games::{Shown, tell};
+use crate::sharing::games::{PcSays, Shown, tell};
 use crossbeam_channel::Sender;
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -39,10 +40,20 @@ impl AppState {
         self.reload_sharing();
     }
 
+    /// … PC games too, or not any more.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the page for it comes with the first games it is for"))]
+    pub(crate) fn give_pc_games_to(&mut self, pc: i64, on: bool) {
+        if let Err(e) = self.db.give_pc_games_to(pc, on) {
+            self.notify_error(format!("Couldn't keep that: {e:#}"));
+        }
+        self.reload_sharing();
+    }
+
     /// (The service looks at it for each piece of a game.)
     pub(super) fn say_who_may_have_games(&self) {
         if let Some(s) = &self.sharing.service {
             s.set_gives(self.sharing.pcs.iter().filter(|p| p.gives).map(|p| p.key).collect());
+            s.set_gives_pc(self.sharing.pcs.iter().filter(|p| p.gives && p.gives_pc).map(|p| p.key).collect());
         }
     }
 
@@ -59,12 +70,20 @@ impl AppState {
             return Err(No::Off);
         }
         let games = self.library.games.iter().filter(|g| g.installed && !g.hidden);
-        Ok(games.filter_map(|g| Some(Shown { told: tell(g)?, size: g.size_bytes })).collect())
+        let shown = |g| Some(Shown { told: tell(g)?, size: g.size_bytes, pc: pc::says(g, pc.gives_pc) });
+        Ok(games.filter_map(shown).collect())
     }
 
     /// `pc` wants to copy `game`: which files that are.
     pub(super) fn give_files(&self, pc: &PairedPc, game: GameId, reply: Sender<Result<Arc<Given>, No>>) {
         let game = self.library.get(game).filter(|g| !g.hidden && g.installed);
+        if let Some(g) = game.filter(|g| g.emu.is_none() && pc.gives && pc::says(g, true).is_some()) {
+            return match pc::says(g, pc.gives_pc) {
+                Some(PcSays::Ask) => self.give_pc_files(pc, g, reply),
+                Some(PcSays::Not(no)) => drop(reply.send(Err(no))),
+                None => drop(reply.send(Err(No::NotThere))),
+            };
+        }
         let emu = game.and_then(|g| Some((g.display_name().to_string(), g.emu.clone()?)));
         let emu = match emu {
             _ if !pc.gives => Err(No::Off),
@@ -84,15 +103,19 @@ impl AppState {
         // (It looks for the ROM folders, and into files that may be a BIOS.)
         std::thread::spawn(move || {
             give_way();
-            let said = files_of(&emu, &collect(&ctx, &Env::real(&ctx)));
-            if let Ok(given) = &said {
-                let files = given.entries.iter().filter(|e| e.what != What::Folder);
-                let files = files.map(|e| (e.path.clone(), e.size())).collect();
-                shown.lock().insert(id, Arc::new(LastGiven { name, files }));
-            }
-            let _ = reply.send(said.map(Arc::new).map_err(why));
+            say(files_of(&emu, &collect(&ctx, &Env::real(&ctx))), id, name, &shown, &reply);
         });
     }
+}
+
+/// … to the PC `id`, and to this one's player.
+fn say(said: Result<Given, Cant>, id: i64, name: String, shown: &GivenTo, reply: &Sender<Result<Arc<Given>, No>>) {
+    if let Ok(given) = &said {
+        let files = given.entries.iter().filter(|e| e.what != What::Folder);
+        let files = files.map(|e| (e.path.clone(), e.size())).collect();
+        shown.lock().insert(id, Arc::new(LastGiven { name, files }));
+    }
+    let _ = reply.send(said.map(Arc::new).map_err(why));
 }
 
 fn why(cant: Cant) -> No {
@@ -100,7 +123,15 @@ fn why(cant: Cant) -> No {
         Cant::Gone => No::NotThere,
         Cant::Private => No::Private,
         Cant::Installed => No::Installed,
-        Cant::TooMany | Cant::Name => No::Failed,
+        Cant::TooMany | Cant::Name | Cant::Failed => No::Failed,
+        Cant::Unfit(unfit) => match unfit {
+            Unfit::Gone => No::NotThere,
+            Unfit::Unclear => No::FolderUnclear,
+            Unfit::Wide => No::FolderWide,
+            Unfit::Prefix => No::FolderPrefix,
+            Unfit::Shared => No::FolderShared,
+            Unfit::Store => No::FolderStore,
+        },
     }
 }
 
@@ -126,5 +157,6 @@ fn console_folder(e: &EmuRef, roots: &[Root]) -> PathBuf {
     way.filter(|a| named(a)).last().map_or_else(beside, |a| a.to_path_buf())
 }
 
+mod pc;
 #[cfg(test)]
 pub(crate) mod tests;

@@ -225,6 +225,15 @@ fn direct_from_json(ctx: &ScanContext, g: &Value, dir: &Path) -> anyhow::Result<
     Ok(DirectLaunch { program: umu, args, cwd, env })
 }
 
+/// The program of the game `gameid`, as Faugus has it. (Reads games.json.)
+pub fn program_of(ctx: &ScanContext, gameid: &str) -> Option<PathBuf> {
+    data_dirs(ctx).iter().find_map(|dir| {
+        let v: Value = serde_json::from_str(&crate::scan::util::read_text(dir.join("games.json")).ok()?).ok()?;
+        let game = v.as_array()?.iter().find(|g| s(g, "gameid") == gameid)?;
+        Some(PathBuf::from(s(game, "path"))).filter(|p| p.is_absolute())
+    })
+}
+
 /// Faugus' per-game options as a Steam-style string:
 /// `MANGOHUD=1 gamemoderun <launch_arguments> %command% <game_arguments>`.
 /// `launch_arguments` in Faugus are wrappers/env placed before the runner; `game_arguments`

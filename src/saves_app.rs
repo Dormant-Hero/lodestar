@@ -912,7 +912,7 @@ impl AppState {
         limits
     }
 
-    fn saves_ctx(&self) -> Ctx {
+    pub(crate) fn saves_ctx(&self) -> Ctx {
         let c = &self.config.save_backups;
         let limits = self.saves_limits();
         *self.saves.limits.lock() = limits;
@@ -941,20 +941,7 @@ impl AppState {
                 e.reg = reg.clone().or(e.reg.take());
             });
         }
-        // The library's games, for which folders may be another's.
-        if !job.games_mut().is_empty() {
-            let games = &self.library.games;
-            let others = std::sync::Arc::new(crate::saves::find::others::Others::of(games, &self.config.save_backups));
-            for g in job.games_mut() {
-                let copies = others.copies(g.id).into_iter().filter_map(|id| self.library.get(id));
-                let copy = |c: &Game| crate::saves::find::copies::Copy {
-                    info: self.game_info(c),
-                    on: self.game_when(c) != crate::saves::rules::When::ByHand,
-                };
-                g.copies = copies.map(copy).collect();
-                g.others = Some(others.clone());
-            }
-        }
+        self.with_others(job.games_mut());
         if self.saves.worker.is_none() {
             let ui = self.ctx().clone();
             self.saves.worker = Some(Worker::start(move || ui.request_repaint()));
@@ -964,6 +951,24 @@ impl AppState {
             self.saves.sent += 1;
         }
         self.saves.busy = true;
+    }
+
+    /// The library's games, for which folders may be another's.
+    pub(crate) fn with_others(&self, infos: &mut [GameInfo]) {
+        if infos.is_empty() {
+            return;
+        }
+        let games = &self.library.games;
+        let others = std::sync::Arc::new(crate::saves::find::others::Others::of(games, &self.config.save_backups));
+        for g in infos {
+            let copies = others.copies(g.id).into_iter().filter_map(|id| self.library.get(id));
+            let copy = |c: &Game| crate::saves::find::copies::Copy {
+                info: self.game_info(c),
+                on: self.game_when(c) != crate::saves::rules::When::ByHand,
+            };
+            g.copies = copies.map(copy).collect();
+            g.others = Some(others.clone());
+        }
     }
 
     /// At start: an interrupted restore is finished (always, even with backups off since),

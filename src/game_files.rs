@@ -24,7 +24,7 @@
 //!   game or the player changed since is left alone and named in the result.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 mod apply;
@@ -91,6 +91,51 @@ impl Store {
     pub fn installed(&self) -> Option<Journal> {
         self.journal().ok().flatten().filter(|j| j.state == State::Installed)
     }
+}
+
+/// What a file in a game's folder is to Lodestar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ours {
+    /// Lodestar put it there.
+    Added,
+    /// … and something else changed it since, like a newer version of the mod.
+    AddedAndChanged,
+    /// … in place of the game's own, which is kept here.
+    Replaced(PathBuf),
+}
+
+/// The files below `dir` (its real path) that Lodestar put there, whichever game it did that for. One it replaced that
+/// is another by now is the game's own again. Err: a record can't be read.
+pub fn ours_in(data_dir: &Path, dir: &Path) -> Result<HashMap<PathBuf, Ours>, String> {
+    let below = |p: &Path| -> Result<Vec<PathBuf>, String> {
+        match std::fs::read_dir(p) {
+            Ok(all) => Ok(all.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+            Err(e) => Err(format!("couldn't read {}: {e}", p.display())),
+        }
+    };
+    let mut ours = HashMap::new();
+    for of_mod in below(&data_dir.join("game-files"))? {
+        for game in below(&of_mod)? {
+            let store = Store { dir: game };
+            let Some(j) = store.journal()? else { continue };
+            for e in &j.entries {
+                let at = j.target.join(&e.rel);
+                if !at.starts_with(dir) {
+                    continue;
+                }
+                let is_it = || apply::sha_file(&at).is_some_and(|sha| sha == e.new.sha256);
+                let its = match (e.action, &e.backup) {
+                    (Action::Added, _) if e.editable || is_it() => Ours::Added,
+                    (Action::Added, _) => Ours::AddedAndChanged,
+                    (Action::Replaced, Some(b)) if is_it() => Ours::Replaced(store.backups_dir().join(b)),
+                    (Action::Replaced, _) => continue,
+                };
+                ours.insert(at, its);
+            }
+        }
+    }
+    Ok(ours)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

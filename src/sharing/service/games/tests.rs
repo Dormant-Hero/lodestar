@@ -135,7 +135,7 @@ const MANY: GameId = 3_000;
 fn shown(id: GameId) -> Shown {
     let name = format!("{id:0200}");
     let told = Told { id, name, source: "steam".into(), store_id: None, installed: true, version: None, rom: None };
-    Shown { told, size: Some(id as u64) }
+    Shown { told, size: Some(id as u64), pc: None }
 }
 
 #[test]

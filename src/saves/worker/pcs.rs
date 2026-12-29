@@ -245,6 +245,43 @@ fn sha_as_read(path: &Path) -> Option<String> {
     Some(sha)
 }
 
+/// Which files are a game's saves, where links lead: those that are for sure, and those that may be.
+#[derive(Clone, Debug, Default)]
+pub struct ItsSaves {
+    pub sure: HashSet<PathBuf>,
+    pub maybe: HashSet<PathBuf>,
+    /// Folders no game's own folder holds or is in: Lodestar's, its backups, Steam's.
+    pub never: Vec<PathBuf>,
+}
+
+/// … of the PC game `g`. (Reads the list and looks through folders: not on the app's own thread.)
+pub fn its_saves(ctx: &Ctx, env: &Env, g: &GameInfo) -> ItsSaves {
+    let m = manifest::load(&ctx.paths.cache_dir);
+    let l = find::locate(g, env, m.as_ref());
+    let mut out = ItsSaves::default();
+    out.never.extend(env.never.iter().chain(&env.steam_roots).cloned());
+    // (A library may be a whole drive, with other games beside it.)
+    out.never.extend(env.steam_libraries.iter().map(|l| l.join("steamapps")));
+    out.never.extend(env.heroic.iter().chain(&env.epic).cloned());
+    // (Only what the game came with is no save.)
+    if l.shipped {
+        return out;
+    }
+    let judged = judge(g, env, m.as_ref(), &ctx.folder);
+    let sure =
+        matches!(judged, None | Some(Judged::Right)) && !l.guessed && !l.found.too_many && l.found.unread.is_empty();
+    for (root, files) in &l.found.roots {
+        let name = |f: &Path| f.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        // (Then it is the game itself that was taken for its saves.)
+        let with_programs = files.iter().any(|f| received::is_program(&name(f)));
+        let its = files.iter().map(|f| root.join(f));
+        let its = its.filter(|f| !l.settings.contains(f) && !crate::saves::names::surely_no_save(&name(f)));
+        let to = if sure && !with_programs { &mut out.sure } else { &mut out.maybe };
+        to.extend(its.filter_map(|f| f.canonicalize().ok()));
+    }
+    out
+}
+
 /// Another PC's saves beside those here.
 struct Beside {
     compared: Compared,

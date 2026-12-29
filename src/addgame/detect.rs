@@ -76,6 +76,11 @@ pub(crate) fn program_at(path: &Path) -> Option<(ProgramKind, bool)> {
     }
 }
 
+/// Whether it is a script, marked as a program or not: a shell that is given it asks for no mark.
+pub(crate) fn is_a_script(path: &Path) -> bool {
+    head(path, 256).is_ok_and(|bytes| matches!(sniff(path, &bytes), Some(ProgramKind::Script)))
+}
+
 /// Is this ELF file a shared library (`libfoo.so.1`) rather than a program? Both PIE programs
 /// and libraries have the type ET_DYN, so it goes by the program headers: a program names its
 /// loader (PT_INTERP), and a static PIE program, which has none, sets DF_1_PIE in its dynamic

@@ -28,8 +28,34 @@ use yaml::Yaml;
 
 pub const FLATPAK_ID: &str = "com.usebottles.bottles";
 
+/// Bottles' data folders: the native one, the Flatpak's.
+fn roots(ctx: &ScanContext) -> [(PathBuf, bool); 2] {
+    [(ctx.data_home().join("bottles"), false), (ctx.flatpak_app(FLATPAK_ID).join("data/bottles"), true)]
+}
+
+/// The program of the game `uuid` in Bottles' library, on this PC's own paths. (Reads its files.)
+pub fn program_of(ctx: &ScanContext, uuid: &str) -> Option<PathBuf> {
+    roots(ctx).iter().find_map(|(root, _)| {
+        let doc = yaml::parse(&crate::scan::util::read_text(root.join("library.yml")).ok()?);
+        let entry = doc.get(uuid)?;
+        let bottle = entry.get("bottle")?;
+        let dir = bottle_dir(root, bottle.get_str("path").or_else(|| bottle.get_str("name"))?);
+        let cfg = crate::scan::util::read_text(dir.join("bottle.yml")).map(|t| yaml::parse(&t)).unwrap_or(Yaml::Null);
+        let program = program_in(&cfg, entry, entry.get_str("name")?);
+        let exe = program.and_then(|p| p.get_str("path")).or_else(|| entry.get_str("path"))?;
+        exe.starts_with('/').then(|| PathBuf::from(exe))
+    })
+}
+
+/// What a bottle's own file says of the library's `entry`.
+fn program_in<'a>(cfg: &'a Yaml, entry: &Yaml, name: &str) -> Option<&'a Yaml> {
+    let programs = cfg.get("External_Programs")?;
+    let by_id = entry.get_str("id").and_then(|id| programs.get(id));
+    by_id.or_else(|| programs.entries().iter().map(|(_, p)| p).find(|p| p.get_str("name") == Some(name)))
+}
+
 pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
-    let roots = [(ctx.data_home().join("bottles"), false), (ctx.flatpak_app(FLATPAK_ID).join("data/bottles"), true)];
+    let roots = roots(ctx);
     let mut out = vec![];
     let mut seen = HashSet::new();
     for (root, flatpak) in roots {
@@ -81,12 +107,7 @@ pub fn parse_library(text: &str, root: &Path, flatpak: bool) -> Vec<ScannedGame>
         let cfg = bottle_cache.entry(bottle_dir.clone()).or_insert_with(|| {
             crate::scan::util::read_text(bottle_dir.join("bottle.yml")).map(|t| yaml::parse(&t)).unwrap_or(Yaml::Null)
         });
-        let program = cfg.get("External_Programs").and_then(|progs| {
-            entry
-                .get_str("id")
-                .and_then(|id| progs.get(id))
-                .or_else(|| progs.entries().iter().map(|(_, p)| p).find(|p| p.get_str("name") == Some(name)))
-        });
+        let program = program_in(cfg, entry, name);
         let exe = program.and_then(|p| p.get_str("path")).or_else(|| entry.get_str("path"));
         if let Some(folder) = program.and_then(|p| p.get_str("folder")).filter(|f| f.starts_with('/')) {
             g.install_dir = Some(PathBuf::from(folder));
@@ -158,6 +179,9 @@ mod tests {
                 env: vec![]
             })
         );
+        let exe = hk.install_dir.as_ref().unwrap().join("hollow_knight.exe");
+        assert_eq!(program_of(&ctx(home), &hk.source_id), Some(exe));
+        assert_eq!(program_of(&ctx(home), "another"), None);
         let long = games.iter().find(|g| g.name.starts_with("A Game With")).unwrap();
         assert_eq!(long.name, "A Game With A Really Long Name That PyYAML Folds Onto The Next Line: Deluxe");
         assert!(!long.installed, "exe from bottle.yml is missing");

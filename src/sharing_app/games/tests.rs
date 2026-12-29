@@ -40,7 +40,7 @@ impl Two {
     }
 
     /// What the other PC's app says.
-    fn wait<T>(&mut self, said: Receiver<Result<T, Not>>) -> Result<T, Not> {
+    pub(super) fn wait<T>(&mut self, said: Receiver<Result<T, Not>>) -> Result<T, Not> {
         let t = Instant::now();
         let now = std::cell::RefCell::new(None);
         self.until(|_| {
