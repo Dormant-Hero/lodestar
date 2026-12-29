@@ -79,6 +79,19 @@ pub(super) struct SteamJob {
     pub(super) again: bool,
 }
 
+/// The folder Proton's own script keeps the game's prefix in, when that isn't there yet: the script ends with an error
+/// then. (umu-run makes it.) Not on a drive that isn't there.
+fn protons_folder(r: &Resolved) -> Option<PathBuf> {
+    let is_proton = |p: &String| Path::new(p).file_name().is_some_and(|n| n == "proton");
+    if r.kind != ResolvedKind::Process || !std::iter::once(&r.program).chain(&r.args).any(is_proton) {
+        return None;
+    }
+    let dir = r.env.iter().rev().find(|(k, _)| k == "STEAM_COMPAT_DATA_PATH").map(|(_, v)| PathBuf::from(v))?;
+    let at_home = dirs::home_dir().is_some_and(|h| dir.starts_with(h));
+    let may_be_made = at_home || dir.parent().is_some_and(Path::is_dir);
+    (dir.is_absolute() && may_be_made && !dir.exists()).then_some(dir)
+}
+
 impl SpawnJob {
     /// The same launch once more, for when Steam goes away before the game came (None: this is
     /// that one, or it isn't one Steam starts a game for).
@@ -165,7 +178,7 @@ impl SpawnJob {
         // goes to Steam anyway.
         let steam = matches!(r.kind, ResolvedKind::Steam { .. } | ResolvedKind::SteamShortcut { .. });
         let log = if steam { None } else { open_log(&log_dir, &log_path, &name, &r) };
-        for d in &r.make_dirs {
+        for d in r.make_dirs.iter().chain(protons_folder(&r).as_ref()) {
             if let Err(e) = std::fs::create_dir_all(d) {
                 log::warn!("{}: {e}", d.display());
             }
