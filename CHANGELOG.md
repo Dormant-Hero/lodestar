@@ -12,6 +12,7 @@
   put in place, the game starts by itself once they are all there. Before, it could start with some old and some new saves.
 - **A save folder you added and took off again** no longer blocks a backup that also has others. The others go back, and
   Lodestar says what to do for that one.
+- The game page now says when a save folder you added isn't backed up, and why.
 
 ## 0.18.29 — 29 December 2026
 

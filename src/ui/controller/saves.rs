@@ -150,7 +150,7 @@ impl ControllerUi {
             v.push(Item::info("Backups", crate::saves::LOCKED_NOTE));
             return v;
         }
-        if let Some(note) = crate::saves_app::unread_note(&view.unread, &st.paths.home) {
+        if let Some(note) = crate::saves_app::page_note(view, &st.paths.home) {
             v.push(Item::info("Not complete", note));
         }
         if !view.known && view.folders.is_empty() && !view.left_out {

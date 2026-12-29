@@ -1030,6 +1030,8 @@ fn an_added_save_folder_comes_back_whole_and_only_there() {
     assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::NoSaves { .. }));
     let v = view(&h);
     assert!(v.not_its.len() == 1 && v.not_its[0].0 == h.own[0] && v.own_missing == h.own, "{:?}", v.not_its);
+    let note = crate::saves_app::page_note(&v, &h.home).unwrap();
+    assert!(note.contains("/00ab12cd: this isn't the save folder of one game, so it isn't backed up."), "{note}");
     h.own = vec![dir.clone()];
     assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
     let (b, then) = (newest(&h), its(&h));
@@ -1171,6 +1173,9 @@ fn an_added_folders_accounts_dont_cost_each_other_their_saves() {
     write(&user.join("80000005/game.sav"), b"gone");
     std::os::unix::fs::symlink(&first, user.join("80000005/link")).unwrap();
     assert_eq!(h.found().len(), 3);
+    let note = |h: &Home| crate::saves_app::page_note(&view(h), &h.home).unwrap_or_default();
+    let still = "only backed up whole. The accounts in it that Lodestar knows are still backed up.";
+    assert!(note(&h).ends_with(still), "{}", note(&h));
     assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
     let b = store::list_game(&h.home.join("backups"), &h.info().game, &Default::default());
     let b = b.into_iter().find(|b| b.kind == Kind::Manual && b.files == 3).expect("those of the two accounts").path;

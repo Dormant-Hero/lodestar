@@ -3101,7 +3101,7 @@ mod tests {
             let (mut made, mut seen, mut unread) = Default::default();
             let r = back_up_into(&g, &env, None, &folder, Kind::Manual, now, &[], &mut made, &mut seen, &mut unread);
             assert!(if now == 5_000 { matches!(r, Outcome::Made(_)) } else { r == Outcome::Same }, "{r:?}");
-            let left = [Unread { at: deep.clone(), why: None }];
+            let left = [Unread { at: deep.clone(), why: None, but: false }];
             assert_eq!(unread, [(g.id, left.to_vec())]);
             assert_eq!(look(&g, &env, None, &folder, false).unread, left);
             assert_eq!(list().iter().map(|b| (b.files, b.partial)).collect::<Vec<_>>(), [(1, true)]);

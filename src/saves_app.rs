@@ -261,7 +261,11 @@ fn open_note(open: &[GameId], name: Option<&str>, card: bool) -> Option<String> 
 pub fn unread_note(folders: &[Unread], home: &Path) -> Option<String> {
     let short = |u: &Unread| crate::saves::short_path(&u.at, home);
     let (whole, cant): (Vec<&Unread>, Vec<&Unread>) = folders.iter().partition(|u| u.why.is_some());
-    let mut said: Vec<String> = whole.iter().filter_map(|u| Some(u.why.as_ref()?.line(&short(u)))).collect();
+    let line = |u: &&Unread| {
+        let but = if u.but { " The accounts in it that Lodestar knows are still backed up." } else { "" };
+        Some(format!("{}{but}", u.why.as_ref()?.line(&short(u))))
+    };
+    let mut said: Vec<String> = whole.iter().filter_map(line).collect();
     let shown: Vec<String> = cant.iter().map(|u| short(u)).collect();
     let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
     said.extend(match shown.as_slice() {
@@ -271,6 +275,13 @@ pub fn unread_note(folders: &[Unread], home: &Path) -> Option<String> {
         [one] => Some(format!("Lodestar can't read the folder {one}, so nothing in it is backed up.")),
         more => Some(format!("Lodestar can't read these folders, so nothing in them is backed up: {}.", names(more))),
     });
+    (!said.is_empty()).then(|| said.join(" "))
+}
+
+/// … and the folders the player added that aren't backed up, with why: for its page.
+pub fn page_note(v: &crate::saves::worker::View, home: &Path) -> Option<String> {
+    let refused = v.not_its.iter().map(|(p, why)| format!("{}: {why}", crate::saves::short_path(p, home)));
+    let said: Vec<String> = refused.chain(unread_note(&v.unread, home)).collect();
     (!said.is_empty()).then(|| said.join(" "))
 }
 
