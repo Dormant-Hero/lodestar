@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 pub mod one_game;
 pub mod pcs;
@@ -528,6 +529,8 @@ pub enum Done {
         meta: Meta,
     },
     Recovered(Recovered),
+    /// An interrupted restore is being finished from now on, or no longer ([`Worker::finishing`]).
+    Finishing(bool),
     /// The job queue is empty, after this many jobs in all.
     Idle(u64),
 }
@@ -537,6 +540,8 @@ pub struct Worker {
     pub rx: Receiver<Done>,
     /// Games Lodestar is launching or running (kept up to date by the UI thread).
     pub running: Arc<Mutex<HashSet<GameId>>>,
+    /// A restore that was cut off is being finished right now.
+    pub finishing: Arc<AtomicBool>,
 }
 
 impl Worker {
@@ -545,12 +550,19 @@ impl Worker {
         let (out, rx) = unbounded();
         let running: Arc<Mutex<HashSet<GameId>>> = Default::default();
         let run = running.clone();
+        let finishing: Arc<AtomicBool> = Default::default();
+        let finishes = finishing.clone();
         let spawned = std::thread::Builder::new().name("save-backups".into()).spawn(move || {
             let mut list: Option<(PathBuf, Manifest)> = None;
             let mut done = 0;
             while let Ok((ctx, job)) = jobs.recv() {
                 let send = |d: Done| {
-                    let _ = out.send(d);
+                    // (Known at once, not when the window looks next.)
+                    if let Done::Finishing(on) = d {
+                        finishes.store(on, SeqCst);
+                    } else {
+                        let _ = out.send(d);
+                    }
                     repaint();
                 };
                 if matches!(job, Job::Backup { kind: Kind::Timed, .. } | Job::Changes { .. } | Job::Learn(_)) {
@@ -573,7 +585,7 @@ impl Worker {
         if let Err(e) = spawned {
             log::warn!("couldn't start the save-backups thread: {e}");
         }
-        Worker { tx, rx, running }
+        Worker { tx, rx, running, finishing }
     }
 
     pub fn send(&self, ctx: Ctx, job: Job) {
@@ -720,8 +732,15 @@ fn do_job(
         };
         let dir = ctx.journal_dir();
         let but = if let Job::Finish { but } = &job { but.clone() } else { HashSet::new() };
+        let due = restore::unfinished(&dir, &but);
+        if due {
+            send(Done::Finishing(true));
+        }
         for r in restore::recover_all(&dir, &but, &idle) {
             send(Done::Recovered(r));
+        }
+        if due {
+            send(Done::Finishing(false));
         }
         one_game::clean(&dir);
     }
@@ -2499,6 +2518,63 @@ mod tests {
             never: vec![home.join("backups")],
             ..Default::default()
         }
+    }
+
+    /// While a restore replaces the files, some are the backup's and some still those it replaces: a game that started
+    /// then would read both. (It is seen, and all go back to what they were, but only after it may have read them.)
+    #[test]
+    fn a_game_started_during_a_restore_would_read_two_sets_of_saves() {
+        let t = tempfile::tempdir().unwrap();
+        let ctx = test_ctx(t.path());
+        let saves = ctx.paths.home.join("my-saves");
+        fs::create_dir_all(&saves).unwrap();
+        let file = |n: usize| saves.join(format!("{n}.sav"));
+        let all = move |saves: &Path| -> Vec<String> {
+            (0..6).filter_map(|n| fs::read_to_string(saves.join(format!("{n}.sav"))).ok()).collect()
+        };
+        let g = GameInfo {
+            id: 7,
+            game: archive::GameRef { source: "manual".into(), source_id: "1".into(), name: "Made-up".into() },
+            own: vec![saves.clone()],
+            ..Default::default()
+        };
+        (0..6).for_each(|n| fs::write(file(n), "then").unwrap());
+        let env = env_at(&ctx.paths.home);
+        assert!(matches!(back_up(&g, &env, None, &ctx.folder, Kind::Manual, 100, true), Outcome::Made(_)));
+        let backup = store::list_game(&ctx.folder, &g.game, &g.split).remove(0).path;
+        (0..6).for_each(|n| fs::write(file(n), "now, longer").unwrap());
+        let (mut mixed, mut nth) = (0, 0);
+        loop {
+            nth += 1;
+            let running = Arc::new(Mutex::new(HashSet::new()));
+            let read = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let (mut n, game, had, at) = (0, running.clone(), read.clone(), saves.clone());
+            WHEN_LOOKED.set(Some(Box::new(move || {
+                n += 1;
+                if n == nth {
+                    game.lock().insert(7);
+                    *had.borrow_mut() = Some(all(&at));
+                }
+            })));
+            let got = std::cell::RefCell::new(None);
+            let job = Job::Restore { game: g.clone(), backup: backup.clone(), agreed: vec![] };
+            let send = |d| {
+                if let Done::Restored { result, .. } = d {
+                    *got.borrow_mut() = Some(result.is_ok());
+                }
+            };
+            do_job(&ctx, job, &mut None, &running, &send, &|| false);
+            WHEN_LOOKED.set(None);
+            let Some(read) = read.take() else {
+                assert_eq!(got.take(), Some(true));
+                break;
+            };
+            mixed += usize::from(read.iter().any(|f| f == "then") && read.iter().any(|f| f != "then"));
+            assert_eq!(got.take(), Some(false), "{nth}");
+            assert_eq!(all(&saves), vec!["now, longer"; 6], "{nth}: all as they were");
+        }
+        assert!(mixed > 0, "at one of {nth} moments");
+        assert_eq!(all(&saves), vec!["then"; 6]);
     }
 
     /// A save written again with the same bytes isn't a change (its page would say "changed since

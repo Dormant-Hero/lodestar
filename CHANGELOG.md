@@ -8,6 +8,8 @@
   - Ryujinx keeps each save in a numbered folder. A backup goes back only while that number is still for the same game and
     user. On another PC, or after Ryujinx was set up anew, the numbers mostly differ. Lodestar says so then.
   - If you added single files of a Ryujinx save by hand before, add the save's folder instead. Lodestar says which one.
+- **Play waits while saves are being put back.** If you press Play during a restore, or while saves from your other PC are
+  put in place, the game starts by itself once they are all there. Before, it could start with some old and some new saves.
 
 ## 0.18.29 — 29 December 2026
 

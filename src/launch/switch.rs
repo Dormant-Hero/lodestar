@@ -8,6 +8,8 @@
 //!   "<A> is running. Close it and start <B>?" — `confirm_switch()` (Close & start) /
 //!   `cancel_switch()`.
 //!
+//! A game doesn't start while saves are being put back either: it waits, and then starts by itself.
+//!
 //! Also `AppState::launch_status(id)`: the line UIs show while a launch is on its way
 //! ("Starting Diablo IV via Battle.net… sign in there if asked", "Closing A to start B…").
 
@@ -34,6 +36,13 @@ pub struct SwitchState {
     pub(crate) play_choice: Option<(GameId, crate::model::PlayChoice)>,
 }
 
+impl SwitchState {
+    /// The next Play is a plain one.
+    pub(crate) fn forget_choices(&mut self) {
+        (self.windowed, self.play_with, self.play_choice) = (None, None, None);
+    }
+}
+
 #[derive(Debug)]
 struct Pending {
     next: GameId,
@@ -42,6 +51,8 @@ struct Pending {
     closing: Vec<GameId>,
     since: Instant,
     forced: bool,
+    /// It waits for saves that are being put back instead ([`AppState::waits_for_saves`]).
+    saves: bool,
 }
 
 /// The store client's name for status lines.
@@ -112,8 +123,30 @@ impl AppState {
         self.notify(format!("Closing {} to start {}", names.join(", "), self.game_name(next)));
         self.switch_prompt = None;
         self.switch.prompt_action = None;
-        self.switch.pending = Some(Pending { next, action, closing, since: Instant::now(), forced: false });
+        self.switch.pending =
+            Some(Pending { next, action, closing, since: Instant::now(), forced: false, saves: false });
         self.ctx().request_repaint_after(Duration::from_millis(500));
+    }
+
+    /// Before a launch of `id`: true = go ahead. Otherwise saves are being put back: it would read some old and some new
+    /// ones. It starts once they are.
+    pub(crate) fn saves_gate(&mut self, id: GameId, action: Option<usize>) -> bool {
+        let Some(line) = self.waits_for_saves(id) else { return true };
+        // (One that waits for its saves from another PC starts by itself already.)
+        if !self.start_waits_for_a_pc(id) {
+            self.cancel_switch();
+            let since = Instant::now();
+            self.switch.pending =
+                Some(Pending { next: id, action, closing: vec![], since, forced: false, saves: true });
+        }
+        self.notify(line);
+        self.ctx().request_repaint_after(Duration::from_millis(100));
+        false
+    }
+
+    /// The game that starts once the saves are back.
+    pub(crate) fn starts_after_saves(&self) -> Option<GameId> {
+        self.switch.pending.as_ref().filter(|p| p.saves).map(|p| p.next)
     }
 
     /// Per frame, after the launcher's events: start the waiting game once the running one is
@@ -126,6 +159,10 @@ impl AppState {
                 Some(&other) => self.switch_prompt = Some((other, next)),
                 None => self.cancel_switch(),
             }
+        }
+        if self.starts_after_saves().is_some_and(|id| self.waits_for_saves(id).is_some()) {
+            self.ctx().request_repaint_after(Duration::from_millis(100));
+            return;
         }
         let Some(p) = self.switch.pending.as_mut() else { return };
         let active = self.launcher.active_games();
@@ -152,7 +189,7 @@ impl AppState {
         self.ctx().request_repaint_after(Duration::from_millis(500));
     }
 
-    /// The game waiting for another one to close (CloseRunning / confirmed prompt).
+    /// The game waiting for another one to close (CloseRunning / confirmed prompt), or for saves to be put back.
     pub fn switch_pending(&self) -> Option<GameId> {
         self.switch.pending.as_ref().map(|p| p.next)
     }
@@ -163,6 +200,9 @@ impl AppState {
         if let Some(p) = &self.switch.pending
             && p.next == id
         {
+            if p.saves {
+                return self.waits_for_saves(id);
+            }
             let names: Vec<String> = p.closing.iter().map(|g| self.game_name(*g)).collect();
             return Some(format!("Closing {} to start {}…", names.join(", "), self.game_name(id)));
         }
