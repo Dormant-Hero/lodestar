@@ -200,6 +200,38 @@ fn saves_and_what_lodestar_changed_stay() {
     assert_eq!(kept, [("Q/net.ini", Why::Login), ("Q/saves/1.sav", Why::Save)]);
 }
 
+/// Bottles only knows the folder the program is in.
+#[test]
+fn a_game_of_bottles_goes_whole() {
+    let mut t = both_allowed();
+    let exe = put(&t.desk, "Games/B/bin/x64/b.exe", b"MZ");
+    put(&t.desk, "Games/B/b.pak", b"x");
+    let at = ".local/share/bottles";
+    put(
+        &t.desk,
+        &format!("{at}/library.yml"),
+        b"abc:\n  bottle:\n    name: Games\n    path: Games\n  id: b1\n  name: B\n",
+    );
+    let bottle = format!("External_Programs:\n  b1:\n    id: b1\n    name: B\n    path: {}\n", exe.display());
+    put(&t.desk, &format!("{at}/bottles/Games/bottle.yml"), bottle.as_bytes());
+    let launch = command(Path::new("bottles-cli"), &["run"]);
+    let b = game(&mut t.desk, Source::Bottles, "abc", "Of Bottles", launch, exe.parent().unwrap());
+    let l = asked(&mut t, b).unwrap();
+    assert_eq!((paths(&l), l.main.as_str()), (vec!["B/b.pak", "B/bin/x64/b.exe"], "B/bin/x64/b.exe"));
+}
+
+/// Add Game keeps a script that isn't marked as a program with the shell in front.
+#[test]
+fn a_script_is_whats_after_the_shell() {
+    let mut t = both_allowed();
+    let script = put(&t.desk, "Games/S/start.sh", b"#!/bin/sh\n");
+    let shell = command(Path::new("/bin/bash"), &[script.to_str().unwrap()]);
+    let s = game(&mut t.desk, Source::Manual, "s", "Script", shell, script.parent().unwrap());
+    let l = asked(&mut t, s).unwrap();
+    assert_eq!((paths(&l), l.main.as_str()), (vec!["S/start.sh"], "S/start.sh"));
+    assert!(matches!(l.entries[0].what, What::File { program: true, .. }));
+}
+
 /// An AppImage lies in a folder with others, and is all there is of the game.
 #[test]
 fn an_appimage_goes_alone() {

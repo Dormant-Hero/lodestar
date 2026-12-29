@@ -8,7 +8,7 @@ use super::folder::{Unfit, is_a_drive, is_a_prefix};
 use super::give::{Cant, Given, Kept, Why, is_data, time};
 use super::list::{Entry, MOST_ENTRIES, What, a_keys_name, fits, leading_out};
 use super::{edat, logins};
-use crate::addgame::program_at;
+use crate::addgame::{is_a_script, program_at};
 use crate::emulation::bios;
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, Metadata};
@@ -179,7 +179,14 @@ impl PcGame {
         // Marked so, and one by what is in it: on a Windows drive every file is marked. Wine asks for no mark, so in a
         // Windows game nothing is told of as one, and it can go to a drive that keeps none.
         let on_linux = |p: &Path| program_at(p).is_some_and(|(kind, _)| kind.is_linux());
-        let program = m.permissions().mode() & 0o111 != 0 && on_linux(&p) && on_linux(&self.program);
+        // (What starts the game may have been added without the mark, as a script for the shell.)
+        let program = if p == self.program {
+            on_linux(&p) || is_a_script(&p)
+        } else {
+            m.permissions().mode() & 0o111 != 0
+                && on_linux(&p)
+                && (on_linux(&self.program) || is_a_script(&self.program))
+        };
         given.push(p, Entry { path, what: What::File { size: m.len(), time: time(m), program } })
     }
 }
@@ -407,6 +414,21 @@ mod tests {
         assert_eq!((paths(&g), kept(&g)), (vec!["dxgi.dll"], vec![("nvngx.dll", Why::Unread)]));
         let at = g.entries.iter().position(|e| e.path == "Quest/dxgi.dll").unwrap();
         assert_eq!(Reader::new(Arc::new(g)).read(at, 0, 14).unwrap(), b"the game's own");
+    }
+
+    /// Added as `/bin/bash start.sh`, as it has no mark.
+    #[test]
+    fn what_starts_the_game_is_a_program_without_the_mark() {
+        let mut m = Made::new(&[]);
+        m.put("start.sh", b"#!/bin/sh\n");
+        m.put("other.sh", b"#!/bin/sh\n");
+        m.game.program = m.at("start.sh");
+        let g = m.given();
+        let is = |p: &str| {
+            let e = g.entries.iter().find(|e| e.path == p).unwrap();
+            matches!(e.what, What::File { program: true, .. })
+        };
+        assert!(is("Quest/start.sh") && !is("Quest/other.sh"));
     }
 
     #[test]

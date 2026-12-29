@@ -1,11 +1,11 @@
 //! PC games this PC gives: what is told of them, and finding their files.
 
 use super::say;
-use crate::addgame::{ProgKey, ProgramKind, program_at, program_key};
+use crate::addgame::{ProgKey, ProgramKind, is_a_script, program_at, program_key};
 use crate::app::AppState;
 use crate::db::sharing::PairedPc;
 use crate::game_files;
-use crate::model::{Game, Source};
+use crate::model::{Game, LaunchSpec, Source};
 use crate::saves::find::GameInfo;
 use crate::saves::received::No;
 use crate::saves::worker::pcs::its_saves;
@@ -28,7 +28,14 @@ fn is_a_store(s: Source) -> bool {
 
 /// The program a game that was added by hand starts.
 fn program_of(g: &Game) -> Option<PathBuf> {
-    match program_key(g.launch.as_ref()?)? {
+    let launch = g.launch.as_ref()?;
+    match program_key(launch)? {
+        // (`/bin/bash /games/Quest/start.sh`: a script that isn't marked as a program is added so.)
+        ProgKey::Exe(p) if ["/bin", "/usr"].iter().any(|d| p.starts_with(d)) => {
+            let LaunchSpec::Command { args, .. } = launch else { return Some(p) };
+            let its = args.iter().map(PathBuf::from).find(|a| a.is_absolute());
+            Some(its.unwrap_or(p))
+        }
         ProgKey::Exe(p) => Some(p),
         _ => None,
     }
@@ -125,6 +132,7 @@ impl Look {
         let saves = its_saves(&self.saves, &env, &self.info);
         let around = Around { home: self.scan.home.clone(), never: saves.never, others: self.others.clone() };
         let kind = program_at(&program).map(|(kind, _)| kind);
+        let kind = kind.or_else(|| is_a_script(&program).then_some(ProgramKind::Script));
         let alone = || around.file_of(&program).map(|program| (None, program));
         let folder = || around.folder_of(&self.name, &program, &known).map(|its| (Some(its.dir), its.program));
         let found = match (kind, &known) {
