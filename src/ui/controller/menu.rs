@@ -246,6 +246,7 @@ pub enum Act {
     BackupsPageMenu,
     /// Sharing between the player's PCs (sharing.rs).
     Sharing(super::sharing::SharingAct),
+    SharedGames(super::shared_games::GamesAct),
     /// A game on that page (`GameRef::key`): its Restore saves and backups.
     BackupsGame(String),
     /// A backup on it: what it holds, and Restore this backup.
@@ -441,6 +442,9 @@ pub enum MenuKind {
     /// Settings → Share between your PCs, and pairing one over it.
     Sharing,
     SharingPair,
+    /// The games of a paired PC, and what would come of one of them.
+    SharedGames(i64),
+    SharedGame,
     BackupsGame(String),
     BackupContents(std::path::PathBuf),
     /// "Restore latest for several games" and its question.

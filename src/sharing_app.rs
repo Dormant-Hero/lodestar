@@ -19,11 +19,8 @@ use std::time::{Duration, Instant};
 
 pub mod before_play;
 pub mod by_itself;
-// (Until the pages that use them are there.)
-#[allow(dead_code)]
 pub mod copies;
 pub mod games;
-#[allow(dead_code)]
 pub mod games_page;
 pub mod saves;
 

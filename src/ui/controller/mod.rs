@@ -36,6 +36,7 @@ mod prompt;
 mod random;
 mod saves;
 pub(crate) mod settings;
+mod shared_games;
 mod sharing;
 mod sounds;
 mod update;
@@ -121,6 +122,8 @@ pub struct ControllerUi {
     search: String,
     details: Option<DetailsState>,
     menus: Vec<Menu>,
+    /// When the page with another PC's games was last worked out.
+    games_at: Option<std::time::Instant>,
     osk: Option<Osk>,
     theme_preview: Option<ThemePreview>,
     /// Screen transition start.
@@ -134,7 +137,7 @@ pub struct ControllerUi {
     /// "Hide game" was pressed once for this game at this time; a second press confirms.
     hide_armed: Option<(GameId, f64)>,
     /// Screenshot runs: `LODESTAR_CONTROLLER_OPEN=starting|switch|close` fakes that launch state for
-    /// the game whose details page opens first (see ui/launching.rs).
+    /// the game whose details page opens first (see ui/launching.rs); `games-on[:copies]`: another PC's games.
     debug_launch: Option<String>,
     /// B put the Playing overlay away for the current running game (browse the library).
     overlay_hidden: bool,
@@ -283,6 +286,7 @@ impl ControllerUi {
             search: String::new(),
             details: None,
             menus: vec![],
+            games_at: None,
             osk: None,
             theme_preview: None,
             transition: -10.0,
@@ -895,6 +899,7 @@ impl ControllerUi {
             MenuKind::Themes => self.end_theme_preview(st, false),
             MenuKind::SaveBackups(_) => st.close_saves_view(),
             MenuKind::SharingPair => st.stop_pairing(),
+            MenuKind::SharedGame => st.sharing.copies.look = None,
             // (Closing the question starts nothing.)
             MenuKind::ItchAsk(..) => st.itch_answer(crate::itch_app::ask::Answer::Cancel),
             MenuKind::BeforePlay(..) => st.answer_before_play(&crate::sharing_app::before_play::Answer::Cancel),
@@ -1325,6 +1330,8 @@ impl ControllerUi {
         self.refresh_update(st, now);
         self.refresh_saves(st);
         self.refresh_sharing(st);
+        self.debug_games_on(st, now);
+        self.refresh_shared_games(st);
         self.refresh_optiscaler(st, now);
         self.refresh_itch(st, now);
         self.refresh_before_play(st, now);
