@@ -927,6 +927,10 @@ impl AppState {
                 };
                 let _ = reply.send(Err(no));
             }
+            // (No game is given yet, and so none is asked for: the page for it comes next.)
+            Asked::Files { reply, .. } => {
+                let _ = reply.send(Err(No::Off));
+            }
             Asked::News { games, reply } => {
                 let _ = reply.send(self.heard_news(&pc, games));
             }

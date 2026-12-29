@@ -5,6 +5,7 @@
 //! may be the only one that can call (a firewall), so the caller says which way round it is, and
 //! opens one of each when both are missing ([`Way`]).
 
+use super::super::copy::list::Entry;
 use super::super::games::Told;
 use super::super::identity::PublicKey;
 use super::super::link::{self, HangUp, Link};
@@ -88,6 +89,12 @@ pub(super) enum Request {
         #[serde(default)]
         known: Option<String>,
     },
+    /// What files does `game` have? It is to be copied.
+    Files { game: GameId },
+    /// … the rest of that list, from the file at this place on.
+    More { list: String, from: usize },
+    /// `size` bytes of a file of that list, from `from` on.
+    Piece { list: String, file: usize, from: u64, size: usize },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -115,6 +122,19 @@ pub(super) enum Answer {
     Same,
     /// Others: these.
     Now(State),
+    /// `list`: a name for exactly this list, on this connection. `left`: the names of files that aren't told of, as
+    /// they never leave a PC.
+    Files {
+        list: String,
+        entries: Vec<Entry>,
+        main: String,
+        left: Vec<String>,
+        more: bool,
+    },
+    /// The bytes come next, as many as were asked for.
+    Piece,
+    /// The file isn't the one of the list any more.
+    Changed,
 }
 
 /// What an open connection is there for.
@@ -359,7 +379,7 @@ fn run(slot: Slot, link: Link, key: PublicKey, kind: Kind) {
     let done = std::thread::Builder::new().name(name.into()).spawn(move || {
         let end = match jobs {
             Some(jobs) => ask(link, &jobs),
-            None => answer(link, Answering { inner: &slot.inner, from: key, told: vec![] }),
+            None => answer(link, Answering { inner: &slot.inner, from: key, told: vec![], lists: vec![] }),
         };
         if let Err(e) = end {
             log::debug!("sharing: a connection ended: {e}");

@@ -4,10 +4,12 @@
 //! * `give`: the side it is copied from: which files may leave, and reading them.
 //! * `journal`: what is remembered of a copy, so that it goes on after a cut.
 //! * `list`: what the game consists of, checked before the first byte.
+//! * `run`: copying from start to end, or until something is in the way.
 //! * `take`: the side it is copied to: filled beside its place, then moved there.
 
 pub mod beneath;
 pub mod give;
 pub mod journal;
 pub mod list;
+pub mod run;
 pub mod take;

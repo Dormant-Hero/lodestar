@@ -6,11 +6,13 @@
 //!
 //! The app hears of what it has to keep by [`Event`]s, and shows [`Status`].
 
+mod games;
 mod links;
 mod pairing;
 mod saves;
 
 pub use super::identity::PublicKey;
+pub use games::Listed;
 pub use links::Trouble;
 #[cfg(test)]
 pub use pairing::Other;
@@ -137,6 +139,10 @@ struct Inner {
     calls: Mutex<BTreeMap<PublicKey, Calls>>,
     events: Sender<Event>,
     questions: Sender<Question>,
+    /// The PCs that may copy games from here.
+    gives: Mutex<BTreeSet<PublicKey>>,
+    /// A game runs here: copying one waits.
+    playing: AtomicBool,
     commands: Sender<Command>,
     wake: Box<dyn Fn() + Send + Sync>,
     stopped: AtomicBool,
@@ -187,6 +193,8 @@ impl Service {
             calls: Mutex::new(calls),
             events,
             questions,
+            gives: Mutex::default(),
+            playing: AtomicBool::new(false),
             commands,
             wake: s.wake,
             stopped: AtomicBool::new(false),
@@ -237,6 +245,18 @@ impl Service {
     /// The networks to share on changed.
     pub fn set_networks(&self, networks: Vec<SharedNetwork>) {
         self.send(Command::Networks(networks));
+    }
+
+    /// Which paired PCs may copy games from this one: none before this is called.
+    #[allow(dead_code)] // (Until the page for it is there.)
+    pub fn set_gives(&self, to: BTreeSet<PublicKey>) {
+        *self.inner.gives.lock() = to;
+    }
+
+    /// A game runs on this PC, or none does any more.
+    #[allow(dead_code)]
+    pub fn set_playing(&self, playing: bool) {
+        self.inner.playing.store(playing, Ordering::Relaxed);
     }
 
     pub fn set_name(&self, name: String) {
@@ -360,6 +380,7 @@ impl Inner {
     /// (`Slot::is`).
     fn forget(&self, key: &PublicKey) {
         self.paired.write().remove(key);
+        self.gives.lock().remove(key);
         self.links.lock().end_of(key);
         self.calls.lock().remove(key);
         self.changed();
