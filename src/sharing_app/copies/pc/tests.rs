@@ -156,9 +156,6 @@ fn a_windows_game_starts_with_a_proton_and_a_windows_folder_of_this_pc() {
 #[test]
 fn a_windows_game_waits_for_a_proton() {
     let (mut t, quest) = two("Games/Quest/quest.exe", b"MZ");
-    if !proton_versions(&t.lap.scan_ctx_here()).is_empty() {
-        return eprintln!("skipped: this system has a Proton of its own");
-    }
     t.pick(quest);
     assert!(plan(&t).as_ref().unwrap().needs.as_ref().unwrap().starts_with("Needs Proton"));
     assert!(copies(&t).look.as_ref().unwrap().starts_with().is_none());

@@ -624,9 +624,11 @@ pub fn proton_versions(ctx: &ScanContext) -> Vec<ProtonVersion> {
         flat.join("data/Steam/compatibilitytools.d"),
         flat.join(".local/share/Steam/compatibilitytools.d"),
         ctx.data_home().join("umu/compatibilitytools"),
-        PathBuf::from("/usr/share/steam/compatibilitytools.d"),
-        PathBuf::from("/usr/local/share/steam/compatibilitytools.d"),
     ];
+    // (Tests have only the Protons they make up.)
+    if !cfg!(test) {
+        tool_dirs.extend(["/usr/share", "/usr/local/share"].map(|d| Path::new(d).join("steam/compatibilitytools.d")));
+    }
     let mut common_dirs: Vec<PathBuf> = vec![];
     for root in crate::scan::steam::find_roots(ctx) {
         tool_dirs.push(root.path.join("compatibilitytools.d"));
