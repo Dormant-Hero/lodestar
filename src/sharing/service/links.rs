@@ -147,6 +147,9 @@ pub(super) enum Answer {
         /// Files of the list that may be saves.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         maybe_saves: Vec<String>,
+        /// So many names of these three didn't fit.
+        #[serde(default)]
+        unnamed: usize,
         more: bool,
     },
     /// The bytes come next, as many as were asked for.
