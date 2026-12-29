@@ -65,7 +65,28 @@ pub fn of(saves: &Saves, backup: &Path, idx: &Index, roots: &[RootRec], left: &[
                     }
                 }
             }
-            By::Cards(..) => {}
+            By::Cards(slot, _) => {
+                let time = |p: &Path| p.symlink_metadata().and_then(|m| m.modified()).ok();
+                let ending = format!("_{slot}.mcd");
+                // (The one used last, of several.)
+                let its = its.filter(|(to, _)| to.to_string_lossy().ends_with(&ending));
+                let Some((to, _)) = its.max_by_key(|(_, f)| (f.mtime, f.mtime_nsec)) else { continue };
+                here.retain(|p| time(p) > time(to) || !skip.iter().any(|s| p.starts_with(s)));
+                let Some(now) = here.iter().max_by_key(|p| time(p)) else { continue };
+                // (Whichever is newer: a restored card has the time it had in the backup.)
+                let line = format!(
+                    "{} names a memory card after the game's title in its own list. The one in this backup is “{}”, and \
+                     there is also “{}” here. If that is the game's title now, {0} goes on using it, and the restored \
+                     saves don't show up. To use them then, close {0}, move “{2}” to another folder and give the \
+                     restored card its name.",
+                    told.core,
+                    name(to),
+                    name(now)
+                );
+                if !out.unsure.contains(&line) {
+                    out.unsure.push(line);
+                }
+            }
         }
     }
     if !out.away.is_empty() {

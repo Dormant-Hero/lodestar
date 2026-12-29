@@ -1359,3 +1359,37 @@ fn a_gamecube_save_left_out_stays_in_its_file() {
     let _ = restore_now(&h, one);
     assert_eq!(fs::read(&now).unwrap(), gci("data", "mine"));
 }
+
+#[test]
+fn a_playstation_card_of_another_name_is_said() {
+    use crate::emulation::detect::InstallKind;
+    use crate::saves::emu::ps1card::tests::card;
+    let mut h = home("sony_playstation", "psx/Quest (USA).chd", &[]);
+    h.install("duckstation", "DuckStation", InstallKind::Binary { path: h.home.join("bin/duckstation-qt") });
+    h.game.emu.as_mut().unwrap().serial = Some("SLUS-12345".into());
+    h.game.source_id = "quest".into();
+    let dir = h.home.join(".local/share/duckstation/memcards");
+    let (then, now) = (dir.join("Quest (USA)_1.mcd"), dir.join("My Quest_1.mcd"));
+    write(&then, &card(&["BASLUS-12345QUEST"]));
+    // (Another game's.)
+    write(&dir.join("Racer_1.mcd"), &card(&["BASLUS-54321RACER"]));
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let b = newest(&h).path;
+    assert_eq!(asked(&h, b.clone()).emulated, Vec::<String>::new());
+    fs::remove_file(&then).unwrap();
+    write(&now, &card(&["BASLUS-12345QUEST", "BASLUS-12345QUEST2"]));
+    let said = asked(&h, b.clone()).emulated;
+    assert!(said.len() == 1 && said[0].contains("“Quest (USA)_1.mcd”, and there is also “My Quest_1.mcd”"), "{said:?}");
+    let r = restore_now(&h, b.clone()).unwrap();
+    assert_eq!((r.put_away, then.exists()), (0, true));
+    assert_eq!(r.unsure, said, "the result says so too");
+    // The restored one may be the newer one by its time.
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    fs::File::options().write(true).open(&now).unwrap().set_modified(old).unwrap();
+    assert_eq!(asked(&h, b.clone()).emulated, said);
+    let r = restore_now(&h, b.clone()).unwrap();
+    assert!(r.same && r.unsure == said, "{r:?}");
+    h.off = vec![now.clone()];
+    assert_eq!(asked(&h, b).emulated, Vec::<String>::new(), "an older one the player left out");
+    assert_eq!(fs::read(&now).unwrap(), card(&["BASLUS-12345QUEST", "BASLUS-12345QUEST2"]), "the one here stays");
+}

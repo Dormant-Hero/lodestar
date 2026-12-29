@@ -32,7 +32,7 @@ mod n64;
 mod named;
 pub mod pcsx2;
 mod ppsspp;
-mod ps1card;
+pub mod ps1card;
 pub mod ps2card;
 pub mod retroarch;
 pub mod saver;
