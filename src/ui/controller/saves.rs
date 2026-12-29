@@ -424,6 +424,7 @@ impl ControllerUi {
              backups.",
         );
         v.extend(away.into_iter().flatten());
+        v.extend(super::backups::moving_items(st));
         v.push(Item::info("Backups", text));
         // Every game's backups: the newest ten here, all on the Save backups page.
         let games = st.backed_up_games();
@@ -589,7 +590,7 @@ impl ControllerUi {
                 s.contents.len(),
                 s.contents.values().filter(|r| !matches!(r, Err(w) if w.is_empty())).count(),
             ),
-            (&s.notice, &s.newer, st.offers_found(), st.remove_question()),
+            (&s.notice, &s.newer, st.offers_found(), st.remove_question(), st.moving_says()),
             (st.config.save_backups.enabled, &st.config.save_backups.cloud_sources),
             &s.cloud_counts,
             st.launcher.active_games(),

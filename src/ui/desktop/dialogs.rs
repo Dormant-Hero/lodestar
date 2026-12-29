@@ -609,6 +609,7 @@ impl DesktopUi {
                             me.dlg.update = super::update_ui::update_dialog(ctx, st, &pal, &fam);
                         }
                         super::remove_backup::show(ctx, st, &pal, &fam);
+                        super::move_backups::show(ctx, st, &pal, &fam);
                     }
                     keep
                 })
@@ -638,6 +639,7 @@ impl DesktopUi {
         let in_settings = self.dlg.settings.is_some() && self.own_windows_on(ctx, st);
         if !in_settings {
             super::remove_backup::show(ctx, st, &pal, &fam);
+            super::move_backups::show(ctx, st, &pal, &fam);
         }
         if self.dlg.update && !in_settings && !super::update_ui::update_dialog(ctx, st, &pal, &fam) {
             self.dlg.update = false;

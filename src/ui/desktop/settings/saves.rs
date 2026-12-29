@@ -136,8 +136,8 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
             change = ui
                 .add_enabled(!picking, egui::Button::new("Change…"))
                 .on_hover_text(
-                    "Backups made from now on go to the folder you choose. Older ones stay where they are: to \
-                     restore one of them, change the folder back.",
+                    "Backups made from now on go to the folder you choose. Lodestar asks whether to move the ones you \
+                     have there too.",
                 )
                 .clicked();
             open = ui.button("Open").clicked();
@@ -175,6 +175,10 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
             empty_row(ui, &text, true, pal);
         }
     });
+    if st.moving_says().is_some() {
+        ui.add_space(8.0);
+        crate::ui::desktop::move_backups::line(ui, st, pal);
+    }
     if let Some(line) = st.saves.totals.as_ref().and_then(crate::sharing_app::saves::copies_line) {
         ui.add_space(4.0);
         hint_text(ui, &line, pal);

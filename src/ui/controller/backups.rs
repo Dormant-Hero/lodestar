@@ -39,6 +39,7 @@ impl ControllerUi {
         let progress = s.progress.as_ref().filter(|(_, of, _)| *of > 0);
         let value = progress.map(|(done, of, _)| format!("{} of {of}", (done + 1).min(*of))).unwrap_or_default();
         v.push(Item::value("Back up all saves now", value, Act::BackUpAllSaves));
+        v.extend(moving_items(st));
         if games.iter().filter(|g| g.tickable()).count() > 1 {
             v.push(Item::action("Restore latest for several games", Act::RestorePickMenu).with_help(
                 "After a reinstall or on a new computer: tick games, and each one's newest backup goes back.",
@@ -472,6 +473,19 @@ impl ControllerUi {
             }
         }
     }
+}
+
+/// The backup folder was changed: whether the earlier backups are moved there, how that goes, or why it stopped.
+pub(super) fn moving_items(st: &AppState) -> Vec<Item> {
+    use crate::saves_app::moving::{ASK, GO_ON, LEAVE, LEAVE_REST, MOVE, Says};
+    let answers = |yes, no| [Item::action(yes, Act::MoveBackups(true)), Item::action(no, Act::MoveBackups(false))];
+    let (head, text, answers) = match st.moving_says() {
+        None => return vec![],
+        Some(Says::Runs(text)) => ("Your earlier backups", text, None),
+        Some(Says::Asks(text)) => (ASK, text, Some(answers(MOVE, LEAVE))),
+        Some(Says::Stopped(text)) => ("Your earlier backups", text, Some(answers(GO_ON, LEAVE_REST))),
+    };
+    std::iter::once(Item::info(head, text)).chain(answers.into_iter().flatten()).collect()
 }
 
 /// The question's lines and answers.

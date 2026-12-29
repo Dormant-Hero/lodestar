@@ -7,6 +7,7 @@ impl DesktopUi {
     pub(super) fn keyboard_taken(&self, ctx: &egui::Context, st: &AppState) -> bool {
         self.dlg.any_open()
             || st.remove_question().is_some()
+            || st.asks_to_move()
             || self.coll_dlg.is_some()
             || crate::ui::launching::switch_ask(st).is_some()
             // "Choose what to play" / "Add to another game as a ROM": the arrows move between

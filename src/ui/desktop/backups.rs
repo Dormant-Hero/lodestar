@@ -127,6 +127,7 @@ impl DesktopUi {
                 header(ui, st, &cards::count_listed(&entries, &cards), busy, &bold, &pal, &mut click);
                 ui.add_space(10.0);
                 last_all(ui, st, &pal, &mut click);
+                super::move_backups::line(ui, st, &pal);
                 batch_result(ui, st, &pal);
                 if let Some(line) = st.backup_folder_away(None) {
                     card(ui, &pal, |ui| {
@@ -313,7 +314,8 @@ fn games_word(n: usize) -> String {
 }
 
 /// The testing hook: `game` picks the first game, `card` the first memory card, `ticked` ticks the first three, `ask` asks
-/// about the first game's newest backup, `many` about the ticked games, `remove` asks to remove the newest.
+/// about the first game's newest backup, `many` about the ticked games, `remove` asks to remove the newest,
+/// `move` chooses another backup folder.
 fn debug_hook(page: &mut BackupsPage, entries: &[BackedUp], cards: &[BackedUp], st: &mut AppState) {
     let Some(what) = page.debug.clone() else { return };
     let has = |w: &str| what.split('-').any(|x| x == w);
@@ -342,6 +344,9 @@ fn debug_hook(page: &mut BackupsPage, entries: &[BackedUp], cards: &[BackedUp], 
         && let Some(b) = e.backups.first()
     {
         st.ask_remove(&b.path);
+    }
+    if has("move") {
+        st.choose_backup_folder(&st.paths.home.join("Other backups"));
     }
     if has("many") {
         let picked: Vec<&BackedUp> = entries.iter().filter(|e| page.checked.contains(&e.key)).collect();

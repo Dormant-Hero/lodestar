@@ -1190,7 +1190,7 @@ pub fn free_space(p: &Path) -> Option<u64> {
 
 /// Rename `from` to `to` only if `to` isn't there (atomic). Falls back to a hard link (which
 /// also never replaces) where the drive doesn't do RENAME_NOREPLACE.
-fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(super) fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
     let a = CString::new(from.as_os_str().as_bytes()).map_err(std::io::Error::other)?;
     let b = CString::new(to.as_os_str().as_bytes()).map_err(std::io::Error::other)?;
     // SAFETY: both are valid C strings; renameat2 only reads them.

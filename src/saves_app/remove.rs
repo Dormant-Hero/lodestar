@@ -123,6 +123,10 @@ impl AppState {
             self.notify("This backup is being restored: wait until that is done.");
             return;
         }
+        // (It would be copied from the earlier folder once more.)
+        if self.moving_holds() {
+            return;
+        }
         let Some((id, name, mut all)) = self.listed_with(path) else { return };
         // (Those that go already aren't others it has.)
         all.retain(|b| !self.saves.removing.sent.contains(&b.path));
@@ -222,11 +226,7 @@ impl AppState {
             }
             Err(why) => self.notify_error(format!("The backup from {when} wasn't removed: {why}.")),
         }
-        self.count_saves();
-        let mut shown: Vec<GameId> =
-            [&self.saves.view, &self.saves.page_view].into_iter().flatten().map(|(id, _)| *id).collect();
-        shown.dedup();
-        shown.into_iter().for_each(|id| self.look_again(id));
+        self.list_backups_again();
     }
 }
 

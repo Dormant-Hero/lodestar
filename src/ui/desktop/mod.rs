@@ -41,6 +41,7 @@ mod libraries;
 mod list;
 mod menus;
 mod missing_ui;
+mod move_backups;
 mod optiscaler_ui;
 mod own_window;
 mod pad;

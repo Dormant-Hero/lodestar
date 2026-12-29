@@ -44,13 +44,18 @@ pub fn note(data: &Path, folder: &Path) {
 /// The player chose `folder`, or to start again there: it is made, and may be empty.
 pub fn make(data: &Path, folder: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
+    forget(data, folder);
+    Ok(())
+}
+
+/// `folder` may be empty from now on.
+pub fn forget(data: &Path, folder: &Path) {
     let mut all = noted(data);
     let had = all.len();
     all.retain(|f| f != folder);
     if all.len() != had {
         keep(data, &all);
     }
-    Ok(())
 }
 
 /// The two ways on beside it, and what each does.

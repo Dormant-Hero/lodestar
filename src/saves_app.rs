@@ -19,6 +19,7 @@ pub use given::{given_line, not_its};
 mod learn;
 mod numbers;
 pub use numbers::{NUMBER_OTHER, NUMBER_SAME, NumberAsk};
+pub mod moving;
 pub mod remove;
 mod schedule;
 
@@ -136,6 +137,8 @@ pub struct SavesState {
     cards: cards::Cards,
     /// A backup the player removes (remove.rs).
     removing: remove::Removing,
+    /// The backups go to another folder (moving.rs).
+    moving: moving::Moving,
 }
 
 /// While a game's page is open, how often it looks whether the saves changed (by sizes and times only).
@@ -989,6 +992,7 @@ impl AppState {
         if self.config.save_backups.enabled {
             self.saves_send(Job::CheckList { force: false });
             self.count_saves();
+            self.moving_start();
         }
     }
 
@@ -2038,7 +2042,7 @@ impl AppState {
     ///
     /// [`store::folder_in`]: crate::saves::store::folder_in
     pub fn choose_backup_folder(&mut self, dir: &Path) {
-        if !self.keepable(dir) {
+        if self.moving_holds() || !self.keepable(dir) {
             return;
         }
         if crate::saves::default_folder(&self.paths).parent() == Some(dir) {
@@ -2065,6 +2069,9 @@ impl AppState {
 
     /// Ask for the folder the backups go to, with the system's own folder picker.
     pub fn pick_backup_folder(&mut self) {
+        if self.moving_holds() {
+            return;
+        }
         let (tx, rx) = crossbeam_channel::bounded(1);
         let (ctx, start) = (self.ctx().clone(), self.config.save_backups.folder(&self.paths));
         let spawned = std::thread::Builder::new().name("file-picker".into()).spawn(move || {
@@ -2094,10 +2101,12 @@ impl AppState {
 
     fn use_backup_folder(&mut self, to: Option<PathBuf>) {
         let usual = crate::saves::default_folder(&self.paths);
+        let before = self.config.save_backups.folder(&self.paths);
         self.config.save_backups.folder = to.filter(|to| *to != usual);
         self.saves.timer.moved = true;
         self.save_config();
         self.saves_folder_changed();
+        self.look_for_earlier(before);
     }
 
     /// While the backup folder isn't there: look now and then whether it is back.
@@ -2204,6 +2213,7 @@ impl AppState {
             self.saves_send(Job::CheckList { force: false });
             self.count_saves();
             self.count_cloud_games();
+            self.moving_start();
         }
     }
 
@@ -2237,6 +2247,7 @@ impl AppState {
         self.poll_folder_picker();
         self.poll_choosing();
         self.poll_removing();
+        self.poll_moving();
         self.look_for_folder();
         self.finish_restore();
         // (What took so long is over.)
@@ -2285,6 +2296,8 @@ impl AppState {
                     self.count_saves();
                 }
             }
+            // (The player said yes to moving the earlier ones meanwhile. The same folder may be made again.)
+            Done::Folder(Ok((_, to))) if to != self.config.save_backups.folder(&self.paths) && self.moving_holds() => {}
             Done::Folder(Ok((dir, to))) => {
                 if to != dir {
                     let shown = crate::saves::short_path(&to, &self.paths.home);
@@ -2296,6 +2309,9 @@ impl AppState {
             }
             Done::Folder(Err(e)) => self.notify_error(format!("The backup folder couldn't be made: {e}")),
             Done::Removed { backup, result } => self.backup_removed(&backup, result),
+            Done::Earlier { way, found } => self.earlier_found(way, found),
+            Done::Moving(done, of) => self.saves.moving.set_done(done, of),
+            Done::Moved(m, end) => self.moving_done(m, end),
             Done::Totals(t) => {
                 let was_away = self.saves.totals.as_ref().is_some_and(|t| t.away.is_some());
                 let back = t.away.is_none() && was_away;

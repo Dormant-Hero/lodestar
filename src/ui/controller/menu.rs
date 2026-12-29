@@ -251,6 +251,8 @@ pub enum Act {
     BackupsGame(String),
     /// A backup on it: what it holds, and Restore this backup.
     BackupContents(std::path::PathBuf),
+    /// Move the earlier backups to the new backup folder (or go on with that), or leave them.
+    MoveBackups(bool),
     /// Remove this backup: ask first, and that question's Remove.
     AskRemoveBackup(std::path::PathBuf),
     RemoveBackup,
