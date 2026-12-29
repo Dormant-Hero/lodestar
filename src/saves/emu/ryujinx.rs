@@ -275,4 +275,4 @@ fn entries(b: &[u8]) -> Option<Vec<Entry>> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -4,7 +4,7 @@
 
 use super::archive::{self, Kind};
 use super::changes::{AllSeen, Seen};
-use super::emu::{foldercard, whole};
+use super::emu::{foldercard, users, whole};
 use super::find::known::{self, Judged, Lists};
 use super::find::{self, Env, GameInfo};
 use super::learn::look as learn;
@@ -1555,11 +1555,13 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     let newest = backups.iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
     let read = Hashes::default();
     let windows = g.ignores_case(l.prefix.is_some());
+    let owners: Vec<(PathBuf, &str)> = l.found.whole.iter().map(|w| (w.dir.clone(), w.who.as_str())).collect();
     // (None: it differs, or only its folders can't be told any more.)
     let told = |b: &Backup| {
         let Ok(idx) = archive::read_index(&b.path) else { return Some(false) };
         let (idx, known) = where_now(idx, &l, g, env, m);
-        let same = !changed_since(&l.found, &idx, &g.off, windows, &read);
+        let theirs = users::same_owners(&owners, &users::owners(&idx));
+        let same = theirs && !changed_since(&l.found, &idx, &g.off, windows, &read);
         (known || same).then_some(same)
     };
     let holds = |b: &Backup| told(b) == Some(true);
@@ -1662,7 +1664,6 @@ fn users_said(
     roots: &[archive::RootRec],
     skip: &[PathBuf],
 ) -> Vec<String> {
-    use super::emu::users;
     let Some(e) = &places.emu else { return vec![] };
     users::line(e, idx, roots, skip).into_iter().chain(users::others(e, idx, roots, skip)).collect()
 }
@@ -1999,11 +2000,21 @@ fn back_up_found(
     // (One without a folder that couldn't be read then doesn't stand for the saves now that all can.)
     let as_whole = |b: &Backup| !b.partial || !l.found.unread.is_empty();
     let newest = listed.iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer).filter(|b| as_whole(b));
+    // (The same files, but another user's then: such a backup may not go back.)
+    let owners: Vec<(PathBuf, &str)> = l.found.whole.iter().map(|w| (w.dir.clone(), w.who.as_str())).collect();
+    let theirs = |idx: &archive::Index| users::same_owners(&owners, &users::owners(idx));
+    let earlier = listed.iter().filter(|b| b.kind != Kind::BeforeRestore && !b.newer);
+    if let Some(dir) = users::another_game(&owners, earlier.filter_map(|b| archive::read_index(&b.path).ok())) {
+        return Outcome::Failed(format!(
+            "the save folder {} that you added is another game's now. Choose this game's own instead",
+            super::short_path(&dir, &env.home)
+        ));
+    }
     // On schedule: the files' sizes and times say whether anything changed.
     if kind == Kind::Timed
         && let Some(n) = newest
         && archive::read_index(&n.path).is_ok_and(|idx| {
-            !changed_since(&l.found, &idx, &[], g.ignores_case(l.prefix.is_some()), &Hashes::default())
+            theirs(&idx) && !changed_since(&l.found, &idx, &[], g.ignores_case(l.prefix.is_some()), &Hashes::default())
         })
     {
         return Outcome::Same;
@@ -2018,8 +2029,9 @@ fn back_up_found(
                 && as_whole(b)
                 && b.files == l.found.file_count()
                 && b.saves_bytes == bytes
-                && archive::read_index(&b.path)
-                    .is_ok_and(|idx| !changed_since(&l.found, &idx, &[], g.ignores_case(l.prefix.is_some()), &read))
+                && archive::read_index(&b.path).is_ok_and(|idx| {
+                    theirs(&idx) && !changed_since(&l.found, &idx, &[], g.ignores_case(l.prefix.is_some()), &read)
+                })
         };
         if listed.iter().any(|b| holds(&b)) {
             return Outcome::Same;
@@ -2030,7 +2042,7 @@ fn back_up_found(
     }
     // Nothing changed since the newest: found by hashing the files, before writing anything.
     if let Some(n) = newest
-        && archive::read_index(&n.path).is_ok_and(|old| plan.same_as(&old))
+        && archive::read_index(&n.path).is_ok_and(|old| theirs(&old) && plan.same_as(&old))
     {
         return Outcome::Same;
     }

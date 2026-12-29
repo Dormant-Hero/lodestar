@@ -87,6 +87,41 @@ pub fn anothers(saves: &Saves, w: &WholeRec, dir: &Path) -> Option<String> {
     ))
 }
 
+/// The first of the folders `now` that is known to be another game's than it was in the backups `then`, the newest first:
+/// what is in it isn't the game's any more.
+pub fn another_game(now: &[(PathBuf, &str)], then: impl Iterator<Item = Index>) -> Option<PathBuf> {
+    let mut left: Vec<_> = now.iter().filter_map(|(dir, who)| Some((dir, of_game(who).1?))).collect();
+    // (Without such a folder no backup is read.)
+    if left.is_empty() {
+        return None;
+    }
+    for idx in then {
+        let was = owners(&idx);
+        let game = |dir: &PathBuf| was.iter().find(|(d, _)| d == dir).and_then(|(_, who)| of_game(who).1);
+        if let Some((dir, _)) = left.iter().find(|(dir, now)| game(dir).is_some_and(|then| then != *now)) {
+            return Some(dir.to_path_buf());
+        }
+        left.retain(|(dir, _)| game(dir).is_none());
+        if left.is_empty() {
+            break;
+        }
+    }
+    None
+}
+
+/// Whose the folders of the backup `idx` that are one save each were.
+pub fn owners(idx: &Index) -> Vec<(PathBuf, &str)> {
+    idx.whole.iter().filter_map(|w| Some((at(&idx.roots, w.root, &w.rel)?, w.who.as_str()))).collect()
+}
+
+/// No folder in both is known to be of two users, or parts of the game: the same files are the same saves.
+pub fn same_owners(a: &[(PathBuf, &str)], b: &[(PathBuf, &str)]) -> bool {
+    // (A name alone may have been changed.)
+    let numbered = |who: &str| who.contains("user ") || who.starts_with(EVERYONES);
+    let one = |a: &str, b: &str| a == b || renamed(a, b) || !(numbered(a) && numbered(b));
+    a.iter().all(|(dir, who)| b.iter().all(|(d, w)| d != dir || one(who, w)))
+}
+
 /// These may be one user by two names: they have the same number ([`super::named::user`]), in the same part of a game.
 fn renamed(a: &str, b: &str) -> bool {
     let number = |who: &str| who.rsplit_once("user ").map(|(_, n)| n.replace(')', ""));
@@ -159,7 +194,23 @@ mod tests {
         }
         assert!(renamed(&part(eve, 1), "user 00000001, part 1"));
         assert!(!renamed(EVERYONES, &part(EVERYONES, 1)));
+        let same = |b: &str| same_owners(&[("/s/1".into(), eve)], &[("/s/2".into(), "x"), ("/s/1".into(), b)]);
+        assert!(["", "Eve", "Adam (user 00000001)"].iter().all(|b| same(b)));
+        assert!([EVERYONES, UNLISTED, "Eve (user 00000002)", &part(eve, 1)].iter().all(|b| !same(b)));
         assert_eq!([user(&part(eve, 15)), user(eve), user(EVERYONES)], [eve, eve, EVERYONES]);
         assert_eq!([user(&with_game(eve, "AB")), user(&with_game(EVERYONES, "AB"))], [eve, EVERYONES]);
+        let then = |who: &str| Index {
+            roots: vec![RootRec { path: "/s".into(), ..Default::default() }],
+            whole: vec![WholeRec { rel: "1".into(), who: who.into(), ..Default::default() }],
+            ..Default::default()
+        };
+        let (ab, ac) = (with_game(eve, "AB"), with_game(EVERYONES, "AC"));
+        let another = |now: &str, all: &[&str]| another_game(&[("/s/1".into(), now)], all.iter().map(|w| then(w)));
+        assert_eq!(another(&ab, &[UNLISTED, eve, &ac, &ab]), Some("/s/1".into()), "the newest that names one");
+        let same = with_game(EVERYONES, "AB");
+        for all in [&[][..], &[UNLISTED, eve], &[same.as_str(), ac.as_str()]] {
+            assert_eq!(another(&ab, all), None);
+        }
+        assert_eq!(another(eve, &[&ac]), None);
     }
 }

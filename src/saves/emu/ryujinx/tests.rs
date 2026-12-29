@@ -61,6 +61,39 @@ fn save(h: &Home, data: &str, number: u64, of: &str) -> String {
     f
 }
 
+/// A game played in it, with its save in `0` and the working copy of that in `1`, and the save folder of its number.
+pub(crate) fn played() -> (Home, PathBuf) {
+    let mut h = quest(native);
+    h.game.source_id = "quest".into();
+    has(&h, DATA, &[(FIRST, 1, TITLE, 1)]);
+    for of in ["0", "1"] {
+        save(&h, DATA, 1, of);
+    }
+    let dir = h.home.join(DATA).join("bis/user/save/0000000000000001");
+    (h, dir)
+}
+
+/// … where the game's file doesn't say its number, and the player added the folder.
+pub(crate) fn added() -> Home {
+    let mut h = unnumbered();
+    h.game.source_id = "quest".into();
+    has(&h, DATA, &[(FIRST, 1, TITLE, 1)]);
+    let save = h.home.join(save(&h, DATA, 1, "0"));
+    h.own = vec![save.parent().unwrap().to_path_buf()];
+    h
+}
+
+/// Its index is lost.
+pub(crate) fn forgets(h: &Home) {
+    std::fs::remove_dir_all(h.home.join(DATA).join(INDEX)).unwrap();
+}
+
+/// That number is Eve's now, or another game's.
+pub(crate) fn now(h: &Home, eves: bool) {
+    users(h, DATA);
+    has(h, DATA, &[if eves { (EVE, 1, TITLE, 1) } else { (FIRST, 1, TITLE + 0x1_0000, 1) }]);
+}
+
 #[test]
 fn every_users_save_of_the_game_is_found_by_the_index() {
     type Kind = fn(&Path) -> InstallKind;
