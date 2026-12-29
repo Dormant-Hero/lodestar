@@ -38,7 +38,7 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
     let dir = real(&files.join("ux0/user"));
     let set = |names: &str| SaveSet::new(dir.clone(), names, &id, NAME).ok_or_else(no_number);
     for user in named::folders(way, &dir, named::is_number)? {
-        out.sets.push(set(&format!("{user}/savedata/{{id}}"))?.of(called(&dir.join(&user), &user)));
+        out.sets.push(set(&format!("{user}/savedata/{{id}}"))?.of(called(&dir.join(&user), &user)).reused());
     }
     out.unused.push((set("[0-9]*/savedata/{id}")?, Unplaced::Profile(way.emu.name.clone())));
     Ok(())

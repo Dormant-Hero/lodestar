@@ -9,7 +9,7 @@ use crate::saves::archive::Kind;
 use crate::saves::find::GameInfo;
 use crate::saves::manifest::{Checked, Meta};
 use crate::saves::walk::Unread;
-use crate::saves::worker::{Ctx, Done, Job, Outcome, Totals, View, Worker};
+use crate::saves::worker::{Ctx, Done, Job, Offered, Outcome, Totals, View, Worker};
 use std::path::{Path, PathBuf};
 
 pub mod cards;
@@ -630,15 +630,12 @@ pub struct LatestNotes {
 #[derive(PartialEq, Eq)]
 struct LatestOf(Vec<GameId>, u64, u64, Option<bool>);
 
-/// A game and its backup, with the folders to ask about and the saves in two places.
-type Offered = (GameId, PathBuf, Vec<Offer>, Vec<crate::saves::aim::Two>);
-
 /// The question before a restore of several games.
 #[derive(Clone, Debug, Default)]
 struct Offers {
     /// The backups it is about.
     asked: Vec<(GameId, PathBuf)>,
-    /// Those with folders to ask about, or with saves in two places (None while they are looked at).
+    /// Those the question has something to ask or say about (None while they are looked at).
     found: Option<Vec<Offered>>,
 }
 
@@ -1550,8 +1547,8 @@ impl AppState {
                     batch.done.push((id, name, Went::Not(why)));
                 }
                 Some(b) => {
-                    let its = offers.iter().filter(|(i, p, ..)| (*i, p) == (id, &b.path));
-                    let agreed: Vec<PathBuf> = its.flat_map(|(_, _, o, _)| o).flat_map(|o| o.at.clone()).collect();
+                    let its = offers.iter().filter(|o| (o.id, &o.backup) == (id, &b.path));
+                    let agreed: Vec<PathBuf> = its.flat_map(|o| &o.offers).flat_map(|o| o.at.clone()).collect();
                     if !agreed.is_empty() {
                         batch.agreed.insert(id, agreed);
                     }
@@ -1845,7 +1842,18 @@ impl AppState {
     pub(crate) fn pretend_offers(&mut self, at: &Path) {
         let o = self.saves.offers.as_mut().expect("asked");
         let offer = Offer { at: vec![at.to_path_buf()], added: true, files: false };
-        o.found = Some(o.asked.iter().map(|(id, b)| (*id, b.clone(), vec![offer.clone()], vec![])).collect());
+        o.found = Some(
+            o.asked
+                .iter()
+                .map(|(id, b)| Offered {
+                    id: *id,
+                    backup: b.clone(),
+                    offers: vec![offer.clone()],
+                    two: vec![],
+                    users: vec![],
+                })
+                .collect(),
+        );
     }
 
     /// The question about several games was answered with no.
@@ -1874,10 +1882,11 @@ impl AppState {
     /// The same for several games.
     fn offers_notes(&self) -> Option<String> {
         let found = self.saves.offers.as_ref()?.found.as_ref()?;
-        let line = |(id, _, offers, two): &Offered| {
+        let line = |Offered { id, offers, two, users, .. }: &Offered| {
             let name = self.saves_game(*id)?.display_name();
             let home = &self.paths.home;
-            let both = offers_line(offers, home).into_iter().chain(two_line(two, false, home));
+            let both =
+                offers_line(offers, home).into_iter().chain(two_line(two, false, home)).chain(users.iter().cloned());
             Some(both.map(|l| format!("{name}: {l}")).collect::<Vec<_>>())
         };
         let lines: Vec<String> = found.iter().filter_map(line).flatten().collect();

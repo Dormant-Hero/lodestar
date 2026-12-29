@@ -195,6 +195,10 @@ pub struct WholeRec {
     /// The folders in it with nothing in them, by their places in it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub empty: Vec<String>,
+    /// The user or profile of the emulator whose it was, as the player is told. Empty: it has none, or the Lodestar that
+    /// made the backup didn't note it. (Another name alone makes no other backup: [`Index::same_saves`].)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub who: String,
 }
 
 /// The same, before the backup is written.
@@ -203,6 +207,7 @@ pub struct Whole {
     pub dir: PathBuf,
     /// By their places in it.
     pub empty: Vec<PathBuf>,
+    pub who: String,
 }
 
 /// The saves that were here when those of another PC were put in their place.
@@ -491,7 +496,7 @@ fn whole_in(plan: &Plan, whole: &[Whole]) -> Option<Vec<WholeRec>> {
         let within = plan.roots.iter().enumerate().filter_map(|(i, r)| Some((i, w.dir.strip_prefix(&r.path).ok()?)));
         let (root, rel) = within.min_by_key(|(_, rel)| rel.components().count())?;
         let empty = w.empty.iter().map(|e| text(e)).collect::<Option<Vec<_>>>()?;
-        Some(WholeRec { root, rel: text(rel)?, empty })
+        Some(WholeRec { root, rel: text(rel)?, empty, who: w.who.clone() })
     };
     whole.iter().map(of).collect()
 }

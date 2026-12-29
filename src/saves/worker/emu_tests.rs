@@ -987,7 +987,7 @@ fn a_whole_folder_the_backup_doesnt_name_right_is_refused() {
         skipped: vec![],
     };
     let of = |name: &str, whole: &[&str]| {
-        let whole = whole.iter().map(|w| archive::Whole { dir: saves.join(w), empty: vec![] }).collect();
+        let whole = whole.iter().map(|w| archive::Whole { dir: saves.join(w), ..Default::default() }).collect();
         let about =
             archive::About { whole, cores: vec!["MadeUp".into()], console: "sony_psp".into(), ..Default::default() };
         let to = h.home.join("backups").join(name);
@@ -1174,11 +1174,84 @@ fn the_users_whose_saves_a_restore_changes_are_named() {
     assert!(said().unwrap().ends_with("replaced: user 1000, user 1001."));
     restore_now(&h, b.clone()).unwrap();
     assert_eq!((read(&one), read(&two), one.with_file_name("b.bin").exists()), ("save".into(), "save".into(), false));
+    // Each backup says whose they are, the copy made before the restore too.
+    let copy = store::list_game(&h.home.join("backups"), &h.info().game, &Default::default());
+    let copy = copy.into_iter().find(|b| b.kind == Kind::BeforeRestore).unwrap().path;
+    for made in [&b, &copy] {
+        let whole = archive::read_index(made).unwrap().whole;
+        assert_eq!(whole.iter().map(|w| w.who.as_str()).collect::<Vec<_>>(), ["user 1000", "user 1001"], "{made:?}");
+    }
     // A user that is gone: refused, and nobody else's save is touched.
     fs::remove_dir_all(users.join("1001")).unwrap();
     fs::write(&one, b"since").unwrap();
     assert!(restore_now(&h, b).unwrap_err().contains("isn't in shadPS4 any more"));
     assert_eq!((read(&one), users.join("1001").exists()), ("since".into(), false));
+}
+
+/// Vita3K gives a new user the number of one that was deleted. The question before a restore names both.
+#[test]
+fn a_save_that_goes_to_another_user_is_said() {
+    use crate::emulation::detect::InstallKind;
+    let mut h = home("sony_vita", "vita/Quest.vpk", &[]);
+    h.install("vita3k", "Vita3K", InstallKind::Binary { path: h.home.join("bin/Vita3K") });
+    h.game.emu.as_mut().unwrap().serial = Some("TEST12345".into());
+    h.game.source_id = "quest".into();
+    let data = h.home.join(".local/share/Vita3K/Vita3K/ux0");
+    let sfo = crate::scan::emulation::tests::sfo(&[("TITLE_ID", "TEST12345")]);
+    write(&data.join("app/TEST12345/sce_sys/param.sfo"), &sfo);
+    let user = data.join("user/00");
+    let named = |n: &str| {
+        write(&user.join("user.xml"), format!("<?xml version=\"1.0\"?><user id=\"00\" name=\"{n}\"/>").as_bytes())
+    };
+    let save = write(&user.join("savedata/TEST12345/data.bin"), b"save");
+    let asked = |b: &Path, off: &[PathBuf]| {
+        let mut game = h.info();
+        game.off.extend_from_slice(off);
+        let got = job(&h, Job::Newer { game, backup: b.to_path_buf() });
+        let found = got.into_iter().find_map(|d| if let Done::Newer { found, .. } = d { Some(found) } else { None });
+        found.unwrap().emulated.into_iter().filter(|l| l.contains("(user 00)")).collect::<Vec<_>>()
+    };
+    named("Eve");
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(..)));
+    let b = newest(&h).path;
+    assert!(asked(&b, &[]).is_empty(), "still hers");
+    named("Adam");
+    let said = asked(&b, &[]);
+    assert!(said.len() == 1 && said[0].starts_with("The saves of Eve (user 00) in this backup go to Adam (user 00)"));
+    assert!(asked(&b, &[user.join("savedata/TEST12345")]).is_empty(), "left out");
+    // Also when the newest backups of several games go back.
+    let several = |off: &[PathBuf]| {
+        let mut game = h.info();
+        game.off.extend_from_slice(off);
+        let got = job(&h, Job::Offers { games: vec![game], backups: vec![b.clone()] });
+        let found = got.into_iter().find_map(|d| if let Done::Offers { found, .. } = d { Some(found) } else { None });
+        found.unwrap().into_iter().flat_map(|o| o.users).collect::<Vec<_>>()
+    };
+    assert_eq!(several(&[]), said);
+    assert!(several(&[user.join("savedata/TEST12345")]).is_empty(), "left out");
+    // One from before backups had the name.
+    let root = data.join("user");
+    let file = PathBuf::from("00/savedata/TEST12345/data.bin");
+    let plan = archive::Plan {
+        game: h.info().game,
+        kind: Kind::Manual,
+        created: 5,
+        roots: vec![archive::RootIn { path: root, portable: String::new(), files: vec![file] }],
+        skipped: vec![],
+    };
+    let whole = vec![archive::Whole { dir: user.join("savedata/TEST12345"), ..Default::default() }];
+    let console = archive::read_index(&b).unwrap().console;
+    let about = archive::About { whole, cores: vec!["Vita3K".into()], console, ..Default::default() };
+    let old = h.home.join("backups/old.zip");
+    archive::write_about(&old, &plan, &about).unwrap();
+    let said = asked(&old, &[]);
+    assert!(said.len() == 1 && said[0].starts_with("This backup doesn't say whose saves these were. They go to Adam"));
+    // Said, not refused.
+    for b in [b, old] {
+        fs::write(&save, b"since").unwrap();
+        restore_now(&h, b).unwrap();
+        assert_eq!(read(&save), "save");
+    }
 }
 
 /// Two copies of one game by different file names: their save is one, by the game's number.

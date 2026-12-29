@@ -207,6 +207,11 @@ fn restore_latest_names_the_games_with_such_folders() {
     let says = w.st.offers_notes().unwrap();
     assert!(says.starts_with("Pretend Hills: This backup has a save folder you added yourself."), "{says}");
     assert!(!says.contains("Made-up Valley"), "{says}");
+    // What is said of an emulator's users, too.
+    let found = w.st.saves.offers.as_mut().unwrap().found.as_mut().unwrap();
+    found[0].users = vec!["Eve's go to Adam.".into()];
+    let more = w.st.offers_notes().unwrap();
+    assert_eq!(more, format!("{says}\n\nPretend Hills: Eve's go to Adam."));
     w.st.restore_latest(&ids);
     settle(&mut w.st);
     assert_eq!(fs::read(to.join("slot.sav")).unwrap(), b"first");

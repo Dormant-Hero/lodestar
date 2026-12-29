@@ -210,6 +210,8 @@ pub struct SaveSet {
     core: &'static str,
     /// The user or profile of the emulator whose they are, as the player is told. Empty: it has none.
     who: String,
+    /// The emulator may give the user's folder to a new one, once this user is deleted.
+    reused: bool,
 }
 
 impl SaveSet {
@@ -221,6 +223,7 @@ impl SaveSet {
             pattern: Pattern::new(dir, &names.replace("{id}", id), false),
             core,
             who: String::new(),
+            reused: false,
         })
     }
 
@@ -229,8 +232,18 @@ impl SaveSet {
         SaveSet { who, ..self }
     }
 
+    /// … whose folder may be another's later ([`users::others`]).
+    pub fn reused(self) -> SaveSet {
+        SaveSet { reused: true, ..self }
+    }
+
     pub fn dir(&self) -> &PathBuf {
         &self.pattern.base
+    }
+
+    /// The user or profile whose they are, as the player is told. Empty: the emulator has none.
+    pub fn who(&self) -> &str {
+        &self.who
     }
 
     /// The game's folder `path` (there or not) is in, or is.
@@ -649,14 +662,14 @@ impl EmuGame {
 /// The folders `sets` name, each whole or not at all.
 fn find_sets(sets: &[SaveSet], guard: &guard::Guard, off: &[PathBuf], out: &mut Found) {
     let skip: Vec<PathBuf> = out.skip.iter().chain(off).cloned().collect();
-    let mut all: BTreeMap<PathBuf, (&PathBuf, whole::Listed)> = BTreeMap::new();
+    let mut all: BTreeMap<PathBuf, (&SaveSet, whole::Listed)> = BTreeMap::new();
     let mut not: Vec<(PathBuf, NotWhole)> = vec![];
     for set in sets {
         let (folders, cant) = set.folders();
         not.extend(cant);
         for dir in folders {
             match whole::allowed(&dir, &skip, guard) {
-                Ok(l) => drop(all.insert(dir, (set.dir(), l))),
+                Ok(l) => drop(all.insert(dir, (set, l))),
                 Err(why) => not.push((dir, why)),
             }
         }
@@ -666,13 +679,13 @@ fn find_sets(sets: &[SaveSet], guard: &guard::Guard, off: &[PathBuf], out: &mut 
     let (bytes, files) = all.values().fold((0u64, 0), |(b, f), (_, l)| (b.saturating_add(l.bytes), f + l.files.len()));
     let too = (bytes > whole::LARGEST).then_some(NotWhole::TooLarge);
     if let Some(why) = too.or_else(|| (files > walk::MAX_FILES).then_some(NotWhole::TooMany)) {
-        not.extend(all.values().next().map(|(at, _)| (at.to_path_buf(), why)));
+        not.extend(all.values().next().map(|(set, _)| (set.dir().clone(), why)));
         all.clear();
     }
-    for (dir, (root, l)) in all {
-        let rel = dir.strip_prefix(root).unwrap_or(&dir);
-        out.roots.entry(root.clone()).or_default().extend(l.files.iter().map(|f| rel.join(f)));
-        out.whole.push(Whole { empty: l.empty, dir });
+    for (dir, (set, l)) in all {
+        let rel = dir.strip_prefix(set.dir()).unwrap_or(&dir);
+        out.roots.entry(set.dir().clone()).or_default().extend(l.files.iter().map(|f| rel.join(f)));
+        out.whole.push(Whole { empty: l.empty, who: set.who.clone(), dir });
     }
     not.retain(|(p, _)| !left_out(p));
     not.sort_by(|a, b| a.0.cmp(&b.0));
@@ -723,6 +736,11 @@ fn place_card(card: &SaveFile, files: &[PathBuf], then: &[String]) -> Result<Pat
 }
 
 impl Saves {
+    /// The set that has `dir` as one of its folders, there or not.
+    pub fn set_of(&self, dir: &Path) -> Option<&SaveSet> {
+        self.sets.iter().find(|s| s.folder_of(dir).is_some_and(|d| d == dir))
+    }
+
     /// They are a memory card.
     pub fn is_card(&self) -> bool {
         self.card.is_some()

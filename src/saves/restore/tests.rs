@@ -1216,7 +1216,7 @@ fn a_save_that_is_a_folder_is_the_old_or_the_new_one() {
                 files: at(&["one/new", "two/more/new"]),
                 folders: at(&["two/more", "two/none"]),
                 empty: at(&["one/slots/empty"]),
-                undo: vec![archive::Whole { dir: f.saves.join("two"), empty: vec!["none".into()] }],
+                undo: vec![archive::Whole { dir: f.saves.join("two"), empty: vec!["none".into()], who: String::new() }],
                 ..Default::default()
             };
             let before = snapshot(&f.saves);
