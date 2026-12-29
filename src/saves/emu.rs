@@ -7,7 +7,8 @@ use super::walk::{self, Found, Kind, Pattern};
 use crate::emulation::detect::InstallKind;
 use crate::emulation::registry::{self, Registry};
 use crate::emulation::{platforms, roms};
-use crate::model::{ActionKind, EmuRef, Game, GameAction};
+use crate::model::{ActionKind, EmuRef, Game, GameAction, GameId};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -44,18 +45,29 @@ pub struct EmuGame {
     pub reg: Option<Arc<Registry>>,
     /// Every game file of the library. None: not given, and then nothing passes the last check.
     pub roms: Option<Arc<guard::Roms>>,
-    /// The library's other games with a game file of the same name ([`Alike`]): they may use the same
-    /// save file.
+    /// The library's other games with a game file of the same name, or the same number ([`Alike`]): they may use the
+    /// same save.
     pub alike: Vec<Arc<Game>>,
 }
 
-/// The library's emulated games by the names of their game files, without the endings (lower case).
-pub struct Alike<'a>(HashMap<String, Vec<&'a Game>>);
+/// The library's emulated games by the names of their game files, without the endings (lower case), and by number.
+pub struct Alike<'a> {
+    by_name: HashMap<String, Vec<&'a Game>>,
+    /// Those asked for so far, one copy of each.
+    copies: RefCell<HashMap<GameId, Arc<Game>>>,
+}
 
-/// The names a game's files are saved under, as far as its own files tell.
+/// The consoles whose emulators name a save after the game's number, whatever its file is called, and whose numbers the
+/// library knows. (On others, a changed game keeps the number of the one it is made from.)
+const BY_NUMBER: &[&str] = &["sony_psp", "sony_vita", "sony_playstation4", "nintendo_3ds", "nintendo_switch"];
+
+/// The names a game's files are saved under, as far as its own files tell, and its number.
 fn stems(g: &Game) -> HashSet<String> {
     let stem = |r: roms::Rom| Some(r.path.file_stem()?.to_string_lossy().to_lowercase());
-    roms::list(g).into_iter().filter_map(stem).collect()
+    // (No file's name has a slash in it.)
+    let numbered = g.emu.as_ref().filter(|e| BY_NUMBER.contains(&e.platform.as_str()));
+    let number = numbered.and_then(|e| Some(format!("{}/{}", e.platform, e.serial.as_deref()?.trim())));
+    roms::list(g).into_iter().filter_map(stem).chain(number.filter(|n| !n.ends_with('/'))).collect()
 }
 
 impl<'a> Alike<'a> {
@@ -66,14 +78,16 @@ impl<'a> Alike<'a> {
                 by_name.entry(s).or_default().push(g);
             }
         }
-        Alike(by_name)
+        Alike { by_name, copies: Default::default() }
     }
 
     /// The others named like `g`, each once.
     pub fn others(&self, g: &Game) -> Vec<Arc<Game>> {
         let mut seen = HashSet::from([g.id]);
-        let all = stems(g).into_iter().filter_map(|s| self.0.get(&s)).flatten();
-        all.filter(|o| seen.insert(o.id)).map(|o| Arc::new((*o).clone())).collect()
+        let all = stems(g).into_iter().filter_map(|s| self.by_name.get(&s)).flatten();
+        let mut copies = self.copies.borrow_mut();
+        let copy = |o: &&Game| copies.entry(o.id).or_insert_with(|| Arc::new((*o).clone())).clone();
+        all.filter(|o| seen.insert(o.id)).map(copy).collect()
     }
 }
 
@@ -361,10 +375,14 @@ impl EmuGame {
     /// What the player should know when one of `files`, where they are or will be put, is another
     /// game's save file too: RetroArch names them after the game's file alone.
     pub fn shared_note(&self, files: &[PathBuf]) -> Option<String> {
+        if files.is_empty() {
+            return None;
+        }
         let uses = |g: &&Arc<Game>| {
             let its = self.saves_of(g);
             its.files.iter().any(|f| files.contains(&f.dir.join(&f.file)))
                 || its.told.iter().any(|t| files.iter().any(|f| t.has(f)))
+                || its.sets.iter().any(|s| files.iter().any(|f| s.has(f)))
         };
         let name = |g: &Arc<Game>| {
             let console = g.emu.as_ref().and_then(|e| platforms::by_id(&e.platform)).map_or("", |p| p.name);
@@ -375,8 +393,8 @@ impl EmuGame {
         let others: Vec<&str> = others.iter().map(String::as_str).collect();
         (!others.is_empty()).then(|| {
             format!(
-                "This game shares its save file with {}, because their game files have the same name. Saving in one, or \
-                 restoring it, replaces the progress of the other.",
+                "This game shares its save file with {}, because their game files have the same name or number. \
+                 Saving in one, or restoring it, replaces the progress of the other.",
                 crate::saves_app::names(&others)
             )
         })

@@ -1132,3 +1132,19 @@ fn a_file_of_a_whole_save_added_by_hand_is_no_other_save() {
         assert_eq!(read(&own), was);
     }
 }
+
+/// Two copies of one game by different file names: their save is one, by the game's number.
+#[test]
+fn a_save_two_copies_of_a_game_share_is_said() {
+    use crate::saves::emu::Alike;
+    let mut h = home("sony_psp", "psp/Quest.iso", &[]);
+    h.install("ppsspp", "PPSSPP", crate::emulation::detect::InstallKind::Binary { path: h.home.join("bin/PPSSPPSDL") });
+    h.game.emu.as_mut().unwrap().serial = Some("TEST-12345".into());
+    let mut other = h.game.clone();
+    (other.id, other.name) = (h.game.id + 1, "Quest (translated)".into());
+    other.emu.as_mut().unwrap().rom = write(&h.home.join("roms/psp/Quest T.iso"), b"rom");
+    let games = [h.game.clone(), other];
+    h.alike = Alike::of(&games).others(&h.game).iter().map(|g| (**g).clone()).collect();
+    let save = write(&h.home.join(".config/ppsspp/PSP/SAVEDATA/TEST12345DATA00/a"), b"save");
+    assert!(h.emu().shared_note(&[save]).unwrap().contains("Quest (translated)"));
+}
