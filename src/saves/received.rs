@@ -56,6 +56,10 @@ pub enum No {
     Busy,
     /// Nothing goes by itself between that PC and this one.
     ByHand,
+    /// The game is installed in an emulator, for that PC and its account: it can't be copied.
+    Installed,
+    /// What starts the game is a file that never leaves a PC: a key, a licence, a BIOS file.
+    Private,
     Failed,
     /// (What a newer Lodestar says.)
     #[serde(other)]

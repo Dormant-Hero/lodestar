@@ -248,13 +248,11 @@ impl Service {
     }
 
     /// Which paired PCs may copy games from this one: none before this is called.
-    #[allow(dead_code)] // (Until the page for it is there.)
     pub fn set_gives(&self, to: BTreeSet<PublicKey>) {
         *self.inner.gives.lock() = to;
     }
 
     /// A game runs on this PC, or none does any more.
-    #[allow(dead_code)]
     pub fn set_playing(&self, playing: bool) {
         self.inner.playing.store(playing, Ordering::Relaxed);
     }

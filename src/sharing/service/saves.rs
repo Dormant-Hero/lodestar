@@ -72,7 +72,6 @@ pub enum Asked {
     /// Which games are installed, to be copied there.
     Installed { reply: Sender<Result<Vec<Shown>, No>> },
     /// The files of `game`, to be copied there.
-    #[allow(dead_code)] // (Until the page for it is there: every PC is told no.)
     Files { game: GameId, reply: Sender<Result<Arc<Given>, No>> },
 }
 

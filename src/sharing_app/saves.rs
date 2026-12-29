@@ -491,7 +491,7 @@ fn why_not(no: No, pc: Option<&str>) -> String {
         No::Busy => format!("Its saves are being changed on {on} right now. Try again in a moment."),
         No::ByHand => format!("On {on}, saves only go by hand."),
         No::Failed => format!("Its saves on {on} couldn't be prepared."),
-        No::Other => format!("{on} doesn't send them. Update Lodestar on both PCs."),
+        No::Other | No::Installed | No::Private => format!("{on} doesn't send them. Update Lodestar on both PCs."),
     }
 }
 
@@ -928,13 +928,10 @@ impl AppState {
                 };
                 let _ = reply.send(Err(no));
             }
-            // (No game is given yet, and so none is asked for: the page for it comes next.)
             Asked::Installed { reply } => {
-                let _ = reply.send(Err(No::Off));
+                let _ = reply.send(self.games_to_show(&pc));
             }
-            Asked::Files { reply, .. } => {
-                let _ = reply.send(Err(No::Off));
-            }
+            Asked::Files { game, reply } => self.give_files(&pc, game, reply),
             Asked::News { games, reply } => {
                 let _ = reply.send(self.heard_news(&pc, games));
             }

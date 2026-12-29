@@ -120,7 +120,7 @@ impl Two {
     }
 }
 
-fn place(st: &AppState) -> Option<std::net::SocketAddr> {
+pub(crate) fn place(st: &AppState) -> Option<std::net::SocketAddr> {
     match st.sharing.status()?.place {
         crate::sharing::service::Place::On(_, at) => Some(at),
         _ => None,

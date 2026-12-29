@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 
 pub mod before_play;
 pub mod by_itself;
+#[allow(dead_code)] // (Until the page with the switch is there.)
+pub mod games;
 pub mod saves;
 
 /// A PC paired with the code that never connected since is forgotten after a day.
@@ -60,6 +62,8 @@ pub struct SharingState {
     pub exchanges: Exchanges,
     /// … and those that go by themselves.
     pub by_itself: by_itself::ByItself,
+    /// What each PC last asked for, to copy it.
+    pub given: games::GivenTo,
     /// A game's start that waits for them.
     pub before_play: before_play::BeforePlay,
 }
@@ -123,6 +127,7 @@ impl AppState {
             }
             self.reload_sharing();
         }
+        self.poll_giving();
         self.poll_exchanges();
         let Some(since) = self.sharing.here else { return };
         match self.sharing.status().map(|s| s.place) {
@@ -167,6 +172,7 @@ impl AppState {
     fn reload_sharing(&mut self) {
         self.sharing.pcs = self.db.paired_pcs().unwrap_or_default();
         self.sharing.networks = self.db.shared_networks().unwrap_or_default();
+        self.say_who_may_have_games();
     }
 
     fn start_sharing(&mut self) {
@@ -194,6 +200,7 @@ impl AppState {
             network: Box::new(home::now),
             wake: Box::new(move || ctx.request_repaint()),
         }));
+        self.say_who_may_have_games();
     }
 
     /// This Lodestar's key: the stored one, or a new one when it never had any. One that was
