@@ -279,6 +279,19 @@ pub enum Outcome {
     Changing(String),
 }
 
+/// What a restore of `backup`, one of several games', asks about or says first.
+#[derive(Clone, Debug)]
+pub struct Offered {
+    pub id: GameId,
+    pub backup: PathBuf,
+    /// The folders to ask about.
+    pub offers: Vec<super::aim::Offer>,
+    /// The saves in two places.
+    pub two: Vec<super::aim::Two>,
+    /// The users of its emulator whose saves it changes.
+    pub users: Vec<String>,
+}
+
 /// A game's save folders as the dialog shows them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Folder {
@@ -480,7 +493,7 @@ pub enum Done {
     /// `asked`: every backup looked at.
     Offers {
         asked: Vec<(GameId, PathBuf)>,
-        found: Vec<(GameId, PathBuf, Vec<super::aim::Offer>, Vec<super::aim::Two>)>,
+        found: Vec<Offered>,
     },
     /// Whose what is kept under a game's number is (None: nothing to note).
     Number {
@@ -866,11 +879,7 @@ fn do_job(
                     if !idx.whole.is_empty() {
                         found.emulated.push(WHOLE_FOLDER.into());
                     }
-                    let users = places.emu.iter().filter_map(|e| super::emu::users::line(e, &idx, &roots, &game.off));
-                    found.emulated.extend(users);
-                    if let Some(e) = &places.emu {
-                        found.emulated.extend(super::emu::users::others(e, &idx, &roots, &game.off));
-                    }
+                    found.emulated.extend(users_said(&places, &idx, &roots, &game.off));
                     found.emulated.extend(shared_note(&game, idx, roots, &left));
                     found.two = two;
                     found.left = left.into_iter().map(|l| (l.at, l.why)).collect();
@@ -883,10 +892,13 @@ fn do_job(
             let m = the_list(ctx, list);
             let of = |(g, b): (GameInfo, PathBuf)| {
                 let idx = archive::read_index(&b).ok()?;
-                let id = g.id;
-                let aim = with_offers(g, &env, m, &idx).1;
-                let two = if aim.roots.is_ok() { aim.two } else { vec![] };
-                (!aim.offers.is_empty() || !two.is_empty()).then_some((id, b, aim.offers, two))
+                let (g, aim) = with_offers(g, &env, m, &idx);
+                let (two, users) = match &aim.roots {
+                    Ok(roots) => (aim.two, users_said(&aim.places, &idx, roots, &g.off)),
+                    Err(_) => Default::default(),
+                };
+                let offered = Offered { id: g.id, backup: b, offers: aim.offers, two, users };
+                (!offered.offers.is_empty() || !offered.two.is_empty() || !offered.users.is_empty()).then_some(offered)
             };
             let asked = games.iter().map(|g| g.id).zip(backups.iter().cloned()).collect();
             send(Done::Offers { asked, found: games.into_iter().zip(backups).filter_map(of).collect() });
@@ -1596,6 +1608,18 @@ fn shared_note(
     let (idx, _) = restore::without_left(archive::Index { roots, ..idx }, left);
     let to = idx.files.iter().filter_map(|f| Some(Path::new(&idx.roots.get(f.root)?.path).join(&f.rel)));
     emu.shared_note(&to.collect::<Vec<_>>())
+}
+
+/// What the player is told of the users of a game's emulator before the backup `idx` goes to `roots`.
+fn users_said(
+    places: &find::Places,
+    idx: &archive::Index,
+    roots: &[archive::RootRec],
+    skip: &[PathBuf],
+) -> Vec<String> {
+    use super::emu::users;
+    let Some(e) = &places.emu else { return vec![] };
+    users::line(e, idx, roots, skip).into_iter().chain(users::others(e, idx, roots, skip)).collect()
 }
 
 /// Where `idx` goes, and `g` with the folders to ask about as its own: none of them, when a restore

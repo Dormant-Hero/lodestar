@@ -1219,6 +1219,16 @@ fn a_save_that_goes_to_another_user_is_said() {
     let said = asked(&b, &[]);
     assert!(said.len() == 1 && said[0].starts_with("The saves of Eve (user 00) in this backup go to Adam (user 00)"));
     assert!(asked(&b, &[user.join("savedata/TEST12345")]).is_empty(), "left out");
+    // Also when the newest backups of several games go back.
+    let several = |off: &[PathBuf]| {
+        let mut game = h.info();
+        game.off.extend_from_slice(off);
+        let got = job(&h, Job::Offers { games: vec![game], backups: vec![b.clone()] });
+        let found = got.into_iter().find_map(|d| if let Done::Offers { found, .. } = d { Some(found) } else { None });
+        found.unwrap().into_iter().flat_map(|o| o.users).collect::<Vec<_>>()
+    };
+    assert_eq!(several(&[]), said);
+    assert!(several(&[user.join("savedata/TEST12345")]).is_empty(), "left out");
     // One from before backups had the name.
     let root = data.join("user");
     let file = PathBuf::from("00/savedata/TEST12345/data.bin");
