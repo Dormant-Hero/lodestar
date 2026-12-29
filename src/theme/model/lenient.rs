@@ -57,7 +57,6 @@ impl Unread {
         self.0.iter().flat_map(|m| m.0.iter())
     }
 
-    #[cfg(test)]
     pub fn contains(&self, key: &str) -> bool {
         self.0.as_ref().is_some_and(|m| m.0.contains_key(key))
     }

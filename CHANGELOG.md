@@ -9,6 +9,14 @@
     user. On another PC, or after Ryujinx was set up anew, the numbers mostly differ. Lodestar says so then.
   - If you added single files of a Ryujinx save by hand before, add the save's folder instead. Lodestar says which one.
 
+### Theme creator
+- **A theme variant can't take the name of another one any more.** Renaming it that way used to replace the other
+  variant. Now the creator says that the name is taken.
+- After you rename a variant, your next changes go to it under its new name. They used to make a second variant with the
+  old name. Undo and redo keep to the right variant too, and a new variant you undid no longer comes back with the next
+  change.
+- Adding a font under a name that is in use no longer replaces that font. The creator says that the name is taken.
+
 ## 0.18.29 — 29 December 2026
 
 ### Copying games between your PCs (experimental)
