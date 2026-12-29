@@ -45,12 +45,12 @@ pub fn others(saves: &Saves, idx: &Index, roots: &[RootRec], skip: &[PathBuf]) -
         out.insert(if then.is_empty() {
             format!(
                 "This backup doesn't say whose saves these were. They go to {now} in {emulator}. If they were someone \
-                 else's, this replaces the saves of {now}."
+                 else's, they take the place of any saves {now} has."
             )
         } else {
             format!(
                 "The saves of {then} in this backup go to {now}, who has that number in {emulator} now. That is right if \
-                 only the name was changed. If not, this replaces the saves of {now}."
+                 only the name was changed. If not, they take the place of any saves {now} has."
             )
         });
     }
