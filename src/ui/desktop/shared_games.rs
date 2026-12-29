@@ -8,12 +8,14 @@ use super::settings::{Tab, page_heading};
 use crate::app::AppState;
 use crate::db::sharing::PairedPc;
 use crate::model::GameId;
-use crate::sharing_app::copies::{Found, Plan, Shelf, Stands, end_line, fit_to_show};
+use crate::sharing_app::copies::{Done, Found, Plan, Shelf, Stands, Start, end_line, fit_to_show};
 use crate::sharing_app::games_page::{
-    COPY_NOTE, Can, FORGET, Help, OnPage, SAVES, STAYS, found_line, help, left_line, picked_line, room_line, steam_note,
+    COPY_NOTE, Can, FORGET, Help, OnPage, done_line, found_line, help, may_go_elsewhere, needs_line, notes,
+    picked_line, programs_line, room_line, stays_lines, steam_note,
 };
 use egui::{RichText, Ui};
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 /// So many rows are drawn at first, and more with each click.
 const ROWS: usize = 100;
@@ -30,7 +32,8 @@ pub(crate) struct GamesPage {
     rows: usize,
     /// Remove was clicked for this copy once: it asks.
     removing: Option<String>,
-    pick: Option<Pick>,
+    /// Another folder is picked: for PC games, or for ROMs.
+    pick: Option<(Pick, bool)>,
     asked: bool,
 }
 
@@ -55,7 +58,11 @@ enum Do {
     Get,
     Copy,
     NotNow,
-    Folder,
+    /// Another folder, for PC games or for ROMs.
+    Folder(bool),
+    Play(GameId),
+    /// This program starts the game that was copied.
+    StartsWith(GameId, PathBuf),
     Steam(GameId),
     SteamPage(u32, String),
     Pause(String, bool),
@@ -80,10 +87,12 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, p: &mut GamesPage, pal: &Pal)
     if !std::mem::replace(&mut p.asked, true) {
         st.look_at_games(p.pc);
     }
-    if let Some(dir) = p.pick.as_ref().and_then(Pick::poll) {
+    if let Some((dir, for_pc)) = p.pick.as_ref().and_then(|(pick, for_pc)| Some((pick.poll()?, *for_pc))) {
         p.pick = None;
-        if let Some(dir) = dir.first() {
-            st.copy_into(dir);
+        match dir.first() {
+            Some(dir) if for_pc => st.copy_pc_games_into(dir),
+            Some(dir) => st.copy_into(dir),
+            None => {}
         }
     }
     let mut go = None;
@@ -181,11 +190,21 @@ fn under_way(ui: &mut Ui, st: &AppState, p: &mut GamesPage, pc: &PairedPc, pal: 
                 if many && n == 0 && ui.button("OK to all").clicked() {
                     act = Some(Do::Seen(None));
                 }
+                if let Start::Here(id) = d.start
+                    && st.library.get(id).is_some()
+                    && ui.button("Play").clicked()
+                {
+                    act = Some(Do::Play(id));
+                }
                 let tip = format!("Get this game's saves from {} too", pc.name);
-                if !d.saves && ui.button("Get its saves").on_hover_text(tip).clicked() {
+                if !d.saves
+                    && !matches!(d.start, Start::Which(_))
+                    && ui.button("Get its saves").on_hover_text(tip).clicked()
+                {
                     act = Some(Do::Saves(d.game));
                 }
             });
+            act = which_starts(ui, d, pal).or(act.take());
             row_separator(ui, pal);
         }
         if let Some((line, warns)) = &saves {
@@ -208,6 +227,23 @@ fn under_way(ui: &mut Ui, st: &AppState, p: &mut GamesPage, pc: &PairedPc, pal: 
         }
     });
     ui.add_space(14.0);
+    act
+}
+
+/// The other PC didn't say what starts this one, or that is no program here.
+fn which_starts(ui: &mut Ui, d: &Done, pal: &Pal) -> Option<Do> {
+    let Start::Which(programs) = &d.start else { return None };
+    let mut act = None;
+    under(ui, |ui| {
+        say(ui, &done_line(d), tone(ChipTone::Warn, pal));
+        ui.horizontal_wrapped(|ui| {
+            for p in programs {
+                if ui.button(d.within(p)).clicked() {
+                    act = Some(Do::StartsWith(d.game, p.clone()));
+                }
+            }
+        });
+    });
     act
 }
 
@@ -245,13 +281,16 @@ fn before(ui: &mut Ui, st: &AppState, p: &GamesPage, pc: &PairedPc, pal: &Pal, g
                     match found {
                         Ok(f) => {
                             say(ui, &found_line(f, &st.paths.home), pal.dim);
-                            if let Some(left) = left_line(f, &pc.name) {
-                                say(ui, &left, warn);
+                            if let Some(programs) = programs_line(f, &pc.name) {
+                                say(ui, &programs, pal.text);
                             }
-                            if let Some(needs) = &f.needs {
+                            for (line, warns) in stays_lines(f, &pc.name) {
+                                say(ui, &line, if warns { warn } else { pal.dim });
+                            }
+                            if let Some(needs) = needs_line(f) {
                                 ui.horizontal_wrapped(|ui| {
-                                    say(ui, &format!("{needs}. It can be copied, but not played yet."), warn);
-                                    if ui.link(RichText::new("Set it up").size(12.5)).clicked() {
+                                    say(ui, &needs, warn);
+                                    if !f.pc && ui.link(RichText::new("Set it up").size(12.5)).clicked() {
                                         *go = Some(Tab::Emulation);
                                     }
                                 });
@@ -265,8 +304,9 @@ fn before(ui: &mut Ui, st: &AppState, p: &GamesPage, pc: &PairedPc, pal: &Pal, g
         }
     });
     ui.add_space(8.0);
-    say(ui, SAVES, pal.dim);
-    say(ui, STAYS, pal.dim);
+    if found().next().is_some() {
+        notes(look).into_iter().for_each(|n| say(ui, n, pal.dim));
+    }
     let (line, full) = room_line(found());
     let any = found().next().is_some();
     if any {
@@ -277,8 +317,14 @@ fn before(ui: &mut Ui, st: &AppState, p: &GamesPage, pc: &PairedPc, pal: &Pal, g
         if ui.add_enabled(any && !full && !st.sharing.copies.beginning(), egui::Button::new("Copy")).clicked() {
             act = Some(Do::Copy);
         }
-        if ui.add_enabled(any && p.pick.is_none(), egui::Button::new("Another folder…")).clicked() {
-            act = Some(Do::Folder);
+        let (roms, pc_games) = may_go_elsewhere(look);
+        for (there, for_pc, both) in
+            [(roms, false, "Another folder for ROMs…"), (pc_games, true, "Another folder for PC games…")]
+        {
+            let label = if roms && pc_games { both } else { "Another folder…" };
+            if there && ui.add_enabled(p.pick.is_none(), egui::Button::new(label)).clicked() {
+                act = Some(Do::Folder(for_pc));
+            }
         }
         if ui.button("Cancel").clicked() {
             act = Some(Do::NotNow);
@@ -338,6 +384,9 @@ fn list(ui: &mut Ui, st: &mut AppState, p: &mut GamesPage, pc: &PairedPc, pal: &
     if games.iter().any(|g| g.can == Can::Copy) {
         let picked = games.iter().filter(|g| p.ticked.contains(&g.game.told.id));
         say(ui, &picked_line(picked.map(|g| g.game.size)), pal.dim);
+    }
+    if let Some(line) = st.pc_games_off_line(pc) {
+        say(ui, &line, pal.dim);
     }
     ui.add_space(6.0);
     let search = p.search.trim().to_lowercase();
@@ -427,9 +476,11 @@ fn do_it(ui: &Ui, st: &mut AppState, p: &mut GamesPage, act: Option<Do>) {
             }
         }
         Some(Do::NotNow) => st.sharing.copies.look = None,
-        Some(Do::Folder) => {
-            p.pick = Some(Pick::start(ui.ctx(), PickKind::Folder, "Folder for these games", None));
+        Some(Do::Folder(for_pc)) => {
+            p.pick = Some((Pick::start(ui.ctx(), PickKind::Folder, "Folder for these games", None), for_pc));
         }
+        Some(Do::Play(id)) => st.launch(id),
+        Some(Do::StartsWith(game, program)) => st.copied_starts_with(p.pc, game, &program),
         Some(Do::Steam(id)) => st.install_game(id),
         Some(Do::SteamPage(app, name)) => st.open_in_steam(app, &name),
         Some(Do::Pause(id, paused)) => st.pause_copy(&id, paused),

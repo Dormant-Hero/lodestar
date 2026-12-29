@@ -3,11 +3,12 @@
 
 use super::*;
 use crate::db::sharing::PairedPc;
-use crate::sharing_app::copies::{Row, Stands, end_line};
+use crate::sharing_app::copies::{Row, Stands, Start, end_line};
 use crate::sharing_app::games_page::{
-    COPY_NOTE, Can, FORGET, GIVES, Help, OnPage, SAVES, STAYS, found_line, gives_note, help, left_line, names_line,
-    room_line, steam_note, unread_line, wants_folder,
+    COPY_NOTE, Can, FORGET, GIVES, GIVES_PC, GIVES_PC_NOTE, Help, OnPage, done_line, found_line, gives_note, help,
+    names_line, needs_line, notes, programs_line, room_line, stays_lines, steam_note, unread_line, wants_folder,
 };
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 /// The list may be long: it is worked out again this often.
@@ -23,6 +24,8 @@ pub enum GamesAct {
     Look(i64),
     /// This PC may copy games from here, or not.
     Gives(i64, bool),
+    /// … PC games too.
+    GivesPc(i64, bool),
     /// Say what would come of this game.
     Pick(i64, GameId),
     Copy,
@@ -36,6 +39,8 @@ pub enum GamesAct {
     Forget(String),
     /// It is here: its saves too, or not.
     Saves(i64, GameId),
+    /// This program starts the game that was copied.
+    StartsWith(i64, GameId, PathBuf),
     /// What is done was seen, of this PC.
     Seen(i64),
     FailedSeen(i64),
@@ -57,6 +62,8 @@ impl ControllerUi {
             }
             GamesAct::Look(pc) => st.look_at_games(pc),
             GamesAct::Gives(pc, on) => st.give_games_to(pc, on),
+            GamesAct::GivesPc(pc, on) => st.give_pc_games_to(pc, on),
+            GamesAct::StartsWith(pc, game, program) => st.copied_starts_with(pc, game, &program),
             GamesAct::Pick(pc, game) => {
                 let games = st.games_on(pc).unwrap_or_default();
                 let Some(g) = games.iter().find(|g| g.game.told.id == game) else { return };
@@ -110,7 +117,7 @@ impl ControllerUi {
         let Some(pc) = st.sharing.pcs.first().map(|p| p.id).filter(|pc| st.connected_to(*pc)) else { return };
         self.debug_launch = None;
         if copies {
-            crate::sharing_app::copies::pretend(&mut st.sharing.copies, pc);
+            crate::sharing_app::copies::pretend(st, pc);
         }
         self.games_act(st, GamesAct::Page(pc), now);
     }
@@ -153,6 +160,11 @@ pub(super) fn of_pc(st: &AppState, pc: &PairedPc, v: &mut Vec<Item>) {
     v.push(Item::action(games, act(GamesAct::Page(pc.id))).with_help(COPY_NOTE));
     let switch = act(GamesAct::Gives(pc.id, !pc.gives));
     v.push(Item::value(GIVES, settings::on(pc.gives), switch).with_help(gives_note(&pc.name)));
+    if pc.gives {
+        let switch = act(GamesAct::GivesPc(pc.id, !pc.gives_pc));
+        let note = format!("{}. {}", crate::saves::EXPERIMENTAL, GIVES_PC_NOTE);
+        v.push(Item::value(GIVES_PC, settings::on(pc.gives_pc), switch).with_help(note));
+    }
     if let Some(last) = st.sharing.given.lock().get(&pc.id).filter(|_| pc.gives) {
         v.push(Item::info("Last asked for", format!("{} ({} files)", last.name, last.files.len())));
     }
@@ -205,8 +217,18 @@ fn page_items(st: &mut AppState, pc: &PairedPc) -> Vec<Item> {
         });
     }
     for d in c.done.iter().filter(|d| d.pc == pc.id) {
-        v.push(Item::info(format!("{} is copied", d.name), "It appears in your library."));
-        if !d.saves {
+        v.push(Item::info(format!("{} is copied", d.name), done_line(d)));
+        match &d.start {
+            Start::Here(id) if st.library.get(*id).is_some() => {
+                v.push(Item::action(format!("Play {}", d.name), Act::Play(*id)));
+            }
+            Start::Which(programs) => v.extend(programs.iter().map(|p| {
+                let its = act(GamesAct::StartsWith(pc.id, d.game, p.clone()));
+                Item::action(d.within(p), its).with_help(format!("This starts {}", d.name))
+            })),
+            _ => {}
+        }
+        if !d.saves && !matches!(d.start, Start::Which(_)) {
             v.push(Item::action(format!("Get the saves of {}", d.name), act(GamesAct::Saves(pc.id, d.game))));
         }
     }
@@ -230,6 +252,7 @@ fn page_items(st: &mut AppState, pc: &PairedPc) -> Vec<Item> {
         v.push(Item::info("One moment", format!("Asking {} which games it has…", pc.name)));
         return v;
     };
+    v.extend(st.pc_games_off_line(pc).map(|l| Item::info(GIVES_PC, l)));
     let wanted = || games.iter().filter(|g| !matches!(g.can, Can::Here | Can::Coming(_)));
     v.extend(wanted().take(GAMES).map(|g| game_item(pc, g)));
     let more = wanted().count().saturating_sub(GAMES);
@@ -278,8 +301,8 @@ fn look_items(st: &AppState) -> Vec<Item> {
         v.push(Item::info("Files", names_line(f)));
     }
     if found().next().is_some() {
-        v.push(Item::info("Saves", SAVES));
-        v.push(Item::info("Never copied", STAYS));
+        let titles = ["Saves", "Never copied", "Logins"];
+        v.extend(titles.into_iter().zip(notes(look)).map(|(title, note)| Item::info(title, note)));
     }
     for f in found() {
         v.push(Item::info("Copy", found_line(f, &st.paths.home)));
@@ -291,11 +314,14 @@ fn look_items(st: &AppState) -> Vec<Item> {
     for plan in &look.plans {
         match &plan.found {
             Ok(f) => {
-                let needs = f.needs.as_ref();
-                v.extend(needs.map(|n| Item::info(n, "It can be copied, but not played yet.")));
-                v.extend(left_line(f, pc).map(|l| Item::info("Stays there", l)));
+                v.extend(needs_line(f).map(|n| Item::info("Not ready", n)));
+                v.extend(stays_lines(f, pc).into_iter().map(|(l, _)| Item::info("Good to know", l)));
+                v.extend(programs_line(f, pc).map(|l| Item::info("Programs", l)));
             }
-            Err(end) => v.push(Item::info("Not copied", end_line(end, pc))),
+            Err(end) => {
+                v.push(Item::info("Not copied", end_line(end, pc)));
+                v.extend(wants_folder(end).then(another_folder));
+            }
         }
     }
     v.extend(full.then(another_folder));
@@ -350,14 +376,67 @@ mod tests {
         assert!(find(&ui, &format!("Get the saves of {QUEST}")).is_some());
     }
 
+    /// … a PC game too, once its switch is on: with Play when it is here, and nothing started before.
+    #[test]
+    fn a_pc_game_is_copied_with_the_pad() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut t = Two::new(GAMES, GAMES);
+        let (desk, lap) = (pc(&t.lap), pc(&t.desk));
+        let program = t.desk.paths.home.join("Games/Harbour/harbour");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let launch = crate::model::LaunchSpec::Command {
+            program: program.to_string_lossy().into_owned(),
+            args: vec![],
+            cwd: None,
+            env: vec![],
+        };
+        let new = crate::edit_app::NewGame { name: "Paper Harbour".into(), launch: Some(launch), ..Default::default() };
+        t.desk.add_game(new).unwrap();
+        let mut ui = ControllerUi::new();
+        let switches = |st: &AppState| {
+            let mut v = vec![];
+            of_pc(st, &pc(st), &mut v);
+            v.iter().filter(|i| i.label == GIVES_PC).count()
+        };
+        assert_eq!(switches(&t.desk), 0, "nothing without the first");
+        ui.menu_act(&mut t.desk, act(GamesAct::Gives(lap.id, true)), 0.0);
+        assert_eq!(switches(&t.desk), 1);
+        ui.menu_act(&mut t.desk, act(GamesAct::GivesPc(lap.id, true)), 0.0);
+        assert!(pc(&t.desk).gives_pc);
+        ui.menu_act(&mut t.lap, act(GamesAct::Page(desk.id)), 0.0);
+        let fresh = |ui: &mut ControllerUi, st: &mut AppState| {
+            ui.games_at = None;
+            ui.refresh_shared_games(st);
+        };
+        assert!(t.until(|t| t.lap.sharing.copies.has_games(desk.id)));
+        fresh(&mut ui, &mut t.lap);
+        let pick = find(&ui, "Paper Harbour").unwrap();
+        ui.menu_act(&mut t.lap, pick, 0.0);
+        assert!(t.until(|t| !t.lap.sharing.copies.look.as_ref().unwrap().looking()));
+        fresh(&mut ui, &mut t.lap);
+        let says = |ui: &ControllerUi, label: &str| ui.menus.last().unwrap().items.iter().any(|i| i.label == label);
+        assert!(says(&ui, "Programs") && says(&ui, "Logins"));
+        let copy = find(&ui, "Copy it").unwrap();
+        ui.menu_act(&mut t.lap, copy, 0.0);
+        assert!(t.until(|t| t.lap.sharing.copies.done.len() == 1));
+        fresh(&mut ui, &mut t.lap);
+        assert!(matches!(find(&ui, "Play Paper Harbour"), Some(Act::Play(_))));
+        assert!(t.lap.launcher.active_games().is_empty());
+    }
+
     /// Beside each name in a word or two, and in full below.
     #[test]
     fn copies_under_way_say_how_they_stand() {
         let mut t = Two::new(GAMES, GAMES);
         let desk = pc(&t.lap);
-        crate::sharing_app::copies::pretend(&mut t.lap.sharing.copies, desk.id);
+        crate::sharing_app::copies::pretend(&mut t.lap, desk.id);
         let items = page_items(&mut t.lap, &desk);
         let of = |name: &str| items.iter().find(|i| i.label == name).unwrap();
+        // Its programs are asked for, and its saves only then.
+        assert!(of("tools/editor").help.as_ref().is_some_and(|h| h == "This starts Paper Maze"));
+        assert!(items.iter().any(|i| i.label == "Play Lantern Hill"));
         for (name, short, full) in [
             ("Long Road", "43 %", "Copying, 43 % of 650 MB"),
             ("Made-up Quest", "Waits", "Waits for its turn"),

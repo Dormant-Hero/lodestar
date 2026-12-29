@@ -1,15 +1,17 @@
 //! "Games on <PC>": what can be done with each game of a paired PC, in the words both modes show.
 
-use super::copies::{Found, Row, Shelf};
+use super::copies::{Done, Found, Look, Row, Shelf, Start, end_line};
 use crate::app::AppState;
 use crate::db::sharing::PairedPc;
 use crate::emulation::{console_label, detect, platforms, registry};
 use crate::model::{GameId, Source};
 use crate::saves::received::No;
 use crate::saves::size_label;
+use crate::sharing::copy::give::Why;
+use crate::sharing::copy::list::What;
 use crate::sharing::copy::run::End;
 use crate::sharing::copy::take::{MARGIN, Stop};
-use crate::sharing::games::{Match, Shown};
+use crate::sharing::games::{Match, PcSays, Shown};
 use crate::sharing::service::Not;
 use std::collections::HashMap;
 
@@ -17,13 +19,21 @@ use std::collections::HashMap;
 pub const COPY_NOTE: &str = "Copying games is new and needs testing. Nothing that is on this PC already is replaced.";
 /// What the switch for it is called, on the PC that has the games.
 pub const GIVES: &str = "Let it copy games";
+/// … for PC games, under it: a permission of its own.
+pub const GIVES_PC: &str = "Also PC games";
 /// What "Forget it" does with a copy whose folder can't be reached.
 pub const FORGET: &str = "Lodestar stops asking for it. What was copied stays on that drive.";
 /// What always stays behind.
 pub const STAYS: &str = "BIOS files, keys and store logins never leave a PC.";
 /// About the saves of a game that is copied.
-pub const SAVES: &str = "Saves aren't part of the copy. Once a game is here you can get them too, but not for every \
+const SAVES: &str = "Saves aren't part of the copy. Once a game is here you can get them too, but not for every \
                          emulator yet. If a game keeps its save inside its own file, that comes along.";
+
+/// … of a PC game.
+const PC_SAVES: &str = "Saves aren't part of the copy. Once the game is here you can get them too.";
+/// How far Lodestar can tell that there is no login among the files of a PC game.
+const LOGINS: &str =
+    "Lodestar looks for logins in names and settings files. It can't see one that a game hides elsewhere.";
 
 /// How much the picked games are together. None: that PC doesn't know a game's size.
 pub fn picked_line(sizes: impl Iterator<Item = Option<u64>>) -> String {
@@ -43,7 +53,7 @@ pub fn unread_line(n: usize) -> Option<String> {
     (n > 0).then(|| {
         format!(
             "Lodestar can't read its notes on {games} it was copying: they are damaged, or from a newer Lodestar. What \
-             was copied is in hidden folders called .lodestar-copy-… in your ROM folders."
+             was copied is in hidden folders called .lodestar-copy-… where your games are."
         )
     })
 }
@@ -51,6 +61,9 @@ pub fn unread_line(n: usize) -> Option<String> {
 pub fn gives_note(pc: &str) -> String {
     format!("{pc} may copy emulated games from here, never BIOS files, keys or logins. Needs testing.")
 }
+
+/// … and what that lets another PC do. (Short: a row has one line for it.)
+pub const GIVES_PC_NOTE: &str = "Linux games in a folder of their own. Not tried between two real PCs yet.";
 
 /// How Steam's own way works. (Lodestar can't see whether Steam did it that way.)
 pub fn steam_note(pc: &str) -> String {
@@ -104,10 +117,12 @@ impl AppState {
         if let Some(l) = c.listings.get(&pc).filter(|l| l.of == of) {
             return Some(l.rows.clone());
         }
-        let here = self.games_here_of(there);
+        let (here, paired) = (self.games_here_of(there), self.paired_here(pc));
         let steam = |g: &crate::model::Game| Some((g.steam_appid()?, (g.id, g.installed)));
         let steam = self.library.games.iter().filter(|g| g.source == Source::Steam).filter_map(steam).collect();
-        let row = |g: &Shown| self.on_page(pc, g, here.get(&g.told.id), &steam);
+        let name = self.pc_named(pc);
+        let known = |g: &Shown| paired.contains_key(&g.told.id) || self.sharing.copies.is_adding(pc, g.told.id);
+        let row = |g: &Shown| self.on_page((pc, &name), g, here.get(&g.told.id), known(g), &steam);
         let mut rows: Vec<OnPage> = there.iter().map(row).collect();
         rows.sort_by_cached_key(|r| r.game.told.name.to_lowercase());
         let rows = std::sync::Arc::new(rows);
@@ -115,7 +130,15 @@ impl AppState {
         Some(rows)
     }
 
-    fn on_page(&self, pc: i64, g: &Shown, here: Option<&Match>, steam: &SteamHere) -> OnPage {
+    /// `known`: it is here, though the two may have another name or launcher.
+    fn on_page(
+        &self,
+        (pc, pc_name): (i64, &str),
+        g: &Shown,
+        here: Option<&Match>,
+        known: bool,
+        steam: &SteamHere,
+    ) -> OnPage {
         let t = &g.told;
         let source = Source::ALL.iter().copied().find(|s| s.key() == t.source);
         let console = t.rom.as_ref().map(|r| match platforms::by_id(&r.console) {
@@ -131,10 +154,11 @@ impl AppState {
         let can = match (coming, here) {
             (Some(r), _) => Can::Coming(r.id.clone()),
             (None, Some(Match::Same(_) | Match::OtherVersion(_))) => Can::Here,
+            _ if known => Can::Here,
             // (The library doesn't have it yet.)
             _ if self.sharing.copies.done.iter().any(|d| (d.pc, d.game) == (pc, t.id)) => Can::Here,
             _ if t.rom.is_some() => Can::Copy,
-            _ => other_way(g, source, steam),
+            _ => pc_game(g, pc_name).unwrap_or_else(|| other_way(g, source, steam)),
         };
         if let (Can::Copy, Some(Match::Ask(maybe))) = (&can, here)
             && let Some(m) = maybe.first().and_then(|id| self.library.get(*id))
@@ -142,6 +166,16 @@ impl AppState {
             line += &format!(" · Maybe the same as {} here", m.display_name());
         }
         OnPage { game: g.clone(), can, line }
+    }
+
+    /// Above the list, when the other PC gives no PC games though it has some.
+    pub(crate) fn pc_games_off_line(&self, pc: &PairedPc) -> Option<String> {
+        let Some(Shelf::Here(there)) = self.sharing.copies.shelves.get(&pc.id) else { return None };
+        let off = |g: &Shown| g.pc == Some(PcSays::Not(No::Off)) && !is_windows(g);
+        there.iter().any(off).then(|| {
+            let name = &pc.name;
+            format!("To copy Linux games too, turn on \"{GIVES_PC}\" on {name}: Settings, Share between PCs.")
+        })
     }
 
     /// Why the PC's games aren't shown.
@@ -164,6 +198,20 @@ impl AppState {
 /// The Steam games in this library, by their number at Steam, and whether each is installed.
 type SteamHere = HashMap<u32, (GameId, bool)>;
 
+fn is_windows(g: &Shown) -> bool {
+    g.told.version.as_deref() == Some("windows")
+}
+
+/// A PC game: whether it is copied, by what the PC `pc` says. None: it is none of those, or that Lodestar is older.
+fn pc_game(g: &Shown, pc: &str) -> Option<Can> {
+    Some(match g.pc? {
+        _ if is_windows(g) => Can::Not("Copying Windows games comes later.".into()),
+        PcSays::Ask => Can::Copy,
+        PcSays::Not(No::Off) => Can::Not(format!("{pc} doesn't let this PC copy PC games.")),
+        PcSays::Not(no) => Can::Not(end_line(&End::There(Not::No(no)), pc)),
+    })
+}
+
 /// A game that isn't copied: how else it gets here.
 fn other_way(g: &Shown, source: Option<Source>, steam: &SteamHere) -> Can {
     let Some(source) = source else { return Can::Not("Update Lodestar on this PC to see more.".into()) };
@@ -181,8 +229,10 @@ fn other_way(g: &Shown, source: Option<Source>, steam: &SteamHere) -> Can {
         Source::Epic | Source::Gog | Source::Amazon | Source::Heroic => {
             "Install it from its store here. Copying it comes later.".into()
         }
-        Source::Desktop | Source::Manual | Source::Steam | Source::Lutris | Source::Bottles | Source::Faugus => {
-            "Copying these comes later.".into()
+        // (These say whether they can be copied, but not in an older Lodestar.)
+        Source::Lutris | Source::Bottles | Source::Faugus => "Update Lodestar there to copy it.".into(),
+        Source::Desktop | Source::Manual | Source::Steam => {
+            "It can't be copied. Install it here the same way as there.".into()
         }
         other => format!("Install it here with {}.", other.display()),
     })
@@ -201,8 +251,8 @@ pub(super) fn needs(console: &platforms::Platform) -> Option<String> {
     bios.then(|| format!("Needs a BIOS file for {name}"))
 }
 
-/// The files that stay on the other PC, and what that means. None: all of it comes.
-pub fn left_line(found: &Found, pc: &str) -> Option<String> {
+/// The files of an emulated game that stay on the other PC, and what that means. None: all of it comes.
+fn left_line(found: &Found, pc: &str) -> Option<String> {
     let (licensed, others): (Vec<String>, Vec<String>) =
         found.listed.left.iter().cloned().partition(|n| crate::sharing::copy::edat::is_one(n));
     let part = |names: Vec<String>, why: &str| {
@@ -214,14 +264,120 @@ pub fn left_line(found: &Found, pc: &str) -> Option<String> {
     (!said.is_empty()).then(|| format!("{} The game may not start without it.", said.join(" ")))
 }
 
+/// Whether what is said before a game is copied is a warning.
+pub type Said = (String, bool);
+
+/// What doesn't come along with a game, and what else the player should know of it. Nothing: all of it comes.
+pub fn stays_lines(found: &Found, pc: &str) -> Vec<Said> {
+    if !found.pc {
+        return left_line(found, pc).map(|l| (l, true)).into_iter().collect();
+    }
+    let l = &found.listed;
+    let within = |p: &str| super::copies::fit_to_show(p.split_once('/').map_or(p, |(_, rest)| rest));
+    let of = |why: Why| l.kept.iter().filter(|k| k.why == why).map(|k| within(&k.path)).collect::<Vec<_>>();
+    let mut said = vec![];
+    for (why, text) in [
+        (Why::Login, "it may hold a login"),
+        (Why::Private, "it is a console's key, licence or BIOS file"),
+        (Why::Mod, "it belongs to a mod that Lodestar added there"),
+        (Why::Elsewhere, "it leads out of the game's folder"),
+        (Why::Unread, "it can't be read there"),
+        (Why::Other, "its name or kind can't be copied"),
+    ] {
+        let names = of(why);
+        if !names.is_empty() {
+            said.push((format!("Stays on {pc}, as {text}: {}.", super::saves::some_names(&names)), true));
+        }
+    }
+    if let Some(last) = said.last_mut() {
+        last.0 += " The game may not start without it.";
+    }
+    let saves = of(Why::Save);
+    if !saves.is_empty() {
+        said.push((format!("Its saves stay on {pc}: {}.", super::saves::some_names(&saves)), false));
+    }
+    if !l.maybe_saves.is_empty() {
+        let names: Vec<String> = l.maybe_saves.iter().map(|p| within(p)).collect();
+        said.push((format!("Comes along, but may be a save: {}.", super::saves::some_names(&names)), false));
+    }
+    if l.unnamed > 0 {
+        let more = if l.unnamed == 1 { "1 more file".into() } else { format!("{} more files", l.unnamed) };
+        said.push((format!("{more} may stay there or be saves: too many to name here."), true));
+    }
+    if l.options {
+        let how = "They don't come along, as a password may be among them. If it needs them, set them here too.";
+        said.push((format!("It is started with options on {pc}. {how}"), false));
+    }
+    said
+}
+
+/// The programs that come with a PC game. None: it is an emulated one.
+pub fn programs_line(found: &Found, pc: &str) -> Option<String> {
+    let main = &found.listed.main;
+    let all = found.listed.entries.iter().filter(|e| matches!(e.what, What::File { program: true, .. }));
+    let mut all: Vec<&str> = all.map(|e| e.path.as_str()).collect();
+    // (The one that starts the game goes first.)
+    all.sort_by_key(|p| p != main);
+    let names: Vec<String> =
+        all.iter().map(|p| super::copies::fit_to_show(p.rsplit('/').next().unwrap_or(p))).collect();
+    let names = super::saves::some_names(&names);
+    match all.len() {
+        _ if !found.pc => None,
+        0 => None,
+        1 => Some(format!(
+            "Has a program from {pc}: {names}. It can do anything you can. It doesn't start until you press Play."
+        )),
+        n => Some(format!(
+            "Has {n} programs from {pc}: {names}. They can do anything you can. Nothing starts until you press Play."
+        )),
+    }
+}
+
+/// What is missing here to play it, and what that means.
+pub fn needs_line(found: &Found) -> Option<String> {
+    let then = if found.pc { "but it probably won't start here" } else { "but not played yet" };
+    found.needs.as_ref().map(|n| format!("{n}. It can be copied, {then}."))
+}
+
+/// What there is to say of all that is looked at together.
+pub fn notes(look: &Look) -> Vec<&'static str> {
+    let any = |pc: bool| look.plans.iter().any(|p| p.found.as_ref().is_ok_and(|f| f.pc == pc));
+    let mut all = vec![if any(false) { SAVES } else { PC_SAVES }, STAYS];
+    all.extend(any(true).then_some(LOGINS));
+    all
+}
+
+/// Which kinds among the games that are looked at could go into another folder: emulated ones, and PC games.
+pub fn may_go_elsewhere(look: &Look) -> (bool, bool) {
+    let of = |pc: bool| {
+        let its = look.plans.iter().filter(|p| p.game.told.rom.is_none() == pc);
+        its.into_iter().any(|p| p.found.as_ref().err().is_none_or(wants_folder))
+    };
+    (of(false), of(true))
+}
+
+/// Of a game that was copied: what comes next. (Its programs, when the player has to say which one starts it.)
+pub fn done_line(d: &Done) -> String {
+    match &d.start {
+        Start::Rom => "It appears in your library.".into(),
+        Start::Here(_) => "It is in your library.".into(),
+        Start::Which(v) if v.is_empty() => {
+            format!("Lodestar can't tell what starts it. Add it with Add Game: it is in {}.", d.dir().display())
+        }
+        Start::Which(_) => "Which of its programs starts the game?".into(),
+    }
+}
+
 /// What there is of a game: "3 files, 650 MB, into ~/ROMs/psx".
 pub fn found_line(found: &Found, home: &std::path::Path) -> String {
     let n = found.files().count();
     let files = if n == 1 { "1 file".into() } else { format!("{n} files") };
-    let into = match found.into.strip_prefix(home) {
+    let its = if found.pc { super::copies::own_folder(&found.into, &found.listed.main) } else { found.into.clone() };
+    let into = match its.strip_prefix(home) {
         Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => found.into.display().to_string(),
+        Err(_) => its.display().to_string(),
     };
+    let into = super::copies::fit_to_show(&into);
     format!("{files}, {}, into {into}", size_label(found.size()))
 }
 
@@ -266,8 +422,11 @@ pub enum Help {
 
 /// Whether another folder would help.
 pub fn wants_folder(end: &End) -> bool {
-    use Stop::{Alike, LargeFile, LongName, Room, Special};
-    matches!(end, End::Here(Room(..) | Alike(..) | Special(_) | LongName(_) | LargeFile(_)))
+    use Stop::{Alike, LargeFile, LongName, NoLinks, NoPrograms, Room, Special, Taken};
+    matches!(
+        end,
+        End::Here(Room(..) | Alike(..) | Special(_) | LongName(_) | LargeFile(_) | NoLinks | NoPrograms | Taken(_))
+    )
 }
 
 pub fn help(r: &Row) -> Option<Help> {

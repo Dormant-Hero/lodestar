@@ -163,6 +163,20 @@ pub struct Done {
     pub start: Start,
 }
 
+impl Done {
+    /// The folder of a PC game.
+    pub fn dir(&self) -> PathBuf {
+        let main = self.main.strip_prefix(&self.into).unwrap_or(&self.main);
+        self.into.join(main.iter().next().unwrap_or_default())
+    }
+
+    /// One of its programs, as it is called in there.
+    pub fn within(&self, program: &Path) -> String {
+        let dir = self.dir();
+        fit_to_show(&program.strip_prefix(&dir).unwrap_or(program).to_string_lossy())
+    }
+}
+
 /// How a game that was copied is started.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Start {
@@ -294,6 +308,11 @@ impl Copies {
         matches!(self.shelves.get(&pc), Some(Shelf::Here(_)))
     }
 
+    /// It is here, and gets into the library.
+    pub(super) fn is_adding(&self, pc: i64, game: GameId) -> bool {
+        self.adding.iter().any(|a| (a.about.pc, a.about.game) == (pc, game))
+    }
+
     pub fn beginning(&self) -> bool {
         self.beginning.is_some()
     }
@@ -301,7 +320,9 @@ impl Copies {
 
 /// Screenshot runs (`LODESTAR_DESKTOP_OPEN=settings-games-on:copies`): made-up copies from the PC `pc`, one of each kind.
 /// None of them is on the drive. (Once that PC's games are known, a copy belongs to the game of that name.)
-pub(crate) fn pretend(c: &mut Copies, pc: i64) {
+pub(crate) fn pretend(st: &mut AppState, pc: i64) {
+    let here = st.library.games.first().map_or(0, |g| g.id);
+    let c = &mut st.sharing.copies;
     let there = match c.shelves.get(&pc) {
         Some(Shelf::Here(games)) => games.clone(),
         _ => vec![],
@@ -326,10 +347,28 @@ pub(crate) fn pretend(c: &mut Copies, pc: i64) {
     let control = Control::default();
     control.at((280 << 20, 650 << 20));
     c.now = Some(Running { id: c.rows[0].id.clone(), control, ended });
-    let main = PathBuf::from("/home/you/ROMs/gba/Little Island (Europe).gba");
-    let (into, copy) = (PathBuf::from("/home/you/ROMs/gba"), "made-up-9".to_string());
-    c.done =
-        vec![Done { pc, game: -9, name: "Little Island".into(), main, into, copy, saves: false, start: Start::Rom }];
+    let done = |n: GameId, name: &str, into: &str, main: &str, start: Start| Done {
+        pc,
+        game: -n,
+        name: name.into(),
+        main: Path::new(into).join(main),
+        into: into.into(),
+        copy: format!("made-up-{n}"),
+        saves: false,
+        start,
+    };
+    let dir = "/home/you/Games/Paper Maze";
+    c.done = vec![
+        done(9, "Little Island", "/home/you/ROMs/gba", "Little Island (Europe).gba", Start::Rom),
+        done(10, "Lantern Hill", "/home/you/Games", "Lantern Hill/bin/lantern-hill", Start::Here(here)),
+        done(
+            11,
+            "Paper Maze",
+            "/home/you/Games",
+            "Paper Maze/maze.desktop",
+            Start::Which(["maze", "tools/editor"].map(|p| Path::new(dir).join(p)).to_vec()),
+        ),
+    ];
 }
 
 /// Something that takes a while, on a thread of its own; `wake` when it is done.
@@ -379,7 +418,7 @@ impl AppState {
     }
 
     /// Which games of the PC `pc` are known to be which here: the player said so, or copied them from there.
-    fn paired_here(&self, pc: i64) -> HashMap<GameId, GameId> {
+    pub(super) fn paired_here(&self, pc: i64) -> HashMap<GameId, GameId> {
         let known = self.db.shared_games(pc).unwrap_or_default();
         if known.is_empty() {
             return HashMap::new();
@@ -1057,7 +1096,9 @@ fn the_end_line(end: &End, pc: &str) -> String {
             Not::Connected => format!("{pc} isn't connected."),
             Not::Older => format!("{pc} has another version of Lodestar. Update Lodestar on both PCs."),
             Not::No(No::Off) => {
-                format!("{pc} doesn't give its games to this PC. Turn that on there: Settings, Share between PCs.")
+                format!(
+                    "{pc} doesn't give this PC such games. Turn that on there: Settings, Share between PCs, under this PC."
+                )
             }
             Not::No(No::NotThere) => format!("The game isn't on {pc} any more."),
             Not::No(No::Installed) => {
@@ -1115,5 +1156,6 @@ fn stop_line(stop: &Stop) -> String {
 }
 
 mod pc;
+pub use pc::own_folder;
 #[cfg(test)]
 mod tests;

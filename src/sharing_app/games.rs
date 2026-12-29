@@ -41,7 +41,6 @@ impl AppState {
     }
 
     /// … PC games too, or not any more.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the page for it comes with the first games it is for"))]
     pub(crate) fn give_pc_games_to(&mut self, pc: i64, on: bool) {
         if let Err(e) = self.db.give_pc_games_to(pc, on) {
             self.notify_error(format!("Couldn't keep that: {e:#}"));

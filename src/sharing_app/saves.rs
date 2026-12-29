@@ -776,7 +776,7 @@ impl AppState {
         self.report(pc, game, went);
     }
 
-    pub(super) fn pick_game(&self, pc: i64, game: GameId, there: Option<(GameId, &str)>) {
+    pub(crate) fn pick_game(&self, pc: i64, game: GameId, there: Option<(GameId, &str)>) {
         if let Some(g) = self.save_ref(game)
             && let Err(e) = self.db.pick_game(pc, &g, there)
         {
