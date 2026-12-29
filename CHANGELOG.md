@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.29 — 29 December 2026
 
 ### Copying games between your PCs (experimental)
 - **Copy emulated games from one of your PCs to the other.** Settings → Share between PCs has "Games on" and your other PC's name.
@@ -30,7 +30,8 @@
 - When two copies of the same PS3, Wii, Wii U or Dreamcast game share a save, Lodestar tells you.
 - **"Add folder…" now works for games whose saves aren't named like the game file**, for example in Azahar, Eden, shadPS4,
   Vita3K, RPCS3 and Cemu. Before, Lodestar found nothing in such a folder. The folder you choose is backed up and restored
-  whole. If it may hold other games' saves too, Lodestar doesn't take it and says which folder to choose.
+  whole. If it may hold other games' saves too, Lodestar doesn't take it and says which folder to choose. This has only
+  been tried with made-up games so far, so it still needs testing.
 - When Lodestar can't tell where a game saves and you can add the saves yourself, it now says what to choose for that
   emulator, and whether with "Add folder…" or "Add file…".
 - After a restore that was cut off, for example by a power cut, Lodestar now also waits for an emulator that was started by
