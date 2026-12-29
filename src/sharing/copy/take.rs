@@ -28,6 +28,9 @@ use std::time::{Duration, SystemTime};
 
 /// How much is asked for at a time: saves for another game go in between.
 pub const BLOCK: u64 = if cfg!(test) { 16 } else { 8 << 20 };
+/// So many pieces are asked for at once, up to one block together: a game of many small files would wait for an answer
+/// to each otherwise.
+const AT_ONCE: usize = 64;
 /// A file from this size on is on the drive before the next one is begun.
 const LARGE: u64 = BLOCK / 2;
 /// Room left on the drive, and what putting a game in its place takes.
@@ -516,20 +519,40 @@ impl Copy {
 
     /// The next piece that is missing. None: all of it is there.
     pub fn next(&mut self) -> Option<Want> {
+        let (at, want) = self.missing(self.at);
+        self.at = at;
+        want
+    }
+
+    /// The first block that is missing from `at` on.
+    fn missing(&self, mut at: (usize, u64)) -> ((usize, u64), Option<Want>) {
         if self.phase != Phase::Getting {
-            return None;
+            return (at, None);
         }
-        while let Some(e) = self.list.entries().get(self.at.0) {
-            let from = self.at.1 * BLOCK;
+        while let Some(e) = self.list.entries().get(at.0) {
+            let from = at.1 * BLOCK;
             if from >= e.size() {
-                self.at = (self.at.0 + 1, 0);
-            } else if self.blocks.contains_key(&self.at) {
-                self.at.1 += 1;
+                at = (at.0 + 1, 0);
+            } else if self.blocks.contains_key(&at) {
+                at.1 += 1;
             } else {
-                return Some(Want { file: self.at.0, from, size: (e.size() - from).min(BLOCK) as usize });
+                return (at, Some(Want { file: at.0, from, size: (e.size() - from).min(BLOCK) as usize }));
             }
         }
-        None
+        (at, None)
+    }
+
+    /// The next pieces that are missing, to be asked for at once and [`Copy::put`] in this order.
+    pub fn wants(&self) -> Vec<Want> {
+        let (mut wants, mut room, mut from) = (vec![], BLOCK as usize, self.at);
+        while wants.len() < AT_ONCE
+            && let (at, Some(w)) = self.missing(from)
+            && let Some(less) = room.checked_sub(w.size)
+        {
+            wants.push(w);
+            (room, from) = (less, (at.0, at.1 + 1));
+        }
+        wants
     }
 
     /// `bytes` are what was asked for with `want`.

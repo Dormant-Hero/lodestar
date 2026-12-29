@@ -4,7 +4,6 @@ use super::super::super::copy::give::tests::{game, roms};
 use super::super::super::copy::journal::{About, Journal};
 use super::super::super::copy::run::{Control, End, There, run};
 use super::super::super::copy::take::{Copy, Stop};
-use super::super::saves::Not;
 use super::super::tests::{at, connected, home, id, start, until};
 use super::super::{PublicKey, Service, links};
 use super::*;
@@ -92,7 +91,13 @@ impl Two {
     }
 
     fn piece(&self, l: &str, file: usize, from: u64, size: usize) -> Result<Option<Vec<u8>>, Not> {
-        self.lap.asker(self.keys.1).piece(l.into(), file, from, size).recv().unwrap_or(Err(Not::Connected))
+        let mut said = self.pieces(l, &[(file, from, size)])?;
+        said.pop().unwrap()
+    }
+
+    fn pieces(&self, l: &str, wants: &[(usize, u64, usize)]) -> Result<Vec<Piece>, Not> {
+        let asker = self.lap.asker(self.keys.1);
+        asker.pieces(l.into(), wants.iter().copied().map(want).collect()).recv().unwrap_or(Err(Not::Connected))
     }
 
     fn data(&self) -> PathBuf {
@@ -112,6 +117,10 @@ impl Two {
         }
         assert!(Journal::all(&self.data()).is_empty());
     }
+}
+
+fn want((file, from, size): (usize, u64, usize)) -> Want {
+    Want { file, from, size }
 }
 
 impl Drop for Two {
@@ -258,10 +267,11 @@ fn other_questions_go_in_between() {
     let first = t.files(QUEST).unwrap().list;
     let l = || first.clone();
     let asker = t.lap.asker(t.keys.1);
-    let (a, games, b) = (asker.piece(l(), 0, 0, 5), asker.games(), asker.piece(l(), 0, 6, 3));
-    assert_eq!(a.recv().unwrap(), Ok(Some(b"quest".to_vec())));
+    let one = |at| asker.pieces(l(), vec![want(at)]);
+    let (a, games, b) = (one((0, 0, 5)), asker.games(), one((0, 6, 3)));
+    assert_eq!(a.recv().unwrap(), Ok(vec![Ok(Some(b"quest".to_vec()))]));
     assert_eq!(games.recv().unwrap(), Ok(vec![]));
-    assert_eq!(b.recv().unwrap(), Ok(Some(b"cue".to_vec())));
+    assert_eq!(b.recv().unwrap(), Ok(vec![Ok(Some(b"cue".to_vec()))]));
     // Another game's files, or this one's as they are by now: the first list still means what it said.
     std::fs::write(t.roms.path().join(FILES[2]), "more of it now, and at another time").unwrap();
     let second = t.files(QUEST).unwrap();
@@ -298,6 +308,19 @@ fn permission_is_looked_at_again_before_the_files_are_told() {
     let dir = t.roms.path();
     reply.send(Ok(Arc::new(Given::rom(&game(dir, FILES[0], FILES), dir, &[]).unwrap()))).unwrap();
     assert_eq!(said.recv().unwrap(), Err(Not::No(No::Off)));
+}
+
+/// All of them are answered, whatever becomes of one: the next question gets its own answer.
+#[test]
+fn several_pieces_come_in_one_go() {
+    let t = Two::new(FILES);
+    let l = t.files(QUEST).unwrap().list;
+    let quest = || Ok(Some(b"quest".to_vec()));
+    assert_eq!(t.pieces(&l, &[(0, 0, 5); 64]), Ok(vec![quest(); 64]));
+    std::fs::write(t.roms.path().join(FILES[1]), "another").unwrap();
+    assert_eq!(t.pieces(&l, &[(0, 0, 5), (1, 0, 3), (0, 0, 5)]), Ok(vec![quest(), Ok(None)]));
+    assert_eq!(t.pieces(&l, &[(0, 0, 5), (9, 0, 3), (1, 0, 3)]), Ok(vec![quest(), Err(Not::No(No::Failed))]));
+    assert_eq!(t.piece(&l, 0, 6, 3), Ok(Some(b"cue".to_vec())));
 }
 
 /// More than goes through the connection at once.
