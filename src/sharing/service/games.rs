@@ -57,7 +57,6 @@ fn to_show(mut s: Shown) -> Shown {
 
 impl Asker {
     /// The games installed there, if this PC may copy them.
-    #[allow(dead_code)] // (Until the page for it is there.)
     pub fn installed(&self) -> Answered<Vec<Shown>> {
         self.ask(|link| {
             whole(
@@ -72,7 +71,6 @@ impl Asker {
     }
 
     /// The files of `game` there, for the player to see.
-    #[allow(dead_code)] // (Until the page for it is there.)
     pub fn game_files(&self, game: GameId) -> Answered<Listed> {
         self.files(game, false)
     }

@@ -1,0 +1,918 @@
+//! Games this PC copies from a paired one ([`crate::sharing::copy`]): which it can have, which the player wants, and
+//! getting those one after another in the background.
+//!
+//! What was got lies on the drive with notes of its own, and [`crate::db::sharing`] knows the order and what is
+//! paused: so neither a lost connection nor Quit loses it. While a game runs on either PC, copying waits.
+//! Nothing is given up by itself: what stands in the way is said, and the player decides.
+
+use super::games_page::needs;
+use crate::app::AppState;
+use crate::config::RomFolder;
+use crate::emulation::platforms;
+use crate::model::{GameId, now_unix};
+use crate::romm::download::{Target, console_folder_name, covered, pick_target};
+use crate::saves::received::No;
+use crate::saves::restore::free_space;
+use crate::saves::size_label;
+use crate::saves::worker::give_way;
+use crate::scan::ScanContext;
+use crate::scan::emulation::roots::{Env, collect, configured};
+use crate::sharing::copy::journal::{About, Journal};
+use crate::sharing::copy::list::What;
+use crate::sharing::copy::run::{Control, End, There, run};
+use crate::sharing::copy::take::{self, Copy, Stop};
+use crate::sharing::games::{Match, Shown, matches, tell};
+use crate::sharing::pair::clean_text;
+use crate::sharing::service::{Asker, Listed, Not};
+use crossbeam_channel::{Receiver, TryRecvError, bounded};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// Until it is tried again: the connection ended (it is mostly back at once), or a game runs on the other PC.
+const AGAIN: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5_000 });
+const PLAYED: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 30_000 });
+/// A PC that wasn't there for so long (seconds): the page asks whether its half copies are still wanted.
+const LONG_AWAY: i64 = 30 * 24 * 3_600;
+/// How long the other PC may take to say what a game consists of.
+const LOOK: Duration = Duration::from_millis(100);
+
+/// While more games are copied, those that are done are looked for this often.
+const SCAN_AGAIN: Duration = Duration::from_secs(60);
+
+/// A PC that wasn't there is asked again for its games no sooner than this.
+const ASK_AGAIN: Duration = Duration::from_secs(1);
+
+/// The games a PC has.
+pub enum Shelf {
+    Asked(Receiver<Result<Vec<Shown>, Not>>),
+    Here(Vec<Shown>),
+    /// Why it didn't say, and since when that is known.
+    Not(Not, Instant),
+}
+
+/// What a game consists of there, and where it would go.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    pub game: Shown,
+    pub found: Result<Found, End>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Found {
+    pub listed: Listed,
+    pub into: PathBuf,
+    /// Room there, when that can be told.
+    pub free: Option<u64>,
+    /// What is missing here to play it.
+    pub needs: Option<String>,
+}
+
+impl Found {
+    pub fn files(&self) -> impl Iterator<Item = (&str, u64)> {
+        let files = self.listed.entries.iter().filter(|e| e.what != What::Folder);
+        files.map(|e| (e.path.as_str(), e.size()))
+    }
+
+    pub fn size(&self) -> u64 {
+        // (What that PC says: nothing of it was checked yet.)
+        self.files().fold(0, |n, f| n.saturating_add(f.1))
+    }
+}
+
+/// The player picked these: before anything is copied, the page says what would come.
+pub struct Look {
+    pub pc: i64,
+    games: Vec<Shown>,
+    coming: Option<Receiver<Vec<Plan>>>,
+    stop: Arc<AtomicBool>,
+    pub plans: Vec<Plan>,
+}
+
+impl Look {
+    pub fn looking(&self) -> bool {
+        self.coming.is_some()
+    }
+}
+
+impl Drop for Look {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Why a copy doesn't run now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stands {
+    /// It is its turn as soon as the ones before it are done.
+    Next,
+    /// Until then: the PC isn't connected, or a game runs there.
+    Until(Instant, Not),
+    /// The player has to do something about it.
+    Stuck(End),
+    /// It is being removed.
+    Goes,
+}
+
+/// A game that is being copied, or waits for that.
+pub struct Row {
+    pub id: String,
+    pub about: About,
+    pub size: u64,
+    pub paused: bool,
+    pub stands: Stands,
+    /// What is here of it, once that was looked at.
+    pub got: Option<u64>,
+    /// The player wants it also without the files that are gone there.
+    fewer: bool,
+    /// The player doesn't want it any more, also when removing it didn't work at once.
+    gives_up: bool,
+}
+
+impl Row {
+    /// Without the player, as soon as it can.
+    fn goes_on(&self) -> bool {
+        !self.paused && matches!(self.stands, Stands::Next | Stands::Until(..))
+    }
+
+    fn new(id: String, about: About, size: u64, paused: bool) -> Row {
+        Row { id, about, size, paused, stands: Stands::Next, got: None, fewer: false, gives_up: false }
+    }
+}
+
+/// It is here.
+pub struct Done {
+    pub pc: i64,
+    /// Its number there.
+    pub game: GameId,
+    pub name: String,
+    pub main: PathBuf,
+}
+
+/// A half copy of a PC that isn't paired any more.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOver {
+    pub id: String,
+    pub name: String,
+    /// Why it couldn't be removed.
+    pub why: Option<Stop>,
+}
+
+impl LeftOver {
+    fn new(id: &str, about: &About) -> LeftOver {
+        LeftOver { id: id.into(), name: about.name.clone(), why: None }
+    }
+
+    /// How it stands, for the page.
+    pub fn line(&self) -> String {
+        let half = "Half copied from a PC that isn't paired any more.";
+        self.why.as_ref().map_or(half.into(), |w| format!("{half} It couldn't be removed: {}", stop_line(w)))
+    }
+
+    /// Its folder can't be reached, perhaps never again: the player may forget it.
+    pub fn may_be_forgotten(&self) -> bool {
+        matches!(self.why, Some(Stop::NoFolder(_)))
+    }
+}
+
+/// A game that couldn't be begun.
+pub struct Failed {
+    pub pc: i64,
+    pub name: String,
+    pub end: End,
+}
+
+/// What the thread that copies gives back.
+struct Ended {
+    copy: Option<Copy>,
+    end: Result<PathBuf, End>,
+    /// This folder has to be added to the ROM folders, or no scan finds the game.
+    add: Option<PathBuf>,
+}
+
+struct Running {
+    id: String,
+    control: Control,
+    ended: Receiver<Ended>,
+}
+
+/// The copies there are notes of, and how many notes can't be read.
+type Read = (Vec<(String, About, u64)>, usize);
+/// What came of giving a copy up: files that stay.
+type Dropped = Receiver<Result<Vec<String>, Stop>>;
+type Begun = Vec<(String, Result<(String, About, u64), Stop>)>;
+
+#[derive(Default)]
+pub struct Copies {
+    /// The notes on the drive are read once, on the side.
+    reading: Option<Receiver<Read>>,
+    read: bool,
+    pub rows: Vec<Row>,
+    pub left_over: Vec<LeftOver>,
+    /// Copies whose notes can't be read: damaged, or a newer Lodestar's.
+    pub unread: usize,
+    now: Option<Running>,
+    /// The last one that was stopped, while it goes on by itself: then not everything is read again. (It keeps its folder
+    /// open. A drive that waits for the player has to be free to be taken out.)
+    open: Option<Copy>,
+    beginning: Option<(i64, Receiver<Begun>)>,
+    dropping: Vec<(String, Dropped)>,
+    /// To be removed as soon as its thread let go of it.
+    unwanted: Option<String>,
+
+    pub shelves: HashMap<i64, Shelf>,
+    pub look: Option<Look>,
+    pub done: Vec<Done>,
+    pub failed: Vec<Failed>,
+    /// Games are here that the library doesn't have yet, and when they were looked for last.
+    unseen: bool,
+    scanned: Option<Instant>,
+}
+
+impl Copies {
+    /// The connections end (with the PC `pc`, or all): what runs stops, and stays as it is.
+    pub(super) fn stop(&mut self, pc: Option<i64>) {
+        let of = |id: &str| self.rows.iter().any(|r| r.id == id && pc.is_none_or(|p| p == r.about.pc));
+        if let Some(n) = self.now.as_ref().filter(|n| of(&n.id)) {
+            n.control.stop();
+        }
+        self.open.take_if(|o| pc.is_none_or(|p| p == o.about().pc));
+        self.shelves.retain(|p, _| pc.is_some_and(|pc| pc != *p));
+        if self.look.as_ref().is_some_and(|l| pc.is_none_or(|p| p == l.pc)) {
+            self.look = None;
+        }
+    }
+
+    pub fn row(&self, id: &str) -> Option<&Row> {
+        self.rows.iter().find(|r| r.id == id)
+    }
+
+    fn row_mut(&mut self, id: &str) -> Option<&mut Row> {
+        self.rows.iter_mut().find(|r| r.id == id)
+    }
+
+    /// (bytes, of), while it is copied.
+    pub fn progress(&self, id: &str) -> Option<(u64, u64)> {
+        self.now.as_ref().filter(|n| n.id == id).map(|n| n.control.now())
+    }
+
+    /// The list of that PC's games came.
+    #[cfg(test)]
+    pub fn has_games(&self, pc: i64) -> bool {
+        matches!(self.shelves.get(&pc), Some(Shelf::Here(_)))
+    }
+
+    pub fn beginning(&self) -> bool {
+        self.beginning.is_some()
+    }
+}
+
+/// Something that takes a while, on a thread of its own; `wake` when it is done.
+fn aside<T: Send + 'static>(ctx: &egui::Context, f: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
+    let (tx, rx) = bounded(1);
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        give_way();
+        let _ = tx.send(f());
+        ctx.request_repaint();
+    });
+    rx
+}
+
+/// What came on a channel, or None: not yet. (Outer None: the thread ended without a word.)
+fn came<T>(rx: &Receiver<T>) -> Option<Option<T>> {
+    match rx.try_recv() {
+        Ok(t) => Some(Some(t)),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => Some(None),
+    }
+}
+
+impl AppState {
+    fn scan_ctx_here(&self) -> ScanContext {
+        let mut ctx = ScanContext::from_config(&self.config);
+        ctx.home = self.paths.home.clone();
+        ctx
+    }
+
+    // ----- which games there are, and which the player wants -----
+
+    /// Ask the PC `pc` for its games (anew).
+    pub(crate) fn look_at_games(&mut self, pc: i64) {
+        if let Some(a) = self.asker(pc) {
+            self.sharing.copies.shelves.insert(pc, Shelf::Asked(a.installed()));
+        }
+    }
+
+    /// Which of `there` are here too.
+    pub(crate) fn games_here_of(&self, there: &[Shown]) -> HashMap<GameId, Match> {
+        let here: Vec<_> = self.library.games.iter().filter(|g| g.installed).filter_map(tell).collect();
+        let theirs: Vec<_> = there.iter().map(|s| s.told.clone()).collect();
+        // (Seen from there: each of its games, and which it is here.)
+        matches(&theirs, &here)
+    }
+
+    /// The player picked `games` of the PC `pc`: find out what each consists of and where it goes. `root`: the folder
+    /// for ROMs the player wants them in.
+    pub(crate) fn look_into(&mut self, pc: i64, games: Vec<Shown>, root: Option<PathBuf>) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let Some(asker) = self.asker(pc) else {
+            let not = |game: &Shown| Plan { game: game.clone(), found: Err(End::There(Not::Connected)) };
+            let plans = games.iter().map(not).collect();
+            self.sharing.copies.look = Some(Look { pc, games, coming: None, stop, plans });
+            return;
+        };
+        let (ctx, wanted, chosen, stopped) = (self.scan_ctx_here(), games.clone(), root, stop.clone());
+        let coming = aside(self.ctx(), move || {
+            let roots = collect(&ctx, &Env::real(&ctx));
+            let plan = |game: Shown| {
+                let found = find(&asker, &game, &stopped).map(|(listed, console)| {
+                    // (What the player chose goes first, as a folder for ROMs like any other.)
+                    let mine = chosen.iter().map(|p| RomFolder { path: p.clone(), ..Default::default() });
+                    let mine: Vec<_> = mine.map(|f| configured("", &f)).collect();
+                    let among = if mine.is_empty() { &roots } else { &mine };
+                    let into = match pick_target(among, console, chosen.as_deref(), &ctx.home) {
+                        Target::Dir { dir, .. } => dir,
+                        Target::Ask { suggest } => suggest.join(console_folder_name(console)),
+                    };
+                    let free = free_space(&into);
+                    Found { listed, into, free, needs: needs(console) }
+                });
+                Plan { game, found }
+            };
+            wanted.into_iter().map(plan).collect()
+        });
+        self.sharing.copies.look = Some(Look { pc, games, coming: Some(coming), stop, plans: vec![] });
+    }
+
+    /// Another folder for ROMs, for the games that are looked at.
+    pub(crate) fn copy_into(&mut self, root: &Path) {
+        if let Some(l) = self.sharing.copies.look.take() {
+            let root = crate::romm::download::download_root(root);
+            self.look_into(l.pc, l.games.clone(), Some(root));
+        }
+    }
+
+    /// Yes: these are copied. Those that can't be are told of. False: not yet, the ones before are still being begun, or
+    /// the notes on earlier copies are still being read.
+    pub(crate) fn copy_games(&mut self) -> bool {
+        if self.sharing.copies.beginning() || !(self.sharing.copies.read || self.no_launch) {
+            return false;
+        }
+        if self.no_launch {
+            // (The library it shows may be a copy of the player's, with their real folders.)
+            self.notify("Skipped (screenshot run): copy these games".to_string());
+            return false;
+        }
+        let Some(mut look) = self.sharing.copies.look.take_if(|l| !l.looking()) else { return false };
+        let (data, pc) = (self.paths.data_dir.clone(), look.pc);
+        let mut plans = std::mem::take(&mut look.plans);
+        let c = &mut self.sharing.copies;
+        // (Picked twice before the page knew.)
+        plans.retain(|p| !c.rows.iter().any(|r| (r.about.pc, r.about.game) == (pc, p.game.told.id)));
+        c.failed.retain(|f| f.pc != pc);
+        let begun = aside(self.ctx(), move || {
+            let begin = |p: Plan| {
+                let (name, found) = (p.game.told.name, p.found.ok()?);
+                let game = p.game.told.id;
+                let Found { listed, into, .. } = found;
+                let about = About { pc, game, name: name.clone(), into, main: listed.main, rom: true };
+                let begun = Copy::start(&data, about, listed.entries);
+                Some((name, begun.map(|c| (c.id().to_string(), c.about().clone(), c.progress().1))))
+            };
+            plans.into_iter().filter_map(begin).collect()
+        });
+        self.sharing.copies.beginning = Some((pc, begun));
+        true
+    }
+
+    // ----- the copies -----
+
+    /// Pause or go on.
+    pub(crate) fn pause_copy(&mut self, id: &str, paused: bool) {
+        if let Err(e) = self.db.pause_copy(id, paused) {
+            self.notify_error(format!("Couldn't keep that: {e:#}"));
+        }
+        let c = &mut self.sharing.copies;
+        if let Some(r) = c.row_mut(id) {
+            r.paused = paused;
+        }
+        if paused {
+            c.open.take_if(|o| o.id() == id);
+            if let Some(n) = c.now.as_ref().filter(|n| n.id == id) {
+                n.control.stop();
+            }
+        }
+    }
+
+    /// Whatever was in the way: try it again now. `fewer`: also without the files that are gone there.
+    pub(crate) fn copy_again(&mut self, id: &str, fewer: bool) {
+        let Some(r) = self.sharing.copies.row_mut(id).filter(|r| r.stands != Stands::Goes) else { return };
+        if r.gives_up {
+            r.stands = Stands::Goes;
+            return self.remove_what_came(id);
+        }
+        (r.stands, r.fewer) = (Stands::Next, fewer);
+        // (Paused in the moment it got stuck.)
+        if r.paused {
+            self.pause_copy(id, false);
+        }
+    }
+
+    /// The player doesn't want it any more: what was got of it goes.
+    pub(crate) fn drop_copy(&mut self, id: &str) {
+        let c = &mut self.sharing.copies;
+        if let Some(r) = c.row_mut(id) {
+            (r.stands, r.gives_up) = (Stands::Goes, true);
+        } else if !c.left_over.iter().any(|l| l.id == id) {
+            // (It got done while the player was asked.)
+            return;
+        }
+        match c.now.as_ref().filter(|n| n.id == id) {
+            // (Once its thread let go of it.)
+            Some(n) => {
+                n.control.stop();
+                c.unwanted = Some(id.to_string());
+            }
+            None => self.remove_what_came(id),
+        }
+    }
+
+    fn remove_what_came(&mut self, id: &str) {
+        if self.sharing.copies.dropping.iter().any(|d| d.0 == id) {
+            return;
+        }
+        let open = self.sharing.copies.open.take_if(|c| c.id() == id);
+        let (data, its) = (self.paths.data_dir.clone(), id.to_string());
+        let gone = aside(self.ctx(), move || match open {
+            Some(c) => c.cancel(),
+            None => take::Copy::cancel_it(&data, &its),
+        });
+        self.sharing.copies.dropping.push((id.to_string(), gone));
+    }
+
+    /// Its folder can't be reached (a drive that is gone): know nothing more of it.
+    pub(crate) fn forget_copy(&mut self, id: &str) {
+        self.sharing.copies.open.take_if(|c| c.id() == id);
+        match take::forget(&self.paths.data_dir, id) {
+            Ok(()) => self.copy_is_gone(id),
+            Err(e) => self.notify_error(stop_line(&e)),
+        }
+    }
+
+    fn copy_is_gone(&mut self, id: &str) {
+        if let Err(e) = self.db.forget_copy(id) {
+            log::warn!("sharing: {e:#}");
+        }
+        self.sharing.copies.rows.retain(|r| r.id != id);
+        self.sharing.copies.left_over.retain(|l| l.id != id);
+    }
+
+    /// What was begun from PCs that aren't paired any more only waits to be removed.
+    pub(super) fn copies_of_gone_pcs(&mut self) {
+        let here: HashSet<i64> = self.sharing.pcs.iter().map(|p| p.id).collect();
+        let c = &mut self.sharing.copies;
+        let gone = |r: &Row| !here.contains(&r.about.pc);
+        if let Some(n) = c.now.as_ref().filter(|n| c.rows.iter().any(|r| r.id == n.id && gone(r))) {
+            n.control.stop();
+        }
+        c.left_over.extend(c.rows.iter().filter(|r| gone(r)).map(|r| LeftOver::new(&r.id, &r.about)));
+        c.rows.retain(|r| !gone(r));
+        c.open.take_if(|o| !here.contains(&o.about().pc));
+        c.done.retain(|d| here.contains(&d.pc));
+        c.failed.retain(|f| here.contains(&f.pc));
+        c.look.take_if(|l| !here.contains(&l.pc));
+    }
+
+    /// The PC wasn't there for a long time: are its half copies still wanted?
+    pub(crate) fn long_away(&self, pc: i64) -> bool {
+        let pc = self.sharing.pcs.iter().find(|p| p.id == pc);
+        pc.is_some_and(|p| p.seen.is_some_and(|at| at < now_unix() - LONG_AWAY))
+    }
+
+    fn read_copies(&mut self) {
+        let c = &mut self.sharing.copies;
+        if c.read {
+            return;
+        }
+        let Some(rx) = &c.reading else {
+            let data = self.paths.data_dir.clone();
+            self.sharing.copies.reading = Some(aside(self.ctx(), move || {
+                let all = Journal::all(&data).into_iter();
+                let known = all.map(|h| (h.id, h.about, h.entries.iter().map(|e| e.size()).sum())).collect();
+                (known, Journal::unread(&data))
+            }));
+            return;
+        };
+        let Some(found) = came(rx) else { return };
+        (c.reading, c.read) = (None, true);
+        let (found, unread) = found.unwrap_or_default();
+        c.unread = unread;
+        let (known, pcs) = match (self.db.copies(), self.db.paired_pcs()) {
+            (Ok(known), Ok(pcs)) => (known, pcs),
+            // (Nothing is known of them then, and nothing is changed: they are there again at the next start.)
+            (Err(e), _) | (_, Err(e)) => return log::warn!("sharing: the copies can't be read: {e:#}"),
+        };
+        let mut found: HashMap<String, (About, u64)> = found.into_iter().map(|(id, a, size)| (id, (a, size))).collect();
+        let paired = |pc: i64| pcs.iter().any(|p| p.id == pc);
+        for (id, pc, paused) in known {
+            match found.remove(&id) {
+                Some((about, size)) if paired(pc) => c.rows.push(Row::new(id, about, size, paused)),
+                Some((about, _)) => c.left_over.push(LeftOver::new(&id, &about)),
+                // (Notes that can't be read now may be later.)
+                None if !Journal::is_gone(&self.paths.data_dir, &id) => {}
+                None => {
+                    let _ = self.db.forget_copy(&id);
+                }
+            }
+        }
+        // Not in the table: Lodestar ended before it was noted there. (A PC's number is never given out again.)
+        for (id, (about, size)) in found {
+            if !paired(about.pc) {
+                c.left_over.push(LeftOver::new(&id, &about));
+                continue;
+            }
+            if let Err(e) = self.db.add_copy(&id, about.pc) {
+                log::warn!("sharing: {e:#}");
+            }
+            c.rows.push(Row::new(id, about, size, false));
+        }
+    }
+
+    /// What goes on while sharing is off too: what ended is taken in.
+    pub(super) fn finish_copying(&mut self) {
+        let c = &mut self.sharing.copies;
+        if let Some((pc, begun)) = c.beginning.as_ref().and_then(|(pc, rx)| Some((*pc, came(rx)?))) {
+            c.beginning = None;
+            let paired = self.sharing.pcs.iter().any(|p| p.id == pc);
+            for (name, begun) in begun.unwrap_or_default() {
+                match begun {
+                    // (The PC was removed meanwhile.)
+                    Ok((id, about, _)) if !paired => c.left_over.push(LeftOver::new(&id, &about)),
+                    Ok((id, about, size)) => {
+                        if let Err(e) = self.db.add_copy(&id, about.pc) {
+                            log::warn!("sharing: {e:#}");
+                        }
+                        c.rows.push(Row::new(id, about, size, false));
+                    }
+                    Err(stop) => c.failed.push(Failed { pc, name, end: End::Here(stop) }),
+                }
+            }
+        }
+        let over: Vec<_> = c.dropping.iter().filter_map(|(id, rx)| Some((id.clone(), came(rx)?))).collect();
+        for (id, gone) in over {
+            self.sharing.copies.dropping.retain(|d| d.0 != id);
+            self.copy_went(&id, gone.unwrap_or_else(|| Err(Stop::Failed("it was cut off".into()))));
+        }
+        let ended = self.sharing.copies.now.as_ref().and_then(|n| came(&n.ended));
+        if let Some(ended) = ended {
+            let id = self.sharing.copies.now.take().map(|n| n.id).unwrap_or_default();
+            let cut = || Ended { copy: None, end: Err(End::Here(Stop::Failed("it was cut off".into()))), add: None };
+            self.copy_ended(&id, ended.unwrap_or_else(cut));
+        }
+        self.look_for_copied();
+    }
+
+    /// Games that were copied get into the library: at once, but not anew for each of many small ones.
+    fn look_for_copied(&mut self) {
+        let c = &mut self.sharing.copies;
+        let soon = || c.scanned.is_none_or(|t| t.elapsed() >= SCAN_AGAIN);
+        let more = c.now.is_some() || (self.sharing.service.is_some() && c.rows.iter().any(Row::goes_on));
+        if !c.unseen {
+            return;
+        }
+        if more && !soon() {
+            return self.ctx().request_repaint_after(SCAN_AGAIN);
+        }
+        (c.unseen, c.scanned) = (false, Some(Instant::now()));
+        // (Tests never scan the machine.)
+        if !cfg!(test) {
+            self.rescan_local_libraries();
+        }
+    }
+
+    fn copy_went(&mut self, id: &str, gone: Result<Vec<String>, Stop>) {
+        match gone {
+            Ok(stay) => {
+                if !stay.is_empty() {
+                    let stay = crate::sharing_app::saves::some_names(&stay);
+                    self.notify_long(format!("These files stay, as they were changed since: {stay}"));
+                }
+                self.copy_is_gone(id);
+            }
+            Err(stop) => {
+                let c = &mut self.sharing.copies;
+                if let Some(l) = c.left_over.iter_mut().find(|l| l.id == id) {
+                    l.why = Some(stop);
+                } else if let Some(r) = c.row_mut(id) {
+                    r.stands = Stands::Stuck(End::Here(stop));
+                }
+            }
+        }
+    }
+
+    fn copy_ended(&mut self, id: &str, ended: Ended) {
+        let c = &mut self.sharing.copies;
+        let unwanted = c.unwanted.take_if(|u| u == id).is_some();
+        let end = match ended.end {
+            Ok(main) => return self.copy_is_here(id, main, ended.add),
+            Err(end) => end,
+        };
+        if unwanted {
+            c.open = ended.copy;
+            return self.remove_what_came(id);
+        }
+        // (None: its PC was removed meanwhile.)
+        let Some(r) = c.row_mut(id) else { return };
+        r.got = ended.copy.as_ref().map(|o| o.progress().0).or(r.got);
+        r.stands = match end {
+            End::Here(Stop::Stopped) => Stands::Next,
+            End::There(not @ Not::Connected) => Stands::Until(Instant::now() + AGAIN, not),
+            End::There(not @ Not::No(No::Running)) => Stands::Until(Instant::now() + PLAYED, not),
+            // (It was given up before, and that was cut.)
+            End::Here(Stop::GivenUp) => {
+                (r.stands, r.gives_up) = (Stands::Goes, true);
+                return self.remove_what_came(id);
+            }
+            end => Stands::Stuck(end),
+        };
+        let goes_on = r.goes_on() && self.sharing.service.is_some();
+        c.open = ended.copy.filter(|_| goes_on);
+    }
+
+    /// All of it is in its place, also when its PC was removed or the player gave it up at the last moment.
+    fn copy_is_here(&mut self, id: &str, main: PathBuf, add: Option<PathBuf>) {
+        let c = &mut self.sharing.copies;
+        c.unseen = true;
+        let left = c.left_over.iter().find(|l| l.id == id).map(|l| l.name.clone());
+        let mut name = left.unwrap_or_else(|| "The game".into());
+        if let Some(about) = c.row(id).map(|r| r.about.clone()) {
+            name = about.name.clone();
+            c.done.push(Done { pc: about.pc, game: about.game, name: about.name, main });
+        }
+        self.copy_is_gone(id);
+        if let Some(dir) = add {
+            self.romm_add_rom_folder(dir);
+        }
+        self.notify_long(format!("{name} is copied. It appears in your library soon."));
+    }
+
+    /// Per frame while sharing runs: one copy at a time, and none while a game runs here.
+    pub(super) fn poll_copies(&mut self) {
+        self.read_copies();
+        self.finish_copying();
+        self.poll_page();
+        let plays = !self.launcher.active_games().is_empty();
+        if let Some(n) = &self.sharing.copies.now {
+            if plays {
+                n.control.stop();
+            }
+            // (The tray says how far it is, also while no window is drawn.)
+            self.ctx().request_repaint_after(Duration::from_secs(2));
+            return;
+        }
+        if plays || self.no_launch {
+            return;
+        }
+        let now = Instant::now();
+        let ready = |r: &&Row| r.goes_on() && !matches!(r.stands, Stands::Until(at, _) if at > now);
+        let next = self.sharing.copies.rows.iter().filter(ready).find(|r| self.connected_to(r.about.pc));
+        let Some((id, about, size, fewer)) = next.map(|r| (r.id.clone(), r.about.clone(), r.size, r.fewer)) else {
+            let at = self.sharing.copies.rows.iter().filter_map(|r| match r.stands {
+                Stands::Until(at, _) if !r.paused => at.checked_duration_since(now),
+                _ => None,
+            });
+            if let Some(after) = at.min() {
+                self.ctx().request_repaint_after(after);
+            }
+            return;
+        };
+        let Some(asker) = self.asker(about.pc) else { return };
+        let control = Control::default();
+        if fewer {
+            control.take_fewer();
+        }
+        let open = self.sharing.copies.open.take().filter(|c| c.id() == id);
+        let (ctx, data) = (self.scan_ctx_here(), self.paths.data_dir.clone());
+        let (its, there) = (id.clone(), There { asker, game: about.game, control: control.clone() });
+        let ended = aside(self.ctx(), move || {
+            // (Reading what is here already takes a while too.)
+            let on = &mut |read| {
+                there.control.at((read, size));
+                !there.control.stopped()
+            };
+            let mut copy = match open.map_or_else(|| Copy::go_on(&data, &its, on), Ok) {
+                Ok(c) => c,
+                Err(stop) => return Ended { copy: None, end: Err(End::Here(stop)), add: None },
+            };
+            let end = run(&mut copy, &there, &there.control).map_err(|e| match e {
+                End::Here(Stop::Failed(_)) if !about.into.is_dir() => End::Here(Stop::NoFolder(about.into.clone())),
+                e => e,
+            });
+            let add = end.as_ref().ok().and_then(|_| folder_to_add(&ctx, &about.into));
+            Ended { copy: Some(copy), end, add }
+        });
+        if let Some(r) = self.sharing.copies.row_mut(&id) {
+            (r.stands, r.fewer) = (Stands::Next, false);
+        }
+        self.sharing.copies.now = Some(Running { id, control, ended });
+    }
+
+    pub(crate) fn connected_to(&self, pc: i64) -> bool {
+        let key = self.sharing.pcs.iter().find(|p| p.id == pc).map(|p| p.key);
+        let status = self.sharing.status();
+        key.zip(status).is_some_and(|(key, s)| s.pcs.get(&key).is_some_and(|p| p.connected))
+    }
+
+    /// The page was opened a moment too soon: the PC is asked again once it is there. (Not at once each time, should it
+    /// say so again.)
+    fn ask_those_that_came(&mut self) {
+        let gone = |(pc, s): (&i64, &Shelf)| match s {
+            Shelf::Not(Not::Connected, at) => Some((*pc, at.elapsed())),
+            _ => None,
+        };
+        let gone: Vec<_> = self.sharing.copies.shelves.iter().filter_map(gone).collect();
+        for (pc, since) in gone {
+            match self.connected_to(pc) {
+                false => {}
+                true if since >= ASK_AGAIN => self.look_at_games(pc),
+                true => self.ctx().request_repaint_after(ASK_AGAIN),
+            }
+        }
+    }
+
+    fn poll_page(&mut self) {
+        self.ask_those_that_came();
+        let c = &mut self.sharing.copies;
+        for shelf in c.shelves.values_mut() {
+            if let Shelf::Asked(rx) = shelf
+                && let Some(said) = came(rx)
+            {
+                *shelf = match said.unwrap_or(Err(Not::Connected)) {
+                    Ok(games) => Shelf::Here(games),
+                    Err(not) => Shelf::Not(not, Instant::now()),
+                };
+            }
+        }
+        if let Some(l) = &mut c.look
+            && let Some(plans) = l.coming.as_ref().and_then(came)
+        {
+            (l.coming, l.plans) = (None, plans.unwrap_or_default());
+        }
+    }
+
+    /// How the copies stand, in a few words (the tray). None: there are none.
+    pub(crate) fn copying_line(&self) -> Option<String> {
+        let c = &self.sharing.copies;
+        if let Some(n) = &c.now {
+            let (bytes, of) = n.control.now();
+            let name = &c.row(&n.id)?.about.name;
+            return Some(format!("copying {name}, {} %", percent(bytes, of)));
+        }
+        // (While sharing is off nothing is waited for.)
+        let waits = self.sharing.service.is_some() && c.rows.iter().any(Row::goes_on);
+        waits.then(|| "games to copy are waiting".to_string())
+    }
+
+    /// How a copy stands, in a word or two: [`AppState::copy_line`] has it in full.
+    pub(crate) fn copy_state(&self, r: &Row) -> String {
+        if let Some((bytes, of)) = self.sharing.copies.progress(&r.id) {
+            return format!("{} %", percent(bytes, of));
+        }
+        match self.copy_line(r) {
+            (_, true) => "Needs you",
+            _ if r.paused => "Paused",
+            _ => "Waits",
+        }
+        .into()
+    }
+
+    /// How a copy stands, for the page; true: the player has to do something.
+    pub(crate) fn copy_line(&self, r: &Row) -> (String, bool) {
+        let pc = self.sharing.pcs.iter().find(|p| p.id == r.about.pc).map_or("the other PC", |p| p.name.as_str());
+        if let Some((bytes, of)) = self.sharing.copies.progress(&r.id) {
+            let of = if of == 0 { r.size } else { of };
+            return (format!("Copying, {} % of {}", percent(bytes, of), size_label(of)), false);
+        }
+        let line = match &r.stands {
+            Stands::Goes => "Being removed…".into(),
+            Stands::Stuck(end) if r.gives_up => {
+                return (format!("It couldn't be removed: {}", end_line(end, pc)), true);
+            }
+            Stands::Stuck(end) => return (end_line(end, pc), true),
+            _ if r.paused => "Paused".into(),
+            _ if self.long_away(r.about.pc) => {
+                let ask = "Remove it if you don't want this game any more.";
+                return (format!("{pc} wasn't there for more than 30 days. {ask}"), true);
+            }
+            _ if !self.launcher.active_games().is_empty() => "Waits while you play".into(),
+            Stands::Until(_, Not::No(No::Running)) => format!("Waits while a game runs on {pc}"),
+            _ if !self.connected_to(r.about.pc) => format!("Waits for {pc}"),
+            _ => "Waits for its turn".into(),
+        };
+        let so_far =
+            r.got.filter(|g| *g > 0).map(|g| format!(" ({} of {} are here)", size_label(g), size_label(r.size)));
+        (line + &so_far.unwrap_or_default(), false)
+    }
+}
+
+fn percent(bytes: u64, of: u64) -> u64 {
+    (u128::from(bytes) * 100 / u128::from(of.max(1))).min(100) as u64
+}
+
+/// What `game` consists of there, and its console.
+fn find(asker: &Asker, game: &Shown, stop: &AtomicBool) -> Result<(Listed, &'static platforms::Platform), End> {
+    let rom = game.told.rom.as_ref().and_then(|r| platforms::by_id(&r.console));
+    let console = rom.ok_or(End::There(Not::Older))?;
+    let said = asker.game_files(game.told.id);
+    loop {
+        match said.recv_timeout(LOOK) {
+            Ok(said) => {
+                let listed = said.map_err(End::There)?;
+                // (Before its names are shown.)
+                take::could_be(&listed.entries, &listed.main).map_err(End::Here)?;
+                return Ok((listed, console));
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) if stop.load(Ordering::Relaxed) => {
+                return Err(End::Here(Stop::Stopped));
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+            Err(_) => return Err(End::There(Not::Connected)),
+        }
+    }
+}
+
+/// The folder to add to the ROM folders, so that a game in the console's folder `into` is found. None: it is already.
+fn folder_to_add(ctx: &ScanContext, into: &Path) -> Option<PathBuf> {
+    if covered(&collect(ctx, &Env::real(ctx)), into) {
+        return None;
+    }
+    into.parent().map(Path::to_path_buf)
+}
+
+/// What is in the way, in the player's words.
+pub fn end_line(end: &End, pc: &str) -> String {
+    // (Names of files on the other PC are in it.)
+    fit_to_show(&the_end_line(end, pc))
+}
+
+/// Text with names from the other PC in it, without what turns a line around or breaks it.
+pub fn fit_to_show(text: &str) -> String {
+    clean_text(text, 4_000).unwrap_or_default()
+}
+
+fn the_end_line(end: &End, pc: &str) -> String {
+    match end {
+        End::Here(stop) => stop_line(stop),
+        End::Fewer(gone) => format!(
+            "The game's files on {pc} changed. These aren't there under that name any more: {}. Copy it as it is there now?",
+            crate::sharing_app::saves::some_names(gone)
+        ),
+        End::There(not) => match not {
+            Not::Connected => format!("{pc} isn't connected."),
+            Not::Older => format!("{pc} has another version of Lodestar. Update Lodestar on both PCs."),
+            Not::No(No::Off) => {
+                format!("{pc} doesn't give its games to this PC. Turn that on there: Settings, Share between PCs.")
+            }
+            Not::No(No::NotThere) => format!("The game isn't on {pc} any more."),
+            Not::No(No::Installed) => {
+                format!(
+                    "It is installed inside the emulator on {pc}, and can't be copied. Install it here the same way."
+                )
+            }
+            Not::No(No::Private) => "It belongs to that PC only (a key, a licence or a BIOS file).".into(),
+            Not::No(No::Running) => format!("A game runs on {pc}."),
+            Not::No(_) => format!("Its files on {pc} can't be copied."),
+            Not::Room(need, free) => stop_line(&Stop::Room(*need, *free)),
+            Not::Failed(e) => format!("It didn't work: {e}."),
+        },
+    }
+}
+
+fn stop_line(stop: &Stop) -> String {
+    match stop {
+        Stop::Room(need, free) => {
+            format!("There isn't enough room: {} are needed, {} are free.", size_label(*need), size_label(*free))
+        }
+        Stop::Taken(what) => {
+            format!("{what} is there already. Nothing of yours is replaced or renamed, so the game isn't copied.")
+        }
+        Stop::Alike(a, b) => {
+            format!("The drive takes {a} and {b} for the same file. Choose a folder on another drive.")
+        }
+        Stop::Special(what) => format!("The drive can't hold a file called {what}. Choose a folder on another drive."),
+        Stop::LongName(what) => format!("The name {what} is too long for the drive. Choose a folder on another drive."),
+        Stop::LargeFile(what) => format!("{what} is too large for the drive. Choose a folder on another drive."),
+        Stop::OldLinux => "Copying games needs a newer Linux than this PC has.".into(),
+        Stop::NoFolder(at) => format!("{} can't be reached. Is its drive plugged in?", at.display()),
+        Stop::Odd(_) => "The other PC names files that aren't a game's. Nothing is copied.".into(),
+        Stop::Again | Stop::Stopped => "It was stopped.".into(),
+        Stop::GivenUp => "It isn't removed completely yet.".into(),
+        Stop::Failed(e) => format!("It didn't work: {e}."),
+    }
+}
+
+#[cfg(test)]
+mod tests;

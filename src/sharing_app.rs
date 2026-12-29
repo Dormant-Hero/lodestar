@@ -19,8 +19,13 @@ use std::time::{Duration, Instant};
 
 pub mod before_play;
 pub mod by_itself;
-#[allow(dead_code)] // (Until the page with the switch is there.)
+// (Until the pages that use them are there.)
+#[allow(dead_code)]
+pub mod copies;
+#[allow(dead_code)]
 pub mod games;
+#[allow(dead_code)]
+pub mod games_page;
 pub mod saves;
 
 /// A PC paired with the code that never connected since is forgotten after a day.
@@ -62,6 +67,8 @@ pub struct SharingState {
     pub exchanges: Exchanges,
     /// … and those that go by themselves.
     pub by_itself: by_itself::ByItself,
+    /// Games that are copied from the paired PCs.
+    pub copies: copies::Copies,
     /// What each PC last asked for, to copy it.
     pub given: games::GivenTo,
     /// A game's start that waits for them.
@@ -114,12 +121,16 @@ impl AppState {
                 self.stop_sharing();
             }
             self.finish_taking();
+            self.finish_copying();
             return;
         }
         if self.sharing.service.is_none() {
             self.start_sharing();
         }
-        let Some(s) = &self.sharing.service else { return self.finish_taking() };
+        let Some(s) = &self.sharing.service else {
+            self.finish_copying();
+            return self.finish_taking();
+        };
         let events: Vec<Event> = std::iter::from_fn(|| s.next_event()).collect();
         if !events.is_empty() {
             for e in events {
@@ -129,6 +140,7 @@ impl AppState {
         }
         self.poll_giving();
         self.poll_exchanges();
+        self.poll_copies();
         let Some(since) = self.sharing.here else { return };
         match self.sharing.status().map(|s| s.place) {
             // (Not one it comes to later, a café's: that is asked about.)
@@ -142,6 +154,7 @@ impl AppState {
     fn stop_sharing(&mut self) {
         let ctx = self.ctx().clone();
         self.sharing.exchanges.stop(None);
+        self.sharing.copies.stop(None);
         self.note_under_way();
         self.sharing.by_itself.clear();
         self.sharing.before_play.clear();
@@ -170,7 +183,12 @@ impl AppState {
     }
 
     fn reload_sharing(&mut self) {
-        self.sharing.pcs = self.db.paired_pcs().unwrap_or_default();
+        let pcs = self.db.paired_pcs();
+        let known = pcs.is_ok();
+        self.sharing.pcs = pcs.unwrap_or_default();
+        if known {
+            self.copies_of_gone_pcs();
+        }
         self.sharing.networks = self.db.shared_networks().unwrap_or_default();
         self.say_who_may_have_games();
     }
@@ -253,6 +271,7 @@ impl AppState {
     pub(crate) fn replace_sharing_key(&mut self) {
         self.stop_sharing();
         self.new_sharing_key();
+        self.reload_sharing();
         self.poll_sharing();
     }
 
@@ -325,6 +344,7 @@ impl AppState {
             s.remove(pc.key);
         }
         self.sharing.exchanges.stop(Some(pc.id));
+        self.sharing.copies.stop(Some(pc.id));
         if let Err(e) = self.db.remove_paired_pc(&pc.key) {
             self.notify_error(format!("Couldn't remove {}: {e:#}", pc.name));
         }

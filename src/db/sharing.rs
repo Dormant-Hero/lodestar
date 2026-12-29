@@ -55,6 +55,11 @@ pub(super) const CREATE: &str = "CREATE TABLE IF NOT EXISTS sharing_pcs (
         at INTEGER NOT NULL,
         asked INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (pc, theirs)
+    );
+    CREATE TABLE IF NOT EXISTS sharing_copies (
+        copy TEXT PRIMARY KEY,
+        pc INTEGER NOT NULL,
+        paused INTEGER NOT NULL DEFAULT 0
     );";
 
 /// What a library from an earlier Lodestar lacks: from before saves went by themselves, or before games were copied.
@@ -72,7 +77,7 @@ pub(super) fn upgrade(conn: &rusqlite::Connection) -> Result<()> {
 const NONE: GameId = -1;
 
 /// What is kept for a paired PC, and goes with it.
-const OF_A_PC: [&str; 3] = ["sharing_games", "sharing_tells", "sharing_news"];
+const OF_A_PC: [&str; 4] = ["sharing_games", "sharing_tells", "sharing_news", "sharing_copies"];
 
 /// Where the public half of this Lodestar's own key is (kv).
 const OWN_KEY: &str = "sharing_public_key";
@@ -242,6 +247,30 @@ impl super::Db {
         Ok(())
     }
 
+    /// The games that are being copied to this PC, in their order: which copy, from which PC, and whether the player
+    /// paused it. (The rest is in the copy's own notes, `sharing::copy::journal`. One that isn't here is of a PC that
+    /// was removed.)
+    pub fn copies(&self) -> Result<Vec<(String, i64, bool)>> {
+        let mut st = self.conn.prepare("SELECT copy, pc, paused FROM sharing_copies ORDER BY rowid")?;
+        let all = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(all.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn add_copy(&self, copy: &str, pc: i64) -> Result<()> {
+        self.conn.execute("INSERT OR REPLACE INTO sharing_copies (copy, pc) VALUES (?1, ?2)", params![copy, pc])?;
+        Ok(())
+    }
+
+    pub fn pause_copy(&self, copy: &str, paused: bool) -> Result<()> {
+        self.conn.execute("UPDATE sharing_copies SET paused = ?2 WHERE copy = ?1", params![copy, paused])?;
+        Ok(())
+    }
+
+    pub fn forget_copy(&self, copy: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM sharing_copies WHERE copy = ?1", [copy])?;
+        Ok(())
+    }
+
     /// The games the PC `pc` is or was told of.
     pub fn tells(&self, pc: i64) -> Result<Vec<Tell>> {
         let mut st =
@@ -399,7 +428,7 @@ fn has_tables(conn: &rusqlite::Connection) -> bool {
             r.get(0)
         })
         .unwrap();
-    n == 5
+    n == 6
 }
 
 #[cfg(test)]
@@ -458,6 +487,23 @@ mod tests {
         let row = "INSERT INTO sharing_pcs (key, name, address, paired) VALUES (?1, 'Deck', '', 2)";
         db.conn.execute(row, [key().text()]).unwrap();
         assert!(!db.paired_pcs().unwrap()[1].by_itself && !db.paired_pcs().unwrap()[1].gives);
+    }
+
+    #[test]
+    fn copies_keep_their_order_and_go_with_their_pc() {
+        let db = Db::open_memory().unwrap();
+        let (a, b) = (key(), key());
+        db.add_paired_pc(&a, "Desktop", "", 1).unwrap();
+        db.add_paired_pc(&b, "Deck", "", 1).unwrap();
+        for (copy, pc) in [("z", 1), ("a", 2), ("m", 1)] {
+            db.add_copy(copy, pc).unwrap();
+        }
+        db.pause_copy("a", true).unwrap();
+        let of = |c: &str, pc, paused| (c.to_string(), pc, paused);
+        assert_eq!(db.copies().unwrap(), [of("z", 1, false), of("a", 2, true), of("m", 1, false)]);
+        db.forget_copy("z").unwrap();
+        db.remove_paired_pc(&b).unwrap();
+        assert_eq!(db.copies().unwrap(), [of("m", 1, false)]);
     }
 
     #[test]

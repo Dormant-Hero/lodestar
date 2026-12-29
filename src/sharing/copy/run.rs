@@ -51,7 +51,7 @@ impl Control {
         self.0.fewer.store(true, Ordering::Relaxed);
     }
 
-    fn at(&self, (bytes, of): (u64, u64)) {
+    pub fn at(&self, (bytes, of): (u64, u64)) {
         self.0.bytes.store(bytes, Ordering::Relaxed);
         self.0.of.store(of, Ordering::Relaxed);
     }

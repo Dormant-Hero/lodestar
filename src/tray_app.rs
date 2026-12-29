@@ -305,6 +305,7 @@ impl AppState {
             shown: !self.shell.hidden,
             game: self.running_game().map(|id| self.game_name(id)),
             paused: self.running_game().is_some_and(|id| self.launcher.is_paused(id)),
+            copying: self.copying_line(),
             can_stop: !self.no_launch,
             icon: crate::icon::generation(),
         }
@@ -472,6 +473,7 @@ mod tests {
                 shown: false,
                 game: Some("Sleeper".into()),
                 paused: false,
+                copying: None,
                 can_stop: true,
                 icon: crate::icon::generation()
             }

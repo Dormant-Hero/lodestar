@@ -28,6 +28,8 @@ pub struct TrayState {
     pub game: Option<String>,
     /// That game is paused (Pause game): the tooltip says so.
     pub paused: bool,
+    /// Games that are copied from another PC: how that goes.
+    pub copying: Option<String>,
     /// Stop is possible (screenshot runs never stop games).
     pub can_stop: bool,
     /// The app icon's `icon::generation`: the tray draws the icon again when it changes.
@@ -83,7 +85,7 @@ pub fn tooltip(s: &TrayState) -> String {
     match &s.game {
         Some(g) if s.paused => format!("Lodestar — {g} is paused"),
         Some(g) => format!("Lodestar — playing {g}"),
-        None => "Lodestar".into(),
+        None => s.copying.as_ref().map_or("Lodestar".into(), |c| format!("Lodestar — {c}")),
     }
 }
 
@@ -378,7 +380,7 @@ mod tests {
 
     #[test]
     fn menu_without_a_game() {
-        let s = TrayState { shown: true, game: None, paused: false, can_stop: true, icon: 0 };
+        let s = TrayState { shown: true, can_stop: true, ..Default::default() };
         let m = menu_model(&s);
         assert_eq!(labels(&m), [("Hide Lodestar", true), ("--", true), ("Quit Lodestar", true)]);
         assert_eq!(m[0].action, Some(TrayEvent::Hide));
@@ -390,7 +392,7 @@ mod tests {
 
     #[test]
     fn menu_while_a_game_runs() {
-        let s = TrayState { shown: false, game: Some("Hades II".into()), paused: false, can_stop: true, icon: 0 };
+        let s = TrayState { game: Some("Hades II".into()), can_stop: true, ..Default::default() };
         let m = menu_model(&s);
         assert_eq!(
             labels(&m),
@@ -403,6 +405,8 @@ mod tests {
         assert_eq!(labels(&m)[1], ("Stop Hades II", false));
         // Paused (Pause game): the tooltip says so, so it isn't taken for running.
         assert_eq!(tooltip(&TrayState { paused: true, ..s }), "Lodestar — Hades II is paused");
+        let copying = Some("copying Quest, 43 %".to_string());
+        assert_eq!(tooltip(&TrayState { copying, ..Default::default() }), "Lodestar — copying Quest, 43 %");
     }
 
     #[test]

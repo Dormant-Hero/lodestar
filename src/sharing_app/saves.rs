@@ -556,7 +556,7 @@ pub struct Shown {
 /// At most this many names in a sentence.
 const NAMES: usize = 6;
 
-pub(super) fn some_names(names: &[String]) -> String {
+pub(crate) fn some_names(names: &[String]) -> String {
     let shown = names.iter().take(NAMES).cloned().collect::<Vec<_>>().join(", ");
     if names.len() > NAMES { format!("{shown} and {} more", names.len() - NAMES) } else { shown }
 }

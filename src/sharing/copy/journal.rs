@@ -202,6 +202,19 @@ impl Journal {
         all
     }
 
+    /// How many copies [`Journal::all`] leaves out: their notes are damaged, or a newer Lodestar's.
+    pub fn unread(data: &Path) -> usize {
+        let Ok(files) = std::fs::read_dir(folder(data)) else { return 0 };
+        let notes = files.flatten().filter(|f| f.path().extension().is_some_and(|e| e == "json")).count();
+        notes.saturating_sub(Self::all(data).len())
+    }
+
+    /// Whether there are no notes on it any more, readable or not.
+    pub fn is_gone(data: &Path, id: &str) -> bool {
+        let there = std::fs::symlink_metadata(Self::head_file(&folder(data), id));
+        there.is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+    }
+
     fn read_head(dir: &Path, id: &str) -> io::Result<Head> {
         let bad = || io::Error::from(io::ErrorKind::InvalidData);
         if !is_id(id) {

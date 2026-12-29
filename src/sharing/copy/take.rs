@@ -29,7 +29,7 @@ use std::time::{Duration, SystemTime};
 /// How much is asked for at a time: saves for another game go in between.
 pub const BLOCK: u64 = if cfg!(test) { 16 } else { 8 << 20 };
 /// Room left on the drive, and what putting a game in its place takes.
-const MARGIN: u64 = 1 << 30;
+pub const MARGIN: u64 = 1 << 30;
 const PLACING: u64 = 64 << 20;
 /// So far apart two times may be and still be the same one (FAT counts in steps of two seconds).
 const ABOUT_THEN: u64 = 2_000_000_000;
@@ -149,6 +149,11 @@ fn room(into: &Path, need: u64) -> Result<(), Stop> {
         Some(free) if free < need => Err(Stop::Room(need, free)),
         _ => Ok(()),
     }
+}
+
+/// Whether a game could be copied, as far as the list the other PC told of says.
+pub fn could_be(entries: &[Entry], main: &str) -> Result<(), Stop> {
+    checked(entries.to_vec(), main, true).map(drop)
 }
 
 fn checked(entries: Vec<Entry>, main: &str, rom: bool) -> Result<List, Stop> {

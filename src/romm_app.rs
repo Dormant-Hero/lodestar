@@ -301,7 +301,7 @@ impl AppState {
     }
 
     /// The download folder as a ROM folder ("sub-folders are consoles"), unless it is one.
-    fn romm_add_rom_folder(&mut self, dir: PathBuf) {
+    pub(crate) fn romm_add_rom_folder(&mut self, dir: PathBuf) {
         let folders = &mut self.config.emulation.rom_folders;
         if folders.values().any(|f| f.path == dir) {
             return;
