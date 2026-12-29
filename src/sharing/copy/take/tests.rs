@@ -31,6 +31,7 @@ struct Place {
     t: tempfile::TempDir,
     game: Vec<(Entry, String)>,
     main: &'static str,
+    rom: bool,
 }
 
 /// `size` bytes that differ from one file to the next.
@@ -46,7 +47,7 @@ impl Place {
         std::fs::write(t.path().join("roms/mine.iso"), "mine").unwrap();
         std::fs::write(t.path().join("roms/updates/mine.nsp"), "mine too").unwrap();
         let game = game.into_iter().map(|e| (e.clone(), text(&e.path, e.size() as usize))).collect();
-        Place { t, game, main }
+        Place { t, game, main, rom: true }
     }
 
     fn data(&self) -> PathBuf {
@@ -58,7 +59,7 @@ impl Place {
     }
 
     fn about(&self) -> About {
-        About { pc: 1, game: 5, name: "Quest".into(), into: self.roms(), main: self.main.into(), rom: false }
+        About { pc: 1, game: 5, name: "Quest".into(), into: self.roms(), main: self.main.into(), rom: self.rom }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -127,9 +128,8 @@ impl Place {
     }
 }
 
-/// A sheet with its tracks in a folder, an update among the player's, links, an empty file and an empty folder.
+/// A sheet with its tracks in a folder, an update among the player's, an empty file and an empty folder.
 fn quest() -> Place {
-    let program = Entry { path: "disc/run.sh".into(), what: What::File { size: 20, time: 7, program: true } };
     let game = vec![
         file("quest.cue", 10),
         file("disc/one.bin", 50),
@@ -137,10 +137,26 @@ fn quest() -> Place {
         file("updates/quest.nsp", 17),
         file("disc/empty", 0),
         folder("disc/none"),
-        link("disc/latest", "more/two.bin"),
-        program,
+        file("disc/three.bin", 20),
     ];
     Place::new(game, "quest.cue")
+}
+
+/// A PC game: a folder with a program, links, an empty file and an empty folder.
+fn pc_game() -> Place {
+    let program = Entry { path: "Quest/bin/quest".into(), what: What::File { size: 20, time: 7, program: true } };
+    let game = vec![
+        program,
+        file("Quest/data/one.bin", 50),
+        file("Quest/data/empty", 0),
+        // (An emulated game's folders are told by such a name.)
+        file("Quest/content/two.bin", 32),
+        file("Quest/lib/libx.so.1", 17),
+        link("Quest/lib/libx.so", "libx.so.1"),
+        link("Quest/latest", "content/../data"),
+        folder("Quest/none"),
+    ];
+    Place { rom: false, ..Place::new(game, "Quest/bin/quest") }
 }
 
 #[test]
@@ -155,13 +171,74 @@ fn a_game_is_copied_beside_what_is_there() {
     assert_eq!(c.finish(), Err(Stop::Again));
     assert_eq!(p.all_of_it(c), p.roms().join("quest.cue"));
     assert_eq!(tree(&p.roms()), p.done());
+    let when = std::fs::metadata(p.roms().join("quest.cue")).unwrap().modified().unwrap();
+    assert_eq!(when, SystemTime::UNIX_EPOCH + Duration::from_nanos(7));
+    p.nothing_remembered();
+}
+
+#[test]
+fn a_pc_game_comes_with_its_links_and_programs() {
     use std::os::unix::fs::PermissionsExt;
-    let meta = |f: &str| std::fs::metadata(p.roms().join(f)).unwrap();
-    assert_eq!(
-        (meta("disc/run.sh").permissions().mode() & 0o100, meta("quest.cue").permissions().mode() & 0o111),
-        (0o100, 0)
-    );
-    assert_eq!(meta("quest.cue").modified().unwrap(), SystemTime::UNIX_EPOCH + Duration::from_nanos(7));
+    let p = pc_game();
+    assert_eq!(p.all_of_it(p.start().unwrap()), p.roms().join("Quest/bin/quest"));
+    assert_eq!(tree(&p.roms()), p.done());
+    let mode = |f: &str| std::fs::metadata(p.roms().join("Quest").join(f)).unwrap().permissions().mode();
+    assert_eq!(mode("bin/quest") & 0o7100, 0o100, "it may be started, and nothing more");
+    assert_eq!(mode("data/one.bin") & 0o7111, 0);
+    p.nothing_remembered();
+}
+
+/// Its folder has to be a new one, also when that is empty or came while the game was copied. Its own unfinished one
+/// is no other: the copy goes on.
+#[test]
+fn a_pc_game_isnt_mixed_with_what_is_there() {
+    for own in [None, Some("save.dat")] {
+        let dir = |p: &Place| {
+            std::fs::create_dir(p.roms().join("Quest")).unwrap();
+            own.iter().for_each(|f| std::fs::write(p.roms().join("Quest").join(f), "the player's").unwrap());
+            tree(&p.roms())
+        };
+        let taken = || Some(Stop::Taken("Quest".into()));
+        let p = pc_game();
+        let before = dir(&p);
+        assert_eq!(p.start().err(), taken());
+        assert_eq!(tree(&p.roms()), before);
+        p.nothing_remembered();
+        for n in [2, usize::MAX] {
+            let p = pc_game();
+            let mut c = p.start().unwrap();
+            p.feed(&mut c, n);
+            drop(c);
+            let before = dir(&p).into_iter().filter(|(f, _)| !f.starts_with('.')).collect::<BTreeMap<_, _>>();
+            assert_eq!(p.go_on().err(), taken());
+            std::fs::rename(p.roms().join("Quest"), p.t.path().join("away")).unwrap();
+            let c = p.go_on().unwrap();
+            assert_eq!(c.progress().0, if n == 2 { 20 } else { 119 }, "nothing is got twice");
+            std::fs::rename(p.t.path().join("away"), p.roms().join("Quest")).unwrap();
+            let mut c = c;
+            p.feed(&mut c, usize::MAX);
+            assert_eq!(c.finish().err(), taken());
+            c.cancel().unwrap();
+            assert_eq!(tree(&p.roms()), before);
+            p.nothing_remembered();
+        }
+    }
+}
+
+#[test]
+fn a_pc_game_is_one_folder_with_a_program_in_it() {
+    let p = pc_game();
+    let start = |entries, main: &str| Copy::start(&p.data(), About { main: main.into(), ..p.about() }, entries).err();
+    let odd = |o| Some(Stop::Odd(o));
+    assert_eq!(start(vec![file("a", 1)], "a"), odd(Odd::NotAFolder));
+    assert_eq!(start(vec![file("Q/a", 1), file("b", 1)], "Q/a"), odd(Odd::NotAFolder));
+    assert_eq!(start(vec![file("Q/a", 1), link("l", "Q/a")], "Q/a"), odd(Odd::NotAFolder));
+    assert_eq!(start(vec![file(".ssh/a", 1)], ".ssh/a"), odd(Odd::NotAFolder));
+    // What starts it is a file of the game.
+    for main in ["Q", "Q/b", "Q/l", ""] {
+        assert_eq!(start(vec![file("Q/a", 1), link("Q/l", "a")], main), odd(Odd::Path(main.into())));
+    }
+    assert_eq!(tree(&p.roms()), p.before());
     p.nothing_remembered();
 }
 
@@ -237,7 +314,7 @@ fn drive((can, same_number): ((bool, bool), bool)) {
 fn a_cut_while_it_is_put_in_its_place_leaves_a_whole_game_or_none() {
     for (can, new, give_up) in DRIVES
         .into_iter()
-        .flat_map(|d| [quest as fn() -> Place, folder_game].map(|n| (d, n)))
+        .flat_map(|d| [quest as fn() -> Place, folder_game, pc_game].map(|n| (d, n)))
         .flat_map(|(d, n)| [false, true].map(|g| (d, n, g)))
     {
         drive(can);
@@ -271,9 +348,9 @@ fn a_cut_while_it_is_put_in_its_place_leaves_a_whole_game_or_none() {
 
 #[test]
 fn a_cut_while_it_begins_leaves_a_way_on_and_out() {
-    for give_up in [false, true] {
+    for (new, give_up) in [quest as fn() -> Place, pc_game].into_iter().flat_map(|n| [(n, false), (n, true)]) {
         for step in 0.. {
-            let p = quest();
+            let p = new();
             if !cut_at(step, || drop(p.start())) {
                 assert_eq!(step, 3);
                 break;
@@ -297,7 +374,9 @@ fn a_cut_while_it_begins_leaves_a_way_on_and_out() {
 /// … also when half of it was in its place.
 #[test]
 fn giving_up_goes_on_after_a_cut() {
-    for (new, half) in [(quest as fn() -> Place, None), (quest, Some(6)), (folder_game, Some(3))] {
+    let some =
+        [(quest as fn() -> Place, None), (quest, Some(6)), (folder_game, Some(3)), (pc_game, None), (pc_game, Some(3))];
+    for (new, half) in some {
         for step in 0.. {
             let p = new();
             if let Some(half) = half {
@@ -512,17 +591,17 @@ fn what_the_player_did_meanwhile_stays() {
         std::fs::write(disc.join("save.srm"), "a save").unwrap();
         std::fs::write(disc.join("more/note"), "a note").unwrap();
         std::fs::write(disc.join("one.bin"), text("x", 50)).unwrap();
-        std::fs::remove_file(disc.join("latest")).unwrap();
-        std::os::unix::fs::symlink("save.srm", disc.join("latest")).unwrap();
+        std::fs::remove_file(disc.join("three.bin")).unwrap();
+        std::os::unix::fs::symlink("save.srm", disc.join("three.bin")).unwrap();
         if give_up {
-            assert_eq!(p.give_up(), ["disc/one.bin", "disc/latest"]);
+            assert_eq!(p.give_up(), ["disc/one.bin", "disc/three.bin"]);
         } else {
             std::fs::write(p.roms().join("quest.cue"), "mine").unwrap();
             assert_eq!(p.go_on().unwrap().finish(), Err(Stop::Taken("quest.cue".into())));
             std::fs::remove_file(p.roms().join("quest.cue")).unwrap();
             assert_eq!(p.go_on().err(), Some(Stop::Taken("disc/one.bin".into())));
             // (The way back was a while ago: they are named all the same.)
-            assert_eq!(p.give_up(), ["disc/one.bin", "disc/latest"]);
+            assert_eq!(p.give_up(), ["disc/one.bin", "disc/three.bin"]);
         }
         let mut now = p.before();
         for (path, what) in [
@@ -531,7 +610,7 @@ fn what_the_player_did_meanwhile_stays() {
             ("disc/save.srm", "a save"),
             ("disc/more/note", "a note"),
             ("disc/one.bin", &text("x", 50)),
-            ("disc/latest", "-> save.srm"),
+            ("disc/three.bin", "-> save.srm"),
         ] {
             now.insert(path.into(), what.into());
         }
@@ -604,7 +683,7 @@ fn a_cut_while_the_list_changes_leaves_nothing_behind() {
         let mut c = p.start().unwrap();
         p.feed(&mut c, usize::MAX);
         // A file is a folder now, a folder a file, and one went.
-        p.game.retain(|(e, _)| !e.path.starts_with("disc/more") && !matches!(e.what, What::Link(_)));
+        p.game.retain(|(e, _)| !e.path.starts_with("disc/more"));
         p.game.retain(|(e, _)| e.path != "updates/quest.nsp" && e.path != "disc/one.bin");
         for new in [file("disc/more", 20), file("disc/one.bin/deep", 40)] {
             p.game.push((new.clone(), text("new", new.size() as usize)));
@@ -791,7 +870,7 @@ fn nothing_is_begun_that_cant_be_taken() {
     let new = p.t.path().join("new/deep");
     assert_eq!(start(vec![file("../x", 1)], "../x", new.clone()), Stop::Odd(Odd::Path("../x".into())));
     assert_eq!(start(vec![file("a", 1)], "b", new.clone()), Stop::Odd(Odd::Path("b".into())));
-    assert_eq!(start(vec![file("a", 1), link("l", "a")], "l", new.clone()), Stop::Odd(Odd::Path("l".into())));
+    assert_eq!(start(vec![file("a", 1), link("l", "a")], "a", new.clone()), Stop::Odd(Odd::NotARom("l".into())));
     assert!(matches!(start(vec![file("a", 1 << 43)], "a", new.clone()), Stop::Room(need, _) if need > 1 << 43));
     assert_eq!(start(p.entries(), "quest.cue", "roms".into()), Stop::NoFolder("roms".into()));
     assert!(!p.t.path().join("new").exists());
@@ -1077,7 +1156,7 @@ fn an_edat_that_needs_a_licence_isnt_taken() {
     let (free, licensed) = (made_up(3, "XX0000"), made_up(2, "XX0000"));
     let p = Place::new(vec![file("Q/a.edat", free.len() as u64), file("Q/EBOOT.BIN", 9)], "Q");
     let before = tree(&p.roms());
-    let mut c = Copy::start(&p.data(), About { rom: true, ..p.about() }, p.entries()).unwrap();
+    let mut c = Copy::start(&p.data(), p.about(), p.entries()).unwrap();
     let feed = |c: &mut Copy, edat: &[u8]| {
         while let Some(w) = c.next() {
             let from = w.from as usize;

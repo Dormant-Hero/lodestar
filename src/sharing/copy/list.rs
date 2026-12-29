@@ -71,6 +71,8 @@ pub enum Odd {
     Link(String),
     /// Nothing an emulated game consists of: a link, a program, a key, a BIOS file.
     NotARom(String),
+    /// A PC game is one folder with everything in it: there is more, no folder, or one that doesn't show.
+    NotAFolder,
 }
 
 /// A list that was checked.
@@ -252,6 +254,14 @@ impl List {
 
     pub fn bytes(&self) -> u64 {
         self.bytes
+    }
+
+    /// The one folder everything is in.
+    pub fn one_folder(&self) -> Option<&str> {
+        match self.names_in("")? {
+            [name] => self.names_in(name).map(|_| name.as_str()),
+            _ => None,
+        }
     }
 
     /// The names right in `folder` ("": the game's own). None: it is no folder of the game.

@@ -163,11 +163,21 @@ fn checked(entries: Vec<Entry>, main: &str, rom: bool) -> Result<List, Stop> {
     let list = List::check(entries).map_err(Stop::Odd)?;
     let there = |e: &Entry| e.path == main && matches!(e.what, What::File { .. });
     // (A game that is a folder is started as that.)
-    if list.entries().iter().any(there) || list.names_in(main).is_some_and(|_| !main.is_empty()) {
-        Ok(list)
-    } else {
-        Err(Stop::Odd(Odd::Path(main.into())))
+    let is_it = |main: &str| !main.is_empty() && list.names_in(main).is_some();
+    if !list.entries().iter().any(there) && !(rom && is_it(main)) {
+        return Err(Stop::Odd(Odd::Path(main.into())));
     }
+    // (One that doesn't show could be where a program keeps its settings.)
+    if !rom && list.one_folder().is_none_or(|f| f.starts_with('.')) {
+        return Err(Stop::Odd(Odd::NotAFolder));
+    }
+    Ok(list)
+}
+
+/// The folder that is never mixed with one of that name: a PC game's own, or an emulated game that is a folder.
+/// (An emulated game's other files go into folders that games share.)
+fn own_folder(main: &str, rom: bool) -> &str {
+    if rom { main } else { main.split('/').next().unwrap_or(main) }
 }
 
 /// Whether the drive had no room for it.
@@ -226,13 +236,14 @@ fn holds(stage: &Dir, list: &List) -> Result<(), Stop> {
 /// What is moved to its place with one rename each. `ours`: what was already, while it is being put there.
 fn moves(
     list: &List,
-    main: &str,
+    (main, rom): (&str, bool),
     stage: &Dir,
     base: &Dir,
     ours: Option<&HashSet<String>>,
 ) -> Result<Vec<String>, Stop> {
     let mut found = vec![];
     let mut left = vec![String::new()];
+    let own = own_folder(main, rom);
     // (Also when that was written down and never came to be: then what is there is another one.)
     let half = |folder: &str| {
         let its = |e: &&Entry| e.what != What::Folder && Path::new(&e.path).starts_with(folder);
@@ -246,11 +257,11 @@ fn moves(
             let there = at(base, path.as_ref()).map_err(failed)?;
             let moved = ours.is_some() && at(stage, path.as_ref()).map_err(failed)?.is_none();
             // (A game that is a folder isn't mixed with another one of that name.)
-            let mixes = path != main || (ours.is_some_and(|o| o.contains(&path)) && half(&path));
+            let mixes = path != own || (ours.is_some_and(|o| o.contains(&path)) && half(&path));
             match there {
                 None if moved => return Err(Stop::Again),
                 // All that is in that folder would be taken for a game, and could be copied as one.
-                None if !new && marks_a_game(name) => {
+                None if rom && !new && marks_a_game(name) => {
                     return Err(if folder.is_empty() { Stop::Odd(Odd::NotARom(path)) } else { Stop::Taken(folder) });
                 }
                 None => found.push(path),
@@ -287,7 +298,7 @@ impl Copy {
             if !base.can() {
                 return Err(Stop::OldLinux);
             }
-            moves(&list, &about.main, &base, &base, None)?;
+            moves(&list, (&about.main, about.rom), &base, &base, None)?;
             let journal = Journal::start(data, about, list.entries().to_vec(), made.clone()).map_err(failed)?;
             cut_here();
             let name = stage_name(&journal.head.id);
@@ -356,7 +367,7 @@ impl Copy {
             only_a_rom(copy.entries()).map_err(Stop::Odd)?;
         }
         // (Before the long reading: a name that was taken meanwhile ends it.)
-        moves(&copy.list, &copy.about().main, &copy.base, &copy.base, None)?;
+        moves(&copy.list, copy.starts(), &copy.base, &copy.base, None)?;
         if copy.phase == Phase::New {
             copy.begin()?;
         }
@@ -460,6 +471,11 @@ impl Copy {
         &self.journal.head.about
     }
 
+    /// What starts it, and whether it is an emulated game.
+    fn starts(&self) -> (&str, bool) {
+        (&self.about().main, self.about().rom)
+    }
+
     pub fn id(&self) -> &str {
         &self.journal.head.id
     }
@@ -546,7 +562,7 @@ impl Copy {
         }
         // All that can go wrong comes first: until the new list is written down, the copy is as it was.
         let list = checked(entries, &main, self.about().rom)?;
-        moves(&list, &main, &self.base, &self.base, None)?;
+        moves(&list, (&main, self.about().rom), &self.base, &self.base, None)?;
         holds(&self.stage, &list)?;
         self.open = None;
         let now: HashMap<&str, (usize, &What)> =
@@ -644,7 +660,7 @@ impl Copy {
             self.complete()?;
             // (Looked at when it began, but that may be days ago.)
             self.has_room()?;
-            moves(&self.list, &self.about().main, &self.stage, &self.base, None)?;
+            moves(&self.list, self.starts(), &self.stage, &self.base, None)?;
             self.stage.sync().map_err(failed)?;
             cut_here();
             self.journal.placing(&self.times).map_err(failed)?;
@@ -814,7 +830,7 @@ impl Copy {
         }
         let main = self.about().main.clone();
         let ours: HashSet<String> = self.placed.iter().cloned().collect();
-        let mut all = moves(&self.list, &main, &self.stage, &self.base, Some(&ours))?;
+        let mut all = moves(&self.list, self.starts(), &self.stage, &self.base, Some(&ours))?;
         self.is_whole()?;
         all.sort_by_key(|p| main == *p || main.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with('/')));
         for path in all {
