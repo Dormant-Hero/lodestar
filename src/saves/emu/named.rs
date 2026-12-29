@@ -54,10 +54,7 @@ pub fn folder(way: &Way, setting: Option<String>, home: &Path) -> Result<Option<
 /// The settings file `file` as text. None: there is none. Err: there is one, but it can't be read, so it may name
 /// another folder.
 pub fn text(way: &Way, file: &Path) -> Result<Option<String>, Unplaced> {
-    match std::fs::metadata(file) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        _ => roots::saves::text(file).map(Some).ok_or_else(|| unknown(way)),
-    }
+    roots::saves::if_there(file).map(|t| Some(t).filter(|t| !t.is_empty())).ok_or_else(|| unknown(way))
 }
 
 /// [`saver::settings`](super::saver::settings) of a file that must be readable when it is there ([`text`]).
