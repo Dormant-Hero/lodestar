@@ -177,8 +177,12 @@ pub fn dreamcast(rom: &Path) -> Option<String> {
         "cue" => cue_game(&text)?,
         _ => return None,
     };
-    let head = read_at(&File::open(rom.parent()?.join(track)).ok()?, at, 0x4A)?;
-    let number = std::str::from_utf8(head.get(0x40..)?).ok().filter(|_| head.starts_with(b"SEGA SEGAKATANA "))?;
+    dreamcast_number(&read_at(&File::open(rom.parent()?.join(track)).ok()?, at, 0x4A)?)
+}
+
+/// … from the first sector of the disc's game.
+pub fn dreamcast_number(head: &[u8]) -> Option<String> {
+    let number = std::str::from_utf8(head.get(0x40..0x4A)?).ok().filter(|_| head.starts_with(b"SEGA SEGAKATANA "))?;
     let number = number.trim_end().split('\0').next()?;
     let plain = !number.is_empty() && number.bytes().all(|b| b.is_ascii_graphic() || b == b' ');
     (plain && !matches!(number, "T0000" | "T0000M")).then(|| number.to_string())

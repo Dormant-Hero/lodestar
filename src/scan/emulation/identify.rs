@@ -19,6 +19,10 @@ use std::path::{Path, PathBuf};
 #[allow(dead_code)]
 pub mod title_id;
 
+// (Used by the save backups next.)
+#[allow(dead_code)]
+pub mod chd;
+
 /// Largest file the CRC is computed for.
 pub const MAX_CRC: u64 = 64 << 20;
 
@@ -494,7 +498,12 @@ enum Disc<'a> {
     /// 2352-byte raw sectors, user data at this offset.
     Raw(&'a File, u64),
     /// PSP CSO (deflate blocks).
-    Cso { f: &'a File, block: u64, align: u32 },
+    Cso {
+        f: &'a File,
+        block: u64,
+        align: u32,
+    },
+    Chd(Box<chd::Chd>),
 }
 
 impl Disc<'_> {
@@ -532,6 +541,7 @@ impl Disc<'_> {
                 };
                 data.get(within..within + 2048)?.to_vec()
             }
+            Disc::Chd(c) => c.sector(0, lba)?,
         };
         (s.len() == 2048).then_some(s)
     }
@@ -556,7 +566,7 @@ impl Disc<'_> {
     fn find_in(&self, lba: u32, size: u32, name: &str) -> Option<(u32, u32)> {
         let sectors = size.div_ceil(2048).min(32);
         for s in 0..sectors {
-            let buf = self.sector(lba + s)?;
+            let buf = self.sector(lba.checked_add(s)?)?;
             let mut pos = 0usize;
             while pos + 34 <= 2048 {
                 let len = buf[pos] as usize;
@@ -582,7 +592,7 @@ impl Disc<'_> {
         let want = (size as usize).min(max);
         let mut s = 0;
         while out.len() < want {
-            let Some(sec) = self.sector(lba + s) else { break };
+            let Some(sec) = lba.checked_add(s).and_then(|n| self.sector(n)) else { break };
             out.extend_from_slice(&sec);
             s += 1;
         }
@@ -598,7 +608,12 @@ impl Disc<'_> {
 
 /// PS1 / PS2 (SYSTEM.CNF), PSP (UMD_DATA.BIN, PARAM.SFO), PS3 (PARAM.SFO) serial of a disc.
 fn disc_serial(f: &File, head: &[u8], p: &mut Probe) {
-    let Some(disc) = Disc::open(f, head) else { return };
+    if let Some(disc) = Disc::open(f, head) {
+        disc_probe(&disc, p);
+    }
+}
+
+fn disc_probe(disc: &Disc, p: &mut Probe) {
     if disc.root().is_none() {
         return;
     }
