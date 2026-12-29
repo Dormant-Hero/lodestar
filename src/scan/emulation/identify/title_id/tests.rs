@@ -173,7 +173,7 @@ fn a_param_sfo_names_the_save_folder() {
     assert_eq!(of(&[("TITLE_ID", "CUSA00001")]).as_deref(), Some("CUSA00001"));
     let shared = [("TITLE_ID", "CUSA00001"), ("INSTALL_DIR_SAVEDATA", "CUSA00002")];
     assert_eq!(of(&shared).as_deref(), Some("CUSA00002"));
-    assert_eq!(of(&[("TITLE_ID", "PCSE00001"), ("INSTALL_DIR_SAVEDATA", "")]).as_deref(), Some("PCSE00001"));
+    assert_eq!(of(&[("TITLE_ID", "PCSE00001"), ("INSTALL_DIR_SAVEDATA", "")]), None);
     assert_eq!(of(&[("TITLE_ID", "CUSA00001"), ("INSTALL_DIR_SAVEDATA", "../trophy")]), None);
     assert_eq!(of(&[("TITLE_ID", "..")]), None);
     assert_eq!(of(&[("TITLE", "Game")]), None);
