@@ -23,10 +23,13 @@
 - If a folder card's backup looks only half written, for example because PCSX2 was closed while a game saved, Lodestar
   says so before you restore it.
 - **Games played in PPSSPP, melonDS and mGBA** are backed up and restored, each with its own saves. (melonDS and mGBA in
-  RetroArch were already.)
+  RetroArch were already.) This is new and still needs testing with real games.
 - **GameCube games played in Dolphin** are backed up and restored too, each with its own save files.
+  This is new and still needs testing with real games.
 - **So are PlayStation games played in DuckStation**, when each game has a memory card of its own, as DuckStation sets it up.
+  This is new and still needs testing with real games.
 - **Memory cards that several games share in DuckStation or Dolphin** are backed up as one, like PCSX2's, and restored whole.
+  This is new and still needs testing with real games.
 - **Ten more emulators (experimental): Snes9x, Mesen, Mednafen, ares, Mupen64Plus, RMG, gopher64, Flycast, Supermodel and
   MAME.** Lodestar finds the saves where each emulator's settings put them. This has only been tried with made-up games so
   far, so it still needs testing with real ones.
