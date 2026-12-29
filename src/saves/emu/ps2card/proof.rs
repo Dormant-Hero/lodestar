@@ -3,10 +3,8 @@
 //! works the check data out in its own way, and uses nothing of the writer's or of the other reader's, so that a
 //! mistake there isn't made here too. Anything it can't follow is a no.
 
+use crate::saves::emu::card::alone::Wrong;
 use std::collections::{BTreeMap, HashMap, HashSet};
-
-/// Why not, for the log: no names, no contents.
-pub type Wrong = &'static str;
 
 /// The numbers at the start of a card.
 #[derive(Clone, Copy, PartialEq, Eq)]

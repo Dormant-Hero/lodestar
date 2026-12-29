@@ -26,7 +26,7 @@ pub const CARDS: Maker = Maker {
     platform: "sony_playstation2",
     database: "Sony - PlayStation 2",
     format: ps2card::FORMAT,
-    one_game: true,
+    one_game: Some(ps2card::ALONE),
     cards_of,
 };
 

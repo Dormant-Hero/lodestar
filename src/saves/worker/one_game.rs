@@ -1,7 +1,7 @@
 //! One game's saves out of a memory card's backup, every other game on the card left as it is ([`Job::OneGame`]).
 //!
-//! A new card is made in memory of the one here and the backup's (`ps2card::put`), and proven to be right by code
-//! that shares nothing with that (`ps2card::proof`). Only then it is written, into a backup of its own in
+//! A new card is made in memory of the one here and the backup's ([`Alone::put`]), and proven to be right by code
+//! that shares nothing with that ([`Alone::check`]). Only then it is written, into a backup of its own in
 //! Lodestar's data folder, and that is restored as any other (`restore`): the card here is backed up first, and
 //! replaced whole or not at all. Before both, the card has to be the very one the new card was made of.
 //!
@@ -11,8 +11,9 @@
 //! restored.
 
 use super::*;
-use crate::saves::emu::ps2card::{self, proof, put};
-use crate::saves::emu::{EmuGame, card, foldercard, guard, pcsx2};
+use crate::saves::emu::card::Maker;
+use crate::saves::emu::card::alone::{Alone, No};
+use crate::saves::emu::{EmuGame, card, foldercard, guard};
 
 /// A game to put back on a card.
 #[derive(Clone, Debug)]
@@ -88,7 +89,14 @@ impl Made {
     }
 
     /// The new card as the backup `to` of the card `ask` is about, which is in `dir`.
-    fn back_up(&self, ask: &Ask, emu: &EmuGame, dir: &Path, home: &Path, to: &Path) -> Result<archive::Index, String> {
+    fn back_up(
+        &self,
+        ask: &Ask,
+        (emu, m): (&EmuGame, &Maker),
+        dir: &Path,
+        home: &Path,
+        to: &Path,
+    ) -> Result<archive::Index, String> {
         let plan = archive::Plan {
             game: ask.card.game.clone(),
             kind: Kind::Manual,
@@ -102,7 +110,7 @@ impl Made {
         };
         let about = archive::About {
             console: emu.console().to_string(),
-            cores: vec![pcsx2::SAVER.name.into()],
+            cores: vec![m.saver.name.into()],
             store_name: ask.card.store_name(),
             ..Default::default()
         };
@@ -167,8 +175,8 @@ pub(super) fn answer(
     send(Done::Looked { id, view, asked: false });
 }
 
-/// The bytes of the card at `file`.
-fn read(file: &Path) -> Result<Vec<u8>, String> {
+/// The bytes of the card of `m` at `file`.
+fn read(file: &Path, m: &Maker) -> Result<Vec<u8>, String> {
     let missing = || "The card isn't on this computer now, so there is nothing to put one game on.".to_string();
     if let Err(e) = file.symlink_metadata()
         && e.kind() == std::io::ErrorKind::NotFound
@@ -178,16 +186,18 @@ fn read(file: &Path) -> Result<Vec<u8>, String> {
     let unreadable = |_| "The card couldn't be read.".to_string();
     let mut f = archive::open_nofollow(file).map_err(unreadable)?;
     let len = f.metadata().map_err(unreadable)?.len();
-    if !ps2card::is_size(len) {
+    if !(m.format.is_size)(len) {
         return Err("What is there now isn't a memory card Lodestar can read.".into());
     }
     let mut out = Vec::with_capacity(len as usize);
     std::io::Read::read_to_end(&mut f, &mut out).map_err(unreadable)?;
     // (Written to, or cut short, meanwhile.)
-    if out.len() as u64 == len { Ok(out) } else { Err(CHANGED.into()) }
+    if out.len() as u64 == len { Ok(out) } else { Err(changed(m)) }
 }
 
-pub(super) const CHANGED: &str = "The card was written to just now. Close PCSX2 and try again.";
+pub(super) fn changed(m: &Maker) -> String {
+    format!("The card was written to just now. Close {} and try again.", m.name)
+}
 
 fn sha(bytes: &[u8]) -> String {
     use sha2::Digest;
@@ -210,11 +220,11 @@ fn opened(ask: &Ask) -> Result<(archive::Reader, archive::Index), String> {
 }
 
 /// The card in the backup, whole and checked.
-fn saved(ask: &Ask) -> Result<Vec<u8>, String> {
+fn saved(ask: &Ask, m: &Maker) -> Result<Vec<u8>, String> {
     let (mut zip, index) = opened(ask)?;
-    let [file] = index.files.as_slice() else { return Err(not(put::No::Backup.line())) };
-    if index.roots.len() != 1 || !ps2card::is_size(file.size) {
-        return Err(not(put::No::Backup.line()));
+    let [file] = index.files.as_slice() else { return Err(not(No::Backup.line(m))) };
+    if index.roots.len() != 1 || !(m.format.is_size)(file.size) {
+        return Err(not(No::Backup.line(m)));
     }
     let mut bytes = Vec::with_capacity(file.size as usize);
     zip.extract(file, &mut bytes).map_err(|e| restore::Error::Unreadable(e.to_string()).to_string())?;
@@ -246,16 +256,16 @@ fn room(journal_dir: &Path, len: u64) -> Result<(), String> {
 }
 
 /// The new card for the file `file`. None: the game is on it as in the backup already.
-fn put(ask: &Ask, file: &Path, journal_dir: &Path) -> Result<Option<New>, String> {
-    let saved = saved(ask)?;
-    let before = read(file).map_err(not)?;
-    if proof::is_there(&before, &saved, &ask.folders) == Ok(true) {
+fn put(ask: &Ask, (m, alone): (&Maker, &Alone), file: &Path, journal_dir: &Path) -> Result<Option<New>, String> {
+    let saved = saved(ask, m)?;
+    let before = read(file, m).map_err(not)?;
+    if (alone.is_there)(&before, &saved, &ask.folders) == Ok(true) {
         return Ok(None);
     }
-    let new = put::put(before.clone(), saved.clone(), &ask.folders).map_err(|no| not(no.line()))?;
+    let new = (alone.put)(before.clone(), saved.clone(), &ask.folders).map_err(|no| not(no.line(m)))?;
     #[cfg(test)]
     let new = if SPOILT.get() { [&new[..30], &[!new[30]], &new[31..]].concat() } else { new };
-    if let Err(why) = proof::check(&before, &saved, &new, &ask.folders) {
+    if let Err(why) = (alone.check)(&before, &saved, &new, &ask.folders) {
         return Err(unproven(why));
     }
     room(journal_dir, new.len() as u64)?;
@@ -293,24 +303,29 @@ fn put_back(ctx: &Ctx, ask: &Ask, running: &Mutex<HashSet<GameId>>) -> Result<re
     let there = || if ask.backup.is_file() { away() } else { Err(gone()) };
     away().map_err(not)?;
     let (Some(emu), true) = (&ask.card.emu, !ask.folders.is_empty()) else { return Err(not(WHOLE)) };
-    let one = card::maker_of(&emu.game).filter(|m| m.one_game);
-    let file = one.and(card::file(&emu.game)).ok_or_else(|| not(WHOLE))?.to_path_buf();
+    let one = card::maker_of(&emu.game).and_then(|m| Some((m, m.one_game.as_ref()?)));
+    let ((m, alone), file) = one.zip(card::file(&emu.game)).ok_or_else(|| not(WHOLE))?;
+    let file = file.to_path_buf();
     let dir = file.parent().ok_or_else(|| not(WHOLE))?;
-    // PCSX2, every install of it, or anything with the card open.
+    // The emulator, every install of it, or anything with the card open.
     let saves = emu.saves(&[]);
     let mut watch = Watch::of(std::slice::from_ref(&file), saves.programs.clone(), None, &ctx.paths.home);
     watch.named = Watch::named(&saves, &ctx.paths.home);
     busy_check(running, &watch).map_err(not)?;
 
     let journal_dir = ctx.journal_dir();
-    let new = if file.is_dir() { folder::put(ask, &file, &journal_dir)? } else { put(ask, &file, &journal_dir)? };
+    let new = if file.is_dir() && alone.folders {
+        folder::put(ask, m, &file, &journal_dir)?
+    } else {
+        put(ask, (m, alone), &file, &journal_dir)?
+    };
     let Some(New { made, is_ours, was_put_back, rest }) = new else {
         return Ok(restore::Restored { same: true, ..Default::default() });
     };
     // Written as a backup of the card, for the restore there is.
     let staged = |e: String| restore::Error::Stage(e).to_string();
     let backup = &made.dir.join(MADE_BACKUP);
-    let written = made.back_up(ask, emu, dir, &ctx.paths.home, backup).map_err(staged)?;
+    let written = made.back_up(ask, (emu, m), dir, &ctx.paths.home, backup).map_err(staged)?;
 
     let guard = guard::Guard::of(emu, &saves);
     let place = |i: &archive::Index| {
@@ -340,7 +355,7 @@ fn put_back(ctx: &Ctx, ask: &Ask, running: &Mutex<HashSet<GameId>>) -> Result<re
         there()?;
         busy_check(running, &watch)?;
         if !is_ours() {
-            return Err(CHANGED.to_string());
+            return Err(changed(m));
         }
         first.get_or_init(which);
         #[cfg(test)]
@@ -387,7 +402,7 @@ fn put_back(ctx: &Ctx, ask: &Ask, running: &Mutex<HashSet<GameId>>) -> Result<re
     at_look();
     // (Whatever had it open wrote the old card back.)
     if was_put_back() {
-        return Err(CHANGED.into());
+        return Err(changed(m));
     }
     // (It came from Lodestar's own folder: nothing the player should hear of.)
     Ok(restore::Restored { moved: vec![], ..r })

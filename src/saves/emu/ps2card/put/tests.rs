@@ -361,8 +361,8 @@ fn folders_in_a_games_folder_are_refused() {
         set(&mut c.0, at + 4, 0);
         with_check_data(&c.0)
     };
-    assert_eq!(put(nested(2), good.clone(), &named), Err(No::Folders));
-    assert_eq!(put(good.clone(), nested(2), &named), Err(No::Folders));
+    assert_eq!(put(nested(2), good.clone(), &named), Err(No::Kept));
+    assert_eq!(put(good.clone(), nested(2), &named), Err(No::Kept));
     // Another game's is its own affair.
     put_back(&nested(3), &good, &["BASLUS-00001A"]).unwrap();
 }

@@ -5,7 +5,7 @@ use crate::emulation::detect::InstallKind;
 use crate::saves::emu::EmuGame;
 use crate::saves::emu::card::{CardFile, On};
 use crate::saves::emu::guard::Roms;
-use crate::saves::emu::pcsx2::tests::pcsx2;
+use crate::saves::emu::ps2card::proof;
 use crate::saves::emu::ps2card::tests::{File, card as made_card};
 use crate::saves::emu::tests::{Home, home, write};
 use std::fs;
@@ -101,12 +101,17 @@ fn setup(now: &[u8]) -> Setup {
 
 /// The card that `make` puts at the place it is given, backed up.
 pub(super) fn setup_with(make: impl Fn(&Path)) -> Setup {
-    let mut h = home("sony_playstation2", "ps2/Quest.iso", &[]);
-    h.reg.emulators = vec![pcsx2(InstallKind::Binary { path: h.home.join("bin/pcsx2-qt") }, "")];
-    let file = h.home.join(".config/PCSX2/memcards/Mcd001.ps2");
+    setup_of(&crate::saves::emu::pcsx2::CARDS, ".config/PCSX2/memcards/Mcd001.ps2", make)
+}
+
+/// … a card of `m` at `at` in the home folder, with the only install of its emulator.
+pub(super) fn setup_of(m: &'static Maker, at: &str, make: impl Fn(&Path)) -> Setup {
+    let mut h = home(m.platform, "games/Quest.iso", &[]);
+    h.install(m.saver.id, m.name, InstallKind::Binary { path: h.home.join("bin").join(m.saver.program) });
+    let file = h.home.join(at);
     make(&file);
-    let c = CardFile { path: file.clone(), name: "PCSX2 memory card 1".into(), on: On::Nothing };
-    let game = card::item(&c, &crate::saves::emu::pcsx2::CARDS, &h.home);
+    let c = CardFile { path: file.clone(), name: format!("{} memory card 1", m.name), on: On::Nothing };
+    let game = card::item(&c, m, &h.home);
     let mut info = GameInfo::of(&game, &Default::default());
     info.emu = Some(EmuGame {
         game: Arc::new(game),

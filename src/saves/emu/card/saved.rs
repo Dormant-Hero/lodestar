@@ -20,7 +20,7 @@ pub struct Saved {
 pub fn saved_in(path: &Path, card: &Path, m: &Maker) -> Option<Saved> {
     let mut zip = Reader::open(path).ok()?;
     let index = zip.index().ok()?;
-    if m.one_game && foldercard::in_backup(card, &index).is_some() {
+    if m.folders() && foldercard::in_backup(card, &index).is_some() {
         let rel = |f: &FileRec| Some(Path::new(&f.rel).strip_prefix(card.file_name()?).ok()?.to_path_buf());
         let files: Vec<(PathBuf, &FileRec)> = index.files.iter().filter_map(|f| Some((rel(f)?, f))).collect();
         let saves = foldercard::saves(files.iter().map(|(rel, f)| (rel.as_path(), f.size, f.sha256.as_str())));
