@@ -38,6 +38,7 @@ pub mod report;
 pub mod restore;
 pub mod rules;
 pub mod store;
+pub mod turn;
 pub mod walk;
 pub mod worker;
 

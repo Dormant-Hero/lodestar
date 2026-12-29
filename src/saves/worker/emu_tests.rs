@@ -1261,6 +1261,23 @@ fn an_added_folder_that_was_taken_off_doesnt_hold_back_the_others() {
     }
 }
 
+/// A game that was started from a desktop shortcut runs in a program of its own: nothing is restored until it ends.
+#[test]
+fn a_restore_waits_for_a_game_started_from_a_shortcut() {
+    let h = quest();
+    back_up_now(&h, Kind::Manual);
+    let (b, save) = (newest(&h).path, h.ra.join("saves/mGBA/Quest.srm"));
+    let then = read(&save);
+    fs::write(&save, b"played on").unwrap();
+    let dir = h.home.join("lodestar/data/save-backups");
+    let game = crate::saves::turn::playing(&dir, std::time::Duration::ZERO, || {}).unwrap();
+    assert!(restore_now(&h, b.clone()).unwrap_err().contains("started from a shortcut"));
+    assert_eq!(read(&save), "played on");
+    drop(game);
+    restore_now(&h, b).unwrap();
+    assert_eq!(read(&save), then);
+}
+
 /// Whose folder an added one is in is said too, where the number may be another user's since.
 #[test]
 fn an_added_folder_that_is_another_users_now_is_said() {

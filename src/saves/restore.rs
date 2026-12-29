@@ -39,6 +39,7 @@
 //! Inside a Wine prefix names are matched without regard to case, as Windows games see them.
 
 use super::archive::{self, Index, Kind, Reader};
+use super::turn;
 use super::walk::{self, Kind as FsKind};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -667,7 +668,8 @@ fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Resul
     let watch = if j.watch.is_empty() { roots.clone() } else { j.watch.clone() };
     let (dirs, names) = (j.watch_dirs.clone(), j.watch_names.clone());
     let watched = Watched { roots: watch, dirs, names, steam_appid: j.steam_appid };
-    if let Err(why) = idle(&watched) {
+    let turn = turn::restoring(journal_dir);
+    if let Err(why) = idle(&watched).and_then(|()| turn.as_ref().map(drop).ok_or_else(|| turn::PLAYED.into())) {
         r.held = Some(why);
         return Some(r);
     }
@@ -1269,6 +1271,7 @@ pub fn cut_off(backup: &Path, folder: &Path, journal_dir: &Path, allowed: &Path)
 /// Restore `req.backup` (see the module notes). When it fails with the saves as they were, the
 /// undo backup it made isn't kept (it holds the saves that are there).
 pub fn restore(req: &Request, faults: Faults) -> Result<Restored, Error> {
+    let _turn = turn::restoring(req.journal_dir).ok_or_else(|| Error::Running(turn::PLAYED.into()))?;
     let mut run = Run::default();
     let r = restore_in(req, faults, &mut run);
     if let (Err(e), Some(p)) = (&r, &run.made)

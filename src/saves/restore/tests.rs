@@ -26,12 +26,16 @@ fn put(p: &Path, b: &[u8]) {
 }
 
 /// Every file and folder under `dir` (links as their target text), for exact before/after.
+/// (Without the lock file, which says nothing.)
 fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut out = BTreeMap::new();
     fn go(d: &Path, base: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
         let Ok(rd) = fs::read_dir(d) else { return };
         for e in rd.flatten() {
             let p = e.path();
+            if p.ends_with("data/turn") {
+                continue;
+            }
             let rel = p.strip_prefix(base).unwrap().to_path_buf();
             let m = fs::symlink_metadata(&p).unwrap();
             if m.file_type().is_symlink() {
@@ -348,6 +352,7 @@ fn a_journal_from_another_computer_or_unreadable_is_set_aside() {
     let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
     assert!(r.broken && r.settled);
     let kept: Vec<_> = fs::read_dir(&f.journal).unwrap().flatten().map(|e| e.file_name()).collect();
+    let kept: Vec<_> = kept.into_iter().filter(|n| n != "turn").collect();
     assert_eq!(kept.len(), 2, "both set aside, never removed: {kept:?}");
     assert!(recover(&f.journal, &|_: &Watched| Ok(())).is_none());
 }
