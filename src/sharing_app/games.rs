@@ -130,6 +130,7 @@ fn why(cant: Cant) -> No {
             Unfit::Unclear => No::FolderUnclear,
             Unfit::Wide => No::FolderWide,
             Unfit::Prefix => No::FolderPrefix,
+            Unfit::BesideStore => No::FolderBesideStore,
             Unfit::Shared => No::FolderShared,
             Unfit::Store => No::FolderStore,
         },

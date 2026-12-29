@@ -64,8 +64,10 @@ pub enum No {
     FolderUnclear,
     /// … it holds many other things,
     FolderWide,
-    /// … it is in a Windows folder of Wine or Proton, or holds one,
+    /// … it is in a Windows folder of Wine or Proton and not the game's alone, or holds one,
     FolderPrefix,
+    /// … it is in one with a store's launcher,
+    FolderBesideStore,
     /// … another game is in it,
     FolderShared,
     /// … or a store's launcher keeps it: the game comes from there.
