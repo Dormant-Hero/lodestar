@@ -201,6 +201,11 @@ impl Its {
         told.or_else(|| under().then_some((UNDER.1, None)))
     }
 
+    /// `dir` can be told to be one game's by its path.
+    pub fn fits(&self, dir: &Path, files: &[String]) -> bool {
+        self.own(dir, dir, files).is_some()
+    }
+
     /// The game's save `dir` is, [`Its::own`] as this. None: it isn't one, or is another's.
     fn set(&self, chosen: &Path, dir: &Path, files: &[String]) -> Option<SaveSet> {
         let (own, place) = self.own(chosen, dir, files)?;

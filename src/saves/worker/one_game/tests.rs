@@ -49,6 +49,7 @@ impl Setup {
             scan: Default::default(),
             online: false,
             cloud_backed: vec![],
+            turn: None,
         }
     }
 

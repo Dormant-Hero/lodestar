@@ -39,6 +39,7 @@
 //! Inside a Wine prefix names are matched without regard to case, as Windows games see them.
 
 use super::archive::{self, Index, Kind, Reader};
+use super::turn;
 use super::walk::{self, Kind as FsKind};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -92,6 +93,8 @@ pub struct Request<'a> {
     /// Err(why) while the game (or anything that may write its saves) runs. Asked before the
     /// undo backup and again right before the swap.
     pub idle: &'a dyn Fn() -> Result<(), String>,
+    /// Taken already, before anything that may hang.
+    pub turn: Option<&'a turn::Restore>,
     /// What else to watch for, kept in the journal so recovery after a crash checks the same
     /// (see [`Watched`]).
     pub watch_dirs: Vec<PathBuf>,
@@ -667,7 +670,8 @@ fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Resul
     let watch = if j.watch.is_empty() { roots.clone() } else { j.watch.clone() };
     let (dirs, names) = (j.watch_dirs.clone(), j.watch_names.clone());
     let watched = Watched { roots: watch, dirs, names, steam_appid: j.steam_appid };
-    if let Err(why) = idle(&watched) {
+    let turn = turn::restoring(journal_dir);
+    if let Err(why) = idle(&watched).and_then(|()| turn.as_ref().map(drop).ok_or_else(|| turn::PLAYED.into())) {
         r.held = Some(why);
         return Some(r);
     }
@@ -702,6 +706,10 @@ fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Resul
             // (Nor is a part put back beside a folder made again.)
             let (left, back): (Vec<&Entry>, Vec<&Entry>) =
                 j.entries.iter().partition(|e| r.lost.is_some() || played.contains(&j.set(e)));
+            let Some(_files) = turn.as_ref().and_then(turn::Restore::replaces) else {
+                r.held = Some(turn::TOO_LONG.into());
+                return Some(r);
+            };
             let mut ok = true;
             if !left.is_empty() {
                 // Nothing put back: the saves stay one set, as the game left them.
@@ -1257,6 +1265,7 @@ pub fn cut_off(backup: &Path, folder: &Path, journal_dir: &Path, allowed: &Path)
         exact: vec![],
         never: vec![],
         idle: &|| Ok(()),
+        turn: None,
         now: 2_000,
         out: &[],
         rest: None,
@@ -1269,8 +1278,17 @@ pub fn cut_off(backup: &Path, folder: &Path, journal_dir: &Path, allowed: &Path)
 /// Restore `req.backup` (see the module notes). When it fails with the saves as they were, the
 /// undo backup it made isn't kept (it holds the saves that are there).
 pub fn restore(req: &Request, faults: Faults) -> Result<Restored, Error> {
+    let own;
+    let turn = match req.turn {
+        Some(turn) => turn,
+        None => {
+            own = turn::restoring(req.journal_dir).ok_or_else(|| Error::Running(turn::PLAYED.into()))?;
+            &own
+        }
+    };
+    drop(turn.replaces().ok_or_else(|| Error::Running(turn::TOO_LONG.into()))?);
     let mut run = Run::default();
-    let r = restore_in(req, faults, &mut run);
+    let r = restore_in(req, faults, turn, &mut run);
     if let (Err(e), Some(p)) = (&r, &run.made)
         && !matches!(e, Error::Swap(_, false))
         && run.kept.get() == 0
@@ -1308,7 +1326,7 @@ impl Run {
 /// While files are swapped, whether the game was started is looked at again this often.
 const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 0 } else { 300 });
 
-fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, Error> {
+fn restore_in(req: &Request, faults: Faults, turn: &turn::Restore, run: &mut Run) -> Result<Restored, Error> {
     // An interrupted restore is settled first, by `recover` with its own check (the worker does
     // that before every job); until then nothing more is restored.
     if journal_path(req.journal_dir).exists() {
@@ -1751,6 +1769,10 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         let _ = fail_stage(&j, String::new());
         return Err(Error::Running(why));
     }
+    let Some(_files) = turn.replaces() else {
+        let _ = fail_stage(&j, String::new());
+        return Err(Error::Running(turn::TOO_LONG.into()));
+    };
 
     // 4. Swap, journal first.
     j.state = State::Swapping;

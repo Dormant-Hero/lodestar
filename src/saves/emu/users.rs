@@ -60,6 +60,26 @@ pub fn others(saves: &Saves, idx: &Index, roots: &[RootRec], skip: &[PathBuf]) -
     out.into_iter().collect()
 }
 
+/// The game's save folders here that the backup has nothing of, another account's for one: a restore leaves them, and so
+/// does going back to the copy made before one that brought them. (By name: others in the same folder may go.)
+pub fn stay(saves: &Saves, idx: &Index, roots: &[RootRec], skip: &[PathBuf], home: &Path) -> Option<String> {
+    let to: Vec<PathBuf> = idx.files.iter().filter_map(|f| at(roots, f.root, &f.rel)).collect();
+    let stays = |d: &PathBuf| {
+        !skip.iter().any(|s| d.starts_with(s))
+            && !to.iter().any(|f| f.starts_with(d))
+            && whole::list(d, skip).is_ok_and(|l| !l.files.is_empty())
+    };
+    let all = saves.sets.iter().chain(&saves.inside).flat_map(|s| s.folders().0).filter(stays);
+    let all: BTreeSet<String> = all.map(|d| crate::saves::short_path(&d, home)).collect();
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    (!all.is_empty()).then(|| {
+        format!(
+            "The backup has nothing of these save folders, so they stay as they are: {}.",
+            crate::saves_app::names(&all)
+        )
+    })
+}
+
 /// Why what the backup has at `w` can't go into `dir`, where an emulator numbers its save folders and has each for one
 /// user, or part of the game, for good ([`SaveSet::for_good`]): it was someone else's.
 pub fn anothers(saves: &Saves, w: &WholeRec, dir: &Path) -> Option<String> {

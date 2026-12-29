@@ -883,6 +883,13 @@ fn place_card(card: &SaveFile, files: &[PathBuf], then: &[String]) -> Result<Pat
     }
 }
 
+/// Why it can't be told where a backup's folder goes.
+enum Nowhere {
+    For(String),
+    /// Nothing says that it is the game's: with why Lodestar can't tell where that saves, if it can't.
+    NotKnown(Option<String>),
+}
+
 impl Saves {
     /// The set that has `dir` as one of its folders, there or not.
     pub fn set_of(&self, dir: &Path) -> Option<&SaveSet> {
@@ -960,8 +967,25 @@ impl Saves {
     /// on this computer) while that is still the game's, else the one folder a core that reads them
     /// keeps them in now. Err: why it can't be told.
     pub fn place(&self, here: &Path, files: &[PathBuf], then: &[String]) -> Result<PathBuf, String> {
+        self.place_now(here, files, then).map_err(|why| match why {
+            Nowhere::For(why) | Nowhere::NotKnown(Some(why)) => why,
+            Nowhere::NotKnown(None) => {
+                "The game's saves have other names now: its game file isn't the one it was then.".into()
+            }
+        })
+    }
+
+    /// The backup's save folder `dir` with `files` (by their places in `here`) isn't known as the game's now, and is if
+    /// the player adds it, as they may have before. With that why Lodestar can't tell itself, if it is known.
+    pub fn to_add(&self, here: &Path, dir: &Path, files: &[PathBuf], then: &[String]) -> Option<Option<String>> {
+        let Err(Nowhere::NotKnown(why)) = self.place_now(here, files, then) else { return None };
+        let one = self.kinds.iter().any(|k| k.fits(dir, &self.names));
+        (one && !self.takes_whole(dir) && !self.own.iter().any(|o| o == dir)).then_some(why)
+    }
+
+    fn place_now(&self, here: &Path, files: &[PathBuf], then: &[String]) -> Result<PathBuf, Nowhere> {
         if let Some(card) = &self.card {
-            return place_card(card, files, then);
+            return place_card(card, files, then).map_err(Nowhere::For);
         }
         let here = real(here);
         if !files.is_empty() && files.iter().all(|f| self.holds(&here.join(f))) {
@@ -995,15 +1019,18 @@ impl Saves {
             ([one], ..) => Ok(one.to_path_buf()),
             ([], Some(now), _) if !then.is_empty() => {
                 let then: Vec<String> = then.iter().map(|t| saver::said(t)).collect();
-                Err(format!(
+                Err(Nowhere::For(format!(
                     "They were made with {}. The game starts with {} now, which may not read them: choose the other \
                      one for it again (Edit → Installation), then restore.",
                     then.join(" or "),
                     saver::said(now)
-                ))
+                )))
             }
-            (_, _, Some(why)) => Err(why.line()),
-            _ => Err("The game's saves have other names now: its game file isn't the one it was then.".into()),
+            (_, _, Some(why)) => {
+                let helps = unused.is_none() && self.hint.as_ref().is_some_and(|h| !h.file);
+                Err(if helps { Nowhere::NotKnown(Some(why.line())) } else { Nowhere::For(why.line()) })
+            }
+            _ => Err(Nowhere::NotKnown(None)),
         }
     }
 

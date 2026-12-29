@@ -460,9 +460,7 @@ impl AppState {
 
     /// Play: the game's Play action when it has one, else its own launch.
     pub fn launch(&mut self, id: GameId) {
-        self.switch.windowed = None;
-        self.switch.play_with = None;
-        self.switch.play_choice = None;
+        self.switch.forget_choices();
         self.start_game(id, None);
     }
 
@@ -527,7 +525,7 @@ impl AppState {
             Some(a) if !a.name.trim().is_empty() => format!("{} ({})", game.display_name(), a.name.trim()),
             _ => game.display_name().to_string(),
         };
-        if play && !self.saves_launch_gate(id) {
+        if !self.saves_gate(id, action) {
             return;
         }
         // What is asked below was answered: the start only waited for its saves.
@@ -559,9 +557,6 @@ impl AppState {
         if play && !passed && !self.newer_saves_gate(id, action, given) {
             return;
         }
-        self.switch.windowed = None;
-        self.switch.play_with = None;
-        self.switch.play_choice = None;
         // Same game, a second Play (double click, A pressed twice).
         if self.launcher.active_games().contains(&id)
             && let Some(what) = crate::launch::second_play(
@@ -570,12 +565,16 @@ impl AppState {
                 self.launcher.launched_via(id),
             )
         {
+            self.switch.forget_choices();
             self.notify(format!("{} {what}", game.display_name()));
             return;
         }
-        if play && !self.starts_with_these_saves(id) {
+        // (Asked again: one may have begun just now.)
+        self.no_restores_from_now(id);
+        if play && !self.starts_with_these_saves(id, action) || !self.saves_gate(id, action) {
             return;
         }
+        self.switch.forget_choices();
         // Right after startup the capability probe may still run: wait for it (bounded), or
         // Gamescope / MangoHud / GameMode would be dropped as "not installed".
         self.ensure_game_options_probed();

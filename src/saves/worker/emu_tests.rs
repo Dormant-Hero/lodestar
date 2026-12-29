@@ -32,6 +32,7 @@ fn job(h: &Home, job: Job) -> Vec<Done> {
         scan: Default::default(),
         online: false,
         cloud_backed: vec![],
+        turn: None,
     };
     let got = std::cell::RefCell::new(vec![]);
     do_job(&ctx, job, &mut None, &Default::default(), &|d| got.borrow_mut().push(d), &|| false);
@@ -1030,6 +1031,8 @@ fn an_added_save_folder_comes_back_whole_and_only_there() {
     assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::NoSaves { .. }));
     let v = view(&h);
     assert!(v.not_its.len() == 1 && v.not_its[0].0 == h.own[0] && v.own_missing == h.own, "{:?}", v.not_its);
+    let note = crate::saves_app::page_note(&v, &h.home).unwrap();
+    assert!(note.contains("/00ab12cd: this isn't the save folder of one game, so it isn't backed up."), "{note}");
     h.own = vec![dir.clone()];
     assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
     let (b, then) = (newest(&h), its(&h));
@@ -1054,7 +1057,8 @@ fn an_added_save_folder_comes_back_whole_and_only_there() {
     write(&other.join("00000001/save"), b"other");
     for own in [vec![], vec![other.clone()]] {
         h.own = own;
-        assert!(restore_now(&h, b.path.clone()).unwrap_err().contains("can't tell where"));
+        let why = restore_now(&h, b.path.clone()).unwrap_err();
+        assert!(why.contains("can't tell where") && why.contains(&format!("add {} (", dir.display())), "{why}");
         assert_eq!(read(&other.join("00000001/save")), "other");
     }
     // On another PC: only once the same folder is added there.
@@ -1161,6 +1165,21 @@ fn an_added_folders_accounts_dont_cost_each_other_their_saves() {
     let second = write(&user.join("80000002/game.sav"), b"second");
     fs::write(&first, b"since").unwrap();
     write(&user.join("80000001/new.sav"), b"since");
+    // (Said before, but not of an account without saves.)
+    let stay = |h: &Home, b: &Path| said_before(h, b).iter().any(|l| l.contains("stay as they are"));
+    assert!(stay(&h, &b));
+    // (Not one Lodestar doesn't know as an account's: the folder goes back whole but for the others.)
+    let old = write(&user.join("80000005/game.sav"), b"deleted");
+    let said = said_before(&h, &b).into_iter().find(|l| l.contains("stay as they are")).unwrap();
+    assert!(said.contains("/80000002.") && !said.contains("80000005"), "{said}");
+    fs::remove_dir_all(old.parent().unwrap()).unwrap();
+    fs::rename(&second, h.home.join("away")).unwrap();
+    assert!(!stay(&h, &b));
+    fs::rename(h.home.join("away"), &second).unwrap();
+    // The same where the folder isn't added.
+    let own = std::mem::take(&mut h.own);
+    assert!(stay(&h, &b));
+    h.own = own;
     let undo = restore_now(&h, b).unwrap().undo.unwrap();
     assert_eq!((read(&first), read(&second)), ("then".into(), "second".into()));
     assert!(!user.join("80000001/new.sav").exists());
@@ -1170,6 +1189,9 @@ fn an_added_folders_accounts_dont_cost_each_other_their_saves() {
     write(&user.join("80000005/game.sav"), b"gone");
     std::os::unix::fs::symlink(&first, user.join("80000005/link")).unwrap();
     assert_eq!(h.found().len(), 3);
+    let note = |h: &Home| crate::saves_app::page_note(&view(h), &h.home).unwrap_or_default();
+    let still = "only backed up whole. The accounts in it that Lodestar knows are still backed up.";
+    assert!(note(&h).ends_with(still), "{}", note(&h));
     assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
     let b = store::list_game(&h.home.join("backups"), &h.info().game, &Default::default());
     let b = b.into_iter().find(|b| b.kind == Kind::Manual && b.files == 3).expect("those of the two accounts").path;
@@ -1199,6 +1221,144 @@ fn an_added_folder_doesnt_hold_back_the_saves_beside_it() {
     restore_now(&h, b).unwrap();
     assert_eq!(read(&drive.join("home/00000001/savedata/TEST12345A/PARAM.SFO")), "then");
     assert_eq!(read(&all.join("TEST99999A/PARAM.SFO")), "then");
+}
+
+/// One of two added folders is taken off again: a backup of both puts the other back and leaves that one as it is, which
+/// is said, and what to do for it too.
+#[test]
+fn an_added_folder_that_was_taken_off_doesnt_hold_back_the_others() {
+    for (def, platform, all) in [
+        ("rpcs3", "sony_playstation3", ".config/rpcs3/dev_hdd0/home/00000001/savedata"),
+        ("ppsspp", "sony_psp", ".config/ppsspp/PSP/SAVEDATA"),
+    ] {
+        for serial in [None, Some("TEST-12345")] {
+            let mut h = home(platform, "x/Quest.rom", &[]);
+            h.install(def, def, InstallKind::Binary { path: h.home.join("bin/emulator") });
+            h.game.source_id = "quest".into();
+            h.game.emu.as_mut().unwrap().serial = serial.map(Into::into);
+            let all = h.home.join(all);
+            let save = |n: &str| all.join(n).join("PARAM.SFO");
+            let (one, two) = (all.join("TEST99999A"), all.join("TEST88888A"));
+            for d in ["TEST99999A", "TEST88888A"] {
+                write(&save(d), b"then");
+            }
+            h.own = vec![one.clone(), two.clone()];
+            assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)), "{def} {serial:?}");
+            let b = newest(&h).path;
+            for d in ["TEST99999A", "TEST88888A"] {
+                fs::write(save(d), b"since").unwrap();
+            }
+            write(&two.join("more"), b"since");
+            h.own = vec![one.clone()];
+            let r = restore_now(&h, b.clone()).unwrap();
+            assert_eq!((read(&save("TEST99999A")), read(&save("TEST88888A"))), ("then".into(), "since".into()));
+            assert_eq!(read(&two.join("more")), "since", "{def}");
+            assert_eq!(r.left, [(two.clone(), crate::saves::aim::Why::NotAdded { there: true })], "{def} {serial:?}");
+            // Neither is on the list: nothing is changed, and that is why.
+            h.own = vec![];
+            let why = restore_now(&h, b.clone()).unwrap_err();
+            assert!(why.contains(" (Advanced → Add folder…)") && !why.contains("other names"), "{why}");
+            assert_eq!(read(&save("TEST88888A")), "since");
+            // Added again, both go back.
+            h.own = vec![two.clone(), one.clone()];
+            assert_eq!(restore_now(&h, b).unwrap().left, []);
+            assert_eq!((read(&save("TEST88888A")), two.join("more").exists()), ("then".into(), false), "{def}");
+        }
+    }
+}
+
+/// The same in Ryujinx, whose numbered folders are nothing to put saves in unless they are known as the game's.
+#[test]
+fn a_ryujinx_folder_that_was_taken_off_doesnt_hold_back_the_other() {
+    let mut h = home("nintendo_switch", "x/Quest.nsp", &[]);
+    h.install("ryujinx", "Ryujinx", InstallKind::Binary { path: h.home.join("bin/ryujinx") });
+    h.game.source_id = "quest".into();
+    let all = h.home.join(".config/Ryujinx/bis/user/save");
+    let two = ["0000000000000001/0", "0000000000000002/0"].map(|n| all.join(n));
+    let set = |to: &str| two.iter().for_each(|d| drop(write(&d.join("save"), to.as_bytes())));
+    set("then");
+    h.own = two.to_vec();
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let b = newest(&h).path;
+    set("since");
+    h.own.pop();
+    assert_eq!(restore_now(&h, b).unwrap().left.len(), 1);
+    assert_eq!(two.map(|d| read(&d.join("save"))), ["then", "since"]);
+}
+
+/// The emulator's folder moved, and the added one with it: the backup's place for that isn't there to be added.
+#[test]
+fn an_added_folder_that_moved_away_is_said_to_be_gone() {
+    let mut h = home("sony_playstation3", "x/Quest.rom", &[]);
+    h.install("rpcs3", "RPCS3", InstallKind::Binary { path: h.home.join("bin/rpcs3") });
+    h.game.emu.as_mut().unwrap().serial = Some("TEST-12345".into());
+    let (old, new) = (h.home.join(".config/rpcs3/dev_hdd0"), h.home.join("drive"));
+    const ALL: &str = "home/00000001/savedata";
+    for d in ["TEST12345A", "TEST99999A"] {
+        write(&old.join(ALL).join(d).join("PARAM.SFO"), b"then");
+    }
+    h.own = vec![old.join(ALL).join("TEST99999A")];
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let b = newest(&h).path;
+    fs::rename(&old, &new).unwrap();
+    let yml = format!("$(EmulatorDir): \"\"\n/dev_hdd0/: {}/\n", new.display());
+    write(&h.home.join(".config/rpcs3/vfs.yml"), yml.as_bytes());
+    h.own = vec![new.join(ALL).join("TEST99999A")];
+    let left = restore_now(&h, b).unwrap().left;
+    assert_eq!(left, [(old.join(ALL).join("TEST99999A"), crate::saves::aim::Why::NotAdded { there: false })]);
+    let line = left[0].1.line("there");
+    assert!(line.contains("by hand") && !line.contains("Add folder"), "{line}");
+    assert!(!old.exists());
+}
+
+/// A game that was started from a desktop shortcut runs in a program of its own: nothing is restored until it ends.
+#[test]
+fn a_restore_waits_for_a_game_started_from_a_shortcut() {
+    let h = quest();
+    back_up_now(&h, Kind::Manual);
+    let (b, save) = (newest(&h).path, h.ra.join("saves/mGBA/Quest.srm"));
+    let then = read(&save);
+    fs::write(&save, b"played on").unwrap();
+    let dir = h.home.join("lodestar/data/save-backups");
+    let game = crate::saves::turn::playing(&dir, std::time::Duration::ZERO, || {}).unwrap();
+    assert!(restore_now(&h, b.clone()).unwrap_err().contains("started from a shortcut"));
+    assert_eq!(read(&save), "played on");
+    drop(game);
+    restore_now(&h, b).unwrap();
+    assert_eq!(read(&save), then);
+}
+
+/// A restore hangs early, and a game from a shortcut goes ahead, is played and closed: then what it saved stays.
+#[test]
+fn a_restore_that_hung_doesnt_replace_what_was_played_since() {
+    use crate::saves::turn;
+    use std::os::unix::ffi::OsStrExt;
+    let h = quest();
+    back_up_now(&h, Kind::Manual);
+    let (b, save) = (newest(&h).path, h.ra.join("saves/mGBA/Quest.srm"));
+    let dir = h.home.join("lodestar/data/save-backups");
+    // (Reading a pipe waits until someone writes to it.)
+    let pipe = dir.join("restored-by-hand.json");
+    let c = std::ffi::CString::new(pipe.as_os_str().as_bytes()).unwrap();
+    // SAFETY: a path that ends in a zero byte.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    let short = std::time::Duration::from_millis(100);
+    let r = std::thread::scope(|s| {
+        let restore = s.spawn(|| restore_now(&h, b.clone()));
+        while turn::restoring(&dir).is_some() {
+            assert!(!restore.is_finished());
+            std::thread::sleep(short);
+        }
+        let game = turn::playing(&dir, short, || {}).expect("it goes ahead");
+        fs::write(&save, b"played since").unwrap();
+        drop(game);
+        fs::write(&pipe, b"{}").unwrap();
+        restore.join().unwrap()
+    });
+    assert!(r.unwrap_err().contains(turn::TOO_LONG));
+    assert_eq!(read(&save), "played since");
+    restore_now(&h, b).unwrap();
+    assert_ne!(read(&save), "played since");
 }
 
 /// Whose folder an added one is in is said too, where the number may be another user's since.
