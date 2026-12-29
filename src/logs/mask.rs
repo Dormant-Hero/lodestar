@@ -846,7 +846,7 @@ fn replace_ci(s: &str, t: &str, with: &str) -> String {
     out
 }
 
-/// Every `path` that is a whole folder name (not `/home/marko2` for `/home/marko`) → `with`.
+/// Every `path` that is a whole folder name (not `/home/robin2` for `/home/robin`) → `with`.
 fn replace_path(s: &str, path: &str, with: &str) -> String {
     if !s.contains(path) {
         return s.to_string();

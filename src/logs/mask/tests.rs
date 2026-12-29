@@ -23,8 +23,8 @@ fn credentials_written_as_such_are_masked() {
         ("run --api-key \"k k\" --x", "run --api-key \"***\" --x"),
         ("https://bob:pw@romm.lan/api", "https://***@romm.lan/api"),
         ("mail me at a.b+c@mail.example.com.", "mail me at <email>."),
-        ("steam: library of account 141203195 (owns 75)", "steam: library of account <steam-account> (owns 75)"),
-        ("profile 76561198101468923/games", "profile <steam-account>/games"),
+        ("steam: library of account 123456789 (owns 75)", "steam: library of account <steam-account> (owns 75)"),
+        ("profile 76561198083722517/games", "profile <steam-account>/games"),
         ("password: Some(\"hunter2\") }", "password: Some(\"***\") }"),
         ("api_key = \"hunter2\"", "api_key = \"***\""),
         ("game +password hunter2 +x", "game +password *** +x"),
@@ -84,7 +84,7 @@ fn ordinary_lines_are_left_alone() {
         "time 12:30:01",
         "cmake --build . -j8",
         "addon@1.2 loaded",
-        "app 1086940 account 12 build 7656119810146892399",
+        "app 1086940 account 12 build 7656119808372251799",
         "LAN host 192.168.1.10:8080 and 10.0.0.2, Mesa 25.2.8",
         "https://store.steampowered.com/app/570",
         "hotkey=F12 keyboard=us compass=north bypass=on passes=3 authentic=yes",
@@ -103,15 +103,15 @@ fn ordinary_lines_are_left_alone() {
 
 #[test]
 fn home_user_and_host_are_masked() {
-    let m = Masker::new(&[], Some(Path::new("/home/marko")), Some("marko"), Some("markos-pc.fritz.box"), &[]);
-    assert_eq!(m.mask("/home/marko/Games/x.exe"), "~/Games/x.exe");
-    assert_eq!(m.mask("/home/markov/x"), "/home/markov/x");
-    assert_eq!(m.mask(r"C:\users\Marko\AppData"), r"C:\users\<user>\AppData");
-    assert_eq!(m.mask("on markos-pc as marko_1"), "on <host> as <user>_1");
-    assert_eq!(m.mask("avahi: markos-pc.fritz.box"), "avahi: <host>");
-    assert_eq!(m.mask("Markov chains"), "Markov chains");
+    let m = Masker::new(&[], Some(Path::new("/home/robin")), Some("robin"), Some("robins-pc.fritz.box"), &[]);
+    assert_eq!(m.mask("/home/robin/Games/x.exe"), "~/Games/x.exe");
+    assert_eq!(m.mask("/home/robins/x"), "/home/robins/x");
+    assert_eq!(m.mask(r"C:\users\Robin\AppData"), r"C:\users\<user>\AppData");
+    assert_eq!(m.mask("on robins-pc as robin_1"), "on <host> as <user>_1");
+    assert_eq!(m.mask("avahi: robins-pc.fritz.box"), "avahi: <host>");
+    assert_eq!(m.mask("Robins sing"), "Robins sing");
     assert_eq!(
-        m.mask("file:%2Fhome%2Fmarko%2FGames {\"p\":\"\\/home\\/marko\\/x\"}"),
+        m.mask("file:%2Fhome%2Frobin%2FGames {\"p\":\"\\/home\\/robin\\/x\"}"),
         "file:~%2FGames {\"p\":\"~\\/x\"}"
     );
 }
@@ -130,11 +130,11 @@ fn short_and_common_names_stay_words_but_not_in_user_folders() {
 
 #[test]
 fn names_in_any_case_and_only_as_whole_words() {
-    let m = Masker::new(&[], Some(Path::new("/home/marko")), Some("marko"), None, &[("max".into(), "<ra-user>")]);
+    let m = Masker::new(&[], Some(Path::new("/home/robin")), Some("robin"), None, &[("max".into(), "<ra-user>")]);
     assert_eq!(m.mask("maximum MAX max"), "maximum <ra-user> <ra-user>");
     // A RetroAchievements name equal to the login name: the home folder is still ~.
-    let m = Masker::new(&[], Some(Path::new("/home/marko")), Some("marko"), None, &[("marko".into(), "<ra-user>")]);
-    assert_eq!(m.mask("/home/marko/Games"), "~/Games");
+    let m = Masker::new(&[], Some(Path::new("/home/robin")), Some("robin"), None, &[("robin".into(), "<ra-user>")]);
+    assert_eq!(m.mask("/home/robin/Games"), "~/Games");
     // A named word never rewrites a placeholder.
     let m = Masker::new(&[], None, None, None, &[("steam".into(), "<addon-setting>"), ("account".into(), "<x>")]);
     assert_eq!(m.mask("steam: <steam-account>"), "<addon-setting>: <steam-account>");
@@ -163,8 +163,8 @@ fn known_secrets_are_masked_in_every_form() {
 /// A whole report's worth of log (3 MB) is masked quickly: every rule is one pass.
 #[test]
 fn a_big_log_is_masked_quickly() {
-    let m = Masker::new(&["sekret".into()], Some(Path::new("/home/marko")), Some("marko"), Some("pc"), &[]);
-    let line = "2026-12-17 15:30:00.000 INFO  lodestar::x: a=1 b: 2 id 76561198101468923 x@y.org /home/marko/x é\n";
+    let m = Masker::new(&["sekret".into()], Some(Path::new("/home/robin")), Some("robin"), Some("pc"), &[]);
+    let line = "2026-12-17 15:30:00.000 INFO  lodestar::x: a=1 b: 2 id 76561198083722517 x@y.org /home/robin/x é\n";
     let text = line.repeat(3_000_000 / line.len());
     let t = std::time::Instant::now();
     let out = m.mask(&text);

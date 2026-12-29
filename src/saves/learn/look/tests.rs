@@ -378,12 +378,12 @@ fn a_prefix_or_a_user_by_another_name_is_the_same() {
     h.write(&format!("{ROAMING}/Other/save1.dat"));
     let alias = h.env.home.join("alias");
     std::os::unix::fs::symlink(&h.prefix, &alias).unwrap();
-    std::os::unix::fs::symlink("me", h.prefix.join("drive_c/users/marko")).unwrap();
+    std::os::unix::fs::symlink("me", h.prefix.join("drive_c/users/robin")).unwrap();
     // The list's folder for a game whose prefix is named by a link to this one.
     let other = GameInfo { launch_prefix: Some(alias.clone()), ..h.game("Other") };
     assert_eq!(h.look("Quest", &[other], 0, &list("Other", "<winAppData>/Other")), Some(0));
     // The player's, by another name of the user.
-    let own = vec![h.prefix.join("drive_c/users/marko/AppData/Roaming/Other")];
+    let own = vec![h.prefix.join("drive_c/users/robin/AppData/Roaming/Other")];
     let other = GameInfo { own, launch_prefix: None, ..h.game("Other") };
     assert_eq!(h.look("Quest", &[other], 0, &none()), Some(0));
     assert_eq!(h.look("Quest", &[], 0, &none()), Some(1));

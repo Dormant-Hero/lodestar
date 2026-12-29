@@ -151,9 +151,9 @@ these alone:
 ```toml
 [theme]
 name = "Night Shelf"
-author = "Marko"
+author = "Robin"
 version = "1.2.0"            # major.minor.patch
-id = "marko.night-shelf.k3v9qa"   # <author>.<name>.<tag>, written once (see themes/loading.md)
+id = "robin.night-shelf.k3v9qa"   # <author>.<name>.<tag>, written once (see themes/loading.md)
 summary = "Big covers on a dark wall"
 description = "A longer text…"
 license = "CC-BY-4.0"        # or "All rights reserved", "MIT" …

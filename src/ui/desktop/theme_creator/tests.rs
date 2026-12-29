@@ -1051,8 +1051,8 @@ fn an_element_edited_as_toml_reads_back() {
 
 #[test]
 fn sharing_details_are_checked_and_suggested() {
-    let id = super::pages::suggest_id("Marko K.", "Night Shelf!");
-    assert!(id.starts_with("marko-k.night-shelf.") && id.len() == "marko-k.night-shelf.".len() + 6, "{id}");
+    let id = super::pages::suggest_id("Robin K.", "Night Shelf!");
+    assert!(id.starts_with("robin-k.night-shelf.") && id.len() == "robin-k.night-shelf.".len() + 6, "{id}");
     assert!(super::pages::is_semver("1.10.0"));
     assert!(!super::pages::is_semver("1.0"));
     let mut f = ThemeFile::default();

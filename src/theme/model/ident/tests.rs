@@ -108,9 +108,9 @@ fn norm_keeps_letters_and_digits() {
 
 #[test]
 fn creator_ids_fit_whatever_the_names() {
-    assert_eq!(creator_id("Marko", "Night Shelf", "k3v9qa"), "marko.night-shelf.k3v9qa");
+    assert_eq!(creator_id("Robin", "Night Shelf", "k3v9qa"), "robin.night-shelf.k3v9qa");
     assert_eq!(creator_id("", "Night Shelf", "k3v9qa"), "local.night-shelf.k3v9qa");
-    assert_eq!(creator_id("Marko", "幻想乡·太阳花田", "k3v9qa"), "marko.theme.k3v9qa");
+    assert_eq!(creator_id("Robin", "幻想乡·太阳花田", "k3v9qa"), "robin.theme.k3v9qa");
     assert_eq!(creator_id("幻想乡", "", "k3v9qa"), "local.theme.k3v9qa");
     let long = "word ".repeat(20);
     let id = creator_id(&long, &long, "k3v9qa");
@@ -121,7 +121,7 @@ fn creator_ids_fit_whatever_the_names() {
 
 #[test]
 fn claims_are_well_formed_and_outside_lodestars_namespaces() {
-    for ok in ["marko.night-shelf.k3v9qa", "marko-night-shelf", "a_b"] {
+    for ok in ["robin.night-shelf.k3v9qa", "robin-night-shelf", "a_b"] {
         assert!(is_claim(ok), "{ok}");
     }
     for bad in ["", ".a", "a.", "a..b", "A.b", "a b", "lodestar.shelf", "playnite.aniki-lite", "dir.shelf"] {

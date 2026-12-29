@@ -201,7 +201,7 @@ fn a_record_that_cant_be_read_is_not_written_over() {
 #[test]
 fn a_claim_is_held_by_one_folder_and_follows_a_rename() {
     let h = Home::new();
-    let night = "marko.night-shelf.k3v9qa";
+    let night = "robin.night-shelf.k3v9qa";
     let m = h.assign(&[("night", night, "lodestar")]);
     assert_eq!(id(&m, "night"), night);
     // A fork with the same id, in a folder that sorts first, doesn't take it.
@@ -220,7 +220,7 @@ fn a_claim_is_held_by_one_folder_and_follows_a_rename() {
 #[test]
 fn a_folder_that_cant_be_read_keeps_its_identity() {
     let h = Home::new();
-    let night = "marko.night.k3v9qa";
+    let night = "robin.night.k3v9qa";
     h.assign(&[("night", night, "lodestar")]);
     let list = [Folder { key: "other", claim: night, origin: "lodestar" }];
     let a = assign(&h.themes, &list, &["night".to_string()]);
