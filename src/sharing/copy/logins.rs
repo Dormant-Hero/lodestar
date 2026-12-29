@@ -17,7 +17,7 @@ const PIECE: usize = if cfg!(test) { 32 << 10 } else { 4 << 20 };
 const OVERLAP: usize = 16 << 10;
 /// The longest name and value that are looked at.
 const NAME: usize = 200;
-const VALUE: usize = 4096;
+const VALUE: usize = 512;
 /// A login is at least so long, and so long is the piece of it with letters and digits mixed.
 const LOGIN: usize = 16;
 const MIXED: usize = 12;
@@ -39,9 +39,15 @@ const SETTINGS: &[&str] = &[
     "prefs",
     "settings",
     "reg",
+    "log",
 ];
+/// What a copy of a file is called, after its own ending.
+const COPIES: &[&str] = &["bak", "old", "orig", "backup", "tmp", "save"];
 /// What keys are in, besides settings files and those without an ending.
-const KEYS: &[&str] = &["pem", "key", "ppk", "asc", "gpg", "p8", "pk8", "txt", "crt", "cer"];
+const KEYS: &[&str] =
+    &["pem", "key", "ppk", "asc", "gpg", "p8", "pk8", "txt", "crt", "cer", "der", "pfx", "p12", "kdbx"];
+/// … up to this size.
+const KEYS_MOST: u64 = 1 << 20;
 
 /// Files with logins whatever is in them (lower case) …
 const NAMES: &[&str] = &[
@@ -113,13 +119,20 @@ fn is_monos(path: &str) -> bool {
 
 /// Whether what is in the file at `path` is to be looked at.
 pub fn is_read(path: &str, size: u64) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+    let mut name = path.rsplit('/').next().unwrap_or(path).trim_end_matches('~').to_lowercase();
+    while let Some((before, last)) = name.rsplit_once('.')
+        && !before.is_empty()
+        && COPIES.contains(&last)
+    {
+        name = before.to_string();
+    }
     let ending = ending(&name);
     if SETTINGS.contains(&ending) {
         return !is_monos(path);
     }
     // (A name without one, also of those that don't show: `config` in a `.git`.)
-    size <= SMALL && (KEYS.contains(&ending) || ending.is_empty() || name.rfind('.') == Some(0))
+    (size <= KEYS_MOST && KEYS.contains(&ending))
+        || (size <= SMALL && (ending.is_empty() || name.rfind('.') == Some(0)))
 }
 
 /// Whether a file that [`is_read`] says yes to holds a login or a private key. One that is too large to be
@@ -130,10 +143,12 @@ pub fn holds_one(f: &File, size: u64) -> io::Result<bool> {
     }
     let mut buf: Vec<u8> = vec![];
     let mut at = 0;
+    // (Most are small.)
+    let mut piece = PIECE.min(size as usize + 1);
     loop {
         // (What was read before goes to the front.)
         let kept = buf.len();
-        buf.resize(kept + PIECE, 0);
+        buf.resize(kept + piece, 0);
         let mut n = kept;
         while n < buf.len() {
             match f.read_at(&mut buf[n..], at) {
@@ -148,6 +163,14 @@ pub fn holds_one(f: &File, size: u64) -> io::Result<bool> {
         }
         let last = n < buf.len();
         buf.truncate(n);
+        if kept == 0 {
+            if buf.starts_with(b"\x7fELF") || buf.starts_with(b"MZ") {
+                return Ok(false);
+            }
+            if is_a_container(&buf) {
+                return Ok(true);
+            }
+        }
         // (Text of Windows has a zero after each letter.)
         let text: Vec<u8> = buf.iter().copied().filter(|b| *b != 0).collect();
         if found(&text, Part { first: at == n as u64, last, small: size <= SMALL }) {
@@ -156,8 +179,18 @@ pub fn holds_one(f: &File, size: u64) -> io::Result<bool> {
         if last {
             return Ok(false);
         }
-        buf.drain(..n - OVERLAP);
+        buf.drain(..n.saturating_sub(OVERLAP));
+        piece = PIECE;
     }
+}
+
+/// Whether a file that begins so is a private key, or a store of keys or passwords. (A certificate begins with a list
+/// where a key has its version.)
+fn is_a_container(head: &[u8]) -> bool {
+    let key = |b: &[u8]| b.starts_with(&[0x02, 0x01]) && matches!(b.get(2), Some(0 | 1 | 3));
+    head.starts_with(&[0x03, 0xd9, 0xa2, 0x9a])
+        || (head.starts_with(&[0x30, 0x82]) && head.get(4..).is_some_and(key))
+        || (head.starts_with(&[0x30, 0x81]) && head.get(3..).is_some_and(key))
 }
 
 /// Which part of a file is looked at.
@@ -176,11 +209,14 @@ enum Word {
     Key,
 }
 
-const KEY_NAMES: &[&[u8]] = &[b"apikey", b"accesskey", b"privatekey"];
+const KEY_NAMES: &[&[u8]] = &[b"apikey", b"accesskey", b"privatekey", b"secretkey", b"authkey"];
 
 const WORDS: &[(&[u8], Word)] = &[
     (b"password", Word::Password),
     (b"passwd", Word::Password),
+    (b"pwd", Word::Password),
+    (b"pass", Word::Other),
+    (b"authorization", Word::Other),
     (b"token", Word::Other),
     (b"secret", Word::Other),
     (b"session", Word::Other),
@@ -194,7 +230,7 @@ fn found(text: &[u8], part: Part) -> bool {
     let mut i = 0;
     while i < text.len() {
         // (Each word begins with one of these.)
-        if !matches!(text[i] | 0x20, b'p' | b't' | b's' | b'k' | b':') {
+        if !matches!(text[i] | 0x20, b'p' | b't' | b's' | b'k' | b'a' | b':') {
             i += 1;
             continue;
         }
@@ -211,9 +247,12 @@ fn found(text: &[u8], part: Part) -> bool {
             continue;
         };
         let mut end = i + word.len();
-        if *word == b"session" {
-            end += session_more(&text[end..]);
-        }
+        end += match *word {
+            b"session" => more(&text[end..], &[b"id", b"key"]),
+            b"secret" => more(&text[end..], &[b"key"]).max(one_more(&text[end..])),
+            b"token" => one_more(&text[end..]),
+            _ => 0,
+        };
         if one_at(text, i, end, *kind, part) {
             return true;
         }
@@ -222,11 +261,16 @@ fn found(text: &[u8], part: Part) -> bool {
     false
 }
 
+/// `tokens`, a list of them.
+fn one_more(rest: &[u8]) -> usize {
+    usize::from(rest.first().is_some_and(|b| b.eq_ignore_ascii_case(&b's')))
+}
+
 /// `session_id`, `sessionKey`.
-fn session_more(rest: &[u8]) -> usize {
+fn more(rest: &[u8], words: &[&[u8]]) -> usize {
     let between = usize::from(rest.first().is_some_and(|b| b"_-.".contains(b)));
     let ends = |w: &&[u8]| rest[between..].get(..w.len()).is_some_and(|t| t.eq_ignore_ascii_case(w));
-    [&b"id"[..], b"key"].iter().find(|w| ends(w)).map_or(0, |w| between + w.len())
+    words.iter().find(|w| ends(w)).map_or(0, |w| between + w.len())
 }
 
 fn has(text: &[u8], what: &[u8]) -> bool {
@@ -256,27 +300,88 @@ fn one_at(text: &[u8], from: usize, end: usize, kind: Word, part: Part) -> bool 
     if name.ends_with(b"publickeytoken") || (kind == Word::Key && !KEY_NAMES.iter().any(|k| name.ends_with(k))) {
         return false;
     }
-    let tag = begin.checked_sub(1).is_some_and(|b| text[b] == b'<');
-    let Some((value, whole)) = value_after(&text[end..], tag) else { return false };
+    let before = &text[..begin];
+    let tag = before.ends_with(b"<");
+    let attribute = before.ends_with(b"=\"") || before.ends_with(b"='");
+    let line = command_of(before);
+    // (`rcon_password x`: with no sign between them only where a name can't be a word of a text.)
+    let by_blank = line == Some(true) || (line.is_some() && text[begin..end].contains(&b'_'));
+    let Some((value, whole)) = value_after(&text[end..], tag, attribute, by_blank, line.is_some()) else {
+        return false;
+    };
     // (Cut off: the next piece has all of it.)
     if !whole && !part.last {
         return false;
     }
-    let value = String::from_utf8_lossy(value);
+    // (In an address, as a log has them, a blank ends it.)
+    let blank = |b: &u8| b.is_ascii_whitespace() && (before.ends_with(b"?") || before.ends_with(b"&"));
+    let value = &value[..value.iter().position(blank).unwrap_or(value.len())];
+    let value = without_escapes(&String::from_utf8_lossy(value));
     let value = value.trim().trim_end_matches('\\');
     let plain = ["true", "false", "yes", "no", "none", "null", "0", "1"];
-    if value.is_empty() || plain.iter().any(|p| value.eq_ignore_ascii_case(p)) {
+    let lower = value.to_lowercase();
+    if value.is_empty() || plain.contains(&&*lower) || lower.starts_with("dword:") {
         return false;
     }
-    looks_like_one(value) || (kind == Word::Password && part.small)
+    // (The registry's way to write what is no text.)
+    if (lower.starts_with("hex:") || lower.starts_with("hex("))
+        && lower.split_once(':').is_some_and(|(_, bytes)| bytes.len() >= 2)
+    {
+        return kind == Word::Password || rest_of_line(&text[end..]).len() > 3 * LOGIN;
+    }
+    // (What a field of a menu is called: `"password": "Your password:"`.)
+    let is_text = lower.contains("password") && !lower.contains(|c: char| c.is_ascii_digit());
+    // (In a large file only a setting that has its line for itself.)
+    let own_line = || line.is_some() && text[end..].trim_ascii_start().starts_with(b"=");
+    looks_like_one(value) || (kind == Word::Password && !is_text && (part.small || own_line()))
+}
+
+/// Whether the name that comes after `before` begins its line: Some(true) after a game's own word for setting it
+/// (`seta rconPassword "x"`), Some(false) with nothing in front.
+fn command_of(before: &[u8]) -> Option<bool> {
+    let from = before.len().saturating_sub(20);
+    let line = before[from..].iter().rposition(|b| matches!(b, b'\r' | b'\n'));
+    if line.is_none() && from > 0 {
+        return None;
+    }
+    let word = before[line.map_or(0, |l| from + l + 1)..].trim_ascii();
+    let sets = [&b"set"[..], b"seta", b"sets", b"setu", b"setenv", b"export"];
+    // (Or a sign of how the text is written.)
+    if word.is_empty() || word == [0xef, 0xbb, 0xbf] || word == [0xff, 0xfe] {
+        return Some(false);
+    }
+    sets.iter().any(|s| word.eq_ignore_ascii_case(s)).then_some(true)
+}
+
+fn rest_of_line(text: &[u8]) -> &[u8] {
+    &text[..text.iter().take(VALUE).position(|b| *b == b'\n').unwrap_or(text.len().min(VALUE))]
+}
+
+/// JSON may write any letter as `\u002b`, and `/` as `\/`.
+fn without_escapes(v: &str) -> String {
+    let mut out = String::with_capacity(v.len());
+    let mut rest = v;
+    while let Some(i) = rest.find('\\') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i + 1..];
+        let code = rest.strip_prefix('u').and_then(|r| r.get(..4)).and_then(|c| u32::from_str_radix(c, 16).ok());
+        if let Some(c) = code.and_then(char::from_u32) {
+            out.push(c);
+            rest = &rest[5..];
+        } else if !rest.starts_with('/') {
+            out.push('\\');
+        }
+    }
+    out + rest
 }
 
 fn blank(text: &[u8], lines: bool) -> usize {
     text.iter().take_while(|b| matches!(b, b' ' | b'\t') || (lines && matches!(b, b'\r' | b'\n'))).count()
 }
 
-/// The value after a name, and whether all of it is there. `tag`: the name is one of XML's.
-fn value_after(rest: &[u8], tag: bool) -> Option<(&[u8], bool)> {
+/// The value after a name, and whether all of it is there. `tag`: the name is one of XML's; `attribute`: it is in
+/// one (`<setting name="token" …>`); `by_blank`: a blank may be all there is between them; `line`: it begins its line.
+fn value_after(rest: &[u8], tag: bool, attribute: bool, by_blank: bool, line: bool) -> Option<(&[u8], bool)> {
     let mut at = 0;
     let quote = |at: usize| {
         let slashes = rest[at..].iter().take_while(|b| **b == b'\\').count();
@@ -306,6 +411,25 @@ fn value_after(rest: &[u8], tag: bool) -> Option<(&[u8], bool)> {
             }
             at += 8;
             lines = true;
+        } else if attribute && let Some(inside) = after_attributes(&rest[at..]) {
+            at += inside;
+            lines = true;
+        } else if quoted > 0 && rest.get(at) == Some(&b',') {
+            // `"name": "token", "value": "value"`
+            at += 1;
+            at += blank(&rest[at..], true);
+            at += quote(at);
+            if !after(at, b"value") {
+                return None;
+            }
+            at += 5;
+            at += quote(at);
+            at += blank(&rest[at..], true);
+            if rest.get(at) != Some(&b':') {
+                return None;
+            }
+            at += 1;
+            lines = true;
         } else if after(at, b"value") {
             // `key="token" value="value"`
             at += 5;
@@ -321,6 +445,15 @@ fn value_after(rest: &[u8], tag: bool) -> Option<(&[u8], bool)> {
                     at += 1;
                     // (In JSON; in a list of settings an empty one ends with its line.)
                     lines = quoted > 0;
+                    // `token: >-`, with the value below
+                    let sign = at + blank(&rest[at..], false);
+                    if quoted == 0 && matches!(rest.get(sign), Some(b'>' | b'|')) {
+                        let end = sign + 1 + usize::from(matches!(rest.get(sign + 1), Some(b'-' | b'+')));
+                        if matches!(rest.get(end), Some(b'\r' | b'\n')) {
+                            at = end;
+                            lines = true;
+                        }
+                    }
                 }
                 b'>' => {
                     at += 1;
@@ -328,17 +461,30 @@ fn value_after(rest: &[u8], tag: bool) -> Option<(&[u8], bool)> {
                 }
                 // `"token"  "value"`
                 b'"' if quoted > 0 => {}
+                // `password "value"`, `rcon_password value`
+                b if quoted == 0 && at > 0 && line && (*b == b'"' || (by_blank && is_one_word(&rest[at..]))) => {}
                 _ => return None,
             }
         }
     }
     at += blank(&rest[at..], lines);
-    // (A list: its first one.)
-    if rest.get(at) == Some(&b'[') {
+    // (A list: its first one, also when each has a name.)
+    if let Some(open @ (b'[' | b'{')) = rest.get(at) {
         at += 1;
         at += blank(&rest[at..], true);
+        if *open == b'{' {
+            let quoted = quote(at);
+            let name = rest[at..].iter().take(NAME).position(|b| *b == b':');
+            at += name.filter(|_| quoted > 0)? + 1;
+            at += blank(&rest[at..], true);
+        }
     }
-    at += quote(at);
+    if after(at, b"\"\"\"") || after(at, b"'''") {
+        at += 3;
+        at += blank(&rest[at..], true);
+    } else {
+        at += quote(at);
+    }
     for scheme in [&b"bearer "[..], b"basic "] {
         if after(at, scheme) {
             at += scheme.len();
@@ -350,13 +496,38 @@ fn value_after(rest: &[u8], tag: bool) -> Option<(&[u8], bool)> {
     Some((&value[..len.unwrap_or(value.len().min(VALUE))], len.is_some() || value.len() >= VALUE))
 }
 
-/// `://someone:password@somewhere`
+/// Where a tag's content begins, from inside of it on: after its other attributes, and after a tag that only says that
+/// this is the value. None: it has no content, or its value is an attribute that comes next.
+fn after_attributes(rest: &[u8]) -> Option<usize> {
+    let end = rest.iter().take(500).position(|b| matches!(b, b'<' | b'>'))?;
+    if rest[end] == b'<' || rest[..end].ends_with(b"/") || rest.trim_ascii_start().starts_with(b"value") {
+        return None;
+    }
+    let mut at = end + 1;
+    at += blank(&rest[at..], true);
+    let tags = [&b"<value>"[..], b"<string>"];
+    let is = |t: &&&[u8]| rest[at..].get(..t.len()).is_some_and(|r| r.eq_ignore_ascii_case(t));
+    at += tags.iter().find(is).map_or(0, |t| t.len());
+    Some(at)
+}
+
+/// Whether there is one word to the end of the line, or to a remark.
+fn is_one_word(rest: &[u8]) -> bool {
+    let line = rest_of_line(rest).trim_ascii();
+    let end = line.iter().position(|b| b.is_ascii_whitespace()).unwrap_or(line.len());
+    let more = line[end..].trim_ascii_start();
+    end > 0 && (more.is_empty() || more.starts_with(b"//") || more.starts_with(b"#") || more.starts_with(b";"))
+}
+
+/// `://someone:password@somewhere`, `://token@somewhere`
 fn is_in_an_address(text: &[u8]) -> bool {
     let Some(rest) = text.strip_prefix(b"://") else { return false };
     let part = |b: &u8| b.is_ascii_graphic() && !b"/\"'<>?#".contains(b);
     let who = &rest[..rest.iter().take(NAME).take_while(|b| part(b)).count()];
     let Some(end) = who.iter().rposition(|b| *b == b'@') else { return false };
-    let Some(colon) = who[..end].iter().position(|b| *b == b':') else { return false };
+    let Some(colon) = who[..end].iter().position(|b| *b == b':') else {
+        return end + 1 < who.len() && looks_like_one(&String::from_utf8_lossy(&who[..end]));
+    };
     // (`http://user:{password}@host` is a pattern.)
     let password = &who[colon + 1..end];
     // (… and `user:password@host` is what a manual says.)
@@ -366,12 +537,15 @@ fn is_in_an_address(text: &[u8]) -> bool {
 
 /// Whether it is like what a store or a server gives out: not a word, a number, a path or a file's name.
 fn looks_like_one(v: &str) -> bool {
-    let fits = |b: u8| b.is_ascii_alphanumeric() || b"+/=_-.~:%|".contains(&b);
+    let fits = |b: u8| b.is_ascii_alphanumeric() || b"+/=_-.~:%|!$#@*^?".contains(&b);
     if !(LOGIN..=VALUE).contains(&v.len()) || !v.bytes().all(fits) {
         return false;
     }
     let lower = v.to_ascii_lowercase();
-    let is_path = ["/", "./", "../", "http:", "https:"].iter().any(|p| lower.starts_with(p))
+    // (What is written in 64 letters may begin with a `/` too.)
+    let from_the_top = lower.starts_with('/') && !lower.ends_with('=') && lower[1..].contains(['/', '.']);
+    let is_path = from_the_top
+        || ["./", "../", "http:", "https:"].iter().any(|p| lower.starts_with(p))
         || (v.as_bytes()[1] == b':' && v.as_bytes()[0].is_ascii_alphabetic());
     let is_a_file = lower.rsplit_once('.').is_some_and(|(before, e)| {
         !before.contains('.')
@@ -385,7 +559,7 @@ fn looks_like_one(v: &str) -> bool {
     // (A number in hexadecimal digits, with dashes in it or not.)
     let digits = v.bytes().filter(u8::is_ascii_hexdigit).count();
     (digits >= 32 && v.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
-        || v.as_bytes().split(|b| b"_-./:%|".contains(b)).any(is_random)
+        || v.as_bytes().split(|b| !b.is_ascii_alphanumeric() && !b"+/=".contains(b)).any(is_random)
 }
 
 /// Whether these letters and digits are no words put together, with a number at most: `openTheDoor3`.
@@ -455,6 +629,25 @@ mod tests {
                 ("a.yml", format!("api_key: {v}")),
                 ("a.cfg", format!("aws.access-key = {v}")),
                 ("a.xml", format!("<PrivateKey>{v}</PrivateKey>")),
+                ("a.cfg", format!("cl_token \"{v}\"\n")),
+                ("user.config", format!("<setting name=\"Token\" serializeAs=\"String\">\n <value>{v}</value>")),
+                ("a.prefs", format!("<pref name=\"token\" type=\"string\">{v}</pref>")),
+                ("a.json", format!("{{\"name\":\"token\",\"value\":\"{v}\"}}")),
+                ("a.json", format!("[{{ \"Key\": \"token\",\n \"Value\": \"{v}\" }}]")),
+                ("a.json", format!("{{\"tokens\": {{\"me\": \"{v}\"}}}}")),
+                ("a.json", format!("{{\"tokens\": [\"{v}\"]}}")),
+                ("a.json", format!("{{\"token\": \"{}\"}}", v.replace('=', "\\u003d").replace('+', "\\u002B"))),
+                ("a.ini", format!("secret_key={v}")),
+                ("a.ini", format!("AuthKey={v}")),
+                ("a.ini", format!("pass={v}")),
+                ("a.json", format!("{{\"Authorization\": \"Bearer {v}\"}}")),
+                ("a.yml", format!("token: >-\n  {v}\n")),
+                ("a.toml", format!("token = \"\"\"\n{v}\"\"\"")),
+                (".git/config", format!("url = https://{v}@code.example/x.git")),
+                ("a.ini", format!("token={v}!$")),
+                ("settings.json.bak", format!("{{\"token\":\"{v}\"}}")),
+                ("a.ini.old~", format!("token={v}")),
+                ("game.log", format!("GET /x?token={v} 200")),
             ] {
                 assert!(holds(path, text.as_bytes()), "{text}");
                 // … and as Windows writes text.
@@ -462,6 +655,13 @@ mod tests {
                 assert!(holds(path, &wide), "{text}");
             }
         }
+    }
+
+    #[test]
+    fn a_login_isnt_taken_for_a_path() {
+        assert!(holds("a.ini", format!("token=/{TOKEN}").as_bytes()));
+        assert!(holds("a.ini", format!("token=/{TOKEN}/ab=").as_bytes()));
+        assert!(!holds("a.ini", b"token=/usr/share/quest/a8f3Kd93jfLs02mXq7Zt"));
     }
 
     #[test]
@@ -493,6 +693,16 @@ mod tests {
             "password: false\npasswd = 0",
             "http://x.example:80/a@b",
             "http://user:{password}@x.example",
+            "http://someone@x.example",
+            "{\"menu.password\": \"Password:\", \"a.password\": \"Enter your password\"}",
+            "\"SavePassword\"=dword:00000001",
+            "Token of the old king\nSecret doors open at night\nPassword reset",
+            "The password is under the stone",
+            "{\"pass\": \"shadow\", \"passes\": [\"a8f3Kd93jfLs02mXq7Zt\"]}",
+            "<item name=\"token\" icon=\"token_gold.png\"/><id>a8f3Kd93jfLs02mXq7Zt</id>",
+            "<item name=\"secret\" kind=\"door\">Behind the stairs</item>",
+            "{\"name\": \"token\", \"id\": \"a8f3Kd93jfLs02mXq7Zt\"}",
+            "{\"tokens\": {\"gold\": 5, \"id\": \"a8f3Kd93jfLs02mXq7Zt\"}}",
             "http://username:password@x.example",
         ] {
             assert!(!holds("a.ini", text.as_bytes()), "{text}");
@@ -501,11 +711,29 @@ mod tests {
 
     #[test]
     fn a_password_may_be_short_in_a_small_file() {
-        for text in ["password=cat", "\"Password\" : \"my cat\"", "<passwd>x</passwd>", "db.password: 12"] {
+        for text in [
+            "\"Password\" : \"my cat\"",
+            "<passwd>x</passwd>",
+            "db.password: 12",
+            "rcon_password \"cat\"",
+            "seta rconPassword \"cat\"",
+            "  sv_password cat // for friends",
+            "password \"cat\"",
+            "pwd=cat",
+            "mypassword=password1",
+            "<setting name=\"Password\" serializeAs=\"String\"><value>cat</value></setting>",
+            "{\"name\":\"password\",\"value\":\"cat\"}",
+            "\"Password\"=hex:63,61,74",
+        ] {
             assert!(holds("a.cfg", text.as_bytes()), "{text}");
             let long = [text.as_bytes(), &vec![b'\n'; SMALL as usize]].concat();
-            assert!(!holds("a.cfg", &long), "{text}: in a large file it has to look like one");
+            if !text.contains('=') {
+                assert!(!holds("a.cfg", &long), "{text}: in a large file it has to look like one");
+            }
         }
+        // … or have its line for itself, as in an emulator's settings.
+        let long = [&vec![b'\n'; SMALL as usize][..], b"cheevos_password = \"cat\"\nx = y\n"].concat();
+        assert!(holds("retroarch.cfg", &long));
         let long = [format!("password={TOKEN}").as_bytes(), &vec![b'\n'; SMALL as usize]].concat();
         assert!(holds("a.cfg", &long));
         assert!(holds(".git/config", b"url = https://me:cat@code.example/x.git"));
@@ -545,9 +773,22 @@ mod tests {
         }
         assert!(holds("a.ppk", b"PuTTY-User-Key-File-3: ssh-ed25519"));
         assert!(!holds("chitin.key", b"KEY V1  \0\0\0"));
+        // Without letters: PKCS #8, #1 and #12, a password store. A certificate isn't private, nor a game's effects.
+        for (path, head) in [
+            ("a.der", &[0x30, 0x82, 4, 0xbd, 2, 1, 0, 0x30, 0x0d][..]),
+            ("a.key", &[0x30, 0x82, 4, 0xa4, 2, 1, 0, 2, 0x82]),
+            ("a.pfx", &[0x30, 0x82, 9, 0xc1, 2, 1, 3, 0x30]),
+            ("a.kdbx", &[3, 0xd9, 0xa2, 0x9a, 0x67]),
+        ] {
+            assert!(holds(path, head), "{path}");
+        }
+        assert!(!holds("a.cer", &[0x30, 0x82, 3, 0x55, 0x30, 0x82, 2, 0x3d]) && !holds("fire.pfx", b"(\nParticleFX"));
+        // A program asks for one, and has none.
+        assert!(!holds("game", b"\x7fELF\0Password=x\0") && !holds("tool", b"MZ\0Password=x\0"));
         assert!(!holds("ca.pem", b"-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"));
         // (What isn't read goes.)
         assert!(!is_read("data.pak", 10) && !is_read("start.sh", 10) && !is_read("game", SMALL + 1));
+        assert!(is_read("ca.pem", SMALL + 1) && !is_read("ca.pem", KEYS_MOST + 1));
     }
 
     #[test]
