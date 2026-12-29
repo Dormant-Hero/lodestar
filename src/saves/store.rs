@@ -5,7 +5,8 @@
 //! The limits (how long each game's are kept: `rules::Keep`, a size per game, a size in total) remove the oldest
 //! backups first and say what they removed. Never removed: the backup just made, a game's newest
 //! backup, its newest that isn't only settings, the newest from each place it kept saves in and one that held far more there than those
-//! after it (`always_kept`: the game may have been started in a new, empty Wine prefix since), the
+//! after it (`always_kept`: the game may have been started in a new, empty Wine prefix since), of a memory card the
+//! newest with each game's saves (`card_kept`), the
 //! one it was last restored from (`worker`), any
 //! "before a restore" backup (it may hold the only copy of saves the player had; a restore never
 //! keeps two the same, and only the player removes them; but those from when another of the player's
@@ -15,8 +16,12 @@
 //! never taken for an old one).
 
 use super::archive::{self, GameRef, Index, Kind};
+use super::emu::card;
 use super::manifest::Manifest;
 use super::rules::Keep;
+use std::cell::OnceCell;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// A backup on disk.
@@ -273,7 +278,6 @@ fn always_kept(list: &[Backup], own: &[PathBuf], m: Option<&Manifest>) -> Vec<Pa
 
 /// Those no limit removes, going by the bytes each holds from its folders (or files).
 fn kept_by<'a>(list: impl Iterator<Item = (&'a Backup, Vec<(PathBuf, u64)>)>) -> Vec<PathBuf> {
-    use std::collections::HashMap;
     let (mut places, mut folders) = (Most::default(), Most::default());
     let mut beside: HashMap<Spot, usize> = HashMap::new();
     let mut kept = vec![];
@@ -308,6 +312,29 @@ fn kept_by<'a>(list: impl Iterator<Item = (&'a Backup, Vec<(PathBuf, u64)>)>) ->
         for (at, (bytes, in_it)) in holds {
             places.add(at, bytes);
             in_it.into_iter().for_each(|(f, bytes)| folders.add(f, bytes));
+        }
+    }
+    kept
+}
+
+/// The regular backups of a memory card (`list`, newest first) no limit removes: for each save on them the newest that
+/// has it, and one where it is far larger. A card is as large with one game on it as with fifty, so what
+/// [`always_kept`] goes by says nothing of the games. Reads the cards in the backups.
+fn card_kept(list: &[Backup]) -> HashSet<PathBuf> {
+    let mut most: HashMap<(String, bool), u64> = HashMap::new();
+    let mut kept = HashSet::new();
+    for b in list.iter().filter(|b| b.kind != Kind::BeforeRestore && !b.newer) {
+        let Some((card, _)) = card::saved::of_backup(&b.path, &b.game.key()) else { continue };
+        for s in &card.saves {
+            // (One that looks half written stands for no whole one.)
+            let at = most.entry((s.folder.clone(), card.damage.saves.contains(&s.folder)));
+            match at {
+                Entry::Occupied(m) if s.bytes() <= m.get().saturating_mul(FAR_MORE) => {}
+                at => {
+                    at.insert_entry(s.bytes());
+                    kept.insert(b.path.clone());
+                }
+            }
         }
     }
     kept
@@ -875,9 +902,19 @@ pub fn enforce(folder: &Path, m: Option<&Manifest>, limits: &Limits, just_made: 
             kept.extend(list.iter().map(|b| b.path.clone()));
         }
     }
+    // (Read only when one of a card's would go.)
+    let mut cards: HashMap<String, (Vec<Backup>, OnceCell<HashSet<PathBuf>>)> = HashMap::new();
+    for b in games.iter().flatten().filter(|b| card::is_key(&b.game.key())) {
+        cards.entry(b.game.key()).or_default().0.push(b.clone());
+    }
+    cards.values_mut().for_each(|(list, _)| newest_first(list));
+    let on_card = |b: &Backup| {
+        let its = cards.get(&b.game.key());
+        its.is_some_and(|(list, kept)| kept.get_or_init(|| card_kept(list)).contains(&b.path))
+    };
     let protected = |b: &Backup| {
         let asked = just_made.contains(&b.path) || limits.wanted.contains(&b.path);
-        asked || b.kind == Kind::BeforeRestore || kept.contains(&b.path)
+        asked || b.kind == Kind::BeforeRestore || kept.contains(&b.path) || on_card(b)
     };
     let remove = |b: &Backup, tidy: &mut Tidy| -> bool {
         match std::fs::remove_file(&b.path) {

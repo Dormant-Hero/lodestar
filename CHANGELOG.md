@@ -1,5 +1,11 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Save backups
+- **Memory cards**: however few backups you keep, the last backup with a game's saves on the card now stays. Before,
+  the backups of a new or emptied card could push out the only ones that still had an older game's saves.
+
 ## 0.18.30 — 29 December 2026
 
 ### Save backups

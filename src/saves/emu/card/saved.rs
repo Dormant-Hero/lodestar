@@ -51,3 +51,12 @@ fn saves_in(zip: &mut Reader, index: &Index, m: &Maker) -> Option<Vec<Save>> {
         _ => None,
     }
 }
+
+/// The card in the backup at `path`, made under `key` (`GameRef::key`), and whose such cards are. None: it can't be
+/// told.
+pub fn of_backup(path: &Path, key: &str) -> Option<(Saved, &'static Maker)> {
+    let index = Reader::open(path).ok()?.index().ok()?;
+    let its = index.cores.iter().find_map(|c| super::maker_with(c));
+    let m = its.or_else(|| super::maker_by_name(&index.game.name))?;
+    Some((saved_in(path, Path::new(&super::file_name(key)?), m)?, m))
+}
