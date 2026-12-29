@@ -1,5 +1,6 @@
 //! Sharing between the player's own PCs on their home network.
 //!
+//! * `copy`: copying a game from another PC.
 //! * `find`: finding the other PCs on the home network, and being found.
 //! * `firewall`: the command that lets the other PC in.
 //! * `games`: which game of the other PC is which game here.
@@ -14,6 +15,9 @@
 //! connection is rustls', the exchange behind the code is the `spake2` crate's, and what ties the
 //! two together uses ring's HKDF and HMAC.
 
+// (Nothing asks for a copy yet: the page for it comes next.)
+#[allow(dead_code)]
+pub mod copy;
 pub mod find;
 pub mod firewall;
 pub mod games;

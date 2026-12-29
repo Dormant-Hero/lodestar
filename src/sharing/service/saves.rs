@@ -5,6 +5,7 @@
 //! What takes a moment on the answering side (its saves are being packed) is answered with [`Answer::Wait`] now and
 //! then, so that a PC that is gone is told from a busy one.
 
+use super::super::copy::give::{Given, Reader};
 use super::super::games::Told;
 use super::super::link::Link;
 use super::super::wire;
@@ -25,9 +26,9 @@ use std::time::{Duration, Instant};
 /// How often the asking side hears that it is still being worked on.
 const WAIT: Duration = Duration::from_secs(2);
 /// … and how long at most.
-const WAIT_MOST: Duration = Duration::from_secs(10 * 60);
+pub(super) const WAIT_MOST: Duration = Duration::from_secs(10 * 60);
 /// Nothing went through for this long: the connection is gone.
-const STALLED: Duration = Duration::from_secs(20);
+pub(super) const STALLED: Duration = Duration::from_secs(20);
 /// Before saves are replaced, the other PC has to say this fast that they are still the same.
 const STILL: Duration = Duration::from_secs(45);
 /// So often it is looked whether that is still wanted.
@@ -36,11 +37,11 @@ const LOOK: Duration = Duration::from_millis(50);
 const MOST_BYTES: u64 = 16 << 30;
 /// Room left on the drive.
 const MARGIN: u64 = 1 << 30;
-const PIECE: usize = 64 * 1024;
+pub(super) const PIECE: usize = 64 * 1024;
 /// The largest message with a list in it.
 pub(super) const LIST: usize = 1 << 20;
 /// How much of a list goes in one message, and the most games taken of one PC.
-const LIST_PIECE: usize = LIST / 4;
+pub(super) const LIST_PIECE: usize = LIST / 4;
 const MOST_GAMES: usize = 100_000;
 /// … and how long a list that is.
 const MOST_LIST: usize = 32 << 20;
@@ -68,6 +69,9 @@ pub enum Asked {
     News { games: Vec<(GameId, String)>, reply: Sender<Result<(), No>> },
     /// Whether `game`'s saves are others than the `known`: which.
     Newer { game: GameId, known: Option<String>, reply: Sender<Result<Option<State>, No>> },
+    /// The files of `game`, to be copied there.
+    #[allow(dead_code)] // (Until the page for it is there: every PC is told no.)
+    Files { game: GameId, reply: Sender<Result<Arc<Given>, No>> },
 }
 
 /// Why asking the other PC came to nothing.
@@ -119,11 +123,11 @@ pub struct Asker {
     pub(super) key: PublicKey,
 }
 
-type Answered<T> = Receiver<Result<T, Not>>;
+pub(super) type Answered<T> = Receiver<Result<T, Not>>;
 
 impl Asker {
     /// `f` on the connection; its answer comes on the channel (closed without one: the connection ended).
-    fn ask<T: Send + 'static>(
+    pub(super) fn ask<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Link) -> Result<Result<T, Not>, wire::Error> + Send + 'static,
     ) -> Answered<T> {
@@ -258,13 +262,13 @@ impl Asker {
     }
 }
 
-fn send(link: &mut Link, request: &Request) -> Result<(), wire::Error> {
+pub(super) fn send(link: &mut Link, request: &Request) -> Result<(), wire::Error> {
     link.within(HELLO);
     wire::send(link, request)
 }
 
 /// The answer, once the other PC is done with it.
-fn answer_of(link: &mut Link, most: Duration) -> Result<Result<Answer, Not>, wire::Error> {
+pub(super) fn answer_of(link: &mut Link, most: Duration) -> Result<Result<Answer, Not>, wire::Error> {
     answer_while(link, most, &|| true)
 }
 
@@ -288,7 +292,7 @@ fn answer_while(
 }
 
 /// Another answer than was asked for ends the connection.
-fn refusal<T>(said: Result<Answer, Not>) -> Result<Result<T, Not>, wire::Error> {
+pub(super) fn refusal<T>(said: Result<Answer, Not>) -> Result<Result<T, Not>, wire::Error> {
     said.map_or_else(|not| Ok(Err(not)), |_| Err(wire::Error::Unknown))
 }
 
@@ -361,11 +365,17 @@ pub(super) struct Answering<'a> {
     pub from: PublicKey,
     /// The games, while they are being told in pieces.
     pub told: Vec<Told>,
+    /// The last games it asked for the files of, to copy them, with the name of each list.
+    pub lists: Vec<(String, Reader)>,
 }
 
 impl Answering<'_> {
     /// Hand it to the app, and wait for what it says. None: nothing, or too late.
-    fn app<T>(&self, link: &mut Link, what: impl FnOnce(Sender<T>) -> Asked) -> Result<Option<T>, wire::Error> {
+    pub(super) fn app<T>(
+        &self,
+        link: &mut Link,
+        what: impl FnOnce(Sender<T>) -> Asked,
+    ) -> Result<Option<T>, wire::Error> {
         let (reply, said) = bounded(1);
         let _ = self.inner.questions.send(Question { from: self.from, what: what(reply) });
         (self.inner.wake)();
@@ -420,6 +430,9 @@ impl Answering<'_> {
                     Err(no) => Answer::No(no),
                 }
             }
+            Request::Files { game } => self.files(link, game)?,
+            Request::More { list, from } => self.more(&list, from),
+            Request::Piece { list, file, from, size } => return self.piece_of(link, &list, file, from, size),
         };
         link.within(HELLO);
         wire::send(link, &answer)

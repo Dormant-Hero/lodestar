@@ -43,7 +43,7 @@ pub enum Refused {
 }
 
 /// Keys, licences and logins (lower case, whole names).
-const PRIVATE: &[&str] = &[
+pub(crate) const PRIVATE: &[&str] = &[
     "keys.txt",
     "aes_keys.txt",
     "boot9.bin",
@@ -58,7 +58,7 @@ const PRIVATE: &[&str] = &[
 ];
 
 /// … by their ending. A settings file may hold a RetroAchievements login.
-const PRIVATE_ENDINGS: &[&str] = &["keys", "rap", "rif", "edat", "cfg", "ini", "toml", "opt", "token"];
+pub(crate) const PRIVATE_ENDINGS: &[&str] = &["keys", "rap", "rif", "edat", "cfg", "ini", "toml", "opt", "token"];
 
 /// … of a file on a memory card that is a folder. (A game wrote it, so a settings file's ending says nothing.)
 const PRIVATE_ON_CARD: &[&str] = &["keys", "rap", "rif", "edat", "token"];
