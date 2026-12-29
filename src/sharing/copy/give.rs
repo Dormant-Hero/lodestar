@@ -78,7 +78,6 @@ pub enum Cant {
     /// A PC game whose folder isn't to be copied.
     Unfit(Unfit),
     /// What Lodestar itself changed in its folder can't be told.
-    #[expect(dead_code, reason = "used once PC games are given")]
     Failed,
 }
 

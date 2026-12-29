@@ -13,13 +13,11 @@
 
 pub mod beneath;
 pub mod edat;
-#[cfg_attr(not(test), expect(dead_code, reason = "used once PC games are given"))]
 pub mod folder;
 pub mod give;
 pub mod journal;
 pub mod list;
 pub mod logins;
-#[cfg_attr(not(test), expect(dead_code, reason = "used once PC games are given"))]
 pub mod pc;
 pub mod run;
 pub mod take;

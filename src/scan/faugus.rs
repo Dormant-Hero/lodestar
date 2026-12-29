@@ -226,7 +226,6 @@ fn direct_from_json(ctx: &ScanContext, g: &Value, dir: &Path) -> anyhow::Result<
 }
 
 /// The program of the game `gameid`, as Faugus has it. (Reads games.json.)
-#[expect(dead_code, reason = "used once PC games are given")]
 pub fn program_of(ctx: &ScanContext, gameid: &str) -> Option<PathBuf> {
     data_dirs(ctx).iter().find_map(|dir| {
         let v: Value = serde_json::from_str(&crate::scan::util::read_text(dir.join("games.json")).ok()?).ok()?;

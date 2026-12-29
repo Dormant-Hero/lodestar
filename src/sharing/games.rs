@@ -8,6 +8,7 @@
 //! A game is only taken for another by itself when nothing speaks against it; else the player is asked.
 
 use crate::model::{Game, GameId, Source};
+use crate::saves::received::No;
 use crate::saves_app::name_key;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -50,6 +51,17 @@ pub struct Shown {
     /// Bytes, when it is known there.
     #[serde(default)]
     pub size: Option<u64>,
+    /// Of a PC game: whether its files can be asked for. None: an emulated one, or that Lodestar can't copy PC games.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pc: Option<PcSays>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PcSays {
+    /// (Its folder is looked at only then.)
+    Ask,
+    Not(No),
 }
 
 /// What a game here is on the other PC.

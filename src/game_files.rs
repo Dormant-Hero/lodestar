@@ -96,7 +96,6 @@ impl Store {
 /// The files below `dir` (its real path) that are there now as Lodestar put them, whichever game it did that for, and
 /// what it keeps of each one it replaced. A file that is another by now is the game's own again. Err: a record can't
 /// be read.
-#[cfg_attr(not(test), expect(dead_code, reason = "used once PC games are given"))]
 pub fn ours_in(data_dir: &Path, dir: &Path) -> Result<HashMap<PathBuf, Option<PathBuf>>, String> {
     let below = |p: &Path| -> Result<Vec<PathBuf>, String> {
         match std::fs::read_dir(p) {

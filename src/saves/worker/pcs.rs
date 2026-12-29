@@ -255,7 +255,6 @@ pub struct ItsSaves {
 }
 
 /// … of the PC game `g`. (Reads the list and looks through folders: not on the app's own thread.)
-#[expect(dead_code, reason = "used once PC games are given")]
 pub fn its_saves(ctx: &Ctx, env: &Env, g: &GameInfo) -> ItsSaves {
     let m = manifest::load(&ctx.paths.cache_dir);
     let l = find::locate(g, env, m.as_ref());
