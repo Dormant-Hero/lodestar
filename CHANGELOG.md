@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.30 — 29 December 2026
 
 ### Save backups
 - **Ryujinx games (experimental)** are backed up and restored too, with the saves of every user Ryujinx knows. This has

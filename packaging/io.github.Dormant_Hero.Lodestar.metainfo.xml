@@ -80,6 +80,13 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.30" date="2026-12-29" type="stable">
+      <description>
+        <p>Play waits while saves are being put back, so a game never starts with some old and some new saves. Saves of
+          Ryujinx games are backed up and restored too (experimental). In the theme creator, a variant or font can't take
+          the name of another one any more.</p>
+      </description>
+    </release>
     <release version="0.18.29" date="2026-12-29" type="stable">
       <description>
         <p>Copy emulated games from one of your PCs to the other (experimental, off until you allow it). Saves of RPCS3, Cemu
