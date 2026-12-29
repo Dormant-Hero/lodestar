@@ -776,7 +776,7 @@ const MAX_SFO: u64 = 64 << 10;
 /// The param.sfo of a PS Vita app archive (.vpk, or a .zip of a game folder: what Vita3K
 /// installs), its game's ("gd") first: an archive holding a game and its update is the game's.
 /// None: no Vita app in it (another console's .zip).
-fn vita_archive_sfo(path: &Path) -> Option<HashMap<String, String>> {
+pub fn vita_archive_sfo(path: &Path) -> Option<HashMap<String, String>> {
     let entries = crate::emulation::zipread::list_uncached(path)?;
     let mut apps = entries
         .iter()

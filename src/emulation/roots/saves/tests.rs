@@ -195,7 +195,8 @@ fn cemus_storage_is_read_from_its_settings() {
     assert!(ask(&xml("/gone/mlc")).away());
     assert!(!ask(&xml("")).moved);
     assert!(!ask("<content><GameCache><mlc_path>/other</mlc_path></GameCache></content>").moved);
-    assert!(!ask("<content><mlc_path>/cut").moved);
+    h.set("config/Cemu/settings.xml", "<content><mlc_path>/cut");
+    assert_eq!(cemu_mlc(&flatpak("cemu"), &h.home), None, "it may name another");
 }
 
 #[test]
@@ -225,9 +226,19 @@ fn shadps4s_users_are_read_from_its_settings() {
     let json = |v: &str| format!("{{\"General\": {{\"home_dir\": {v}, \"volume\": 3}}, \"Network\": {{\"x\": 1}}}}");
     assert_eq!(ask(&json(&format!("{:?}", users.display().to_string()))), Folder { path: users, moved: true });
     assert!(ask(&json("\"/gone\"")).away());
-    for other in [json("\"\""), json("null"), "{}".into(), "{\"General\": ".into(), String::new()] {
+    for other in [json("\"\""), json("null"), "{}".into()] {
         assert!(!ask(&other).moved, "{other}");
     }
+    h.set("data/shadPS4/config.json", "{\"General\": ");
+    assert_eq!(shadps4_home(&flatpak("shadps4"), &h.home), None, "it may name another folder");
+    // Before version 0.16.
+    let before = |toml: &str| {
+        h.set("data/shadPS4/config.toml", toml);
+        shadps4_before(&flatpak("shadps4"), &h.home)
+    };
+    assert_eq!(before("[GUI]\nsaveDataPath = \"\"\n"), Some(Folder::usual(h.app.join("data/shadPS4/savedata"))));
+    assert!(before("[General]\nuserName = \"x\"\n[GUI]\nsaveDataPath = \"/gone\"\n").unwrap().away());
+    assert_eq!(before("[GUI\n"), None);
 }
 
 #[test]
@@ -250,4 +261,27 @@ fn a_login_in_the_same_file_goes_nowhere() {
     ];
     assert!(all.iter().all(|f| f.as_ref().is_some_and(Folder::away)), "read: {all:?}");
     assert!(!format!("{all:?}").contains(secret));
+}
+
+#[test]
+fn settings_that_cant_be_read_are_no_reason_for_the_usual_folder() {
+    let h = homes();
+    let files = [
+        "config/eden/qt-config.ini",
+        "config/azahar-emu/qt-config.ini",
+        "config/Cemu/settings.xml",
+        "config/dolphin-emu/Dolphin.ini",
+        "data/shadPS4/config.json",
+    ];
+    // (A folder of that name can't be read as a file.)
+    files.iter().for_each(|f| std::fs::create_dir_all(h.app.join(f)).unwrap());
+    let all = [
+        eden(&flatpak("eden"), &h.home),
+        switch_nand(&flatpak("eden"), &h.home),
+        azahar_sd(&flatpak("azahar"), &h.home),
+        cemu_mlc(&flatpak("cemu"), &h.home),
+        dolphin_wii(&flatpak("dolphin"), &h.home),
+        shadps4_home(&flatpak("shadps4"), &h.home),
+    ];
+    assert_eq!(all, [const { None }; 6]);
 }

@@ -159,10 +159,11 @@ pub fn switch(rom: &Path) -> Option<u64> {
 /// The folder a PS4 or PS Vita game saves in, by its `param.sfo`: the one it names, which may be
 /// another game's, else its own title id.
 pub fn sfo_save_folder(sfo: &HashMap<String, String>) -> Option<String> {
-    let named = |key: &str| sfo.get(key).map(|v| v.trim()).filter(|v| !v.is_empty());
-    let name = named("INSTALL_DIR_SAVEDATA").or_else(|| named("TITLE_ID"))?;
+    // (Where the first is there but empty, the emulators use no folder of the game's own.)
+    let name = sfo.get("INSTALL_DIR_SAVEDATA").or_else(|| sfo.get("TITLE_ID"))?.trim();
     // (It becomes part of a path.)
-    let plain = name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    let plain =
+        (1..=64).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
     plain.then(|| name.to_string())
 }
 

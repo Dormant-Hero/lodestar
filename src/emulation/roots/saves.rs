@@ -2,7 +2,7 @@
 //! as the emulator's own settings say. Only the settings named here are read, nothing else of
 //! those files is kept (some hold a login), and no value is ever logged.
 
-use super::{Where, base, config_dir, user_dir, xdg_folder, yuzu_name};
+use super::{UserDir, Where, base, config_dir, user_dir, xdg_folder, yuzu_name};
 use crate::emulation::detect::{Emulator, expand_home};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -63,6 +63,14 @@ pub fn text(file: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_string())
 }
 
+/// [`text`], and nothing when there is no such file. None: it is there but can't be read, so it may name another folder.
+pub fn if_there(file: &Path) -> Option<String> {
+    match std::fs::metadata(file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
+        _ => text(file),
+    }
+}
+
 /// `key` in `[section]`, as it is written. Of two equal keys the last counts.
 fn ini<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str> {
     let (mut inside, mut out) = (false, None);
@@ -115,7 +123,7 @@ pub fn azahar_sd(emu: &Emulator, home: &Path) -> Option<Folder> {
         ("azahar" | "lime3ds" | "citra", _) => base(emu, home).config.join(u.path.file_name()?),
         _ => return None,
     };
-    let ini_text = text(&config.join("qt-config.ini")).unwrap_or_default();
+    let ini_text = if_there(&config.join("qt-config.ini"))?;
     // A value marked as the default is an old one that no longer counts.
     let value = |key: &str| {
         let at = |k: &str| ini(&ini_text, "Data Storage", k);
@@ -129,20 +137,8 @@ pub fn azahar_sd(emu: &Emulator, home: &Path) -> Option<Folder> {
 /// The folder that has the `user/save` for the game `title` of Eden and the emulators like it:
 /// the NAND folder, or one set for saves alone.
 pub fn switch_saves(emu: &Emulator, home: &Path, title: u64) -> Option<Folder> {
-    let name = yuzu_name(&emu.def)?;
-    let u = user_dir(emu, home)?;
-    let config = if u.how == Where::Portable { u.path.join("config") } else { base(emu, home).config.join(name) };
-    let ini_text = text(&config.join("qt-config.ini")).unwrap_or_default();
-    let folder = |key: &str, usual: PathBuf| {
-        let at = |k: &str| ini(&ini_text, "Data Storage", k);
-        let named = at(key).map(|v| v.replace('"', ""));
-        let set = Folder::set(named, usual.clone(), home);
-        // One marked as the default is used too, but only if it is there: it may be from another
-        // install, and the usual folder counts then.
-        let default = at(&format!("{key}\\default")) == Some("true");
-        if default && set.away() { Folder::usual(usual) } else { set }
-    };
-    let nand = folder("nand_directory", u.path.join("nand"));
+    let (u, ini_text) = switch_settings(emu, home)?;
+    let nand = switch_folder(&ini_text, "nand_directory", u.path.join("nand"), home);
     if emu.def == "citron" {
         // Kept the same as a folder elsewhere at each start: a restored save would be undone.
         if citron_game(&ini_text, "MirroredSaves", title).is_some() {
@@ -159,8 +155,31 @@ pub fn switch_saves(emu: &Emulator, home: &Path, title: u64) -> Option<Folder> {
             _ => nand,
         });
     }
-    let saves = folder("save_directory", nand.path.clone());
+    let saves = switch_folder(&ini_text, "save_directory", nand.path.clone(), home);
     Some(if saves.moved { saves } else { nand })
+}
+
+/// The NAND folder of Eden and the emulators like it, where their profiles are.
+pub fn switch_nand(emu: &Emulator, home: &Path) -> Option<Folder> {
+    let (u, ini_text) = switch_settings(emu, home)?;
+    Some(switch_folder(&ini_text, "nand_directory", u.path.join("nand"), home))
+}
+
+fn switch_settings(emu: &Emulator, home: &Path) -> Option<(UserDir, String)> {
+    let name = yuzu_name(&emu.def)?;
+    let u = user_dir(emu, home)?;
+    let config = if u.how == Where::Portable { u.path.join("config") } else { base(emu, home).config.join(name) };
+    Some((u, if_there(&config.join("qt-config.ini"))?))
+}
+
+fn switch_folder(ini_text: &str, key: &str, usual: PathBuf, home: &Path) -> Folder {
+    let at = |k: &str| ini(ini_text, "Data Storage", k);
+    let named = at(key).map(|v| v.replace('"', ""));
+    let set = Folder::set(named, usual.clone(), home);
+    // One marked as the default is used too, but only if it is there: it may be from another
+    // install, and the usual folder counts then.
+    let default = at(&format!("{key}\\default")) == Some("true");
+    if default && set.away() { Folder::usual(usual) } else { set }
 }
 
 /// The folder a list in Citron's settings (`1\title_id=…`, `1\path=…`) names for a game.
@@ -180,8 +199,8 @@ pub fn cemu_mlc(emu: &Emulator, home: &Path) -> Option<Folder> {
         Where::Portable => u.path.clone(),
         _ => xdg_folder(&b, home, "Cemu", b.config.join("Cemu")),
     };
-    let xml = text(&config.join("settings.xml")).unwrap_or_default();
-    let doc = roxmltree::Document::parse(&xml).ok();
+    let xml = if_there(&config.join("settings.xml"))?;
+    let doc = if xml.is_empty() { None } else { Some(roxmltree::Document::parse(&xml).ok()?) };
     let named = doc.as_ref().and_then(|d| {
         let top = d.root_element();
         top.children().find(|e| e.has_tag_name("mlc_path"))?.text().map(str::to_string)
@@ -192,13 +211,32 @@ pub fn cemu_mlc(emu: &Emulator, home: &Path) -> Option<Folder> {
 /// Dolphin's Wii storage, with `title` in it.
 pub fn dolphin_wii(emu: &Emulator, home: &Path) -> Option<Folder> {
     let u = user_dir(emu, home).filter(|_| matches!(emu.def.as_str(), "dolphin" | "primehack"))?;
-    let ini_text = text(&config_dir(emu, home)?.path.join("Dolphin.ini")).unwrap_or_default();
+    let ini_text = if_there(&config_dir(emu, home)?.path.join("Dolphin.ini"))?;
     let named = ini(&ini_text, "General", "NANDRootPath").map(|v| v.trim_matches('"').to_string());
     Some(Folder::set(named, u.path.join("Wii"), home))
 }
 
+/// shadPS4's folder of saves before version 0.16, with a folder for each user in it.
+pub fn shadps4_before(emu: &Emulator, home: &Path) -> Option<Folder> {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Config {
+        #[serde(rename = "GUI")]
+        gui: Gui,
+    }
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Gui {
+        #[serde(rename = "saveDataPath")]
+        save_data_path: Option<String>,
+    }
+    let u = user_dir(emu, home).filter(|_| emu.def == "shadps4")?;
+    let config: Config = toml::from_str(&if_there(&u.path.join("config.toml"))?).ok()?;
+    Some(Folder::set(config.gui.save_data_path, u.path.join("savedata"), home))
+}
+
 /// shadPS4's folder of users, each with its `savedata`: from the version that has users (0.16)
-/// on. Before that there was none.
+/// on. Before that: [`shadps4_before`].
 pub fn shadps4_home(emu: &Emulator, home: &Path) -> Option<Folder> {
     #[derive(Default, Deserialize)]
     #[serde(default)]
@@ -212,8 +250,8 @@ pub fn shadps4_home(emu: &Emulator, home: &Path) -> Option<Folder> {
         home_dir: Option<String>,
     }
     let u = user_dir(emu, home).filter(|_| emu.def == "shadps4")?;
-    let json = text(&u.path.join("config.json")).unwrap_or_default();
-    let config: Config = serde_json::from_str(&json).unwrap_or_default();
+    let json = if_there(&u.path.join("config.json"))?;
+    let config: Config = if json.is_empty() { Config::default() } else { serde_json::from_str(&json).ok()? };
     Some(Folder::set(config.general.home_dir, u.path.join("home"), home))
 }
 

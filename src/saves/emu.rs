@@ -7,12 +7,14 @@ use super::walk::{self, Found, Kind, Pattern};
 use crate::emulation::detect::InstallKind;
 use crate::emulation::registry::{self, Registry};
 use crate::emulation::{platforms, roms};
-use crate::model::{ActionKind, EmuRef, Game, GameAction};
+use crate::model::{ActionKind, EmuRef, Game, GameAction, GameId};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 mod ares;
+mod azahar;
 pub mod card;
 pub mod cores;
 mod dolphin;
@@ -34,9 +36,13 @@ mod ps1card;
 pub mod ps2card;
 pub mod retroarch;
 pub mod saver;
+mod shadps4;
 mod snes9x;
 mod supermodel;
+pub mod users;
+mod vita3k;
 pub mod whole;
+mod yuzu;
 
 use saver::Way;
 use whole::NotWhole;
@@ -50,18 +56,29 @@ pub struct EmuGame {
     pub reg: Option<Arc<Registry>>,
     /// Every game file of the library. None: not given, and then nothing passes the last check.
     pub roms: Option<Arc<guard::Roms>>,
-    /// The library's other games with a game file of the same name ([`Alike`]): they may use the same
-    /// save file.
+    /// The library's other games with a game file of the same name, or the same number ([`Alike`]): they may use the
+    /// same save.
     pub alike: Vec<Arc<Game>>,
 }
 
-/// The library's emulated games by the names of their game files, without the endings (lower case).
-pub struct Alike<'a>(HashMap<String, Vec<&'a Game>>);
+/// The library's emulated games by the names of their game files, without the endings (lower case), and by number.
+pub struct Alike<'a> {
+    by_name: HashMap<String, Vec<&'a Game>>,
+    /// Those asked for so far, one copy of each.
+    copies: RefCell<HashMap<GameId, Arc<Game>>>,
+}
 
-/// The names a game's files are saved under, as far as its own files tell.
+/// The consoles whose emulators name a save after the game's number, whatever its file is called, and whose numbers the
+/// library knows. (On others, a changed game keeps the number of the one it is made from.)
+const BY_NUMBER: &[&str] = &["sony_psp", "sony_vita", "sony_playstation4", "nintendo_3ds", "nintendo_switch"];
+
+/// The names a game's files are saved under, as far as its own files tell, and its number.
 fn stems(g: &Game) -> HashSet<String> {
     let stem = |r: roms::Rom| Some(r.path.file_stem()?.to_string_lossy().to_lowercase());
-    roms::list(g).into_iter().filter_map(stem).collect()
+    // (No file's name has a slash in it.)
+    let numbered = g.emu.as_ref().filter(|e| BY_NUMBER.contains(&e.platform.as_str()));
+    let number = numbered.and_then(|e| Some(format!("{}/{}", e.platform, e.serial.as_deref()?.trim())));
+    roms::list(g).into_iter().filter_map(stem).chain(number.filter(|n| !n.ends_with('/'))).collect()
 }
 
 impl<'a> Alike<'a> {
@@ -72,14 +89,16 @@ impl<'a> Alike<'a> {
                 by_name.entry(s).or_default().push(g);
             }
         }
-        Alike(by_name)
+        Alike { by_name, copies: Default::default() }
     }
 
     /// The others named like `g`, each once.
     pub fn others(&self, g: &Game) -> Vec<Arc<Game>> {
         let mut seen = HashSet::from([g.id]);
-        let all = stems(g).into_iter().filter_map(|s| self.0.get(&s)).flatten();
-        all.filter(|o| seen.insert(o.id)).map(|o| Arc::new((*o).clone())).collect()
+        let all = stems(g).into_iter().filter_map(|s| self.by_name.get(&s)).flatten();
+        let mut copies = self.copies.borrow_mut();
+        let copy = |o: &&Game| copies.entry(o.id).or_insert_with(|| Arc::new((*o).clone())).clone();
+        all.filter(|o| seen.insert(o.id)).map(copy).collect()
     }
 }
 
@@ -107,7 +126,11 @@ pub enum Unplaced {
     Packed(String),
     /// A settings file of the emulator (its name) is there but can't be read, and may name another folder.
     Settings(String),
-    /// The player's own arguments or launch options may put its saves elsewhere.
+    /// The profile, or user, the saves are of isn't in the emulator (its name) any more.
+    Profile(String),
+    /// The emulator (its name) keeps the game's saves in another kind of folder now than then.
+    Moved(String),
+    /// The player's own arguments, launch options, working folder or program may put its saves elsewhere.
     Arguments,
     /// The save folder of the emulator's settings isn't there: its name. RetroArch would use its usual one,
     /// and a save left there from before would pass for the newest.
@@ -146,9 +169,16 @@ impl Unplaced {
                 "A settings file of {e} can't be read, and it may name another save folder, so Lodestar can't tell where \
                  this game saves."
             ),
+            Unplaced::Profile(e) => format!(
+                "Some of this game's saves are of a profile that isn't in {e} any more, and {e} wouldn't find them. \
+                 Lodestar leaves those alone."
+            ),
+            Unplaced::Moved(e) => format!(
+                "{e} keeps this game's saves in another kind of folder now, and doesn't read the one these are of."
+            ),
             Unplaced::Arguments => {
-                "This game starts with arguments or launch options of its own that may change where \
-                                    it saves, so Lodestar can't tell where."
+                "This game starts with arguments, launch options, a working folder or a program of its own that may \
+                 change where it saves, so Lodestar can't tell where."
                     .into()
             }
             Unplaced::Away(e) => format!(
@@ -178,6 +208,8 @@ pub struct SaveSet {
     pattern: Pattern,
     /// The emulator that writes them ([`saver::Saver::name`]).
     core: &'static str,
+    /// The user or profile of the emulator whose they are, as the player is told. Empty: it has none.
+    who: String,
 }
 
 impl SaveSet {
@@ -185,8 +217,16 @@ impl SaveSet {
     /// "{id}*", "*/{id}". None when that isn't a whole number no other game has: `names` would be every game's.
     pub fn new(dir: PathBuf, names: &str, id: &str, core: &'static str) -> Option<SaveSet> {
         let whole = id.len() >= 4 && id.chars().all(|c| c.is_ascii_alphanumeric());
-        (whole && names.contains("{id}") && !names.contains("**"))
-            .then(|| SaveSet { pattern: Pattern::new(dir, &names.replace("{id}", id), false), core })
+        (whole && names.contains("{id}") && !names.contains("**")).then(|| SaveSet {
+            pattern: Pattern::new(dir, &names.replace("{id}", id), false),
+            core,
+            who: String::new(),
+        })
+    }
+
+    /// … of this user or profile.
+    pub fn of(self, who: String) -> SaveSet {
+        SaveSet { who, ..self }
     }
 
     pub fn dir(&self) -> &PathBuf {
@@ -209,8 +249,7 @@ impl SaveSet {
     /// Those that are there, and what may be one but can't be looked into.
     fn folders(&self) -> (Vec<PathBuf>, Vec<(PathBuf, NotWhole)>) {
         let (mut at, mut not) = (vec![self.dir().clone()], vec![]);
-        let last = self.pattern.rest.len().saturating_sub(1);
-        for (n, part) in self.pattern.rest.iter().enumerate() {
+        for part in &self.pattern.rest {
             let mut next = vec![];
             for d in at {
                 let names = match std::fs::read_dir(&d).and_then(|r| r.collect::<std::io::Result<Vec<_>>>()) {
@@ -225,9 +264,8 @@ impl SaveSet {
                     let p = d.join(&name);
                     match walk::kind_of(&p) {
                         Kind::Dir => next.push(p),
-                        Kind::Other if n == last => {
-                            not.push((p, NotWhole::NotPlain(name.to_string_lossy().into_owned())))
-                        }
+                        // (What may be one is behind it.)
+                        Kind::Other => not.push((p, NotWhole::NotPlain(name.to_string_lossy().into_owned()))),
                         _ => {}
                     }
                 }
@@ -315,6 +353,8 @@ pub struct Saves {
     pub files: Vec<SaveFile>,
     pub sets: Vec<SaveSet>,
     pub told: Vec<Told>,
+    /// Folders that would be the game's, but that its emulator doesn't use now, and why.
+    unused: Vec<(SaveSet, Unplaced)>,
     /// Why Play's own way isn't among them.
     pub unplaced: Option<Unplaced>,
     /// The names its files are started under, without their endings.
@@ -395,10 +435,14 @@ impl EmuGame {
     /// What the player should know when one of `files`, where they are or will be put, is another
     /// game's save file too: RetroArch names them after the game's file alone.
     pub fn shared_note(&self, files: &[PathBuf]) -> Option<String> {
+        if files.is_empty() {
+            return None;
+        }
         let uses = |g: &&Arc<Game>| {
             let its = self.saves_of(g);
             its.files.iter().any(|f| files.contains(&f.dir.join(&f.file)))
                 || its.told.iter().any(|t| files.iter().any(|f| t.has(f)))
+                || its.sets.iter().any(|s| files.iter().any(|f| s.has(f)))
         };
         let name = |g: &Arc<Game>| {
             let console = g.emu.as_ref().and_then(|e| platforms::by_id(&e.platform)).map_or("", |p| p.name);
@@ -409,8 +453,8 @@ impl EmuGame {
         let others: Vec<&str> = others.iter().map(String::as_str).collect();
         (!others.is_empty()).then(|| {
             format!(
-                "This game shares its save file with {}, because their game files have the same name. Saving in one, or \
-                 restoring it, replaces the progress of the other.",
+                "This game shares its save file with {}, because their game files have the same name or number. \
+                 Saving in one, or restoring it, replaces the progress of the other.",
                 crate::saves_app::names(&others)
             )
         })
@@ -754,7 +798,8 @@ impl Saves {
         let other = dirs.iter().find(|(_, c)| !reads(c)).map(|(_, c)| *c);
         let mut dirs: Vec<&PathBuf> = dirs.into_iter().filter(|(_, c)| reads(c)).map(|(d, _)| d).collect();
         dirs.dedup();
-        match (dirs.as_slice(), other, &self.unplaced) {
+        let unused = self.unused.iter().find(|(s, _)| files.iter().any(|f| s.has(&s.dir().join(f))));
+        match (dirs.as_slice(), other, unused.map(|(_, why)| why).or(self.unplaced.as_ref())) {
             ([one], ..) => Ok(one.to_path_buf()),
             ([], Some(now), _) if !then.is_empty() => {
                 let then: Vec<String> = then.iter().map(|t| saver::said(t)).collect();

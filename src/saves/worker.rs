@@ -866,6 +866,8 @@ fn do_job(
                     if !idx.whole.is_empty() {
                         found.emulated.push(WHOLE_FOLDER.into());
                     }
+                    let users = places.emu.iter().filter_map(|e| super::emu::users::line(e, &idx, &roots, &game.off));
+                    found.emulated.extend(users);
                     found.emulated.extend(shared_note(&game, idx, roots, &left));
                     found.two = two;
                     found.left = left.into_iter().map(|l| (l.at, l.why)).collect();
