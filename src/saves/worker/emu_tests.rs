@@ -1133,6 +1133,53 @@ fn a_file_of_a_whole_save_added_by_hand_is_no_other_save() {
     }
 }
 
+/// An emulator with users: the backup has each one's saves, and the question before a restore names those it changes.
+#[test]
+fn the_users_whose_saves_a_restore_changes_are_named() {
+    use crate::emulation::detect::InstallKind;
+    let mut h = home("sony_playstation4", "ps4/TEST12345/eboot.bin", &[]);
+    h.install("shadps4", "shadPS4", InstallKind::Binary { path: h.home.join("bin/shadps4") });
+    h.game.emu.as_mut().unwrap().rom.pop();
+    h.game.source_id = "quest".into();
+    let sfo = crate::scan::emulation::tests::sfo(&[("TITLE_ID", "TEST12345")]);
+    write(&h.home.join("roms/ps4/TEST12345/sce_sys/param.sfo"), &sfo);
+    let users = h.home.join(".local/share/shadPS4/home");
+    // (It makes four from the start.)
+    ["1000", "1001", "1002", "1003"].iter().for_each(|u| fs::create_dir_all(users.join(u)).unwrap());
+    let save = |u: &str| write(&users.join(u).join("savedata/TEST12345/SLOT/a.bin"), b"save");
+    let asked = |h: &Home, b: &Path, off: &[PathBuf]| {
+        let mut game = h.info();
+        game.off.extend_from_slice(off);
+        let got = job(h, Job::Newer { game, backup: b.to_path_buf() });
+        let found = got.into_iter().find_map(|d| if let Done::Newer { found, .. } = d { Some(found) } else { None });
+        found.unwrap().emulated.into_iter().find(|l| l.contains("users"))
+    };
+    let one = save("1000");
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(..)));
+    let b = newest(&h).path;
+    fs::write(&one, b"since").unwrap();
+    assert_eq!(asked(&h, &b, &[]), None, "one user plays it");
+    let two = save("1001");
+    assert!(asked(&h, &b, &[]).unwrap().ends_with("replaced: user 1000."), "the other's stay");
+    fs::write(&one, b"save").unwrap();
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(..)));
+    let b = newest(&h).path;
+    let said = || asked(&h, &b, &[]);
+    assert_eq!(said(), None);
+    fs::write(&two, b"since").unwrap();
+    assert!(said().unwrap().ends_with("replaced: user 1001."));
+    assert_eq!(asked(&h, &b, &[users.join("1001")]), None, "left out");
+    write(&one.with_file_name("b.bin"), b"new");
+    assert!(said().unwrap().ends_with("replaced: user 1000, user 1001."));
+    restore_now(&h, b.clone()).unwrap();
+    assert_eq!((read(&one), read(&two), one.with_file_name("b.bin").exists()), ("save".into(), "save".into(), false));
+    // A user that is gone: refused, and nobody else's save is touched.
+    fs::remove_dir_all(users.join("1001")).unwrap();
+    fs::write(&one, b"since").unwrap();
+    assert!(restore_now(&h, b).unwrap_err().contains("isn't in shadPS4 any more"));
+    assert_eq!((read(&one), users.join("1001").exists()), ("since".into(), false));
+}
+
 /// Two copies of one game by different file names: their save is one, by the game's number.
 #[test]
 fn a_save_two_copies_of_a_game_share_is_said() {

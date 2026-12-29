@@ -32,6 +32,7 @@ pub mod saver;
 mod shadps4;
 mod snes9x;
 mod supermodel;
+pub mod users;
 pub mod whole;
 
 use saver::Way;
@@ -186,6 +187,8 @@ pub struct SaveSet {
     pattern: Pattern,
     /// The emulator that writes them ([`saver::Saver::name`]).
     core: &'static str,
+    /// The user or profile of the emulator whose they are, as the player is told. Empty: it has none.
+    who: String,
 }
 
 impl SaveSet {
@@ -193,8 +196,16 @@ impl SaveSet {
     /// "{id}*", "*/{id}". None when that isn't a whole number no other game has: `names` would be every game's.
     pub fn new(dir: PathBuf, names: &str, id: &str, core: &'static str) -> Option<SaveSet> {
         let whole = id.len() >= 4 && id.chars().all(|c| c.is_ascii_alphanumeric());
-        (whole && names.contains("{id}") && !names.contains("**"))
-            .then(|| SaveSet { pattern: Pattern::new(dir, &names.replace("{id}", id), false), core })
+        (whole && names.contains("{id}") && !names.contains("**")).then(|| SaveSet {
+            pattern: Pattern::new(dir, &names.replace("{id}", id), false),
+            core,
+            who: String::new(),
+        })
+    }
+
+    /// … of this user or profile.
+    pub fn of(self, who: String) -> SaveSet {
+        SaveSet { who, ..self }
     }
 
     pub fn dir(&self) -> &PathBuf {

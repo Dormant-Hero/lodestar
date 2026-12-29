@@ -29,7 +29,7 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
         // No version with users has run here.
         let before = real(&named::there(way, before)?);
         for user in named::folders(way, &before, named::is_number)? {
-            out.sets.push(set(&before, &format!("{user}/{{id}}"))?);
+            out.sets.push(set(&before, &format!("{user}/{{id}}"))?.of(format!("user {user}")));
         }
         out.unused.push((set(&before, "[0-9]*/{id}")?, Unplaced::Profile(way.emu.name.clone())));
         return Ok(());
@@ -50,7 +50,7 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
         return Err(named::unknown(way));
     }
     for user in &users {
-        out.sets.push(set(&home, &format!("{user}/savedata/{{id}}"))?);
+        out.sets.push(set(&home, &format!("{user}/savedata/{{id}}"))?.of(format!("user {user}")));
     }
     out.unused.push((set(&home, "[0-9]*/savedata/{id}")?, Unplaced::Profile(way.emu.name.clone())));
     if let Some(before) = before {
