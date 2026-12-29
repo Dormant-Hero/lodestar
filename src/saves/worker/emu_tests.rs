@@ -987,7 +987,7 @@ fn a_whole_folder_the_backup_doesnt_name_right_is_refused() {
         skipped: vec![],
     };
     let of = |name: &str, whole: &[&str]| {
-        let whole = whole.iter().map(|w| archive::Whole { dir: saves.join(w), empty: vec![] }).collect();
+        let whole = whole.iter().map(|w| archive::Whole { dir: saves.join(w), ..Default::default() }).collect();
         let about =
             archive::About { whole, cores: vec!["MadeUp".into()], console: "sony_psp".into(), ..Default::default() };
         let to = h.home.join("backups").join(name);
@@ -1174,6 +1174,13 @@ fn the_users_whose_saves_a_restore_changes_are_named() {
     assert!(said().unwrap().ends_with("replaced: user 1000, user 1001."));
     restore_now(&h, b.clone()).unwrap();
     assert_eq!((read(&one), read(&two), one.with_file_name("b.bin").exists()), ("save".into(), "save".into(), false));
+    // Each backup says whose they are, the copy made before the restore too.
+    let copy = store::list_game(&h.home.join("backups"), &h.info().game, &Default::default());
+    let copy = copy.into_iter().find(|b| b.kind == Kind::BeforeRestore).unwrap().path;
+    for made in [&b, &copy] {
+        let whole = archive::read_index(made).unwrap().whole;
+        assert_eq!(whole.iter().map(|w| w.who.as_str()).collect::<Vec<_>>(), ["user 1000", "user 1001"], "{made:?}");
+    }
     // A user that is gone: refused, and nobody else's save is touched.
     fs::remove_dir_all(users.join("1001")).unwrap();
     fs::write(&one, b"since").unwrap();

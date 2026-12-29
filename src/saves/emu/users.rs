@@ -1,7 +1,7 @@
 //! An emulator with users, or profiles: a backup has the saves of each, and all are put back together. The question
 //! before that names those whose saves aren't as in the backup.
 
-use super::{Saves, whole};
+use super::{SaveSet, Saves, whole};
 use crate::saves::archive::{self, Index, RootRec};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -18,8 +18,7 @@ pub fn line(saves: &Saves, idx: &Index, roots: &[RootRec], skip: &[PathBuf]) -> 
     let here = saves.sets.iter().filter(|s| !s.who.is_empty() && !s.folders().0.is_empty());
     let mut users: BTreeMap<&str, bool> = here.map(|s| (s.who.as_str(), false)).collect();
     for dir in idx.whole.iter().filter_map(|w| at(w.root, &w.rel)).filter(|d| !left_out(d)) {
-        let its = saves.sets.iter().find(|s| s.folder_of(&dir).as_ref() == Some(&dir));
-        let Some(who) = its.map(|s| s.who.as_str()).filter(|w| !w.is_empty()) else { continue };
+        let Some(who) = saves.set_of(&dir).map(SaveSet::who).filter(|w| !w.is_empty()) else { continue };
         let then = idx.files.iter().filter_map(|f| Some((at(f.root, &f.rel)?, (f.size, f.sha256.as_str()))));
         let then: HashMap<PathBuf, _> = then.filter(|(f, _)| f.starts_with(&dir) && !left_out(f)).collect();
         *users.entry(who).or_default() |= !is_as(&dir, &then, skip);

@@ -1269,7 +1269,7 @@ fn whole_folders(
     let mut then: BTreeMap<PathBuf, (HashMap<PathBuf, String>, Vec<PathBuf>)> = BTreeMap::new();
     for w in &index.whole {
         let dir = at(w.root, &w.rel).ok_or_else(bad)?;
-        if !saves.sets.iter().any(|s| s.folder_of(&dir).as_ref() == Some(&dir)) {
+        if saves.set_of(&dir).is_none() {
             return Err(super::aim::not_its(&dir, false).to_string());
         }
         let empty = w.empty.iter().map(|e| archive::plain_rel(e)).collect::<Option<Vec<_>>>().ok_or_else(bad)?;
@@ -1312,7 +1312,8 @@ fn whole_folders(
         rest.folders.extend(folders.iter().map(|f| dir.join(f)));
         rest.empty.extend(empty.iter().map(|f| dir.join(f)).filter(|f| !f.is_dir()));
         if !now.files.is_empty() {
-            rest.undo.push(archive::Whole { dir: dir.clone(), empty: now.empty });
+            let who = saves.set_of(&dir).map(|s| s.who().to_string()).unwrap_or_default();
+            rest.undo.push(archive::Whole { dir: dir.clone(), empty: now.empty, who });
         }
         rest.sets.push(dir);
     }
