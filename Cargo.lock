@@ -2005,7 +2005,7 @@ dependencies = [
 
 [[package]]
 name = "lodestar"
-version = "0.18.27"
+version = "0.18.28"
 dependencies = [
  "anyhow",
  "crc32fast",

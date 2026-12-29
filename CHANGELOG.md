@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.28 — 29 December 2026
 
 ### Saves that go between your PCs by themselves (experimental)
 - **After you play, your other PC can hear of the new saves without a click.** Turn on "Share saves by itself" for a paired PC in
@@ -22,29 +22,21 @@
   This is new and still needs testing with real games.
 - If a folder card's backup looks only half written, for example because PCSX2 was closed while a game saved, Lodestar
   says so before you restore it.
-- **Games played in PPSSPP, melonDS and mGBA** are backed up and restored, each with its own saves. (melonDS and mGBA in
-  RetroArch were already.) This is new and still needs testing with real games.
-- **GameCube games played in Dolphin** are backed up and restored too, each with its own save files.
-  If a save has another file name here than in the backup, that file is backed up and taken away, as Dolphin uses only one.
-  This is new and still needs testing with real games.
-- **So are PlayStation games played in DuckStation**, when each game has a memory card of its own, as DuckStation sets it up.
-  If the game also has a card here with another name than the one in the backup, Lodestar tells you that DuckStation may go
-  on using that one, and what to do.
-  This is new and still needs testing with real games.
-- **Memory cards that several games share in DuckStation or Dolphin** are backed up as one, like PCSX2's, and restored whole.
-  This is new and still needs testing with real games.
-- **Ten more emulators (experimental): Snes9x, Mesen, Mednafen, ares, Mupen64Plus, RMG, gopher64, Flycast, Supermodel and
-  MAME.** Lodestar finds the saves where each emulator's settings put them. This has only been tried with made-up games so
+- **Saves from many more emulators are backed up and restored (experimental).** This has only been tried with made-up games so
   far, so it still needs testing with real ones.
+  - **PPSSPP, melonDS and mGBA**: each game's own saves. (melonDS and mGBA in RetroArch were already.)
+  - **Dolphin (GameCube games) and DuckStation**: each game's own saves, and the memory cards that several games share. Those
+    are backed up as one, like PCSX2's, and restored whole.
+  - **shadPS4, Vita3K, Azahar, Lime3DS, Citra, Eden, Citron and Sudachi**: the saves of every user or profile, together.
+    Lodestar names the users whose saves a restore would change. If a Vita3K user's number belongs to someone else now, it
+    names both. If a user from the backup isn't in the emulator any more, nothing is restored and Lodestar says why.
+  - **Snes9x, Mesen, Mednafen, ares, Mupen64Plus, RMG, gopher64, Flycast, Supermodel and MAME**: Lodestar finds the saves
+    where each emulator's settings put them.
+- **A GameCube save that has another file name here than in the backup** is backed up and taken away when you restore, as
+  Dolphin uses only one file for a save. If a DuckStation game has a second memory card here, Lodestar tells you that
+  DuckStation may go on using that one, and what to do.
 - Where Lodestar can't be sure which saves are a game's, it says so and backs up nothing for it by itself. You can add the
-  save folder yourself. This is so for Dreamcast games kept as .chd files, for example.
-- **shadPS4, Vita3K, Azahar and Eden (experimental)**, and with them Lime3DS, Citra, Citron and Sudachi. The saves of every
-  user or profile in the emulator are backed up and restored together, and Lodestar names the users whose saves a restore
-  would change. If a Vita3K user's number belongs to someone else now, Lodestar names both. If a user from the backup isn't
-  in the emulator any more, nothing is restored and Lodestar says why. This has only been tried with made-up games so far,
-  so it still needs testing with real ones.
-- Some Switch and 3DS game files don't say which game they are, for example compressed 3DS games. For those you can add the
-  save folder yourself.
+  save folder yourself. This is so for Dreamcast games kept as .chd files and for compressed 3DS games, for example.
 - When two copies of the same PSP, PS Vita, PS4, 3DS or Switch game share a save, Lodestar tells you.
 
 ### Fixes

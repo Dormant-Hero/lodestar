@@ -80,6 +80,13 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.28" date="2026-12-29" type="stable">
+      <description>
+        <p>Saves from many more emulators are backed up and restored (experimental), among them PPSSPP, Dolphin, DuckStation,
+          melonDS and shadPS4. Paired PCs can pass saves on by themselves after you play (experimental, off until you switch
+          it on).</p>
+      </description>
+    </release>
     <release version="0.18.27" date="2026-12-28" type="stable">
       <description>
         <p>Two PCs on your home network can share a game's saves (experimental, off until you switch it on). PCSX2
