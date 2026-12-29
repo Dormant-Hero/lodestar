@@ -1060,6 +1060,29 @@ fn a_wii_u_games_added_folder_and_its_accounts_go_back_as_each_other() {
     assert_eq!(now(), ["accounts", "since", "accounts"]);
 }
 
+/// With a folder the player added in the same backup, what Lodestar found itself still goes where the game saves now.
+#[test]
+fn an_added_folder_doesnt_hold_back_the_saves_beside_it() {
+    let mut h = home("sony_playstation3", "x/Quest.rom", &[]);
+    h.install("rpcs3", "RPCS3", InstallKind::Binary { path: h.home.join("bin/rpcs3") });
+    h.game.emu.as_mut().unwrap().serial = Some("TEST-12345".into());
+    let all = h.home.join(".config/rpcs3/dev_hdd0/home/00000001/savedata");
+    for d in ["TEST12345A", "TEST99999A"] {
+        write(&all.join(d).join("PARAM.SFO"), b"then");
+    }
+    h.own = vec![all.join("TEST99999A")];
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let b = newest(&h).path;
+    fs::write(all.join("TEST99999A/PARAM.SFO"), b"since").unwrap();
+    let drive = h.home.join("new/dev_hdd0");
+    fs::create_dir_all(drive.join("home/00000001/savedata")).unwrap();
+    let yml = format!("$(EmulatorDir): \"\"\n/dev_hdd0/: {}/\n", drive.display());
+    write(&h.home.join(".config/rpcs3/vfs.yml"), yml.as_bytes());
+    restore_now(&h, b).unwrap();
+    assert_eq!(read(&drive.join("home/00000001/savedata/TEST12345A/PARAM.SFO")), "then");
+    assert_eq!(read(&all.join("TEST99999A/PARAM.SFO")), "then");
+}
+
 /// A backup of one emulator's saves isn't put where another's are.
 #[test]
 fn a_restore_names_the_emulator_the_saves_were_made_with() {
