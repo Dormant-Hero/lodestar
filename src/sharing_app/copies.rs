@@ -5,7 +5,7 @@
 //! paused: so neither a lost connection nor Quit loses it. While a game runs on either PC, copying waits.
 //! Nothing is given up by itself: what stands in the way is said, and the player decides.
 
-use super::games_page::needs;
+use super::games_page::{Listing, needs};
 use super::saves::Which;
 use crate::app::AppState;
 use crate::config::RomFolder;
@@ -227,6 +227,8 @@ pub struct Copies {
     unwanted: Option<String>,
 
     pub shelves: HashMap<i64, Shelf>,
+    /// … as the page shows them.
+    pub(super) listings: HashMap<i64, Listing>,
     pub look: Option<Look>,
     pub done: Vec<Done>,
     pub failed: Vec<Failed>,
@@ -310,6 +312,7 @@ impl AppState {
     pub(crate) fn look_at_games(&mut self, pc: i64) {
         if let Some(a) = self.asker(pc) {
             self.sharing.copies.shelves.insert(pc, Shelf::Asked(a.installed()));
+            self.sharing.copies.listings.remove(&pc);
         }
     }
 
