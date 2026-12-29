@@ -20,6 +20,9 @@ const GAME_DATA: &str = "Some PS3 games also keep progress in the data they inst
 const LOADS_STATE: &str = "This game starts with an argument that has RPCS3 load a save state, which can bring back other \
                            progress than the restored saves. To start from them, take that argument out first.";
 
+/// After the emulator's name, for a PlayStation game from the store: its saves are on memory cards.
+pub const CLASSICS: &str = " (PS1 Classics)";
+
 /// The user RPCS3 makes when it first starts.
 const FIRST: &str = "00000001";
 
@@ -49,7 +52,7 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
     }
     // (A PlayStation game from the store: its memory cards, which aren't backed up yet.)
     if ["_mc1.VM1", "_mc2.VM1"].iter().any(|c| drive.join("savedata/vmc").join(format!("{id}{c}")).exists()) {
-        return Err(Unplaced::Emulator(format!("{} (PS1 Classics)", way.emu.name)));
+        return Err(Unplaced::Emulator(format!("{}{CLASSICS}", way.emu.name)));
     }
     let saved = out.sets.iter().any(|s| s.core == NAME && !s.folders().0.is_empty());
     if !saved && users.iter().any(|u| others(&dir.join(u).join("savedata"))) {
@@ -71,7 +74,7 @@ fn others(dir: &Path) -> bool {
 }
 
 /// A user, by name too: RPCS3 gives a new user the number of one that was deleted.
-fn called(dir: &Path, number: &str) -> String {
+pub fn called(dir: &Path, number: &str) -> String {
     let name = roots::saves::if_there(&dir.join("localusername")).unwrap_or_default();
     // (As many letters as RPCS3 shows.)
     let name: String = name.trim().chars().filter(|c| !c.is_control()).take(16).collect();

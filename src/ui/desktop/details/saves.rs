@@ -39,7 +39,7 @@ pub(crate) struct Saves {
     blocked: bool,
     restoring: bool,
     restored: Option<Result<String, String>>,
-    /// Its folders that can't be read ([`crate::saves_app::unread_note`]).
+    /// Its folders that aren't backed up, and why ([`crate::saves_app::page_note`]).
     unread: Option<String>,
     /// A folder the player added that may be the wrong one, and the line that says so.
     doubt: Option<(PathBuf, String)>,
@@ -111,7 +111,7 @@ impl Saves {
             blocked: st.restore_waits(id),
             restoring: st.saves.restoring == Some(id),
             restored: st.saves.restored.as_ref().filter(|(r, _)| *r == id).map(|(_, r)| r.clone()),
-            unread: (st.page_saves(id)).and_then(|v| crate::saves_app::unread_note(&v.unread, &st.paths.home)),
+            unread: (st.page_saves(id)).and_then(|v| crate::saves_app::page_note(v, &st.paths.home)),
             known: st.folders(id) == crate::saves_app::doubt::Folders::Right,
             new_folders: st.new_folders(id),
             unsure: st.unsure_line(id),
@@ -246,7 +246,14 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
                     acts.push(Action::Settings(Tab::SaveBackups));
                 }
             }
-            SaveStatus::Unknown { .. } | SaveStatus::NotPlayed | SaveStatus::Unplaced(_) => {
+            SaveStatus::Unplaced(_) => {
+                let b =
+                    ui.button("Save backups…").on_hover_text("Its backups, and folders and files of your own for it");
+                if b.clicked() {
+                    acts.push(Action::SaveBackups(id));
+                }
+            }
+            SaveStatus::Unknown { .. } | SaveStatus::NotPlayed => {
                 if ui.button("Add folder…").on_hover_text("Choose the folder this game saves in").clicked() {
                     acts.push(Action::SaveBackups(id));
                 }

@@ -384,13 +384,13 @@ fn colours(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
     }
     ui.horizontal(|ui| {
         if ui.button("＋ Light version").clicked() {
-            let k = free_key_in(&doc.file.color_schemes, "light");
+            let k = free_name("light", |k| doc.file.color_schemes.contains_key(k));
             doc.change("Add a colour scheme", |f| {
                 f.color_schemes.insert(k.clone(), light_scheme(&f.palette));
             });
         }
         if ui.button("＋ Another accent").clicked() {
-            let k = free_key_in(&doc.file.color_schemes, "accent");
+            let k = free_name("accent", |k| doc.file.color_schemes.contains_key(k));
             doc.change("Add a colour scheme", |f| {
                 let mut s = ColorScheme { label: "Warm accent".into(), ..Default::default() };
                 for (slot, c) in [("accent", "#ff8a3d"), ("selection", "#ffb070")] {
@@ -402,11 +402,12 @@ fn colours(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
     });
 }
 
-fn free_key_in<V>(m: &std::collections::BTreeMap<String, V>, base: &str) -> String {
-    if !m.contains_key(base) {
+/// `base`, or it with the first number that makes it a name that isn't `taken`.
+fn free_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(base) {
         return base.into();
     }
-    (2..).map(|n| format!("{base}{n}")).find(|k| !m.contains_key(k)).expect("a free key")
+    (2..).map(|n| format!("{base}{n}")).find(|k| !taken(k)).expect("a free name")
 }
 
 /// A light scheme from a dark palette (and the other way round): a good start to adjust.
@@ -530,18 +531,24 @@ fn fonts(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
             }
         });
     }
-    ui.horizontal(|ui| {
+    let taken = ui.horizontal(|ui| {
         let id = egui::Id::unique("ls_creator_newfont");
         let mut n: String = ui.data(|m| m.get_temp(id)).unwrap_or_default();
         if widgets::line(ui, &mut n, "another name, like “medium”", 200.0).changed() {
             ui.data_mut(|m| m.insert_temp(id, n.clone()));
         }
         let clean = n.trim().to_lowercase().replace(' ', "_");
-        if ui.add_enabled(!clean.is_empty(), egui::Button::new("＋ Add a font name")).clicked() {
-            set = Some((clean, Some("system:sans-medium".into())));
+        let taken = names.iter().any(|(name, _)| *name == clean) || doc.file.fonts.unread.contains(&clean);
+        if ui.add_enabled(!clean.is_empty() && !taken, egui::Button::new("＋ Add a font name")).clicked() {
+            set = Some((clean.clone(), Some("system:sans-medium".into())));
             ui.data_mut(|m| m.remove::<String>(id));
         }
+        taken.then_some(clean)
     });
+    if let Some(name) = taken.inner {
+        let text = format!("Another font is called “{name}”.");
+        ui.label(RichText::new(text).size(12.0).color(pal.danger));
+    }
     if let Some((n, v)) = set {
         doc.change("Change a font", |f| set_font(&mut f.fonts, &n, v));
     }
@@ -958,6 +965,11 @@ fn sounds(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
     }
 }
 
+/// The theme has a variant called `name`, one that can't be read included.
+fn has_variant(file: &ThemeFile, name: &str) -> bool {
+    file.variants.contains_key(name) || file.unread.contains(&format!("variants.{name}"))
+}
+
 fn choices(ui: &mut Ui, st: &AppState, d: &mut CreatorDlg, pal: &Pal) {
     let Some(doc) = d.doc.as_mut() else { return };
     heading(ui, "Variants", pal);
@@ -967,17 +979,21 @@ fn choices(ui: &mut Ui, st: &AppState, d: &mut CreatorDlg, pal: &Pal) {
         pal,
     );
     let mut go: Option<Layer> = None;
-    let mut del: Option<(u8, String)> = None;
+    let mut added = false;
+    let mut del: Option<Layer> = None;
     let mut rename: Option<(String, String)> = None;
     for k in doc.file.variants.keys() {
-        ui.horizontal(|ui| {
-            let id = egui::Id::unique(("ls_creator_rename", k));
-            let mut n: String = ui.data(|m| m.get_temp(id)).unwrap_or_else(|| k.clone());
+        let taken = ui.horizontal(|ui| {
+            let id = egui::Id::unique(("ls_creator_rename", doc.serial, k));
+            let typed: Option<String> = ui.data(|m| m.get_temp(id));
+            let mut n = typed.clone().unwrap_or_else(|| k.clone());
             if widgets::line(ui, &mut n, "", 160.0).changed() {
                 ui.data_mut(|m| m.insert_temp(id, n.clone()));
             }
-            if n.trim() != k && !n.trim().is_empty() && ui.small_button("Rename").clicked() {
-                rename = Some((k.clone(), n.trim().to_string()));
+            let new = n.trim();
+            let taken = new != k && has_variant(&doc.file, new);
+            if new != k && !new.is_empty() && !taken && ui.small_button("Rename").clicked() {
+                rename = Some((k.clone(), new.to_string()));
                 ui.data_mut(|m| m.remove::<String>(id));
             }
             let changes: usize = super::validate::VIEW_NAMES
@@ -989,13 +1005,18 @@ fn choices(ui: &mut Ui, st: &AppState, d: &mut CreatorDlg, pal: &Pal) {
                 go = Some(Layer::Variant(k.clone()));
             }
             if crate::ui::widgets::icon_button(ui, crate::ui::widgets::Icon::Trash, false, 22.0, "Remove").clicked() {
-                del = Some((0, k.clone()));
+                del = Some(Layer::Variant(k.clone()));
             }
+            (taken && typed.is_some()).then(|| new.to_string())
         });
+        if let Some(name) = taken.inner {
+            let text = format!("Another variant is called “{name}”.");
+            ui.label(RichText::new(text).size(12.0).color(pal.danger));
+        }
     }
     if ui.button("＋ New variant").clicked() {
-        let k = free_key_in(&doc.file.variants, "Variant");
-        doc.change("Add a variant", |f| {
+        let k = free_name("Variant", |k| has_variant(&doc.file, k));
+        added = doc.change("Add a variant", |f| {
             f.variants.insert(k.clone(), CollectionOverride::default());
         });
         go = Some(Layer::Variant(k));
@@ -1013,14 +1034,14 @@ fn choices(ui: &mut Ui, st: &AppState, d: &mut CreatorDlg, pal: &Pal) {
                 go = Some(Layer::Aspect(k.clone()));
             }
             if crate::ui::widgets::icon_button(ui, crate::ui::widgets::Icon::Trash, false, 22.0, "Remove").clicked() {
-                del = Some((1, k.clone()));
+                del = Some(Layer::Aspect(k.clone()));
             }
         });
     }
     ui.horizontal(|ui| {
         for s in ["16:10", "4:3", "21:9", "16:9", "3:2"] {
             if !doc.file.aspects.contains_key(s) && ui.button(format!("＋ {s}")).clicked() {
-                doc.change("Add a screen shape", |f| {
+                added = doc.change("Add a screen shape", |f| {
                     f.aspects.insert(s.to_string(), CollectionOverride::default());
                 });
                 go = Some(Layer::Aspect(s.into()));
@@ -1044,28 +1065,37 @@ fn choices(ui: &mut Ui, st: &AppState, d: &mut CreatorDlg, pal: &Pal) {
                 go = Some(Layer::Console(k.clone()));
             }
             if crate::ui::widgets::icon_button(ui, crate::ui::widgets::Icon::Trash, false, 22.0, "Remove").clicked() {
-                del = Some((2, k.clone()));
+                del = Some(Layer::Console(k.clone()));
             }
         });
-    }
-    if let Some((which, k)) = del {
-        doc.change("Remove", |f| {
-            match which {
-                0 => f.variants.remove(&k),
-                1 => f.aspects.remove(&k),
-                _ => f.overrides.remove(&k),
-            };
-        });
-        if d.layer != Layer::Base {
-            d.layer = Layer::Base;
-        }
     }
     if let Some((old, new)) = rename {
-        doc.change("Rename a variant", |f| {
+        let renamed = doc.change("Rename a variant", |f| {
             if let Some(v) = f.variants.remove(&old) {
-                f.variants.insert(new.clone(), v);
+                f.variants.insert(new, v);
             }
         });
+        if renamed {
+            d.follow_variants();
+        }
+    }
+    if let (Some(gone), Some(doc)) = (del, d.doc.as_mut()) {
+        doc.change("Remove", |f| {
+            match &gone {
+                Layer::Base => None,
+                Layer::Variant(k) => f.variants.remove(k),
+                Layer::Aspect(k) => f.aspects.remove(k),
+                Layer::Console(k) => f.overrides.remove(k),
+            };
+        });
+        let before = d.place();
+        if d.layer == gone {
+            d.layer = Layer::Base;
+        }
+        if matches!(&gone, Layer::Variant(k) if d.pv.variant.as_ref() == Some(k)) {
+            d.pv.variant = None;
+        }
+        d.note_move(before);
     }
     if let Some(l) = go {
         if let Layer::Aspect(a) = &l {
@@ -1074,8 +1104,12 @@ fn choices(ui: &mut Ui, st: &AppState, d: &mut CreatorDlg, pal: &Pal) {
         if let Layer::Console(k) = &l {
             d.pv.show_console(k, d.view);
         }
+        let before = d.place();
         d.layer = l;
         d.page = Page::Layout;
+        if added {
+            d.note_move(before);
+        }
     }
 }
 
@@ -1156,8 +1190,11 @@ fn file_page(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
         {
             Ok((raw, f)) => {
                 doc.raw = raw;
-                doc.replace("Edit the theme file", f);
+                let changed = doc.replace("Edit the theme file", f);
                 d.file_text = None;
+                if changed {
+                    d.follow_variants();
+                }
             }
             Err(e) => *err = Some(format!("Not applied: {e}")),
         }
@@ -1249,3 +1286,6 @@ pub fn start_export(d: &mut CreatorDlg, ctx: &egui::Context, _req: ()) {
         Done::SavePath(p)
     });
 }
+
+#[cfg(test)]
+mod tests;

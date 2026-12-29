@@ -4,7 +4,7 @@
 
 use super::archive::{self, Kind};
 use super::changes::{AllSeen, Seen};
-use super::emu::{foldercard, whole};
+use super::emu::{foldercard, users, whole};
 use super::find::known::{self, Judged, Lists};
 use super::find::{self, Env, GameInfo};
 use super::learn::look as learn;
@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 pub mod one_game;
 pub mod pcs;
@@ -49,6 +50,8 @@ pub struct Ctx {
     pub online: bool,
     /// The cloud sources whose games are backed up with the others too.
     pub cloud_backed: Vec<crate::saves::CloudSource>,
+    /// A restore's, while it is done.
+    pub turn: Option<Arc<super::turn::Restore>>,
 }
 
 impl Ctx {
@@ -369,6 +372,10 @@ pub struct View {
     pub only_settings: bool,
     /// An emulated game: why Lodestar can't tell where its emulator saves.
     pub unplaced: Option<super::emu::Unplaced>,
+    /// … and how the player can add its saves.
+    pub hint: Option<super::emu::added::Hint>,
+    /// Those of [`View::own_missing`] that aren't one game's save folder, and what to say.
+    pub not_its: Vec<(PathBuf, String)>,
     /// … and how many files were left out: too large, or not saves.
     pub refused: usize,
     /// Its folders that can't be read, or be backed up whole: what is in them isn't backed up.
@@ -524,6 +531,8 @@ pub enum Done {
         meta: Meta,
     },
     Recovered(Recovered),
+    /// An interrupted restore is being finished from now on, or no longer ([`Worker::finishing`]).
+    Finishing(bool),
     /// The job queue is empty, after this many jobs in all.
     Idle(u64),
 }
@@ -533,6 +542,8 @@ pub struct Worker {
     pub rx: Receiver<Done>,
     /// Games Lodestar is launching or running (kept up to date by the UI thread).
     pub running: Arc<Mutex<HashSet<GameId>>>,
+    /// A restore that was cut off is being finished right now.
+    pub finishing: Arc<AtomicBool>,
 }
 
 impl Worker {
@@ -541,12 +552,19 @@ impl Worker {
         let (out, rx) = unbounded();
         let running: Arc<Mutex<HashSet<GameId>>> = Default::default();
         let run = running.clone();
+        let finishing: Arc<AtomicBool> = Default::default();
+        let finishes = finishing.clone();
         let spawned = std::thread::Builder::new().name("save-backups".into()).spawn(move || {
             let mut list: Option<(PathBuf, Manifest)> = None;
             let mut done = 0;
             while let Ok((ctx, job)) = jobs.recv() {
                 let send = |d: Done| {
-                    let _ = out.send(d);
+                    // (Known at once, not when the window looks next.)
+                    if let Done::Finishing(on) = d {
+                        finishes.store(on, SeqCst);
+                    } else {
+                        let _ = out.send(d);
+                    }
                     repaint();
                 };
                 if matches!(job, Job::Backup { kind: Kind::Timed, .. } | Job::Changes { .. } | Job::Learn(_)) {
@@ -569,7 +587,7 @@ impl Worker {
         if let Err(e) = spawned {
             log::warn!("couldn't start the save-backups thread: {e}");
         }
-        Worker { tx, rx, running }
+        Worker { tx, rx, running, finishing }
     }
 
     pub fn send(&self, ctx: Ctx, job: Job) {
@@ -710,15 +728,38 @@ fn do_job(
     // anything may write them): not as a game starts, which may not be seen running yet.
     if needs_lock && !matches!(job, Job::LearnStart { .. }) {
         let idle = |w: &restore::Watched| {
-            busy_check(running, &Watch::of(&w.roots, w.dirs.clone(), w.steam_appid, &ctx.paths.home))
+            let mut watch = Watch::of(&w.roots, w.dirs.clone(), w.steam_appid, &ctx.paths.home);
+            watch.named = Named::of(w.names.clone(), &ctx.paths.home);
+            busy_check(running, &watch)
         };
         let dir = ctx.journal_dir();
         let but = if let Job::Finish { but } = &job { but.clone() } else { HashSet::new() };
+        let due = restore::unfinished(&dir, &but);
+        if due {
+            send(Done::Finishing(true));
+        }
         for r in restore::recover_all(&dir, &but, &idle) {
             send(Done::Recovered(r));
         }
+        if due {
+            send(Done::Finishing(false));
+        }
         one_game::clean(&dir);
     }
+    // A start that goes ahead of a restore is noted from here on, before the backup folder is looked at: that may hang.
+    let restores = match &job {
+        Job::Restore { game, .. } => Some(game),
+        Job::OneGame(ask) => Some(&ask.card),
+        _ => None,
+    };
+    let mut its = None;
+    if let Some(game) = restores {
+        let Some(turn) = super::turn::restoring(&ctx.journal_dir()) else {
+            return send(not_restored(game, format!("{} Nothing was changed.", super::turn::PLAYED)));
+        };
+        its = Some(Ctx { turn: Some(Arc::new(turn)), ..ctx.clone() });
+    }
+    let ctx = its.as_ref().unwrap_or(ctx);
     // Before anything is read, written or restored under a game's number: whether it is its own.
     if job.games_mut().iter().any(|g| g.number.is_some()) {
         let m = the_list(ctx, list);
@@ -882,6 +923,8 @@ fn do_job(
                     found.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
                     if !idx.whole.is_empty() {
                         found.emulated.push(WHOLE_FOLDER.into());
+                        let of = |e| users::stay(e, &idx, &roots, &game.off, &env.home);
+                        found.emulated.extend(places.emu.as_ref().and_then(of));
                     }
                     found.emulated.extend(users_said(&places, &idx, &roots, &game.off));
                     found.emulated.extend(twins.said);
@@ -1146,7 +1189,14 @@ impl Restoring<'_> {
         });
         // A memory card that is a folder becomes the backup's, and so does a folder that is one save.
         let card = places.emu.as_ref().and_then(|e| e.card_path());
-        let skip: Vec<PathBuf> = game.off.iter().chain(&env.never).cloned().collect();
+        let mut skip: Vec<PathBuf> = game.off.iter().chain(&env.never).cloned().collect();
+        if let (Some(saves), Ok(at)) = (&places.emu, &now_at) {
+            let to = |f: &archive::FileRec| Some(Path::new(&at.get(f.root)?.path).join(archive::plain_rel(&f.rel)?));
+            skip.extend(saves.others_inside(&index.files.iter().filter_map(to).collect::<Vec<_>>()));
+            skip.extend(
+                left.iter().filter(|l| matches!(l.why, super::aim::Why::NotAdded { .. })).map(|l| l.at.clone()),
+            );
+        }
         let together = match (card.as_deref(), &places.emu, &guard, &now_at) {
             (Some(c), ..) => whole_card(c, index),
             (None, Some(saves), Some(guard), Ok(at)) => whole_folders(saves, guard, &skip, at, index, &env.home),
@@ -1189,7 +1239,9 @@ impl Restoring<'_> {
             let roots = now_at.clone()?;
             // An emulated game: never over a ROM, BIOS file or key, whatever the backup says.
             if let Some(guard) = &guard {
-                guard.allows_restore(&roots, &i.files)?;
+                // (Only what is put back.)
+                let goes = |f: &&archive::FileRec| !left.iter().any(|l| l.has(f.root, &f.rel));
+                guard.allows_restore(&roots, &i.files.iter().filter(goes).cloned().collect::<Vec<_>>())?;
             }
             Ok(restore::Placed { roots, left: left.clone() })
         };
@@ -1221,6 +1273,7 @@ impl Restoring<'_> {
             shared: &shared,
             fits_file: &fits_file,
             watch_dirs: dirs,
+            watch_names: watch.names(),
             steam_appid: game.steam_appid,
             windows: game.ignores_case(located.prefix.is_some()),
             folder: &ctx.folder,
@@ -1230,6 +1283,7 @@ impl Restoring<'_> {
             exact: folders_exact,
             never: ctx.never(),
             idle: &idle,
+            turn: ctx.turn.as_deref(),
             now: at,
             out: &out,
             rest: rest.as_ref(),
@@ -1310,13 +1364,14 @@ fn whole_folders(
     let mut then: BTreeMap<PathBuf, (HashMap<PathBuf, String>, Vec<PathBuf>)> = BTreeMap::new();
     for w in &index.whole {
         let dir = at(w.root, &w.rel).ok_or_else(bad)?;
-        if saves.set_of(&dir).is_none() {
+        if skipped(&dir) {
+            continue;
+        }
+        if !saves.takes_whole(&dir) {
             return Err(super::aim::not_its(&dir, false).to_string());
         }
         let empty = w.empty.iter().map(|e| archive::plain_rel(e)).collect::<Option<Vec<_>>>().ok_or_else(bad)?;
-        if !skipped(&dir) {
-            then.insert(dir, (HashMap::new(), empty));
-        }
+        then.insert(dir, (HashMap::new(), empty));
     }
     for f in &index.files {
         let to = at(f.root, &f.rel).ok_or_else(bad)?;
@@ -1544,11 +1599,13 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     let newest = backups.iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
     let read = Hashes::default();
     let windows = g.ignores_case(l.prefix.is_some());
+    let owners: Vec<(PathBuf, &str)> = l.found.whole.iter().map(|w| (w.dir.clone(), w.who.as_str())).collect();
     // (None: it differs, or only its folders can't be told any more.)
     let told = |b: &Backup| {
         let Ok(idx) = archive::read_index(&b.path) else { return Some(false) };
         let (idx, known) = where_now(idx, &l, g, env, m);
-        let same = !changed_since(&l.found, &idx, &g.off, windows, &read);
+        let theirs = users::same_owners(&owners, &users::owners(&idx));
+        let same = theirs && !changed_since(&l.found, &idx, &g.off, windows, &read);
         (known || same).then_some(same)
     };
     let holds = |b: &Backup| told(b) == Some(true);
@@ -1585,6 +1642,12 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     let judged = known::judge(g, env, entry, &l, &Lists::of(|| backups.clone()));
     let holds = known::holds(g, env, entry, &l, judged == Some(Judged::Right));
     let judged = judged.map(|j| Box::new((g.own.clone(), j)));
+    let refused = |p: &PathBuf| {
+        let at = super::emu::real(p);
+        let (_, why) = l.emu.as_ref()?.not_its.iter().find(|(d, _)| *d == at)?;
+        Some((p.clone(), why.clone()))
+    };
+    let not_its = l.own_missing.iter().filter_map(refused).collect();
     let own_before = l.moved.iter().filter(|m| has(&m.now)).map(|m| m.own.clone()).collect();
     View {
         judged,
@@ -1616,6 +1679,8 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         locked: false,
         away: false,
         left_out: files == 0 && left && !gone,
+        hint: l.emu.as_ref().and_then(|s| s.hint.clone()),
+        not_its,
         unplaced: l.emu.and_then(|s| s.unplaced),
         refused: l.found.refused,
         unread: l.found.left(),
@@ -1643,7 +1708,6 @@ fn users_said(
     roots: &[archive::RootRec],
     skip: &[PathBuf],
 ) -> Vec<String> {
-    use super::emu::users;
     let Some(e) = &places.emu else { return vec![] };
     users::line(e, idx, roots, skip).into_iter().chain(users::others(e, idx, roots, skip)).collect()
 }
@@ -1980,11 +2044,21 @@ fn back_up_found(
     // (One without a folder that couldn't be read then doesn't stand for the saves now that all can.)
     let as_whole = |b: &Backup| !b.partial || !l.found.unread.is_empty();
     let newest = listed.iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer).filter(|b| as_whole(b));
+    // (The same files, but another user's then: such a backup may not go back.)
+    let owners: Vec<(PathBuf, &str)> = l.found.whole.iter().map(|w| (w.dir.clone(), w.who.as_str())).collect();
+    let theirs = |idx: &archive::Index| users::same_owners(&owners, &users::owners(idx));
+    let earlier = listed.iter().filter(|b| b.kind != Kind::BeforeRestore && !b.newer);
+    if let Some(dir) = users::another_game(&owners, earlier.filter_map(|b| archive::read_index(&b.path).ok())) {
+        return Outcome::Failed(format!(
+            "the save folder {} that you added is another game's now. Choose this game's own instead",
+            super::short_path(&dir, &env.home)
+        ));
+    }
     // On schedule: the files' sizes and times say whether anything changed.
     if kind == Kind::Timed
         && let Some(n) = newest
         && archive::read_index(&n.path).is_ok_and(|idx| {
-            !changed_since(&l.found, &idx, &[], g.ignores_case(l.prefix.is_some()), &Hashes::default())
+            theirs(&idx) && !changed_since(&l.found, &idx, &[], g.ignores_case(l.prefix.is_some()), &Hashes::default())
         })
     {
         return Outcome::Same;
@@ -1999,8 +2073,9 @@ fn back_up_found(
                 && as_whole(b)
                 && b.files == l.found.file_count()
                 && b.saves_bytes == bytes
-                && archive::read_index(&b.path)
-                    .is_ok_and(|idx| !changed_since(&l.found, &idx, &[], g.ignores_case(l.prefix.is_some()), &read))
+                && archive::read_index(&b.path).is_ok_and(|idx| {
+                    theirs(&idx) && !changed_since(&l.found, &idx, &[], g.ignores_case(l.prefix.is_some()), &read)
+                })
         };
         if listed.iter().any(|b| holds(&b)) {
             return Outcome::Same;
@@ -2011,7 +2086,7 @@ fn back_up_found(
     }
     // Nothing changed since the newest: found by hashing the files, before writing anything.
     if let Some(n) = newest
-        && archive::read_index(&n.path).is_ok_and(|old| plan.same_as(&old))
+        && archive::read_index(&n.path).is_ok_and(|old| theirs(&old) && plan.same_as(&old))
     {
         return Outcome::Same;
     }
@@ -2101,16 +2176,27 @@ pub struct Watch {
 #[derive(Clone, Debug)]
 pub struct Named {
     /// How their programs' names start, in lower case.
-    pub programs: Vec<&'static str>,
+    pub programs: Vec<String>,
     pub home: PathBuf,
+}
+
+impl Named {
+    /// None: there are no names to look for.
+    fn of(programs: Vec<String>, home: &Path) -> Option<Named> {
+        (!programs.is_empty()).then(|| Named { programs, home: home.to_path_buf() })
+    }
 }
 
 impl Watch {
     /// [`Watch::named`] for a game with these saves, when Lodestar knows its emulator's saves: a wrapper or a start
     /// script runs another file than the one Lodestar knows, and a Flatpak has no scope of its own without systemd.
     fn named(saves: &super::emu::Saves, home: &Path) -> Option<Named> {
-        let programs = saves.called.clone();
-        (!programs.is_empty()).then(|| Named { programs, home: home.to_path_buf() })
+        Named::of(saves.called.iter().map(|p| p.to_string()).collect(), home)
+    }
+
+    /// The names of [`Watch::named`].
+    fn names(&self) -> Vec<String> {
+        self.named.as_ref().map(|n| n.programs.clone()).unwrap_or_default()
     }
 
     pub fn of(roots: &[PathBuf], mut dirs: Vec<PathBuf>, steam_appid: Option<u64>, home: &Path) -> Watch {
@@ -2316,6 +2402,7 @@ mod tests {
                 };
             }
             let mut open = c.spawn().unwrap();
+            wait_for_name(&open, "sleep");
             let seen = process_in(Path::new("/proc"), &w);
             open.kill().unwrap();
             open.wait().unwrap();
@@ -2325,12 +2412,23 @@ mod tests {
         assert_eq!(seen(true), None);
     }
 
+    /// Wait until `program` is the program called `name`: for a moment after `spawn` came back, `/proc` still shows the
+    /// one that started it.
+    fn wait_for_name(program: &std::process::Child, name: &str) {
+        let start = std::time::Instant::now();
+        let comm = format!("/proc/{}/comm", program.id());
+        while fs::read_to_string(&comm).unwrap().trim() != name {
+            assert!(start.elapsed().as_secs() < 20, "{name} doesn't start");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
     /// One that has ended says nothing of its home folder or prefix any more, but keeps its name until its parent
     /// notices.
     #[test]
     fn a_retroarch_or_wine_that_has_ended_is_not_seen() {
         let t = tempfile::tempdir().unwrap();
-        let named = Named { programs: vec!["retroarch"], home: t.path().into() };
+        let named = Named { programs: vec!["retroarch".into()], home: t.path().into() };
         let w = Watch { named: Some(named), default_prefix: Some(t.path().into()), ..Default::default() };
         for name in ["retroarch", "wineserver"] {
             let exe = t.path().join(name);
@@ -2338,6 +2436,7 @@ mod tests {
             crate::test_support::chmod_exe(&exe);
             let mut its = std::process::Command::new(&exe);
             let mut open = its.arg("60").env("HOME", t.path()).spawn().unwrap();
+            wait_for_name(&open, name);
             // (Only this process: others run on the computer.)
             let proc_root = t.path().join(format!("proc-{name}"));
             fs::create_dir(&proc_root).unwrap();
@@ -2371,7 +2470,7 @@ mod tests {
         };
         let home = PathBuf::from("/home/x");
         let w = Watch { dirs: vec!["/nix/store/a-with-cores/bin/retroarch".into()], ..Default::default() };
-        let named = Watch { named: Some(Named { programs: vec!["retroarch"], home }), ..w.clone() };
+        let named = Watch { named: Some(Named { programs: vec!["retroarch".into()], home }), ..w.clone() };
         for (n, comm, exe) in [
             ("wrapper", "retroarch", "/nix/store/b-bare/bin/retroarch"),
             ("wrapped", ".retroarch-wrap", "/nix/store/c/bin/.retroarch-wrapped"),
@@ -2389,7 +2488,7 @@ mod tests {
         // PCSX2, for its memory cards.
         let pcsx2 = mk("pcsx2", "AppRun", "/tmp/.mount_z/usr/bin/pcsx2-qt", "/home/x");
         assert_eq!(process_in(&pcsx2, &named), None);
-        let of = Named { programs: vec!["melonds", "pcsx2"], home: "/home/x".into() };
+        let of = Named { programs: vec!["melonds".into(), "pcsx2".into()], home: "/home/x".into() };
         assert_eq!(process_in(&pcsx2, &Watch { named: Some(of), ..w }).as_deref(), Some("AppRun"));
     }
 
@@ -2446,6 +2545,7 @@ mod tests {
             scan: Default::default(),
             online: false,
             cloud_backed: vec![],
+            turn: None,
         }
     }
 
@@ -2457,6 +2557,63 @@ mod tests {
             never: vec![home.join("backups")],
             ..Default::default()
         }
+    }
+
+    /// While a restore replaces the files, some are the backup's and some still those it replaces: a game that started
+    /// then would read both. (It is seen, and all go back to what they were, but only after it may have read them.)
+    #[test]
+    fn a_game_started_during_a_restore_would_read_two_sets_of_saves() {
+        let t = tempfile::tempdir().unwrap();
+        let ctx = test_ctx(t.path());
+        let saves = ctx.paths.home.join("my-saves");
+        fs::create_dir_all(&saves).unwrap();
+        let file = |n: usize| saves.join(format!("{n}.sav"));
+        let all = move |saves: &Path| -> Vec<String> {
+            (0..6).filter_map(|n| fs::read_to_string(saves.join(format!("{n}.sav"))).ok()).collect()
+        };
+        let g = GameInfo {
+            id: 7,
+            game: archive::GameRef { source: "manual".into(), source_id: "1".into(), name: "Made-up".into() },
+            own: vec![saves.clone()],
+            ..Default::default()
+        };
+        (0..6).for_each(|n| fs::write(file(n), "then").unwrap());
+        let env = env_at(&ctx.paths.home);
+        assert!(matches!(back_up(&g, &env, None, &ctx.folder, Kind::Manual, 100, true), Outcome::Made(_)));
+        let backup = store::list_game(&ctx.folder, &g.game, &g.split).remove(0).path;
+        (0..6).for_each(|n| fs::write(file(n), "now, longer").unwrap());
+        let (mut mixed, mut nth) = (0, 0);
+        loop {
+            nth += 1;
+            let running = Arc::new(Mutex::new(HashSet::new()));
+            let read = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let (mut n, game, had, at) = (0, running.clone(), read.clone(), saves.clone());
+            WHEN_LOOKED.set(Some(Box::new(move || {
+                n += 1;
+                if n == nth {
+                    game.lock().insert(7);
+                    *had.borrow_mut() = Some(all(&at));
+                }
+            })));
+            let got = std::cell::RefCell::new(None);
+            let job = Job::Restore { game: g.clone(), backup: backup.clone(), agreed: vec![] };
+            let send = |d| {
+                if let Done::Restored { result, .. } = d {
+                    *got.borrow_mut() = Some(result.is_ok());
+                }
+            };
+            do_job(&ctx, job, &mut None, &running, &send, &|| false);
+            WHEN_LOOKED.set(None);
+            let Some(read) = read.take() else {
+                assert_eq!(got.take(), Some(true));
+                break;
+            };
+            mixed += usize::from(read.iter().any(|f| f == "then") && read.iter().any(|f| f != "then"));
+            assert_eq!(got.take(), Some(false), "{nth}");
+            assert_eq!(all(&saves), vec!["now, longer"; 6], "{nth}: all as they were");
+        }
+        assert!(mixed > 0, "at one of {nth} moments");
+        assert_eq!(all(&saves), vec!["then"; 6]);
     }
 
     /// A save written again with the same bytes isn't a change (its page would say "changed since
@@ -2981,7 +3138,7 @@ mod tests {
             let (mut made, mut seen, mut unread) = Default::default();
             let r = back_up_into(&g, &env, None, &folder, Kind::Manual, now, &[], &mut made, &mut seen, &mut unread);
             assert!(if now == 5_000 { matches!(r, Outcome::Made(_)) } else { r == Outcome::Same }, "{r:?}");
-            let left = [Unread { at: deep.clone(), why: None }];
+            let left = [Unread { at: deep.clone(), why: None, but: false }];
             assert_eq!(unread, [(g.id, left.to_vec())]);
             assert_eq!(look(&g, &env, None, &folder, false).unread, left);
             assert_eq!(list().iter().map(|b| (b.files, b.partial)).collect::<Vec<_>>(), [(1, true)]);

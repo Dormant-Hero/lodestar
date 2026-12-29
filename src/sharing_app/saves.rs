@@ -354,6 +354,11 @@ impl Exchanges {
         self.now.as_ref().filter(|(p, s)| p.here == id && swaps(s)).map(|(p, _)| p.pc)
     }
 
+    /// The game whose saves are being replaced here.
+    fn replacing(&self) -> Option<GameId> {
+        self.now.as_ref().map(|(p, _)| p.here).filter(|id| self.taking_for(*id).is_some())
+    }
+
     /// Saves are being replaced here, or will be once the other PC has said that its own are still the same.
     fn taking(&self) -> bool {
         matches!(&self.now, Some((_, Stage::Take(..))))
@@ -593,19 +598,21 @@ impl AppState {
         self.library.get(id).map_or("A game".into(), |g| g.display_name().to_string())
     }
 
-    /// Whether the game `id` may be started: not while its saves are being replaced, which is said.
-    pub(crate) fn saves_launch_gate(&mut self, id: GameId) -> bool {
-        let Some(pc) = self.sharing.exchanges.taking_for(id) else { return true };
-        let (name, pc) = (self.name_of(id), self.pc_named(pc));
-        self.notify(format!("{name}'s saves from {pc} are being put in place. Press Play again in a moment."));
-        false
+    /// The game whose saves are being replaced here by another PC's.
+    pub(crate) fn replaced_from_a_pc(&self) -> Option<GameId> {
+        self.sharing.exchanges.replacing()
+    }
+
+    /// A start of the game `id` waits for its saves from another PC, which are being put in their place.
+    pub(crate) fn start_waits_for_a_pc(&self, id: GameId) -> bool {
+        self.sharing.exchanges.taking_for(id).is_some_and(|pc| self.sharing.before_play.waits(pc, id))
     }
 
     /// The game `id` starts now: saves that wait to be put in their place aren't. False: they are being put there, which
     /// is said.
-    pub(crate) fn starts_with_these_saves(&mut self, id: GameId) -> bool {
+    pub(crate) fn starts_with_these_saves(&mut self, id: GameId, action: Option<usize>) -> bool {
         if !self.sharing.exchanges.keep_from_swapping(id) {
-            return self.saves_launch_gate(id);
+            return self.saves_gate(id, action);
         }
         let its = |(p, s): &mut (Pair, Stage)| p.here == id && matches!(s, Stage::Take(..));
         if let Some((pair, Stage::Take(_, taking))) = self.sharing.exchanges.now.take_if(its) {
@@ -1273,7 +1280,11 @@ impl AppState {
             }
             Err(cant) => Went::Not(cant_line(&cant, &self.name_of(pair.here), &self.pc_named(pair.pc))),
         };
+        let wrong = matches!(went, Went::Not(_));
         self.went(&pair, went);
+        if wrong {
+            self.no_start_without();
+        }
     }
 
     /// The question whose saves of `game` to use, in words.

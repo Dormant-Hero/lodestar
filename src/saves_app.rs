@@ -49,6 +49,8 @@ pub struct SavesState {
     pub list: Option<Meta>,
     /// A restore is running for this game.
     pub restoring: Option<GameId>,
+    /// A start of this game waited for saves for long and went ahead: nothing is replaced until that restore is over.
+    went_ahead: Option<(GameId, crate::saves::turn::Turn)>,
     /// … or waits for the jobs before it: from this backup.
     restoring_from: Option<PathBuf>,
     /// What to add when the backup being restored turns out to be the saves there already: an
@@ -261,7 +263,11 @@ fn open_note(open: &[GameId], name: Option<&str>, card: bool) -> Option<String> 
 pub fn unread_note(folders: &[Unread], home: &Path) -> Option<String> {
     let short = |u: &Unread| crate::saves::short_path(&u.at, home);
     let (whole, cant): (Vec<&Unread>, Vec<&Unread>) = folders.iter().partition(|u| u.why.is_some());
-    let mut said: Vec<String> = whole.iter().filter_map(|u| Some(u.why.as_ref()?.line(&short(u)))).collect();
+    let line = |u: &&Unread| {
+        let but = if u.but { " The accounts in it that Lodestar knows are still backed up." } else { "" };
+        Some(format!("{}{but}", u.why.as_ref()?.line(&short(u))))
+    };
+    let mut said: Vec<String> = whole.iter().filter_map(line).collect();
     let shown: Vec<String> = cant.iter().map(|u| short(u)).collect();
     let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
     said.extend(match shown.as_slice() {
@@ -271,6 +277,13 @@ pub fn unread_note(folders: &[Unread], home: &Path) -> Option<String> {
         [one] => Some(format!("Lodestar can't read the folder {one}, so nothing in it is backed up.")),
         more => Some(format!("Lodestar can't read these folders, so nothing in them is backed up: {}.", names(more))),
     });
+    (!said.is_empty()).then(|| said.join(" "))
+}
+
+/// … and the folders the player added that aren't backed up, with why: for its page.
+pub fn page_note(v: &crate::saves::worker::View, home: &Path) -> Option<String> {
+    let refused = v.not_its.iter().map(|(p, why)| format!("{}: {why}", crate::saves::short_path(p, home)));
+    let said: Vec<String> = refused.chain(unread_note(&v.unread, home)).collect();
     (!said.is_empty()).then(|| said.join(" "))
 }
 
@@ -911,6 +924,7 @@ impl AppState {
             scan: self.config.scan.clone(),
             online: c.enabled,
             cloud_backed: c.cloud_backed(),
+            turn: None,
         }
     }
 
@@ -1279,6 +1293,66 @@ impl AppState {
         crate::ui::launching::is_active(self, id) || !self.launcher.active_games().is_empty()
     }
 
+    /// Why the game `id` can't start yet: saves are being put back, by hand, from another PC, or by a restore that was
+    /// cut off. (Not only its own: a memory card, or an entry for the same game, has them too.)
+    pub(crate) fn waits_for_saves(&self, id: GameId) -> Option<String> {
+        let what = match self.saves_going_back().filter(|_| self.saves.went_ahead.is_none())? {
+            Some(of) if of == id => "its saves are in place".to_string(),
+            Some(of) => {
+                let of = self.saves_game(of).map_or("another game", |g| g.display_name());
+                format!("the saves of {of} are in place")
+            }
+            None => "a restore that was cut off is finished".to_string(),
+        };
+        Some(format!("{} starts once {what}.", self.game_name(id)))
+    }
+
+    /// Saves are being put back: of this game, or (None) by a restore that was cut off.
+    fn saves_going_back(&self) -> Option<Option<GameId>> {
+        let finishing = |w: &Worker| w.finishing.load(std::sync::atomic::Ordering::SeqCst);
+        let of = self.saves.restoring.or_else(|| self.replaced_from_a_pc());
+        (of.is_some() || self.saves.worker.as_ref().is_some_and(finishing)).then_some(of)
+    }
+
+    /// A start didn't wait for saves any longer, and what puts them back hasn't answered yet.
+    pub(crate) fn went_ahead_of_saves(&self) -> bool {
+        self.saves.went_ahead.is_some()
+    }
+
+    /// The start of `id` has waited for long: it goes ahead with the saves that are here, unless some are being replaced
+    /// right now (false). From here on none are.
+    pub(crate) fn goes_ahead_of_saves(&mut self, id: GameId) -> bool {
+        let Some(what) = self.saves_going_back() else { return true };
+        let dir = self.paths.data_dir.join("save-backups");
+        let Some(turn) = crate::saves::turn::going_ahead(&dir) else { return false };
+        self.saves.went_ahead = Some((id, turn));
+        let why = match what {
+            Some(of) => {
+                let of = self.saves_game(of).map_or("another game", |g| g.display_name());
+                format!("Putting back those of {of} takes too long. From now on none are replaced.")
+            }
+            None => "Finishing a restore that was cut off takes too long, so some may be from the backup and some not."
+                .into(),
+        };
+        self.notify_long(format!("{} starts with the saves that are here. {why}", self.game_name(id)));
+        true
+    }
+
+    /// The game `id` starts now: no restore begins from here on.
+    pub(crate) fn no_restores_from_now(&self, id: GameId) {
+        if let Some(w) = &self.saves.worker {
+            w.running.lock().insert(id);
+        }
+    }
+
+    /// The restore a start waited for went wrong: the player may not want to play with the saves that are here.
+    pub(crate) fn no_start_without(&mut self) {
+        if let Some(id) = self.starts_after_saves() {
+            self.cancel_switch();
+            self.notify_error(format!("{} wasn't started: the saves weren't put back.", self.game_name(id)));
+        }
+    }
+
     /// Restore one of a game's backups (refused while it runs).
     ///
     /// The folders its question named ([`offers_note`](Self::offers_note)) are agreed to with it.
@@ -1567,6 +1641,14 @@ impl AppState {
 
     /// The batch's next game, or its summary once all are done.
     fn restore_next(&mut self) {
+        // (A game that waits to start goes first.)
+        let first = self.starts_after_saves().or(self.saves.went_ahead.as_ref().map(|w| w.0));
+        if let Some(first) = first.map(|id| self.game_name(id))
+            && let Some(b) = self.saves.batch.as_mut()
+        {
+            let not = |(id, name, _)| (id, name, Went::Not(format!("{first} was started")));
+            b.done.extend(b.queue.drain(..).map(not));
+        }
         loop {
             let Some(b) = self.saves.batch.as_mut() else { return };
             let Some((id, _, path)) = b.queue.first().cloned() else { break };
@@ -1672,6 +1754,7 @@ impl AppState {
     /// What a game page's Saves section says first about this game (`page_view`, else what the
     /// backup folder's list knows while it looks).
     pub fn save_status(&self, id: GameId) -> Option<SaveStatus> {
+        use crate::saves::emu::Unplaced;
         let g = self.saves_game(id)?;
         if no_rom(g) {
             return Some(SaveStatus::NoRom);
@@ -1703,13 +1786,13 @@ impl AppState {
         let own = !self.own_save_folders(id).is_empty();
         // (Whatever its other actions saved, or its backups hold: what Play uses isn't backed up.)
         match &v.unplaced {
-            Some(crate::saves::emu::Unplaced::NotLooked) => return Some(SaveStatus::Looking),
-            Some(crate::saves::emu::Unplaced::Card(_)) if !own => {
+            Some(Unplaced::NotLooked) => return Some(SaveStatus::Looking),
+            Some(Unplaced::Card(_)) if !own => {
                 return Some(self.on_card(g).map_or(SaveStatus::Looking, SaveStatus::OnCard));
             }
             // (So it is for every game that has saved nothing yet: only what else is known is said then.)
-            Some(crate::saves::emu::Unplaced::OtherNames(_)) if latest.is_some_and(|b| !b.settings) => {}
-            Some(crate::saves::emu::Unplaced::OtherNames(_)) if !own && never_played(g) => {
+            Some(Unplaced::OtherNames(_) | Unplaced::Unlisted(_)) if latest.is_some_and(|b| !b.settings) => {}
+            Some(Unplaced::OtherNames(_) | Unplaced::Unlisted(_)) if !own && never_played(g) => {
                 return Some(SaveStatus::NotPlayed);
             }
             Some(why) if !own => return Some(SaveStatus::Unplaced(why.clone())),
@@ -2152,6 +2235,10 @@ impl AppState {
         self.poll_choosing();
         self.look_for_folder();
         self.finish_restore();
+        // (What took so long is over.)
+        if self.saves.went_ahead.is_some() && self.saves_going_back().is_none() {
+            self.saves.went_ahead = None;
+        }
         let Some(w) = &self.saves.worker else { return };
         {
             let active = self.launcher.active_games();
@@ -2271,6 +2358,8 @@ impl AppState {
             }
             Done::ListChecked { checked, meta } => self.save_list_checked(&checked, meta),
             Done::Recovered(r) => self.restore_recovered(&r),
+            // (The worker's own.)
+            Done::Finishing(_) => {}
             Done::Restored { id, name, result, added, start_first, tidy }
                 if self.saves.batch.as_ref().and_then(Batch::running) == Some(id) =>
             {
@@ -2278,6 +2367,7 @@ impl AppState {
                 self.restored_over(id, &result);
                 self.keep_added(id, added);
                 let settings = self.saves.restoring_from.take().is_some_and(|p| self.settings_backup(&p));
+                let wrong = result.is_err();
                 let went = match result {
                     Ok(r) if r.same => {
                         let left = left_folders_note(&r, &self.paths.home);
@@ -2310,6 +2400,9 @@ impl AppState {
                 if let Some(b) = self.saves.batch.as_mut() {
                     let (id, name, _) = b.queue.remove(0);
                     b.done.push((id, name, went));
+                }
+                if wrong {
+                    self.no_start_without();
                 }
                 self.saves_tidied(tidy, false);
                 self.count_saves();
@@ -2365,7 +2458,8 @@ impl AppState {
                     Err(t) => {
                         // Not the reason: it may name a save file in a folder from the settings.
                         log::info!("save backups: {name}: the restore didn't go ahead");
-                        self.notify_error_unlogged(t.clone())
+                        self.notify_error_unlogged(t.clone());
+                        self.no_start_without();
                     }
                 }
                 self.saves.restored = Some((id, line));
@@ -3309,6 +3403,131 @@ mod tests {
         st.back_up_game_saves(id);
         settle(&mut st);
         assert_eq!(st.backups_of(id).len(), 1);
+    }
+
+    /// Play while saves are being put back: the game starts once they are, with all of them. When that goes wrong it
+    /// doesn't, and the rest of a "Restore latest" waits for another time.
+    #[test]
+    fn play_waits_for_a_restore_and_then_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.config.save_backups.enabled = true;
+        let saves = |n: &str| dir.path().join("saves").join(n);
+        let mut add = |n: &str| {
+            let spec = crate::model::LaunchSpec::Command {
+                program: "sleep".into(),
+                args: vec!["30".into()],
+                cwd: None,
+                env: vec![],
+            };
+            st.add_manual_game(n, spec, crate::model::Art::default());
+            let id = st.library.games.iter().find(|g| g.name == n).unwrap().id;
+            std::fs::create_dir_all(saves(n)).unwrap();
+            let key = st.library.get(id).map(|g| st.config.save_backups.key(g)).unwrap();
+            st.config.save_backups.own.insert(key, vec![saves(n)]);
+            id
+        };
+        let (quest, racer) = (add("Made-up Quest"), add("Racer"));
+        let set = |n: &str, to: &str| {
+            (0..20).for_each(|i| std::fs::write(saves(n).join(format!("{i:02}.sav")), to).unwrap());
+        };
+        let all = |n: &str, is: &str| {
+            (0..20).all(|i| std::fs::read(saves(n).join(format!("{i:02}.sav"))).unwrap() == is.as_bytes())
+        };
+        for (id, n) in [(quest, "Made-up Quest"), (racer, "Racer")] {
+            set(n, "then");
+            st.back_up_game_saves(id);
+            settle(&mut st);
+            set(n, "now");
+        }
+        st.count_saves();
+        settle(&mut st);
+        let wait = |st: &mut AppState, what: &str, done: &dyn Fn(&AppState) -> bool| {
+            assert!(st.poll_until(Duration::from_secs(60), done), "timed out: {what}");
+        };
+        let stop = |st: &mut AppState, id: GameId| {
+            st.launcher.stop_game(id);
+            wait(st, "it ended", &|s| s.launcher.active_games().is_empty());
+            settle(st);
+        };
+
+        // Of its own saves.
+        let b = st.latest_backup(quest).unwrap().path;
+        st.restore_saves(quest, b);
+        st.launch(quest);
+        assert!(st.launcher.active_games().is_empty() && st.saves.restoring == Some(quest), "not while they go back");
+        assert_eq!(st.launch_status(quest).as_deref(), Some("Made-up Quest starts once its saves are in place."));
+        wait(&mut st, "it started", &|s| s.launcher.active_games() == [quest]);
+        assert!(all("Made-up Quest", "then"), "with all of the backup's saves");
+        assert!(matches!(&st.saves.restored, Some((id, Ok(_))) if *id == quest));
+        stop(&mut st, quest);
+
+        // Of another game's, with more to restore after it: those wait for another time.
+        set("Made-up Quest", "now");
+        st.restore_latest(&[racer, quest]);
+        assert_eq!(st.saves.restoring, Some(racer));
+        st.launch(quest);
+        let line = st.launch_status(quest).unwrap();
+        assert_eq!(line, "Made-up Quest starts once the saves of Racer are in place.");
+        wait(&mut st, "it started", &|s| s.launcher.active_games() == [quest]);
+        assert!(all("Racer", "then") && all("Made-up Quest", "now"));
+        let done = st.saves.batch.clone().unwrap().done;
+        assert!(done.iter().any(|(id, _, w)| *id == quest && *w == Went::Not("Made-up Quest was started".into())));
+        stop(&mut st, quest);
+
+        // One that goes wrong, and one the player doesn't want any more.
+        let gone = dir.path().join("gone.zip");
+        st.restore_saves(quest, gone.clone());
+        st.launch(quest);
+        wait(&mut st, "the answer", &|s| s.saves.restoring.is_none());
+        settle(&mut st);
+        assert!(st.starts_after_saves().is_none() && st.launcher.active_games().is_empty());
+        st.restore_saves(quest, gone);
+        st.launch(racer);
+        crate::ui::launching::stop(&mut st, racer);
+        settle(&mut st);
+        st.advance_switch();
+        assert!(st.launcher.active_games().is_empty());
+    }
+
+    /// A restore that hangs, as when the drive of the backup folder doesn't answer, keeps no game from starting for good.
+    #[test]
+    fn a_start_goes_ahead_of_a_restore_that_hangs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        for name in ["Made-up Quest", "Racer"] {
+            let args = vec!["30".into()];
+            let spec = crate::model::LaunchSpec::Command { program: "sleep".into(), args, cwd: None, env: vec![] };
+            st.add_manual_game(name, spec, crate::model::Art::default());
+        }
+        let id = |st: &AppState, n: &str| st.library.games.iter().find(|g| g.name == n).unwrap().id;
+        let (quest, racer) = (id(&st, "Made-up Quest"), id(&st, "Racer"));
+        let saves = st.paths.data_dir.join("save-backups");
+        // (Its thread never answers.)
+        st.saves.restoring = Some(racer);
+        st.launch(quest);
+        st.advance_switch();
+        assert_eq!(st.starts_after_saves(), Some(quest), "it waits");
+        st.waited_long();
+        let restore = crate::saves::turn::restoring(&saves).unwrap();
+        let files = restore.replaces().unwrap();
+        st.advance_switch();
+        assert!(st.starts_after_saves().is_some() && st.launcher.active_games().is_empty(), "not half of each");
+        drop(files);
+        st.advance_switch();
+        assert_eq!(st.launcher.active_games(), [quest]);
+        assert!(st.toasts.iter().any(|t| t.text.contains("From now on none are replaced")));
+        assert!(restore.replaces().is_none(), "nothing is replaced from here on");
+        // Nor does the next start wait anew.
+        st.launcher.stop_game(quest);
+        assert!(st.poll_until(Duration::from_secs(60), |s| s.launcher.active_games().is_empty()));
+        assert_eq!(st.waits_for_saves(racer), None);
+        // Once that restore is over, the next one can begin.
+        drop(restore);
+        assert!(crate::saves::turn::restoring(&saves).unwrap().replaces().is_none());
+        st.saves.restoring = None;
+        st.poll_saves();
+        assert!(crate::saves::turn::restoring(&saves).unwrap().replaces().is_some());
     }
 
     /// "Restore latest for these": each game's newest backup goes back, one after the other; a

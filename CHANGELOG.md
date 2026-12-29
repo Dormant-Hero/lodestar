@@ -3,6 +3,47 @@
 ## Unreleased
 
 ### Copying games between your PCs (experimental)
+- **Linux games can be copied from one of your PCs to the other too.** On the PC that has the games, turn on "Also PC
+  games" for the other PC: Settings → Share between PCs. It is a switch of its own and off at first. It works for games you
+  added yourself and for Linux games of Lutris that are in a folder of their own.
+  - Before you copy one, the page names its programs, the files that stay behind and why, and what may be a save. A game
+    may not start without the files that stay.
+  - Files that may hold a login stay on their PC. Lodestar looks for logins in names and settings files, but can't see one
+    that a game hides elsewhere.
+  - The game goes into a folder of its own in Games in your home folder, or where you choose. Nothing starts until you press
+    Play.
+  - This has only been tried with made-up games so far, so it still needs testing.
+- Games from other stores, Windows games and Java games can't be copied yet.
+
+## 0.18.30 — 29 December 2026
+
+### Save backups
+- **Ryujinx games (experimental)** are backed up and restored too, with the saves of every user Ryujinx knows. This has
+  only been tried with made-up games so far, so it still needs testing with real ones.
+  - Ryujinx keeps each save in a numbered folder. A backup goes back only while that number is still for the same game and
+    user. On another PC, or after Ryujinx was set up anew, the numbers mostly differ. Lodestar says so then.
+  - If you added single files of a Ryujinx save by hand before, add the save's folder instead. Lodestar says which one.
+- **Play waits while saves are being put back.** If you press Play during a restore, or while saves from your other PC are
+  put in place, the game starts by itself once they are all there. Before, it could start with some old and some new saves.
+  A game started from a desktop shortcut waits too. When the restore takes more than two minutes and hasn't replaced
+  anything yet, such as when the backup folder's drive doesn't answer, the game starts and nothing is replaced.
+- **A save folder you added and took off again** no longer blocks a backup that also has others. The others go back, and
+  Lodestar says what to do for that one.
+- The game page now says when a save folder you added isn't backed up, and why.
+- The question before a restore now names the save folders that stay as the backup has nothing of them, such as another
+  account's.
+
+### Theme creator
+- **A theme variant can't take the name of another one any more.** Renaming it that way used to replace the other
+  variant. Now the creator says that the name is taken.
+- After you rename a variant, your next changes go to it under its new name. They used to make a second variant with the
+  old name. Undo and redo keep to the right variant too, and a new variant you undid no longer comes back with the next
+  change.
+- Adding a font under a name that is in use no longer replaces that font. The creator says that the name is taken.
+
+## 0.18.29 — 29 December 2026
+
+### Copying games between your PCs (experimental)
 - **Copy emulated games from one of your PCs to the other.** Settings → Share between PCs has "Games on" and your other PC's name.
   It shows what that PC has installed. Pick games, see which files would come and where they go, then copy them.
 - **It is off until you allow it.** On the PC that has the games, turn on "Let it copy games" for the other PC. That page
@@ -13,24 +54,29 @@
 - BIOS files, keys and licences stay where they are. The page names the files that stay behind, and a game may not start
   without them.
 - Steam games can be installed with Steam from the same list. Steam can take their files from your other PC by itself.
-- **Linux games can be copied too**, if you turn on "Also PC games" for the other PC. It is a switch of its own and off at
-  first. It works for games you added yourself and for Linux games of Lutris that are in a folder of their own.
-  - Before you copy one, the page names its programs, the files that stay behind and why, and what may be a save.
-  - Files that may hold a login stay on their PC. Lodestar looks for logins in names and settings files, but can't see one
-    that a game hides elsewhere.
-  - The game goes into a folder of its own in Games in your home folder, or where you choose. Nothing starts until you press
-    Play.
-- Games from other stores, Windows games and Java games can't be copied yet.
+- Games from other stores and Windows games can't be copied yet.
 - This has only been tried with made-up games so far, so it still needs testing.
 
 ### Save backups
 - **RPCS3, Cemu and Wii games in Dolphin (experimental)** are backed up and restored too. This has only been tried with
   made-up games so far, so it still needs testing with real ones.
   - **RPCS3 and Cemu**: the saves of every user or account, together.
-  - **Some PS3 games save under another edition's number.** Lodestar says so when it can't tell, and you can add the save
-    folder yourself. Some also keep progress in the data they install, which isn't backed up.
+  - **Some PS3 games save under another edition's number.** Lodestar says so when it can't tell, and you can add the
+    game's save folders yourself. Some also keep progress in the data they install, which isn't backed up.
   - **Wii U disc images (.wud and .wux)** don't say which game they are. For those you can add the save folder yourself.
-- When two copies of the same PS3, Wii or Wii U game share a save, Lodestar tells you.
+- **Games kept as .chd files are backed up in more emulators (experimental).** Lodestar now reads a game's number from inside
+  the file for Dreamcast games in Flycast, PlayStation games in DuckStation and PSP games in PPSSPP. This has only been tried
+  with made-up files so far, so it still needs testing with real ones. Where the number still can't be read, Lodestar says
+  so as before.
+- When two copies of the same PS3, Wii, Wii U or Dreamcast game share a save, Lodestar tells you.
+- **"Add folder…" now works for games whose saves aren't named like the game file**, for example in Azahar, Eden, shadPS4,
+  Vita3K, RPCS3 and Cemu. Before, Lodestar found nothing in such a folder. The folder you choose is backed up and restored
+  whole. If it may hold other games' saves too, Lodestar doesn't take it and says which folder to choose. This has only
+  been tried with made-up games so far, so it still needs testing.
+- When Lodestar can't tell where a game saves and you can add the saves yourself, it now says what to choose for that
+  emulator, and whether with "Add folder…" or "Add file…".
+- After a restore that was cut off, for example by a power cut, Lodestar now also waits for an emulator that was started by
+  a script or another program before it finishes the restore.
 
 ## 0.18.28 — 29 December 2026
 

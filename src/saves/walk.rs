@@ -129,13 +129,16 @@ pub struct Found {
 pub struct Unread {
     pub at: PathBuf,
     pub why: Option<NotWhole>,
+    /// Saves in it that Lodestar knows by itself are backed up all the same.
+    pub but: bool,
 }
 
 impl Found {
     /// The folders that can't be read, or be backed up whole.
     pub fn left(&self) -> Vec<Unread> {
         let why = |p: &PathBuf| self.not_whole.iter().find(|(d, _)| d == p).map(|(_, w)| w.clone());
-        self.unread.iter().map(|p| Unread { at: p.clone(), why: why(p) }).collect()
+        let but = |p: &PathBuf| self.whole.iter().any(|w| w.dir.starts_with(p));
+        self.unread.iter().map(|p| Unread { at: p.clone(), why: why(p), but: but(p) }).collect()
     }
 
     pub fn file_count(&self) -> usize {

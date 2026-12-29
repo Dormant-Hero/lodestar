@@ -19,12 +19,13 @@ mod offer;
 
 pub use offer::Offer;
 
-use super::archive::{Added, Index, RootRec, plain_rel};
+use super::archive::{Added, FileRec, Index, RootRec, WholeRec, plain_rel};
 use super::find::sandbox::Spot;
 use super::find::{self, Env, GameInfo, Located, Places, PrefixNow};
 use super::manifest::Manifest;
 use super::restore::Error;
 use super::walk::{self, Kind};
+use std::collections::{BTreeSet, HashSet};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
@@ -58,7 +59,7 @@ pub struct Left {
     /// Its place in the backup's folders.
     pub root: usize,
     /// None: all of it.
-    pub files: Option<std::collections::BTreeSet<PathBuf>>,
+    pub files: Option<BTreeSet<PathBuf>>,
     /// Where it is, as it is said.
     pub at: PathBuf,
     pub why: Why,
@@ -71,6 +72,19 @@ pub enum Why {
     LeftOut,
     /// It is another copy's of the game now, which looks after it.
     Copy(find::copies::Whose),
+    /// A folder that is one save, and isn't among the game's now: the player took it off again.
+    /// `there`: it is still where it was.
+    NotAdded { there: bool },
+}
+
+const BY_HAND: &str = "You can put them back by hand: the backup is a zip file.";
+
+impl Left {
+    /// The backup's file `rel` in its folder `root` isn't put back.
+    pub fn has(&self, root: usize, rel: &str) -> bool {
+        let one = |files: &BTreeSet<PathBuf>| plain_rel(rel).is_some_and(|r| files.contains(&r));
+        self.root == root && self.files.as_ref().is_none_or(one)
+    }
 }
 
 impl Why {
@@ -81,6 +95,14 @@ impl Why {
             Why::Copy(w) => {
                 format!("The saves in {at} won't be put back: they are those of {} of this game.", w.copy())
             }
+            Why::NotAdded { there: false } => format!(
+                "The saves in {at} won't be put back: that folder isn't there now, and isn't one of this game's save \
+                 folders. {BY_HAND}"
+            ),
+            Why::NotAdded { there: true } => format!(
+                "The saves in {at} won't be put back: that isn't one of this game's save folders now. To restore them too, \
+                 add it first (Advanced → Add folder…)."
+            ),
         }
     }
 
@@ -91,6 +113,14 @@ impl Why {
             Why::Copy(w) => format!(
                 "The saves in {at} weren't put back: they are those of {} of this game. Restore them there.",
                 w.copy()
+            ),
+            Why::NotAdded { there: false } => format!(
+                "The saves in {at} weren't put back: that folder isn't there now, and isn't one of this game's save \
+                 folders. {BY_HAND}"
+            ),
+            Why::NotAdded { there: true } => format!(
+                "The saves in {at} weren't put back: that isn't one of this game's save folders now. To restore them, add \
+                 it (Advanced → Add folder…), then restore again."
             ),
         }
     }
@@ -269,21 +299,69 @@ const SHELL: &[(&[&str], &[&str])] = &[
 /// An emulated game's save folders: as they were while they are still its, else where the core
 /// they were made with keeps them now.
 fn aim_emulated(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim {
-    let places = find::places(g, env, m);
+    let mut places = find::places(g, env, m);
     let mut left = vec![];
+    let then = |r: &RootRec| named(r, "<home>").map_or_else(|| PathBuf::from(&r.path), |(_, rel)| env.home.join(rel));
+    if let Some(saves) = &mut places.emu {
+        let at = |f: &FileRec| Some(super::emu::real(&then(index.roots.get(f.root)?)).join(plain_rel(&f.rel)?));
+        let files: HashSet<PathBuf> = index.files.iter().filter_map(at).collect();
+        saves.told_by(|f| files.contains(f));
+    }
+    // Folders the player took off again, each with its files and why Lodestar can't tell itself whose it is.
+    let files_of = |i: usize| index.files.iter().filter(move |f| f.root == i).filter_map(|f| plain_rel(&f.rel));
+    let gone = |w: &WholeRec| {
+        let (saves, r, rel) = (places.emu.as_ref()?, index.roots.get(w.root)?, plain_rel(&w.rel)?);
+        let here = super::emu::real(&then(r));
+        let dir = here.join(&rel);
+        let its: BTreeSet<PathBuf> = files_of(w.root).filter(|f| f.starts_with(&rel)).collect();
+        let why = saves.to_add(&here, &dir, &its.iter().cloned().collect::<Vec<_>>(), &index.cores)?;
+        (!its.is_empty()).then_some((w.root, dir, its, why))
+    };
+    let gone: Vec<_> = index.whole.iter().filter_map(gone).collect();
+    // The others go back without them.
+    let others = gone.iter().map(|g| g.2.len()).sum::<usize>() < index.files.len();
     let place = |(i, r): (usize, &RootRec)| {
-        let files: Vec<PathBuf> =
-            index.files.iter().filter(|f| f.root == i).filter_map(|f| plain_rel(&f.rel)).collect();
-        let here = named(r, "<home>").map_or_else(|| PathBuf::from(&r.path), |(_, rel)| env.home.join(rel));
+        let mut files: Vec<PathBuf> = files_of(i).collect();
+        let here = then(r);
         let saves = places.emu.as_ref().ok_or_else(|| Error::NotAllowed(here.clone()))?;
-        let to = saves.place(&here, &files, &index.cores).map_err(|why| {
+        let unplaced = |why: String| {
             Error::Unplaced(format!(
                 "Lodestar can't tell where {}'s saves from {} go now. {why} You can also put them back by hand: the \
                  backup is a zip file.",
                 g.game.name,
                 here.display()
             ))
-        })?;
+        };
+        let mut off_list = gone.iter().filter(|g| g.0 == i).peekable();
+        if let Some((_, dir, _, why)) = off_list.peek().filter(|_| !others) {
+            let why = why.clone().unwrap_or_else(|| {
+                "Its game file may be another one than then, or you took that folder off its save folders.".into()
+            });
+            return Err(unplaced(format!(
+                "{why} If these are this game's saves, add {} (Advanced → Add folder…), then restore again.",
+                dir.display()
+            )));
+        }
+        for (_, dir, its, _) in off_list {
+            files.retain(|f| !its.contains(f));
+            let off = g.off.iter().any(|o| dir.starts_with(o));
+            let why = if off { Why::LeftOut } else { Why::NotAdded { there: dir.is_dir() } };
+            left.push(Left { root: i, files: Some(its.clone()), at: dir.clone(), why });
+        }
+        let (real, some) = (super::emu::real(&here), left.iter().any(|l| l.root == i));
+        let to = if some && files.is_empty() { Ok(real.clone()) } else { saves.place(&here, &files, &index.cores) };
+        let to = to.map_err(unplaced)?;
+        if some && to != real {
+            // (What is with them went elsewhere, and they don't.)
+            return Err(unplaced("Its saves are in more than one folder now.".into()));
+        }
+        for w in index.whole.iter().filter(|w| w.root == i) {
+            let dir = to.join(plain_rel(&w.rel).ok_or_else(|| Error::NotAllowed(to.clone()))?);
+            let off = g.off.iter().any(|o| dir.starts_with(o));
+            if let Some(why) = super::emu::users::anothers(saves, w, &dir).filter(|_| !off) {
+                return Err(unplaced(why));
+            }
+        }
         // (As for a backup: in a folder of the player's own, nothing is left out. But for a save that is a folder.)
         let own = |p: &Path| g.own.iter().any(|o| p.starts_with(super::emu::real(o)));
         let (whole, single): (Vec<PathBuf>, Vec<PathBuf>) =
@@ -485,7 +563,7 @@ fn users_in(index: &Index) -> usize {
         parts.next().filter(|d| d == "users")?;
         parts.next().filter(|u| u != "public")
     };
-    index.roots.iter().filter_map(user).collect::<std::collections::BTreeSet<_>>().len()
+    index.roots.iter().filter_map(user).collect::<BTreeSet<_>>().len()
 }
 
 /// Two folders of the backup that would go to one place hold the same files (a folder once found
@@ -493,12 +571,7 @@ fn users_in(index: &Index) -> usize {
 fn apart(index: &Index, roots: Vec<RootRec>, left: &[Left]) -> Result<Vec<RootRec>, Error> {
     let left = |i: usize| left.iter().any(|l| l.root == i && l.files.is_none());
     let files = |i: usize| {
-        index
-            .files
-            .iter()
-            .filter(|f| f.root == i)
-            .map(|f| (f.rel.as_str(), f.sha256.as_str()))
-            .collect::<std::collections::BTreeSet<_>>()
+        index.files.iter().filter(|f| f.root == i).map(|f| (f.rel.as_str(), f.sha256.as_str())).collect::<BTreeSet<_>>()
     };
     for (i, r) in roots.iter().enumerate() {
         for j in 0..i {
@@ -789,7 +862,7 @@ impl Now<'_> {
         }
         let low = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
         // What the list spells out below a folder of the game's: its folders up to the first wildcard.
-        let lines: std::collections::BTreeSet<PathBuf> = places
+        let lines: BTreeSet<PathBuf> = places
             .patterns
             .iter()
             .filter(|x| self.bases.contains(&x.base))
@@ -1955,7 +2028,7 @@ impl Now<'_> {
             let holds = |c: &PathBuf, f: &Path| f.starts_with(c) && (!self.bases.contains(c) || its(c, f));
             let inner =
                 |f: PathBuf| cands.iter().filter(|c| holds(c, &f)).max_by_key(|c| c.components().count()).cloned();
-            let has: std::collections::BTreeSet<PathBuf> = self.saves_now().filter_map(inner).collect();
+            let has: BTreeSet<PathBuf> = self.saves_now().filter_map(inner).collect();
             if has.len() == 1 {
                 cands = has.into_iter().collect();
             }

@@ -1,3 +1,6 @@
+pub(crate) use super::ryujinx::tests::{
+    added as ryujinx_added, forgets as ryujinx_forgets, now as ryujinx_now, played as ryujinx_played,
+};
 use super::*;
 use crate::emulation::detect::{Emulator, InstallKind};
 use crate::model::GameRom;
@@ -583,7 +586,7 @@ fn a_folder_of_the_games_own_is_taken_whole() {
     let l = h.locate().found;
     assert_eq!(h.found(), its[..2]);
     let refused = NotWhole::Refused("prod.keys".into(), guard::Refused::Private);
-    let not = |at: &Path, why| walk::Unread { at: at.into(), why: Some(why) };
+    let not = |at: &Path, why| walk::Unread { at: at.into(), why: Some(why), but: false };
     let link_too = not(&link, NotWhole::NotPlain("TEST12345LINK".into()));
     assert_eq!(l.left(), [link_too, not(&saves.join("TEST12345SYS"), refused)]);
     assert_eq!(l.whole.iter().map(|w| w.dir.clone()).collect::<Vec<_>>(), [saves.join("TEST12345DATA00")]);
@@ -620,7 +623,7 @@ fn a_whole_save_a_backup_cant_have_is_said() {
     let closed = saves.join("TEST12345DATA00/setup.ini");
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
     let l = h.locate().found;
-    let not = |at: &Path, why| walk::Unread { at: at.into(), why: Some(why) };
+    let not = |at: &Path, why| walk::Unread { at: at.into(), why: Some(why), but: false };
     let (named, unread) = (not(&odd, NotWhole::Name), not(&saves.join("TEST12345DATA00"), NotWhole::Unread));
     if fs::File::open(&closed).is_err() {
         assert_eq!(l.left(), [unread, named]);

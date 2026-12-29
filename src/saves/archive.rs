@@ -11,6 +11,7 @@
 //! Reading never uses an entry's name as a path: restore takes the index's relative paths, which
 //! must be plain (`plain_rel`), and checks every byte against the index's hash.
 
+use super::emu::users;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Seek, Write};
@@ -253,7 +254,7 @@ impl Index {
         self.files.iter().map(|f| f.size).sum()
     }
 
-    /// Same folders and the same files with the same contents.
+    /// Same folders, not known to be other users' now, and the same files with the same contents.
     pub fn same_saves(&self, other: &Index) -> bool {
         let set = |i: &Index| {
             let mut v: Vec<(String, String, String)> = i
@@ -278,7 +279,10 @@ impl Index {
             v.sort();
             v
         };
-        roots(self) == roots(other) && set(self) == set(other) && whole(self) == whole(other)
+        roots(self) == roots(other)
+            && set(self) == set(other)
+            && whole(self) == whole(other)
+            && users::same_owners(&users::owners(self), &users::owners(other))
     }
 
     /// The destination of a file: its root joined with its (checked) relative path.
@@ -494,7 +498,9 @@ fn whole_in(plan: &Plan, whole: &[Whole]) -> Option<Vec<WholeRec>> {
     let text = |p: &Path| p.to_str().filter(|s| plain_rel(s).is_some()).map(str::to_string);
     let of = |w: &Whole| {
         let within = plan.roots.iter().enumerate().filter_map(|(i, r)| Some((i, w.dir.strip_prefix(&r.path).ok()?)));
-        let (root, rel) = within.min_by_key(|(_, rel)| rel.components().count())?;
+        // (Its files are in one of them, which needn't be the nearest.)
+        let has = |i: usize, rel: &Path| plan.roots[i].files.iter().any(|f| f.starts_with(rel));
+        let (root, rel) = within.min_by_key(|(i, rel)| (!has(*i, rel), rel.components().count()))?;
         let empty = w.empty.iter().map(|e| text(e)).collect::<Option<Vec<_>>>()?;
         Some(WholeRec { root, rel: text(rel)?, empty, who: w.who.clone() })
     };

@@ -277,7 +277,7 @@ fn nothing_is_put_in_place_while_a_games_saves_move_to_proton() {
     assert_eq!(read(&t.lap, "quest", "slot.sav").as_deref(), Some("one"));
 }
 
-/// Not started while its saves are being put in their place; another game is, and it is afterwards.
+/// Nothing is started while saves are being put in their place. What was to start is once they are.
 #[test]
 fn a_game_isnt_started_while_its_saves_are_replaced() {
     let mut t = Two::new(GAMES, GAMES);
@@ -286,10 +286,12 @@ fn a_game_isnt_started_while_its_saves_are_replaced() {
     t.lap.get_saves(from, Which::Game(quest));
     assert!(t.until(|t| t.lap.sharing.exchanges.taking()));
     assert!(t.lap.sharing.exchanges.swap_begins());
-    assert!(!t.lap.saves_launch_gate(quest) && !t.lap.starts_with_these_saves(quest));
-    assert!(t.lap.saves_launch_gate(racer) && t.lap.starts_with_these_saves(racer));
+    assert!(!t.lap.saves_gate(racer, None) && t.lap.starts_after_saves() == Some(racer));
+    assert!(!t.lap.starts_with_these_saves(quest, None) && t.lap.starts_after_saves() == Some(quest));
+    assert_eq!(t.lap.launch_status(quest).as_deref(), Some("Made-up Quest starts once its saves are in place."));
+    t.lap.cancel_switch();
     t.settle();
-    assert!(t.lap.saves_launch_gate(quest));
+    assert!(t.lap.saves_gate(quest, None) && t.lap.starts_after_saves().is_none());
     assert_eq!(read(&t.lap, "quest", "slot.sav").as_deref(), Some("one"));
 }
 
@@ -304,9 +306,10 @@ fn a_game_can_be_started_after_sharing_was_switched_off_while_its_saves_came() {
     assert!(t.lap.sharing.exchanges.swap_begins());
     t.lap.config.sharing.enabled = false;
     t.lap.sharing_switched();
-    assert!(!t.lap.saves_launch_gate(quest));
+    assert!(!t.lap.saves_gate(quest, None));
+    t.lap.cancel_switch();
     assert!(t.until(|t| !t.lap.sharing.exchanges.taking()));
-    assert!(t.lap.saves_launch_gate(quest));
+    assert!(t.lap.saves_gate(quest, None));
     let noted = t.lap.game_note(from, quest, id(&t.desk, "Made-up Quest")).is_some();
     assert_eq!(noted, read(&t.lap, "quest", "slot.sav").is_some());
 }
