@@ -228,7 +228,7 @@ mod tests {
                 files.push((file(&name, 1), "m".into()));
             }
             let entries = self.files.borrow().iter().map(|f| f.0.clone()).collect();
-            Ok(Listed { list: "l".into(), entries, main: "q".into(), left: vec![] })
+            Ok(Listed { list: "l".into(), entries, main: "q".into(), ..Default::default() })
         }
 
         fn pieces(&self, _: &str, wants: Vec<Want>) -> Result<Vec<Piece>, End> {

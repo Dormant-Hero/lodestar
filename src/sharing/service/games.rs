@@ -2,9 +2,9 @@
 //! after another; each is a question of its own, so that saves can go in between.
 //!
 //! A PC gives games only to those the player allowed it to (`Service::set_gives`). That is looked at for each piece:
-//! switched off, the next one isn't sent.
+//! switched off, the next one isn't sent. PC games have a permission of their own besides (`Service::set_gives_pc`).
 
-use super::super::copy::give::{Given, NoPiece, Reader};
+use super::super::copy::give::{Given, Kept, NoPiece, Reader, Why};
 use super::super::copy::list::{Entry, MOST_ENTRIES};
 use super::super::copy::take::Want;
 use super::super::find::new_announced_name;
@@ -38,6 +38,10 @@ pub struct Listed {
     pub main: String,
     /// The files that stay there: BIOS files, keys, licences.
     pub left: Vec<String>,
+    /// … of a PC game, and why.
+    pub kept: Vec<Kept>,
+    /// Files that come, but may be saves.
+    pub maybe_saves: Vec<String>,
 }
 
 /// A piece of a file. None: the file isn't that one any more.
@@ -90,7 +94,7 @@ impl Asker {
             send(link, &Request::Files { game, now })?;
             loop {
                 match answer_of(link, WAIT_MOST)? {
-                    Ok(Answer::Files { list, entries, main, left, more }) => {
+                    Ok(Answer::Files { list, entries, main, left, kept, maybe_saves, more }) => {
                         let none = entries.is_empty();
                         text += serde_json::to_vec(&entries).map_or(MOST_TEXT, |v| v.len());
                         all.entries.extend(entries);
@@ -99,6 +103,8 @@ impl Asker {
                         }
                         (all.list, all.main) = (list, main);
                         all.left = left.iter().map(|n| fit_to_show(n)).collect();
+                        all.kept = kept.into_iter().map(|k| Kept { path: fit_to_show(&k.path), why: k.why }).collect();
+                        all.maybe_saves = maybe_saves.iter().map(|n| fit_to_show(n)).collect();
                         if !more || none {
                             return Ok(Ok(all));
                         }
@@ -146,6 +152,11 @@ fn bytes(link: &mut Link, size: usize) -> Result<Vec<u8>, wire::Error> {
 impl Answering<'_> {
     fn may_have_games(&self) -> bool {
         self.inner.gives.lock().contains(&self.from)
+    }
+
+    /// Whether it may have this one: a PC game only by the second permission.
+    fn may_have(&self, given: &Given) -> bool {
+        self.may_have_games() && (!given.is_pc() || self.inner.gives_pc.lock().contains(&self.from))
     }
 
     /// The games that are installed, from the one at `from` on.
@@ -196,7 +207,14 @@ impl Answering<'_> {
             self.lists.clear();
             return Answer::No(No::Off);
         }
-        self.list(list).map_or(Answer::No(No::NotThere), |r| some_files(list, r.given(), from))
+        match self.list(list).map(|r| r.given()) {
+            None => Answer::No(No::NotThere),
+            Some(given) if !self.may_have(&given) => {
+                self.lists.retain(|(l, _)| l != list);
+                Answer::No(No::Off)
+            }
+            Some(given) => some_files(list, &given, from),
+        }
     }
 
     pub fn piece_of(
@@ -207,7 +225,9 @@ impl Answering<'_> {
         from: u64,
         size: usize,
     ) -> Result<(), wire::Error> {
-        let (may, playing) = (self.may_have_games(), self.inner.playing.load(Ordering::Relaxed));
+        let playing = self.inner.playing.load(Ordering::Relaxed);
+        let given = self.list(list).map(|r| r.given());
+        let may = given.map_or_else(|| self.may_have_games(), |g| self.may_have(&g));
         let answer = match self.list(list) {
             _ if !may => Err(Answer::No(No::Off)),
             _ if playing => Err(Answer::No(No::Running)),
@@ -236,13 +256,18 @@ impl Answering<'_> {
 
 fn some_files(list: &str, given: &Given, from: usize) -> Answer {
     let (entries, more) = some(&given.entries, from);
-    // (Many names only say that there are many.)
+    // (Many names only say that there are many. A login's is worth more than a save's.)
     let mut room = LIST / 4;
-    let left = given.left.iter().take_while(|n| {
-        room = room.saturating_sub(n.len() + 8);
+    let mut fits = |n: &str| {
+        room = room.saturating_sub(n.len() + 32);
         room > 0
-    });
-    Answer::Files { list: list.into(), more, entries, main: given.main.clone(), left: left.cloned().collect() }
+    };
+    let left = given.left.iter().take_while(|n| fits(n)).cloned().collect();
+    let mut kept: Vec<Kept> = given.kept.clone();
+    kept.sort_by_key(|k| k.why == Why::Save);
+    let kept = kept.into_iter().take_while(|k| fits(&k.path)).collect();
+    let maybe_saves = given.maybe_saves.iter().take_while(|n| fits(n)).cloned().collect();
+    Answer::Files { list: list.into(), more, entries, main: given.main.clone(), left, kept, maybe_saves }
 }
 
 #[cfg(test)]

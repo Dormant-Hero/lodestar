@@ -21,7 +21,8 @@ pub(super) const CREATE: &str = "CREATE TABLE IF NOT EXISTS sharing_pcs (
         seen INTEGER,
         takes INTEGER NOT NULL DEFAULT 0,
         by_itself INTEGER NOT NULL DEFAULT 0,
-        gives INTEGER NOT NULL DEFAULT 0
+        gives INTEGER NOT NULL DEFAULT 0,
+        gives_pc INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS sharing_games (
         pc INTEGER NOT NULL,
@@ -62,10 +63,10 @@ pub(super) const CREATE: &str = "CREATE TABLE IF NOT EXISTS sharing_pcs (
         paused INTEGER NOT NULL DEFAULT 0
     );";
 
-/// What a library from an earlier Lodestar lacks: from before saves went by themselves, or before games were copied.
+/// What a library from an earlier Lodestar lacks: from before saves went by themselves, before games were copied, or before PC games were.
 /// After [`CREATE`].
 pub(super) fn upgrade(conn: &rusqlite::Connection) -> Result<()> {
-    for column in ["by_itself", "gives"] {
+    for column in ["by_itself", "gives", "gives_pc"] {
         if !conn.prepare("SELECT 1 FROM pragma_table_info('sharing_pcs') WHERE name = ?1")?.exists([column])? {
             conn.execute_batch(&format!("ALTER TABLE sharing_pcs ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0;"))?;
         }
@@ -101,6 +102,8 @@ pub struct PairedPc {
     pub by_itself: bool,
     /// It may copy games from this PC ([`crate::sharing_app::games`]).
     pub gives: bool,
+    /// … also PC games, which are programs: a permission of its own. (Nothing without the first.)
+    pub gives_pc: bool,
 }
 
 /// A game here that is known to be one of a paired PC's, or none.
@@ -185,14 +188,14 @@ impl super::Db {
 
     pub fn paired_pcs(&self) -> Result<Vec<PairedPc>> {
         let mut st = self.conn.prepare(
-            "SELECT id, key, name, address, paired, seen, takes, by_itself, gives FROM sharing_pcs ORDER BY id",
+            "SELECT id, key, name, address, paired, seen, takes, by_itself, gives, gives_pc FROM sharing_pcs ORDER BY id",
         )?;
         let rows = st.query_map([], |r| {
             let key = PublicKey::parse(&r.get::<_, String>(1)?);
             let (id, name, address) = (r.get(0)?, r.get(2)?, r.get(3)?);
             let (paired, seen, takes, by_itself) = (r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?);
-            let gives = r.get(8)?;
-            Ok(key.map(|key| PairedPc { id, key, name, address, paired, seen, takes, by_itself, gives }))
+            let (gives, gives_pc) = (r.get(8)?, r.get(9)?);
+            Ok(key.map(|key| PairedPc { id, key, name, address, paired, seen, takes, by_itself, gives, gives_pc }))
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().flatten().collect())
     }
@@ -244,6 +247,12 @@ impl super::Db {
     /// Whether the PC `pc` may copy games from this one.
     pub fn give_games_to(&self, pc: i64, on: bool) -> Result<()> {
         self.conn.execute("UPDATE sharing_pcs SET gives = ?2 WHERE id = ?1", params![pc, on])?;
+        Ok(())
+    }
+
+    /// Whether PC games are among them.
+    pub fn give_pc_games_to(&self, pc: i64, on: bool) -> Result<()> {
+        self.conn.execute("UPDATE sharing_pcs SET gives_pc = ?2 WHERE id = ?1", params![pc, on])?;
         Ok(())
     }
 
@@ -471,17 +480,21 @@ mod tests {
             db.conn
                 .execute_batch(
                     "ALTER TABLE sharing_pcs DROP COLUMN by_itself; ALTER TABLE sharing_pcs DROP COLUMN gives;
+                     ALTER TABLE sharing_pcs DROP COLUMN gives_pc;
                      DROP TABLE sharing_tells; DROP TABLE sharing_news;",
                 )
                 .unwrap();
         }
         let db = Db::open(&path).unwrap();
         let pc = db.paired_pcs().unwrap().remove(0);
-        assert_eq!((pc.key, pc.takes, pc.by_itself, pc.gives), (laptop, true, false, false));
+        assert_eq!((pc.key, pc.takes, pc.by_itself, pc.gives, pc.gives_pc), (laptop, true, false, false, false));
         db.share_by_itself(pc.id, true).unwrap();
         db.give_games_to(pc.id, true).unwrap();
+        assert!(!db.paired_pcs().unwrap()[0].gives_pc, "a permission of its own");
+        db.give_pc_games_to(pc.id, true).unwrap();
         drop(db);
         let db = Db::open(&path).unwrap();
+        assert!(db.paired_pcs().unwrap()[0].gives_pc);
         assert!(db.paired_pcs().unwrap()[0].by_itself && db.paired_pcs().unwrap()[0].gives);
         // As that Lodestar pairs one.
         let row = "INSERT INTO sharing_pcs (key, name, address, paired) VALUES (?1, 'Deck', '', 2)";

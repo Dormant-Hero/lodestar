@@ -40,10 +40,20 @@ impl AppState {
         self.reload_sharing();
     }
 
+    /// … PC games too, or not any more.
+    #[expect(dead_code, reason = "used once PC games are given")]
+    pub(crate) fn give_pc_games_to(&mut self, pc: i64, on: bool) {
+        if let Err(e) = self.db.give_pc_games_to(pc, on) {
+            self.notify_error(format!("Couldn't keep that: {e:#}"));
+        }
+        self.reload_sharing();
+    }
+
     /// (The service looks at it for each piece of a game.)
     pub(super) fn say_who_may_have_games(&self) {
         if let Some(s) = &self.sharing.service {
             s.set_gives(self.sharing.pcs.iter().filter(|p| p.gives).map(|p| p.key).collect());
+            s.set_gives_pc(self.sharing.pcs.iter().filter(|p| p.gives && p.gives_pc).map(|p| p.key).collect());
         }
     }
 

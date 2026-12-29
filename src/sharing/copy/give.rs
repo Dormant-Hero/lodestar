@@ -336,6 +336,11 @@ impl Given {
         }
     }
 
+    /// Whether it is a PC game, not an emulated one.
+    pub fn is_pc(&self) -> bool {
+        self.base.is_some()
+    }
+
     /// A PC game's file is only opened in its folder, by no link that took a folder's place.
     fn open(&self, at: &Path) -> io::Result<File> {
         match self.base.as_ref().and_then(|b| Some((b, at.strip_prefix(b).ok()?))) {
@@ -428,8 +433,8 @@ impl Reader {
         Reader { given, open: None }
     }
 
-    pub fn given(&self) -> &Given {
-        &self.given
+    pub fn given(&self) -> Arc<Given> {
+        self.given.clone()
     }
 
     /// `size` bytes of a file, from `from` on.

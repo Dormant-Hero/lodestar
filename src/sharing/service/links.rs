@@ -5,6 +5,7 @@
 //! may be the only one that can call (a firewall), so the caller says which way round it is, and
 //! opens one of each when both are missing ([`Way`]).
 
+use super::super::copy::give::Kept;
 use super::super::copy::list::Entry;
 use super::super::games::{Shown, Told};
 use super::super::identity::PublicKey;
@@ -140,6 +141,12 @@ pub(super) enum Answer {
         entries: Vec<Entry>,
         main: String,
         left: Vec<String>,
+        /// … of a PC game, and why.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        kept: Vec<Kept>,
+        /// Files of the list that may be saves.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        maybe_saves: Vec<String>,
         more: bool,
     },
     /// The bytes come next, as many as were asked for.
