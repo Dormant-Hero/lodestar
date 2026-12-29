@@ -391,19 +391,26 @@ pub fn rpcs3_vfs_dir(root: &Path, home: &Path, key: &str, default: &str) -> Path
 
 /// Vita3K's file system folder (`ux0`, `vs0` …) for this install: a portable copy's own
 /// (`portable/fs`, its `pref-path` setting is ignored there), else the `pref-path` its
-/// `config.yml` sets (in `$XDG_CONFIG_HOME/Vita3K`; next to the program for older builds), else
+/// `config.yml` sets (in `$XDG_CONFIG_HOME/Vita3K`; without one, next to the program for older builds), else
 /// [`user_dir`].
 pub fn vita3k_fs(emu: &Emulator, home: &Path) -> Option<PathBuf> {
     let u = user_dir(emu, home)?;
     if u.how == Where::Portable {
         return Some(u.path);
     }
+    let config = vita3k_config(emu, home);
+    Some(config.and_then(|c| vita3k_pref_path(&c, home)).unwrap_or(u.path))
+}
+
+/// The `config.yml` of a Vita3K that isn't portable. None: there is none.
+pub fn vita3k_config(emu: &Emulator, home: &Path) -> Option<PathBuf> {
     let b = base(emu, home);
     let mut configs = vec![xdg_folder(&b, home, "Vita3K", b.config.join("Vita3K")).join("config.yml")];
     if let (InstallKind::Binary { .. }, Some(exe)) = (&emu.kind, &b.exe_dir) {
         configs.push(exe.join("config.yml"));
     }
-    Some(configs.iter().find_map(|c| vita3k_pref_path(c, home)).unwrap_or(u.path))
+    // (One that can't be looked at is there, too.)
+    configs.into_iter().find(|c| !matches!(c.try_exists(), Ok(false)))
 }
 
 /// The `pref-path` a Vita3K `config.yml` sets (None: not set, Vita3K uses its own folder).

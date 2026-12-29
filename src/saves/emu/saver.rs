@@ -3,6 +3,7 @@
 
 use super::{
     Saves, Unplaced, ares, flycast, mame, mednafen, mesen, n64, pcsx2, ppsspp, retroarch, shadps4, snes9x, supermodel,
+    vita3k,
 };
 use crate::emulation::detect::{Emulator, Profile};
 use crate::emulation::registry::{self, BuildOpts, Registry};
@@ -42,6 +43,7 @@ const ALL: &[Saver] = &[
     n64::RMG_SAVER,
     n64::GOPHER_SAVER,
     shadps4::SAVER,
+    vita3k::SAVER,
 ];
 
 /// The emulator with this id.
