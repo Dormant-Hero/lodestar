@@ -295,25 +295,26 @@ fn an_action_with_another_core_counts_too() {
     assert_eq!(h.found().len(), 2);
 }
 
-/// What is said of where the game saves is about what Play runs, not about the default emulator.
+/// What is said of where the game saves is about what Play runs, not about the default emulator. (One of them is an
+/// emulator whose saves aren't known.)
 #[test]
 fn an_action_marked_play_is_plays_own_way() {
-    let mut h = home("nintendo_gameboyadvance", "gba/Quest.gba", &["mgba"]);
-    let other = h.home.join("bin/mgba");
+    let mut h = home("nintendo_super_nes", "snes/Quest.sfc", &["snes9x"]);
+    let other = h.home.join("bin/bsnes");
     let retroarch = h.reg.emulators[0].clone();
     let kind = InstallKind::Binary { path: other };
-    let name = "mGBA".to_string();
-    h.reg.emulators.push(Emulator { id: "mgba".into(), def: "mgba".into(), name, kind, cores: vec![], ..retroarch });
-    h.save("mGBA/Quest.srm");
-    let not_found = Some(Unplaced::Emulator("mGBA".into()));
-    for (default, action, unplaced) in [("retroarch", "mgba", not_found.clone()), ("mgba", "retroarch", None)] {
+    let name = "bsnes".to_string();
+    h.reg.emulators.push(Emulator { id: "bsnes".into(), def: "bsnes".into(), name, kind, cores: vec![], ..retroarch });
+    h.save("Snes9x/Quest.srm");
+    let not_found = Some(Unplaced::Emulator("bsnes".into()));
+    for (default, action, unplaced) in [("retroarch", "bsnes", not_found.clone()), ("bsnes", "retroarch", None)] {
         h.game.edits.emulator = Some(default.into());
         let emulator = Some(action.to_string());
         h.game.edits.actions =
             vec![GameAction { kind: ActionKind::Emulator, emulator, play: true, ..Default::default() }];
         assert_eq!((h.found().len(), h.unplaced()), (1, unplaced), "Play runs {action}");
         h.game.edits.actions[0].play = false;
-        assert_eq!(h.unplaced(), not_found.clone().filter(|_| default == "mgba"), "Play runs {default}");
+        assert_eq!(h.unplaced(), not_found.clone().filter(|_| default == "bsnes"), "Play runs {default}");
     }
 }
 
@@ -605,4 +606,44 @@ fn a_folder_of_the_games_own_is_taken_whole() {
     h.reg.emulators[0].args.clear();
     h.game.emu.as_mut().unwrap().serial = None;
     assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Number("MadeUp".into()))));
+}
+
+/// A whole save with a file that can't be read, and one whose own name isn't text: each is left out and said, and the
+/// game's other save is still backed up.
+#[test]
+fn a_whole_save_a_backup_cant_have_is_said() {
+    use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
+    let h = madeup_home();
+    let saves = h.home.join("MadeUp/SAVES");
+    let odd = saves.join(std::ffi::OsStr::from_bytes(b"TEST12345\xff"));
+    write(&odd.join("PARAM.SFO"), b"save");
+    let closed = saves.join("TEST12345DATA00/setup.ini");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    let l = h.locate().found;
+    let not = |at: &Path, why| walk::Unread { at: at.into(), why: Some(why) };
+    let (named, unread) = (not(&odd, NotWhole::Name), not(&saves.join("TEST12345DATA00"), NotWhole::Unread));
+    if fs::File::open(&closed).is_err() {
+        assert_eq!(l.left(), [unread, named]);
+        assert_eq!(h.found(), ["MadeUp/SAVES/TEST12345SYS/a.iso"]);
+    } else {
+        assert_eq!(l.left(), [named]);
+    }
+    assert!(NotWhole::Unread.line("~/a").contains("something in it can't be read"));
+    assert!(NotWhole::Name.line("~/a").contains("its name, or that of a file in it, can't be stored"));
+}
+
+/// A settings file that is there but can't be read (here: far too large) may name another save folder: the game's saves
+/// aren't taken from the usual one then, and the page says why.
+pub(crate) fn unread_settings_are_said(h: &Home, file: &str) {
+    let name = h.reg.emulators[0].name.clone();
+    assert!(!h.found().is_empty() && h.unplaced().is_none(), "{file}");
+    let path = h.home.join(file);
+    let before = std::fs::read(&path).ok();
+    let f = write(&path, b"");
+    std::fs::File::options().write(true).open(&f).unwrap().set_len(5 * 1024 * 1024).unwrap();
+    assert_eq!((h.found(), h.unplaced()), (vec![], Some(Unplaced::Settings(name))), "{file}");
+    match before {
+        Some(b) => std::fs::write(&path, b).unwrap(),
+        None => std::fs::remove_file(&path).unwrap(),
+    }
 }

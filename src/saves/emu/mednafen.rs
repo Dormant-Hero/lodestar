@@ -66,7 +66,7 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
     let own = roots::user_dir(way.emu, &way.reg.home).map(|u| u.path).filter(|_| !ends.is_empty());
     let own = own.ok_or_else(|| named::unknown(way))?;
     let main = own.join("mednafen.cfg");
-    let [folder, naming, games] = read(&named::text(way, &main)?.unwrap_or_default());
+    let [folder, naming, games] = read(&way.settings_text(&main)?.unwrap_or_default());
     if naming.is_some_and(|n| n != USUAL_NAMING) {
         return Err(named::unknown(way));
     }
@@ -74,7 +74,7 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
     let games = own.join(games.filter(|g| !g.is_empty()).unwrap_or_else(|| "pgconfig".into()));
     let more = [&own, &games].into_iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten();
     for p in more.map(|e| e.path()).filter(|p| named::ending(p) == "cfg" && *p != main) {
-        let [f, n, _] = read(&named::text(way, &p)?.unwrap_or_default());
+        let [f, n, _] = read(&way.settings_text(&p)?.unwrap_or_default());
         if (f.is_some() && f != folder) || n.is_some_and(|n| n != USUAL_NAMING) {
             return Err(named::unknown(way));
         }

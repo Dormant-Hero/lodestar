@@ -242,7 +242,8 @@ fn open_note(open: &[GameId], name: Option<&str>, card: bool) -> Option<String> 
     Some(match (open.len(), name) {
         (0, _) => return None,
         (1, Some(n)) if card => format!(
-            "PCSX2 is open, and may still write to {n}. Close it, then back up the card again to have the newest saves."
+            "{} is open, and may still write to {n}. Close it, then back up the card again to have the newest saves.",
+            crate::saves::emu::card::maker_by_name(n).map_or("Its emulator", |m| m.name)
         ),
         (1, Some(n)) => format!(
             "{n}'s emulator is open, and may write a newer save when it closes. Close it, then back up again to have \

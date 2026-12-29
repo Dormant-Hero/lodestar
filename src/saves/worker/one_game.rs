@@ -12,7 +12,7 @@
 
 use super::*;
 use crate::saves::emu::ps2card::{self, proof, put};
-use crate::saves::emu::{EmuGame, card, foldercard, guard};
+use crate::saves::emu::{EmuGame, card, foldercard, guard, pcsx2};
 
 /// A game to put back on a card.
 #[derive(Clone, Debug)]
@@ -102,7 +102,7 @@ impl Made {
         };
         let about = archive::About {
             console: emu.console().to_string(),
-            cores: vec![card::CORE.into()],
+            cores: vec![pcsx2::SAVER.name.into()],
             store_name: ask.card.store_name(),
             ..Default::default()
         };
@@ -293,7 +293,8 @@ fn put_back(ctx: &Ctx, ask: &Ask, running: &Mutex<HashSet<GameId>>) -> Result<re
     let there = || if ask.backup.is_file() { away() } else { Err(gone()) };
     away().map_err(not)?;
     let (Some(emu), true) = (&ask.card.emu, !ask.folders.is_empty()) else { return Err(not(WHOLE)) };
-    let file = card::file(&emu.game).ok_or_else(|| not(WHOLE))?.to_path_buf();
+    let one = card::maker_of(&emu.game).filter(|m| m.one_game);
+    let file = one.and(card::file(&emu.game)).ok_or_else(|| not(WHOLE))?.to_path_buf();
     let dir = file.parent().ok_or_else(|| not(WHOLE))?;
     // PCSX2, every install of it, or anything with the card open.
     let saves = emu.saves(&[]);

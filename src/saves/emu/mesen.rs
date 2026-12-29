@@ -54,7 +54,7 @@ fn place(way: &Way, out: &mut Saves) -> Result<(), Unplaced> {
     let own = named::beside(way)
         .filter(|d| d.join("settings.json").is_file())
         .unwrap_or_else(|| roots::saves::config_folder(way.emu, &way.reg.home, "Mesen2"));
-    let config: Config = match named::text(way, &own.join("settings.json"))? {
+    let config: Config = match way.settings_text(&own.join("settings.json"))? {
         Some(text) => serde_json::from_str(&text).map_err(|_| named::unknown(way))?,
         None => Config::default(),
     };

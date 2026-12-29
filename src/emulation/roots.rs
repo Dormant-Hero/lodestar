@@ -13,9 +13,10 @@
 //!   `settings.ini` → that folder; PCSX2 `portable.ini` / `portable.txt` → that folder (or the
 //!   sub-folder `portable.txt` names; an AppImage only with `-portable` → `PCSX2/` beside it);
 //!   Dolphin `portable.txt` → `User/`; Cemu, Ryujinx, RPCS3 `portable/`; Eden / yuzu
-//!   forks, Azahar / Citra, shadPS4 `user/`; melonDS `melonDS.toml`; mGBA `portable.ini`; xemu
+//!   forks, Azahar / Citra, shadPS4 `user/`; melonDS `portable/` (not an AppImage; before 1.0 `melonDS.ini`); mGBA
+//!   `portable.ini` (or the folder it names); xemu
 //!   `xemu.toml`; RetroArch `retroarch.cfg`.
-//! * **Native**: `~/.config` / `~/.local/share` (DuckStation, PCSX2, PPSSPP, Flycast, Dolphin's
+//! * **Native**: `~/.config` / `~/.local/share` (DuckStation, PCSX2, PPSSPP, melonDS, mGBA, Flycast, Dolphin's
 //!   settings and RetroArch honour `$XDG_CONFIG_HOME`; Dolphin `~/.dolphin-emu` when it exists).
 //!
 //! Settings folders (`config_dir`) can differ from these data folders: Dolphin and Flycast keep
@@ -186,8 +187,14 @@ pub fn user_dir(emu: &Emulator, home: &Path) -> Option<UserDir> {
         "citra" => portable(&b, &["user"], "user").or_else(|| at(b.data.join("citra-emu"))),
         "lime3ds" => portable(&b, &["user"], "user").or_else(|| at(b.data.join("lime3ds-emu"))),
         "shadps4" => portable(&b, &["user"], "user").or_else(|| at(b.data.join("shadPS4"))),
-        "melonds" => portable(&b, &["melonDS.toml", "melonDS.ini"], "").or_else(|| at(b.config.join("melonDS"))),
-        "mgba" => portable(&b, &["portable.ini"], "").or_else(|| at(b.config.join("mgba"))),
+        // (An AppImage's program is in its mounted image: no folder can be beside it.)
+        "melonds" => (!matches!(emu.kind, InstallKind::AppImage { .. }))
+            .then_some(&b)
+            .and_then(|b| portable(b, &["portable"], "portable").or_else(|| portable(b, &["melonDS.ini"], "")))
+            .or_else(|| at(xdg_folder(&b, home, "melonDS", b.config.join("melonDS")))),
+        "mgba" => portable(&b, &["portable.ini"], "")
+            .map(|u| UserDir { path: mgba_portable(&u.path), ..u })
+            .or_else(|| at(xdg_folder(&b, home, "mgba", b.config.join("mgba")))),
         "xemu" => portable(&b, &["xemu.toml"], "").or_else(|| at(b.data.join("xemu/xemu"))),
         "flycast" => at(b.data.join("flycast")),
         "mednafen" => at(b.home.join(".mednafen")),
@@ -278,6 +285,14 @@ fn xdg_folder(b: &Base, home: &Path, sub: &str, default: PathBuf) -> PathBuf {
         Some(x) if x.join(sub).is_dir() || !default.is_dir() => x.join(sub),
         _ => default,
     }
+}
+
+/// The folder mGBA's `portable.ini` in `dir` names (`[portable] path`, from there on), else `dir`.
+fn mgba_portable(dir: &Path) -> PathBuf {
+    let text = std::fs::read_to_string(dir.join("portable.ini")).unwrap_or_default();
+    let values = text.lines().skip_while(|l| l.trim() != "[portable]").skip(1).take_while(|l| !l.starts_with('['));
+    let path = values.filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == "path");
+    path.map_or_else(|| dir.to_path_buf(), |(_, v)| dir.join(v.trim()))
 }
 
 /// PCSX2's data folder: portable when `portable.ini` / `portable.txt` is next to the program

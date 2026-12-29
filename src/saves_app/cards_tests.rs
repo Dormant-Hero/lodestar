@@ -340,7 +340,7 @@ fn a_game_page_says_which_card_has_its_saves() {
     play(&mut w, 1);
     listed(&mut w);
     assert!(line(&mut w, 2).contains("last backup"));
-    let SaveStatus::OnCard(OnCard::Some(v)) = status(&mut w, 3) else { panic!() };
+    let SaveStatus::OnCard(OnCard::Some(v, _)) = status(&mut w, 3) else { panic!() };
     assert_eq!(v.iter().map(|c| c.id).collect::<Vec<_>>(), [cards(&w)[0]], "it has no number: any may have them");
     // A card kept as a folder.
     std::fs::remove_file(w.home.join(CARDS).join("Mcd001.ps2")).unwrap();
@@ -581,7 +581,7 @@ fn a_second_version_of_a_game_since_the_backup() {
 fn games_of_one_name_are_told_apart() {
     let name = |of: &[&str], titles: &[(&str, &str)]| {
         let titles = titles.iter().map(|(s, n)| (s.to_string(), n.to_string())).collect();
-        let names = names_of(of.iter().copied(), &titles);
+        let names = names_of(of.iter().copied(), &titles, &crate::saves::emu::pcsx2::CARDS);
         of.iter().map(|f| names.get(*f).cloned().unwrap_or_default()).collect::<Vec<_>>()
     };
     let (us, us2, eu, jp) = ("BASLUS-12345A", "BASCUS-97777A", "BESLES-54321A", "BISLPM-65432A");

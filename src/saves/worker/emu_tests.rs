@@ -509,11 +509,12 @@ fn card_home() -> (Home, GameInfo, PathBuf) {
     let kind = crate::emulation::detect::InstallKind::Binary { path: h.home.join("bin/pcsx2-qt") };
     h.reg.emulators = vec![pcsx2::tests::pcsx2(kind, "")];
     let file = write(&h.home.join(".config/PCSX2/memcards/Mcd001.ps2"), &a_card(1));
-    let found = pcsx2::CardFile { path: file.clone(), name: "PCSX2 memory card 1".into(), on: pcsx2::On::Saves(None) };
+    let found = card::CardFile { path: file.clone(), name: "PCSX2 memory card 1".into(), on: card::On::Saves(None) };
     assert!(ps2card::read_file(&file).is_ok());
-    let mut info = GameInfo::of(&card::item(&found, &h.home), &Default::default());
+    let mut info = GameInfo::of(&card::item(&found, &pcsx2::CARDS, &h.home), &Default::default());
     // (The library's games: the card isn't one of them.)
-    info.emu = Some(crate::saves::emu::EmuGame { game: Arc::new(card::item(&found, &h.home)), ..h.emu() });
+    info.emu =
+        Some(crate::saves::emu::EmuGame { game: Arc::new(card::item(&found, &pcsx2::CARDS, &h.home)), ..h.emu() });
     (h, info, file)
 }
 

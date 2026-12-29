@@ -3,8 +3,9 @@
 use super::*;
 use crate::emulation::detect::InstallKind;
 use crate::saves::emu::EmuGame;
+use crate::saves::emu::card::{CardFile, On};
 use crate::saves::emu::guard::Roms;
-use crate::saves::emu::pcsx2::{CardFile, On, tests::pcsx2};
+use crate::saves::emu::pcsx2::tests::pcsx2;
 use crate::saves::emu::ps2card::tests::{File, card as made_card};
 use crate::saves::emu::tests::{Home, home, write};
 use std::fs;
@@ -104,7 +105,7 @@ pub(super) fn setup_with(make: impl Fn(&Path)) -> Setup {
     let file = h.home.join(".config/PCSX2/memcards/Mcd001.ps2");
     make(&file);
     let c = CardFile { path: file.clone(), name: "PCSX2 memory card 1".into(), on: On::Nothing };
-    let game = card::item(&c, &h.home);
+    let game = card::item(&c, &crate::saves::emu::pcsx2::CARDS, &h.home);
     let mut info = GameInfo::of(&game, &Default::default());
     info.emu = Some(EmuGame {
         game: Arc::new(game),

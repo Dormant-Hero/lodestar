@@ -1,6 +1,5 @@
 use super::super::guard::{Guard, Refused, Roms};
-use super::super::pcsx2::On;
-use super::super::pcsx2::tests::pcsx2;
+use super::super::pcsx2::tests::pcsx2 as install;
 use super::super::ps2card::tests::card;
 use super::super::tests::{home, write};
 use super::super::{EmuGame, Saves, Unplaced};
@@ -11,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 const CARDS: &str = ".config/PCSX2/memcards";
+const CORE: &str = pcsx2::SAVER.name;
 
 fn at(path: PathBuf) -> CardFile {
     CardFile { path, name: "PCSX2 memory card 1".into(), on: On::Nothing }
@@ -19,10 +19,10 @@ fn at(path: PathBuf) -> CardFile {
 /// Card 1 of PCSX2 in a made-up home, where its BIOS files are in the same folder.
 fn setup() -> (crate::saves::emu::tests::Home, EmuGame, PathBuf) {
     let mut h = home("sony_playstation2", "ps2/Quest.iso", &[]);
-    h.reg.emulators = vec![pcsx2(InstallKind::Flatpak { app_id: "net.pcsx2.PCSX2".into() }, "Flatpak")];
+    h.reg.emulators = vec![install(InstallKind::Flatpak { app_id: "net.pcsx2.PCSX2".into() }, "Flatpak")];
     let file = write(&h.home.join(CARDS).join("Mcd001.ps2"), &card(8, true, &[]));
     let e = EmuGame {
-        game: Arc::new(item(&at(file.clone()), &h.home)),
+        game: Arc::new(item(&at(file.clone()), &pcsx2::CARDS, &h.home)),
         reg: Some(Arc::new(h.reg.clone())),
         roms: Some(Arc::new(Roms::of([&h.game]))),
         alike: vec![],
@@ -33,7 +33,7 @@ fn setup() -> (crate::saves::emu::tests::Home, EmuGame, PathBuf) {
 #[test]
 fn a_card_goes_by_its_place() {
     let home = Path::new("/home/x");
-    let card = |p: &str| item(&at(p.into()), home);
+    let card = |p: &str| item(&at(p.into()), &pcsx2::CARDS, home);
     let one = card("/home/x/Cards/Mcd001.ps2");
     assert!(file(&one).is_some() && one.id < 0);
     assert_eq!(one.source_id, "card:<home>/Cards/Mcd001.ps2");

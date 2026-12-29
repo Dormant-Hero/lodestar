@@ -100,7 +100,7 @@ fn by_title(way: &Way, out: &mut Saves, own: &str, usual: &str, core: &'static s
     // (RMG has the naming in a part of its own too, and puts it in the other when a game starts.)
     const RMGS: &str = "Rosalie's Mupen GUI Core Overlay";
     let wanted = [("Core", "SaveSRAMPath"), ("Core", "SaveFilenameFormat"), (RMGS, "SaveFilenameFormat")];
-    let [folder, naming, rmgs] = named::settings(way, &cfg, wanted)?;
+    let [folder, naming, rmgs] = way.settings(&cfg, wanted)?;
     // (0: after the name in the ROM alone, which other versions of a game have too.)
     if rmgs.or(naming).is_some_and(|n| n != "1") {
         return Err(named::unknown(way));

@@ -33,7 +33,7 @@ pub(super) fn put(ask: &Ask, card: &Path, journal_dir: &Path) -> Result<Option<N
     let saved = in_backup(card, &index).filter(|_| index.roots.len() == 1);
     let saved = saved.ok_or_else(|| {
         let name = card.file_name().unwrap_or_default().to_string_lossy();
-        not(card::Kept::File.not_over(&name))
+        not(card::Kept::File.not_over(&name, &pcsx2::CARDS))
     })?;
     if !ask.folders.iter().all(|f| saved.keys().any(|rel| in_one(rel, std::slice::from_ref(f)))) {
         return Err(not(put::No::Backup.line()));

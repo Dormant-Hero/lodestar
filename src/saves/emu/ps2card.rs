@@ -57,15 +57,19 @@ pub enum Card {
     Not,
 }
 
+pub const FORMAT: super::card::Format = super::card::Format {
+    largest: LARGEST,
+    is_size,
+    read_file,
+    read: |b| read(&mut std::io::Cursor::new(b), b.len() as u64),
+    serial,
+    is_system,
+};
+
 /// The bytes of a page in a card of `len` bytes, with the check data after it.
 fn stride(len: u64) -> Option<usize> {
     let of = |page: usize| SIZES.iter().any(|mb| mb * MB / PAGE as u64 * page as u64 == len);
     [RAW_PAGE, PAGE].into_iter().find(|p| of(*p))
-}
-
-/// These saves are worth a backup: a game's is among them, or they can't be told.
-pub fn has_games(saves: &Option<Vec<Save>>) -> bool {
-    saves.as_ref().is_none_or(|v| v.iter().any(|s| !is_system(&s.folder)))
 }
 
 /// A card's file is one of a few sizes.

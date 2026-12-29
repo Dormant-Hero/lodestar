@@ -15,16 +15,22 @@ use std::sync::Arc;
 mod ares;
 pub mod card;
 pub mod cores;
+mod dolphin;
+mod duckstation;
 mod flycast;
 pub mod foldercard;
+mod gccard;
 pub mod guard;
 mod mame;
 mod mednafen;
+mod melonds;
 mod mesen;
+mod mgba;
 mod n64;
 mod named;
 pub mod pcsx2;
 mod ppsspp;
+mod ps1card;
 pub mod ps2card;
 pub mod retroarch;
 pub mod saver;
@@ -97,6 +103,10 @@ pub enum Unplaced {
     /// Its emulator (its name) names a save after the game file and something that can't be worked out, and another
     /// game here has a file of the same name ([`Told::or_a_namesakes`]).
     Namesake(String),
+    /// It is in an archive, and the emulator (its name) names its save after the file in there, which can't be told.
+    Packed(String),
+    /// A settings file of the emulator (its name) is there but can't be read, and may name another folder.
+    Settings(String),
     /// The player's own arguments or launch options may put its saves elsewhere.
     Arguments,
     /// The save folder of the emulator's settings isn't there: its name. RetroArch would use its usual one,
@@ -127,6 +137,14 @@ impl Unplaced {
             Unplaced::Namesake(e) => format!(
                 "Another game here has a game file of the same name, and Lodestar can't tell which of the two a save in \
                  {e} is of. Choose this game's own with \"Add file…\"."
+            ),
+            Unplaced::Packed(e) => format!(
+                "{e} names this game's save after the file inside its archive, and Lodestar can't tell which that is. \
+                 Unpack the game to have its saves backed up."
+            ),
+            Unplaced::Settings(e) => format!(
+                "A settings file of {e} can't be read, and it may name another save folder, so Lodestar can't tell where \
+                 this game saves."
             ),
             Unplaced::Arguments => {
                 "This game starts with arguments or launch options of its own that may change where \
@@ -216,13 +234,17 @@ impl SaveSet {
             }
             at = next;
         }
+        // (A name that isn't valid text.)
+        let stored = |p: &PathBuf| p.strip_prefix(self.dir()).is_ok_and(|r| r.to_str().is_some());
+        let (mut at, odd): (Vec<_>, Vec<_>) = at.into_iter().partition(stored);
+        not.extend(odd.into_iter().map(|p| (p, NotWhole::Name)));
         at.sort();
         (at, not)
     }
 }
 
-/// Save files right in a folder all games share that can be told to be the game's, though their whole names can't be
-/// worked out before they are there.
+/// Save files right in a folder all games share that can be told to be the game's, by what is in them or by a part of
+/// their names, though their whole names can't be worked out before they are there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Told {
     dir: PathBuf,
@@ -236,6 +258,10 @@ pub struct Told {
 enum By {
     /// Files with such a name.
     Name(String),
+    /// GameCube saves with this code ([`dolphin::is_of`]).
+    Code(String),
+    /// PlayStation memory cards for this slot with saves of these numbers only ([`duckstation::is_of`]).
+    Cards(&'static str, Vec<String>),
 }
 
 impl Told {
@@ -256,11 +282,15 @@ impl Told {
         Told { loose: true, ..self }
     }
 
-    /// `file` (there or not) is the game's.
+    /// `file` is the game's, or can be: one that isn't there, or a card with nothing on it.
     fn has(&self, file: &Path) -> bool {
         let Some(name) = file.file_name().and_then(|n| n.to_str()) else { return false };
-        let By::Name(like) = &self.by;
-        file.parent() == Some(&self.dir) && walk::glob_match(like, name, false)
+        let kind = match &self.by {
+            By::Name(like) => walk::glob_match(like, name, false),
+            By::Code(code) => name.ends_with(".gci") && dolphin::is_of(file, code),
+            By::Cards(slot, n) => name.ends_with(&format!("_{slot}.mcd")) && duckstation::is_of(file, n) != Some(false),
+        };
+        kind && file.parent() == Some(&self.dir)
     }
 
     /// The game's files that are there. Err: the folder can't be read.
@@ -269,7 +299,11 @@ impl Told {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
             all => all?.collect::<std::io::Result<Vec<_>>>()?,
         };
-        let mut its: Vec<PathBuf> = all.into_iter().map(|e| e.path()).filter(|f| self.has(f)).collect();
+        let is = |f: &PathBuf| match &self.by {
+            By::Name(_) | By::Code(_) => true,
+            By::Cards(_, n) => duckstation::is_of(f, n) == Some(true),
+        };
+        let mut its: Vec<PathBuf> = all.into_iter().map(|e| e.path()).filter(|f| self.has(f) && is(f)).collect();
         its.sort();
         Ok(its)
     }
@@ -433,11 +467,12 @@ impl EmuGame {
     fn card(&self, file: &Path) -> Saves {
         let mut out = Saves { console: self.console().to_string(), ..Default::default() };
         let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else { return out };
-        out.card = Some(SaveFile { dir: dir.to_path_buf(), file: name.into(), core: card::CORE });
+        let Some(m) = card::maker_of(&self.game) else { return out };
+        out.card = Some(SaveFile { dir: dir.to_path_buf(), file: name.into(), core: m.saver.name });
         match &self.reg {
             Some(reg) => {
-                out.programs = programs(reg, pcsx2::ID);
-                out.called = vec![pcsx2::SAVER.program];
+                out.programs = programs(reg, m.saver.id);
+                out.called = vec![m.saver.program];
             }
             None => out.unplaced = Some(Unplaced::NotLooked),
         }
@@ -516,12 +551,13 @@ impl EmuGame {
         {
             return find_card(card, &guard, out);
         }
+        let maker = card::maker_of(&self.game);
         let one = |root: &Path, file: &Path, out: &mut Found| {
             let p = root.join(file);
             match walk::kind_of(&p) {
-                Kind::File if saves.card.is_some() && card::has_games(&p) != Some(true) => {
+                Kind::File if maker.is_some_and(|m| card::has_games(&p, m) != Some(true)) => {
                     // (An empty card: its backups stay the newest.)
-                    if card::has_games(&p).is_none() {
+                    if maker.is_some_and(|m| card::has_games(&p, m).is_none()) {
                         out.unread.push(p);
                     }
                 }
@@ -607,7 +643,7 @@ fn find_card(card: &SaveFile, guard: &guard::Guard, out: &mut Found) {
     let dir = card.dir.join(&card.file);
     match foldercard::list(&dir) {
         Ok(l) if l.files.iter().any(|f| guard.refuses(&dir.join(f)).is_some()) => out.unread.push(dir),
-        Ok(_) if card::has_games(&dir) != Some(true) => {}
+        Ok(_) if card::has_games(&dir, &pcsx2::CARDS) != Some(true) => {}
         Ok(l) => {
             let files = l.files.into_iter().map(|f| card.file.join(f));
             out.roots.entry(card.dir.clone()).or_default().extend(files);
@@ -634,9 +670,10 @@ fn programs(reg: &Registry, def: &str) -> Vec<PathBuf> {
 /// as a file over one kept as a folder, or the other way round.
 fn place_card(card: &SaveFile, files: &[PathBuf], then: &[String]) -> Result<PathBuf, String> {
     let kind = card::Kept::of(&card.file, files).filter(|_| matches!(then, [c] if c == card.core));
-    let kind = kind.ok_or("This memory card's file has another name than the one in the backup.")?;
+    let kind = kind.zip(card::maker_with(card.core));
+    let (kind, maker) = kind.ok_or("This memory card's file has another name than the one in the backup.")?;
     match card::Kept::here(&card.dir.join(&card.file)) {
-        Some(here) if here != kind => Err(kind.not_over(&card.file.to_string_lossy())),
+        Some(here) if here != kind => Err(kind.not_over(&card.file.to_string_lossy(), maker)),
         _ => Ok(card.dir.clone()),
     }
 }

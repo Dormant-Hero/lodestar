@@ -1,7 +1,10 @@
 //! What Lodestar knows of one emulator's saves. Each emulator has a file of its own beside this one, with a
 //! [`Saver`] in it and a line in [`ALL`]. One that isn't here is said not to be known yet: nothing is guessed.
 
-use super::{Saves, Unplaced, ares, flycast, mame, mednafen, mesen, n64, pcsx2, ppsspp, retroarch, snes9x, supermodel};
+use super::{
+    Saves, Unplaced, ares, dolphin, duckstation, flycast, mame, mednafen, melonds, mesen, mgba, n64, pcsx2, ppsspp,
+    retroarch, snes9x, supermodel,
+};
 use crate::emulation::detect::{Emulator, Profile};
 use crate::emulation::registry::{self, BuildOpts, Registry};
 use crate::model::{EmuRef, Game, GameAction};
@@ -23,12 +26,16 @@ pub struct Saver {
 }
 
 /// What launch options move an emulator's folders with.
-const HOMES: &[&str] = &["HOME=", "XDG_CONFIG_HOME=", "XDG_DATA_HOME="];
+const HOMES: &[&str] = &["HOME=", "XDG_CONFIG_HOME=", "XDG_DATA_HOME=", "DOLPHIN_EMU_USERPATH="];
 
 const ALL: &[Saver] = &[
     retroarch::SAVER,
     pcsx2::SAVER,
     ppsspp::SAVER,
+    melonds::SAVER,
+    mgba::SAVER,
+    dolphin::SAVER,
+    duckstation::SAVER,
     snes9x::SAVER,
     mesen::SAVER,
     mednafen::SAVER,
@@ -70,12 +77,15 @@ const MAX_FILE: u64 = 4 * 1024 * 1024;
 
 /// The values `wanted` (`[section]`, `key`; their case doesn't matter) has in an emulator's settings file, where the
 /// first of two counts. No other line is kept, as these files also hold logins; don't log a value.
+///
+/// A file that can't be read is as one that isn't there: where it may name a save folder, use [`Way::settings`].
 pub fn settings<const N: usize>(file: &Path, wanted: [(&str, &str); N]) -> [Option<String>; N] {
+    read_settings(file, wanted).unwrap_or([const { None }; N])
+}
+
+fn read_settings<const N: usize>(file: &Path, wanted: [(&str, &str); N]) -> Option<[Option<String>; N]> {
     let mut out = [const { None }; N];
-    if !std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE) {
-        return out;
-    }
-    let Ok(bytes) = std::fs::read(file) else { return out };
+    let bytes = read(file)?;
     let mut section = String::new();
     for line in String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').lines().map(str::trim) {
         if let Some(s) = line.strip_prefix('[').and_then(|l| l.split(']').next()) {
@@ -88,7 +98,13 @@ pub fn settings<const N: usize>(file: &Path, wanted: [(&str, &str); N]) -> [Opti
             out[i].get_or_insert_with(|| v.trim().to_string());
         }
     }
-    out
+    Some(out)
+}
+
+/// What is in a settings file. None: it isn't there, or can't be read.
+fn read(file: &Path) -> Option<Vec<u8>> {
+    let sized = std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE);
+    std::fs::read(file).ok().filter(|_| sized)
 }
 
 /// One way a game is started.
@@ -120,6 +136,33 @@ impl Way<'_> {
             let size = std::fs::metadata(&self.e.rom).ok().filter(|m| m.is_file() && scanned.is_none())?.len();
             crate::scan::emulation::identify::probe_file(&self.e.rom, size).serial
         })
+    }
+
+    /// [`settings`] of one of the emulator's files. Err: it is there, but can't be read.
+    pub fn settings<const N: usize>(
+        &self,
+        file: &Path,
+        wanted: [(&str, &str); N],
+    ) -> Result<[Option<String>; N], Unplaced> {
+        match read_settings(file, wanted) {
+            Some(v) => Ok(v),
+            None => self.gone(file).map(|()| [const { None }; N]),
+        }
+    }
+
+    /// The text of one of the emulator's settings files. Never log it. None: there is none. Err as in
+    /// [`Self::settings`].
+    pub fn settings_text(&self, file: &Path) -> Result<Option<String>, Unplaced> {
+        match read(file) {
+            Some(b) => Ok(Some(String::from_utf8_lossy(&b).trim_start_matches('\u{feff}').to_string())),
+            None => self.gone(file).map(|()| None),
+        }
+    }
+
+    /// Err: `file` is there.
+    fn gone(&self, file: &Path) -> Result<(), Unplaced> {
+        let gone = std::fs::metadata(file).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        if gone { Ok(()) } else { Err(Unplaced::Settings(self.emu.name.clone())) }
     }
 
     /// Err when an argument that `moves` the saves, or one that can't be read, starts the game, or its launch options
