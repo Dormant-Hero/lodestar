@@ -704,10 +704,13 @@ impl AppState {
         };
         let ex = &mut self.sharing.exchanges;
         ex.sums.remove(&pc);
-        ex.then_send.retain(|t| t.0 != pc);
         ex.drop_card(|c| c.pc == pc);
-        if which == Which::LookAll && said.is_none() {
-            ex.sums.insert(pc, card::Sum::default());
+        if which == Which::LookAll {
+            // (Else what the player chose to send still is, after this.)
+            ex.then_send.retain(|t| t.0 != pc);
+            if said.is_none() {
+                ex.sums.insert(pc, card::Sum::default());
+            }
         }
         // (What waits to be got without a click is part of this one, or is tried again later.)
         ex.drop_todo(|p| p.pc == pc && p.by == By::News);
@@ -926,7 +929,7 @@ impl AppState {
         for (pc, said) in take_ready(&mut self.sharing.exchanges.offering) {
             let name = self.pc_named(pc);
             let said = match said.unwrap_or(Err(Not::Connected)) {
-                Ok(()) => (format!("Go on at {name}: it asks there whether to get them."), false),
+                Ok(()) => (format!("{name} was asked. If it doesn't get them by itself, say yes there."), false),
                 Err(not) => (not_line(&not, &name), true),
             };
             self.sharing.exchanges.reports.entry(pc).or_default().said = Some(said);
@@ -999,8 +1002,9 @@ impl AppState {
                 }
             }
             Asked::Offer { games, reply } => {
-                let _ = reply.send(if off { Err(No::Off) } else { Ok(()) });
-                if off || self.sharing.exchanges.busy(pc.id) {
+                let no = if off { Some(No::Off) } else { self.sharing.exchanges.busy(pc.id).then_some(No::Busy) };
+                let _ = reply.send(no.map_or(Ok(()), Err));
+                if no.is_some() {
                     return;
                 }
                 if pc.takes {

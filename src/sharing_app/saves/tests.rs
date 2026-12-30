@@ -377,7 +377,7 @@ fn sending_asks_the_other_pc_first() {
     let (to, from) = (pc(&t.desk).id, pc(&t.lap).id);
     t.desk.send_saves(to, Some(id(&t.desk, "Racer")));
     t.settle();
-    assert_eq!(line(&t.desk), "Go on at Laptop: it asks there whether to get them.");
+    assert_eq!(line(&t.desk), "Laptop was asked. If it doesn't get them by itself, say yes there.");
     assert_eq!(t.lap.sharing.exchanges.offered.len(), 1);
     assert_eq!(read(&t.lap, "racer", "slot.sav"), None, "not before a yes");
     t.lap.answer_offer(from, false, false);

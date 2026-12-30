@@ -462,7 +462,10 @@ impl AppState {
     /// The card is closed, however: a look that isn't over ends, and what is being got goes on.
     pub(crate) fn close_card(&mut self, pc: i64, game: GameId) {
         let ex = &self.sharing.exchanges;
-        let looks = ex.looks(pc) || ex.listing.iter().any(|l| l.0 == pc && l.1 == Which::Look(game));
+        let waits = |t: &Todo| (t.pair().pc, t.pair().here, t.pair().by) == (pc, game, By::Look);
+        let looks = ex.looks(pc)
+            || ex.listing.iter().any(|l| l.0 == pc && l.1 == Which::Look(game))
+            || ex.todo.iter().any(waits);
         if looks {
             self.sharing.exchanges.stop_getting(pc);
             self.sharing.exchanges.reports.remove(&pc);

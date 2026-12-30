@@ -373,9 +373,10 @@ fn saves_items(st: &AppState, pc: &PairedPc, status: &Status, game: Option<GameI
         return;
     }
     let ex = &st.sharing.exchanges;
+    let ready = status.pcs.get(&pc.key).is_some_and(|p| p.connected);
     if game.is_none() && !ex.busy(pc.id) {
         let sync = SYNC_ALL;
-        v.push(if status.pcs.get(&pc.key).is_some_and(|p| p.connected) {
+        v.push(if ready {
             let help = "See which PC has the latest saves of each game. Nothing is changed by that.";
             Item::action(sync, act(SharingAct::LookAtSaves(pc.id))).with_help(help)
         } else {
@@ -426,7 +427,11 @@ fn saves_items(st: &AppState, pc: &PairedPc, status: &Status, game: Option<GameI
             v.push(Item::value(c.name, what, pick).with_help("Select to leave this game as it is, or not"));
         }
         if !sum.none_picked() {
-            v.push(Item::action(sum.does(name), act(SharingAct::SyncClear(pc.id))).with_help(BACKED_UP_FIRST));
+            v.push(if ready {
+                Item::action(sum.does(name), act(SharingAct::SyncClear(pc.id))).with_help(BACKED_UP_FIRST)
+            } else {
+                Item::info(sum.does(name), NOT_CONNECTED)
+            });
         }
         v.push(Item::action("Not now", act(SharingAct::LeaveClear(pc.id))));
     }

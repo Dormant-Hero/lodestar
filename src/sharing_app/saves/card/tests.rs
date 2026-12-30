@@ -531,3 +531,30 @@ fn switching_a_pc_off_ends_what_was_clicked_for() {
     assert!(t.desk.newer_lines(quest).is_empty() && t.desk.sharing.exchanges.sum(to).is_none());
     assert_eq!(line(&t), "");
 }
+
+/// What the one click sends still is when saves of a copied game are asked for right after.
+#[test]
+fn what_is_to_be_sent_isnt_lost_to_another_click() {
+    let mut t = all_the_same();
+    let to = pc(&t.desk).id;
+    save(&t.lap, "quest", "slot.sav", "two");
+    save(&t.desk, "racer", "slot.sav", "two");
+    look_all(&mut t);
+    let cards = id(&t.lap, "Cards");
+    t.desk.sync_the_clear(to);
+    t.desk.saves_of_copied(to, cards);
+    assert!(t.until(|t| t.lap.sharing.exchanges.offered.len() == 1));
+}
+
+/// The other PC is busy with this one: it says so, and not that it was asked.
+#[test]
+fn a_busy_pc_says_that_it_wasnt_asked() {
+    let mut t = all_the_same();
+    let (to, from) = (pc(&t.desk).id, pc(&t.lap).id);
+    t.lap.get_saves(from, Which::LookAll);
+    let racer = id(&t.desk, "Racer");
+    t.desk.send_saves(to, Some(racer));
+    t.settle();
+    let asked = !t.lap.sharing.exchanges.offered.is_empty();
+    assert_eq!(line(&t).starts_with("Laptop was asked."), asked, "{}", line(&t));
+}
