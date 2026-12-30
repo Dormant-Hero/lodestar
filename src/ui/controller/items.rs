@@ -79,6 +79,7 @@ impl ControllerUi {
                     .with_help("Every game's backups: what each holds, and restore any of them."),
             );
         }
+        v.extend(super::store_apps::line(st));
         let hidden = st.library.games.iter().filter(|g| g.hidden).count();
         if hidden > 0 || self.show_hidden {
             v.push(Item::value(format!("Show hidden games ({hidden})"), on(self.show_hidden), Act::ToggleShowHidden));

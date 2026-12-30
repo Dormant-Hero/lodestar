@@ -48,6 +48,10 @@ impl Listed {
         }
     }
 
+    pub fn is_windows(&self) -> bool {
+        matches!(self.app.place, Place::Windows { .. })
+    }
+
     fn folder(&self) -> Option<&Path> {
         match &self.app.place {
             Place::Windows { prefix, .. } => Some(&prefix.path),
