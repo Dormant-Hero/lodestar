@@ -432,10 +432,12 @@ fn the_saves_of_copied_games_are_asked_for_when_they_can_be() {
     wait(&mut t);
     assert!(says(&t).0.contains("as soon as the game is in your library"));
     t.lap.scan.running = false;
-    t.lap.config.save_backups.enabled = false;
+    t.lap.share_saves(desk.id, SavesWith::Off);
+    let off = PairedPc { saves: SavesWith::Off, ..desk.clone() };
     wait(&mut t);
-    assert!(says(&t).0.starts_with("Turn on save backups") && says(&t).1);
-    t.lap.config.save_backups.enabled = true;
+    let (line, warns) = t.lap.saves_line(&off).unwrap();
+    assert!(line.starts_with("To get the saves, choose \"When I ask\" for Desktop") && warns, "{line}");
+    t.lap.share_saves(desk.id, SavesWith::Ask);
     assert!(t.until(|t| t.lap.saves_are_over(desk.id)));
     assert!(copies(&t).saves_of.is_empty() && !says(&t).0.is_empty());
     t.lap.saves_seen(desk.id);

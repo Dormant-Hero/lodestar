@@ -97,7 +97,7 @@ impl AppState {
             }
             _ => {}
         }
-        if has_saves_to_back_up(&status) {
+        if self.config.save_backups.enabled && has_saves_to_back_up(&status) {
             first.push(back_up.clone());
         }
         if !matches!(status, SaveStatus::FolderAway(_)) {
@@ -147,7 +147,9 @@ fn has_saves_to_back_up(status: &SaveStatus) -> bool {
         BackedUp { .. } | Last { .. } | Changed { .. } | NotYet | Cloud(_) | Online | OnlySettings { .. } => true,
         // (They may be there since it was looked.)
         Looking | Locked | NoSaves { .. } | NoWorlds => true,
-        Off | NoRom | Streamed | InBackups { .. } | Unknown { .. } | LeftOut { .. } | NotPlayed | Registry => false,
+        Off | Synced | NoRom | Streamed | InBackups { .. } | Unknown { .. } | LeftOut { .. } | NotPlayed | Registry => {
+            false
+        }
         Unplaced(_) | OnCard(_) | FolderAway(_) => false,
     }
 }

@@ -102,7 +102,8 @@ impl DesktopUi {
     pub(super) fn saves_dialog(&mut self, ctx: &egui::Context, st: &mut AppState) {
         let Some(mut d) = self.dlg.saves.take() else { return };
         // Backups switched off, or the game gone, while it was open.
-        if !st.config.save_backups.enabled || st.saves_game(d.id).is_none() {
+        let left = st.saves_used() || !st.backups_of(d.id).is_empty();
+        if !left || st.saves_game(d.id).is_none() {
             st.close_saves_view();
             return;
         }
@@ -187,9 +188,13 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
             });
         let busy = st.saves.progress.is_some() || st.saves.restoring.is_some();
         let f = footer(ui, pal, Buttons::primary("Close", true), |ui| {
-            asked.back_up = ui
-                .add_enabled(!busy && !d.backing_up, egui::Button::new("Back up saves now").min_size(vec2(100.0, 30.0)))
-                .clicked();
+            asked.back_up = st.config.save_backups.enabled
+                && ui
+                    .add_enabled(
+                        !busy && !d.backing_up,
+                        egui::Button::new("Back up saves now").min_size(vec2(100.0, 30.0)),
+                    )
+                    .clicked();
             asked.open_folder = ui.add(egui::Button::new("Open folder").min_size(vec2(90.0, 30.0))).clicked();
         });
         asked.close = f.primary;
@@ -657,6 +662,8 @@ fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool
                 line.as_str()
             } else if v.folders.is_empty() && v.registry == Some(InRegistry::All) {
                 "No backups."
+            } else if !st.config.save_backups.enabled {
+                "No backups yet. A sync keeps one of what it replaces."
             } else {
                 "No backups yet. Back up saves now makes the first one."
             };

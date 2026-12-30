@@ -2213,7 +2213,11 @@ fn the_save_backups_page_is_one_switch_until_on() {
     assert!(drawn_at(&shown, crate::saves::EXPERIMENTAL_NOTE).is_some());
     assert!(drawn_at(&shown, "Back up all saves now").is_none());
     assert!(drawn_at(&shown, "Backup folder").is_none());
-    assert!(!st.saves.busy, "nothing is asked of the save-backups thread while off");
+    // (Only whether there are backups from before is looked at.)
+    saves_settle(&mut st);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(!st.has_backups() && drawn_at(&shown, "Backup folder").is_none());
+    assert!(!st.saves.started || !st.saves_ctx().online, "and no list is fetched");
     saves_on_offline(&mut st, dir.path().join("backups"));
     frame_with(&mut ui, &mut st, vec![]);
     let shown = frame_with(&mut ui, &mut st, vec![]);

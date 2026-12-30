@@ -350,13 +350,15 @@ struct Choices {
     own: (Option<When>, Option<Keep>),
     all: (When, Keep),
     it: &'static str,
+    /// Save backups are on: there is a when.
+    on: bool,
 }
 
 impl Choices {
     fn of(st: &AppState, id: GameId, it: &'static str) -> Choices {
         let own = st.saves_game(id).map(|g| st.game_rules(g)).unwrap_or_default();
         let c = &st.config.save_backups;
-        Choices { id, own: (own.when(), own.keep()), all: (c.when(), c.keep_rule()), it }
+        Choices { id, own: (own.when(), own.keep()), all: (c.when(), c.keep_rule()), it, on: c.enabled }
     }
 }
 
@@ -395,11 +397,13 @@ fn pickers(ui: &mut Ui, s: &Choices, pal: &Pal, small: f32, acts: &mut Vec<Actio
         ui.add_space(4.0);
         ui.label(RichText::new(t).size(small).color(pal.text));
     };
-    title(ui, "When to back up");
-    let whens: Vec<Option<When>> = std::iter::once(None).chain(When::CHOICES.map(Some)).collect();
-    let label = |w: Option<When>| w.map_or_else(|| same(s.all.0.label()), When::label);
-    if let Some(w) = pick_combo(ui, "ls_saves_own_when", s.own.0, &whens, label) {
-        acts.push(Action::SavesWhen(id, w));
+    if s.on {
+        title(ui, "When to back up");
+        let whens: Vec<Option<When>> = std::iter::once(None).chain(When::CHOICES.map(Some)).collect();
+        let label = |w: Option<When>| w.map_or_else(|| same(s.all.0.label()), When::label);
+        if let Some(w) = pick_combo(ui, "ls_saves_own_when", s.own.0, &whens, label) {
+            acts.push(Action::SavesWhen(id, w));
+        }
     }
     title(ui, "How long to keep backups");
     let keeps: Vec<Option<Keep>> = std::iter::once(None).chain(Keep::CHOICES.map(Some)).collect();

@@ -47,7 +47,6 @@ enum Do {
     NewKey,
     ShareHere(crate::sharing::home::Network),
     StopSharingOn(crate::db::sharing::SharedNetwork),
-    TurnOnBackups,
     /// Get the saves of all games from this PC, or offer it all of this one's.
     GetSaves(i64),
     SendSaves(i64),
@@ -239,15 +238,6 @@ fn saves_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, status: &Status, pal: &
         });
     });
     if pc.saves == SavesWith::Off {
-        return act;
-    }
-    if st.sharing_needs_backups() {
-        let says = "Sharing saves needs save backups: whatever is replaced is backed up first.";
-        row(ui, pal, "Save backups", &[(says.to_string(), pal.dim)], |ui| {
-            if ui.button("Turn on save backups").clicked() {
-                act = Some(Do::TurnOnBackups);
-            }
-        });
         return act;
     }
     let ex = &st.sharing.exchanges;
@@ -560,7 +550,6 @@ fn do_it(st: &mut AppState, p: &mut SharingPage, act: Option<Do>) -> bool {
         Some(Do::NewKey) => st.replace_sharing_key(),
         Some(Do::ShareHere(n)) => st.share_on(&n),
         Some(Do::StopSharingOn(n)) => st.stop_sharing_on(&n),
-        Some(Do::TurnOnBackups) => st.turn_on_save_backups(),
         Some(Do::GetSaves(pc)) => st.get_saves(pc, Which::All),
         Some(Do::SendSaves(pc)) => st.send_saves(pc, None),
         Some(Do::Answer(pc, game, a)) => st.answer_saves(pc, game, &a),

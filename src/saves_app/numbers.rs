@@ -88,8 +88,9 @@ impl AppState {
         let c = &self.config.save_backups;
         let all = self.saves.totals.iter().flat_map(|t| &t.all).filter_map(|bs| Some((bs.first()?.game.key(), bs)));
         let under: std::collections::HashMap<String, &Vec<crate::saves::store::Backup>> = all.collect();
+        let used = self.saves_used();
         let open = |g: &&Game| {
-            let Some(n) = c.unsettled(g).filter(|_| c.enabled) else { return false };
+            let Some(n) = c.unsettled(g).filter(|_| used) else { return false };
             let others = |bs: &&Vec<crate::saves::store::Backup>| {
                 bs.iter().any(|b| name_key(b.launcher_name()) != name_key(&g.name))
             };
@@ -112,7 +113,7 @@ impl AppState {
     /// something there.
     pub fn number_asks(&self, id: GameId) -> Vec<NumberAsk> {
         let c = &self.config.save_backups;
-        let g = self.library.get(id).filter(|_| c.enabled);
+        let g = self.library.get(id).filter(|_| self.saves_used());
         let Some((g, t)) = g.zip(self.saves.totals.as_ref()) else { return vec![] };
         let ask = |a: &Ask| {
             let key = format!("{}-{}", g.source.key(), a.of);
@@ -436,7 +437,7 @@ impl AppState {
     pub(super) fn check_numbers(&mut self) {
         self.part_shared_folders();
         let c = &self.config.save_backups;
-        let Some(t) = self.saves.totals.as_ref().filter(|_| c.enabled) else { return };
+        let Some(t) = self.saves.totals.as_ref().filter(|_| self.saves_used()) else { return };
         let mut named: std::collections::HashMap<String, Vec<String>> = Default::default();
         for bs in &t.all {
             let Some(b) = bs.first().filter(|b| b.game.source == crate::model::Source::Lutris.key()) else { continue };

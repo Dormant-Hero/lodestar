@@ -30,7 +30,6 @@ pub enum SharingAct {
     /// A paired PC (its id): ask to remove it, and do it.
     AskRemove(i64),
     Remove(i64),
-    TurnOnBackups,
     /// Get saves from a PC (of one game, or all), or offer it this one's.
     Get(i64, Option<GameId>),
     Send(i64, Option<GameId>),
@@ -111,10 +110,6 @@ impl ControllerUi {
                     st.remove_paired_pc(&pc);
                 }
                 self.menus.pop();
-            }
-            SharingAct::TurnOnBackups => {
-                st.turn_on_save_backups();
-                self.refresh_settings(st);
             }
             SharingAct::Get(pc, game) => st.get_saves(pc, game.map_or(Which::All, Which::Game)),
             SharingAct::Send(pc, game) => st.send_saves(pc, game),
@@ -267,11 +262,6 @@ fn saves_items(st: &AppState, pc: &PairedPc, status: &Status, game: Option<GameI
     if pc.saves == SavesWith::Off {
         return;
     }
-    if st.sharing_needs_backups() {
-        let help = "Sharing saves needs save backups: whatever is replaced is backed up first.";
-        v.push(Item::action("Turn on save backups", act(SharingAct::TurnOnBackups)).with_help(help));
-        return;
-    }
     let ex = &st.sharing.exchanges;
     if game.is_none() && ex.offered.iter().any(|o| o.0 == pc.id) {
         let says = "They are only used where they are newer. What is here is backed up first.";
@@ -327,7 +317,7 @@ fn saves_items(st: &AppState, pc: &PairedPc, status: &Status, game: Option<GameI
 
 /// The same in a game's Saves menu. Nothing for those who don't share.
 pub(super) fn game_items(st: &AppState, id: GameId, v: &mut Vec<Item>) {
-    let Some(status) = st.sharing.status().filter(|_| !st.sharing_needs_backups()) else { return };
+    let Some(status) = st.sharing.status() else { return };
     if st.sharing.pcs.iter().any(|p| p.saves != SavesWith::Off) {
         v.push(Item::heading("Your other PCs"));
     }
@@ -457,18 +447,6 @@ mod tests {
             let on = how != SavesWith::Off;
             assert_eq!((labels(&page).contains(&"Get saves from Laptop"), its.is_empty()), (on, !on), "{name}");
         }
-    }
-
-    #[test]
-    fn without_save_backups_the_page_offers_to_turn_them_on() {
-        let mut t = crate::sharing_app::saves::tests::Two::new(&[], &[]);
-        t.desk.config.save_backups.enabled = false;
-        let items = sharing_items(&t.desk, None);
-        let offered = labels(&items);
-        assert!(offered.contains(&"Turn on save backups") && !offered.iter().any(|l| l.starts_with("Get saves")));
-        let mut ui = ControllerUi::new();
-        ui.menu_act(&mut t.desk, act(SharingAct::TurnOnBackups), 0.0);
-        assert!(t.desk.config.save_backups.enabled);
     }
 
     #[test]

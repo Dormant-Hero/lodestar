@@ -198,15 +198,15 @@ fn a_pc_that_is_off_and_has_newer_saves_is_named() {
     assert_eq!(starts(&mut t.lap, QUEST), 2);
 }
 
-/// It told of newer saves, and the switch or its save backups are off there now: that is said, not that it is away.
+/// It told of newer saves, and they don't go by themselves there now, or not at all: that is said, not that it is away.
 #[test]
 fn a_pc_that_doesnt_share_by_itself_any_more_isnt_called_away() {
     type Off = fn(&mut AppState);
     let by_hand: Off = |st| st.share_saves(pc(st).id, SavesWith::Ask);
-    let backups: Off = |st| st.config.save_backups.enabled = false;
+    let not_at_all: Off = |st| st.share_saves(pc(st).id, SavesWith::Off);
     let by_hand_said = "Saves don't go \"By themselves\" on Desktop. You can still get them on the game's page.";
-    let backups_said = "Desktop doesn't share saves now. Look there in Settings, Share between PCs.";
-    for (off, said) in [(by_hand, by_hand_said), (backups, backups_said)] {
+    let not_at_all_said = "Desktop doesn't share saves now. Look there in Settings, Share between PCs.";
+    for (off, said) in [(by_hand, by_hand_said), (not_at_all, not_at_all_said)] {
         let mut t = two();
         let quest = id(&t.lap, QUEST);
         on_desk(&t, "one");

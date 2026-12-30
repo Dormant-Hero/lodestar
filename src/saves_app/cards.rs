@@ -644,7 +644,7 @@ impl AppState {
             self.saves.cards.looking = None;
             self.cards_found(all);
         }
-        if !self.config.save_backups.enabled {
+        if !self.saves_used() {
             return;
         }
         // (Not while a game runs: it may be the one that writes them.)

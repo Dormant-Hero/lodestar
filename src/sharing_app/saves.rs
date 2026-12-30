@@ -479,11 +479,15 @@ fn remove(came: &Came) {
 /// Said of games that save on a memory card, which holds other games' saves too.
 pub const CARDS: &str = "Saves on memory cards can't be shared between your PCs yet.";
 
+/// Saves with the PC `name` are switched off here.
+fn off_here(name: &str) -> String {
+    format!("Saves with {name} are off. Choose \"When I ask\" for it in Settings, Share between PCs.")
+}
+
 /// Why the saves on the PC `pc` ("this PC" when they are here) can't be used now.
 fn why_not(no: No, pc: Option<&str>) -> String {
     let on = pc.map_or("this PC".to_string(), str::to_string);
     match no {
-        No::Off if pc.is_none() => "Save backups are off on this PC. Turn them on first.".into(),
         No::Off => format!("{on} doesn't share saves now. Look there in Settings, Share between PCs."),
         No::NotThere => format!("It isn't on {on}."),
         No::Online => "It is an online game: its servers keep the progress.".into(),
@@ -640,15 +644,14 @@ impl AppState {
         }
     }
 
-    /// Sharing saves needs the save backups: they find a game's saves, and keep what is replaced.
-    pub(crate) fn sharing_needs_backups(&self) -> bool {
-        !self.config.save_backups.enabled
+    /// Saves go to another PC, or may. With save backups off as well: a sync finds a game's saves itself, and keeps a
+    /// copy of what it replaces.
+    pub(crate) fn syncs_saves(&self) -> bool {
+        self.config.sharing.enabled && self.sharing.pcs.iter().any(|p| p.saves != SavesWith::Off)
     }
 
-    /// The player's click on "Turn on save backups".
-    pub(crate) fn turn_on_save_backups(&mut self) {
-        self.config.save_backups.enabled = true;
-        self.saves_switched();
+    fn saves_off_with(&self, pc: i64) -> bool {
+        self.sharing.pcs.iter().any(|p| p.id == pc && p.saves == SavesWith::Off)
     }
 
     /// Get saves from the PC `pc`.
@@ -657,8 +660,8 @@ impl AppState {
             return;
         }
         let name = self.pc_named(pc);
-        let said = if self.sharing_needs_backups() {
-            Some(why_not(No::Off, None))
+        let said = if self.saves_off_with(pc) {
+            Some(off_here(&name))
         } else {
             self.asker(pc).is_none().then(|| not_line(&Not::Connected, &name))
         };
@@ -688,7 +691,7 @@ impl AppState {
     pub(crate) fn send_saves(&mut self, pc: i64, game: Option<GameId>) {
         let name = self.pc_named(pc);
         let said = match self.asker(pc) {
-            _ if self.sharing_needs_backups() => (why_not(No::Off, None), true),
+            _ if self.saves_off_with(pc) => (off_here(&name), true),
             None => (not_line(&Not::Connected, &name), true),
             Some(asker) => {
                 let answer = asker.offer(game.into_iter().collect());
@@ -842,9 +845,8 @@ impl AppState {
     /// The player switched off that saves come without a click, for a PC or all: what waits or is on its way doesn't.
     /// Those that are being put in their place are, in full.
     fn drop_what_isnt_wanted(&mut self) {
-        let off = self.sharing_needs_backups();
         let pcs = &self.sharing.pcs;
-        let wanted = |pc: i64| !off && pcs.iter().any(|p| p.id == pc && p.saves == SavesWith::Themselves && p.takes);
+        let wanted = |pc: i64| pcs.iter().any(|p| p.id == pc && p.saves == SavesWith::Themselves && p.takes);
         let goes = |p: &Pair| p.by == By::News && !wanted(p.pc);
         self.sharing.exchanges.drop_todo(goes);
         self.sharing.exchanges.stop_now(goes);
@@ -891,7 +893,7 @@ impl AppState {
     /// What another PC wants of this one.
     fn answer_question(&mut self, q: Question) {
         let Some(pc) = self.sharing.pcs.iter().find(|p| p.key == q.from).cloned() else { return };
-        let off = self.sharing_needs_backups() || pc.saves == SavesWith::Off;
+        let off = pc.saves == SavesWith::Off;
         // (Games of the library only: a memory card, an item of the save backups too, isn't one.)
         let there = |st: &AppState, id| st.library.get(id).is_some_and(|g| can_back_up(g) && !g.hidden);
         // (Whoever asked may be gone: then a reply goes nowhere.)

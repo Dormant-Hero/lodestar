@@ -131,3 +131,37 @@ fn a_backup_folder_that_isnt_there_can_be_changed() {
     let ways = owned(&["Choose another folder…", "Start again here"]);
     assert_eq!(menu(&mut st, away), (vec![ways, owned(&[CHOICES])], None));
 }
+
+/// The player uses save backups, the sync with another PC, both or neither, and switches them while the page is open.
+#[test]
+fn it_is_there_for_whoever_uses_backups_or_the_sync() {
+    use crate::db::sharing::SavesWith;
+    use crate::sharing::identity::Identity;
+    let t = tempfile::tempdir().unwrap();
+    let mut st = state(t.path());
+    st.config.sharing.enabled = true;
+    let key = Identity::read(&Identity::new_key().unwrap()).unwrap().public();
+    st.db.add_paired_pc(&key, "Laptop", "", 1).unwrap();
+    st.sharing.pcs = st.db.paired_pcs().unwrap();
+    let seen = |st: &mut AppState, backups: bool, sync: SavesWith, made: Vec<Backup>| {
+        st.config.save_backups.enabled = backups;
+        st.sharing.pcs[0].saves = sync;
+        let (groups, wanted) = menu(st, View { folders: found(), backups: made, ..View::default() });
+        (groups.concat(), wanted, st.save_status(1).unwrap())
+    };
+    let made = || vec![backup(9, false)];
+    // Neither: nothing, also where copies are left.
+    assert_eq!(seen(&mut st, false, SavesWith::Off, made()), (vec![], None, SaveStatus::Off));
+    let all = ["Back up now", "Restore latest…", "All backups (1)…", CHOICES].map(String::from);
+    for sync in [SavesWith::Off, SavesWith::Ask, SavesWith::Themselves] {
+        let (entries, _, status) = seen(&mut st, true, sync, made());
+        assert_eq!(entries, all);
+        assert!(matches!(status, SaveStatus::BackedUp { .. }));
+    }
+    // The sync alone: nothing backs up, and the copies it keeps are there.
+    assert_eq!(seen(&mut st, false, SavesWith::Ask, made()), (all[1..].to_vec(), None, SaveStatus::Synced));
+    assert_eq!(seen(&mut st, false, SavesWith::Themselves, vec![]).0, [CHOICES]);
+    // Sharing is off altogether.
+    st.config.sharing.enabled = false;
+    assert_eq!(seen(&mut st, false, SavesWith::Ask, made()).2, SaveStatus::Off);
+}

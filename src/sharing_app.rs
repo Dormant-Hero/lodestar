@@ -108,6 +108,7 @@ impl AppState {
             self.sharing.here = self.db.shared_networks().is_ok_and(|n| n.is_empty()).then(Instant::now);
             self.poll_sharing();
         }
+        self.saves_used_changed();
     }
 
     /// Start it when it should run and can, and keep what it tells of.
@@ -191,6 +192,7 @@ impl AppState {
         }
         self.sharing.networks = self.db.shared_networks().unwrap_or_default();
         self.say_who_may_have_games();
+        self.saves_used_changed();
     }
 
     fn start_sharing(&mut self) {

@@ -657,10 +657,6 @@ impl AppState {
 
     /// Why the saves the player wants of games from `pc` can't be asked for yet; true: the player has to do something.
     fn saves_wait(&self, pc: &PairedPc) -> Option<(String, bool)> {
-        if self.sharing_needs_backups() {
-            let how = "Turn on save backups to get the saves: they keep what is replaced.";
-            return Some((how.into(), true));
-        }
         if pc.saves == SavesWith::Off {
             let how = format!("To get the saves, choose \"When I ask\" for {}: Settings, Share between PCs.", pc.name);
             return Some((how, true));

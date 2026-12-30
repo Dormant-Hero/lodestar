@@ -462,6 +462,45 @@ fn a_pc_with_saves_off_neither_gives_nor_takes() {
     assert_eq!(read(&t.desk, "racer", "slot.sav").as_deref(), Some("lap"));
 }
 
+/// Save backups are off on both: saves go all the same, and what they replace is in the backup folder first.
+#[test]
+fn saves_go_without_save_backups_and_a_copy_is_kept() {
+    let mut t = Two::new(GAMES, GAMES);
+    let (to, quest) = (pc(&t.desk).id, id(&t.desk, "Made-up Quest"));
+    for st in [&mut t.desk, &mut t.lap] {
+        st.config.save_backups.enabled = false;
+        st.saves_switched();
+        assert!(st.saves_used() && st.saves_ctx().online, "they are looked for, with the list");
+    }
+    save(&t.desk, "quest", "slot.sav", "first");
+    t.desk.get_saves(to, Which::Game(quest));
+    t.settle();
+    save(&t.lap, "quest", "slot.sav", "later there");
+    for round in ["second", "the third", "and the fourth"] {
+        let was = read(&t.desk, "quest", "slot.sav");
+        save(&t.lap, "quest", "slot.sav", round);
+        t.desk.get_saves(to, Which::Game(quest));
+        t.settle();
+        if let Some(o) = t.desk.sharing.exchanges.open.first().map(|o| (o.pc(), o.game())) {
+            t.desk.answer_saves(o.0, o.1, &Answered::Theirs);
+            t.settle();
+        }
+        assert_eq!(read(&t.desk, "quest", "slot.sav").as_deref(), Some(round), "{:?}", went(&t.desk));
+        // A copy of what was here. (Each is of another length: two of one second have no order.)
+        let backups = crate::saves::store::list_all(&t.desk.saves_ctx().folder, &Default::default());
+        let text = was.unwrap();
+        let mut copies = backups.iter().flatten().filter(|b| b.saves_bytes == text.len() as u64);
+        let copy = copies.next().unwrap_or_else(|| panic!("no copy of {text}"));
+        assert!(copy.other_pc && copy.kind == crate::saves::archive::Kind::BeforeRestore);
+    }
+    // Neither: nothing is looked for or fetched, nothing is shown, and the copies stay.
+    t.desk.share_saves(to, SavesWith::Off);
+    assert!(!t.desk.saves_used() && !t.desk.saves_ctx().online);
+    assert_eq!(t.desk.save_status(quest), Some(crate::saves_app::SaveStatus::Off));
+    assert!(t.desk.saves_menu(quest).is_empty());
+    assert!(!crate::saves::store::list_all(&t.desk.saves_ctx().folder, &Default::default()).is_empty());
+}
+
 #[test]
 fn what_keeps_saves_from_coming_is_said() {
     let mut t = Two::new(&GAMES[..2], &GAMES[1..]);
@@ -474,16 +513,18 @@ fn what_keeps_saves_from_coming_is_said() {
     };
     let quest = id(&t.desk, "Made-up Quest");
     assert_eq!(get(&mut t, quest), "Made-up Quest: It isn't on Laptop.");
-    t.lap.config.save_backups.enabled = false;
+    let from = pc(&t.lap).id;
+    t.lap.share_saves(from, SavesWith::Off);
     assert_eq!(get(&mut t, racer), "Racer: Laptop doesn't share saves now. Look there in Settings, Share between PCs.");
-    t.lap.config.save_backups.enabled = true;
+    t.lap.share_saves(from, SavesWith::Ask);
     // Hidden there: it isn't told of.
     let there = id(&t.lap, "Racer");
     t.lap.library.games.iter_mut().find(|g| g.id == there).unwrap().hidden = true;
     assert_eq!(get(&mut t, racer), "Racer: It isn't on Laptop.");
-    t.desk.config.save_backups.enabled = false;
-    assert_eq!(get(&mut t, racer), "Save backups are off on this PC. Turn them on first.");
-    t.desk.config.save_backups.enabled = true;
+    t.desk.share_saves(to, SavesWith::Off);
+    let off = "Saves with Laptop are off. Choose \"When I ask\" for it in Settings, Share between PCs.";
+    assert_eq!(get(&mut t, racer), off);
+    t.desk.share_saves(to, SavesWith::Ask);
     // Sharing off there.
     t.lap.config.sharing.enabled = false;
     t.lap.sharing_switched();

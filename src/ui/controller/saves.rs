@@ -7,6 +7,7 @@ use super::*;
 use crate::db::sharing::SavesWith;
 use crate::saves::rules::{Keep, When};
 use crate::saves::{RESTORE_NOTE, UNKNOWN_GAME, cloud_name, cloud_note, size_label, store};
+use crate::saves_app::KEPT;
 use crate::saves_app::cards::{self, Pick};
 use crate::saves_app::menu::{Do, Entry, GAME_RUNS};
 use std::path::PathBuf;
@@ -380,6 +381,11 @@ impl ControllerUi {
                 )),
         );
         if !c.enabled {
+            // (Those of before, and what a sync replaced.)
+            if st.has_backups() {
+                let value = st.backed_up_count();
+                v.push(Item::value("Your backups", value, Act::BackupsPageMenu).with_help(KEPT));
+            }
             return;
         }
         let when = c.when();
@@ -724,10 +730,11 @@ pub(super) fn own_choices(st: &AppState, id: GameId, head: &str, v: &mut Vec<Ite
     let (all, own) = (&st.config.save_backups, game_rules(st, Some(id)));
     let or_same = |own: Option<String>| own.unwrap_or_else(|| "Same as all games".into());
     v.push(Item::heading(head));
-    v.push(
+    let when = all.enabled.then(|| {
         Item::value("When to back up", or_same(own.when().map(When::label)), Act::SavesWhenMenu(Some(id)))
-            .with_help(own.when().unwrap_or(all.when()).says()),
-    );
+            .with_help(own.when().unwrap_or(all.when()).says())
+    });
+    v.extend(when);
     v.push(
         Item::value("How long to keep backups", or_same(own.keep().map(Keep::label)), Act::SavesKeepMenu(Some(id)))
             .with_help(own.keep().unwrap_or(all.keep_rule()).says_of_one()),

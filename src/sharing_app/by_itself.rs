@@ -207,7 +207,7 @@ impl AppState {
 
     /// The PCs that saves go to and come from without a click.
     pub(super) fn pcs_by_itself(&self) -> Vec<PairedPc> {
-        if !self.config.sharing.enabled || self.sharing_needs_backups() {
+        if !self.config.sharing.enabled {
             return vec![];
         }
         self.sharing.pcs.iter().filter(|p| p.saves == SavesWith::Themselves).cloned().collect()
@@ -559,11 +559,10 @@ impl AppState {
 
     /// The PC `pc` has other saves of `games` now.
     pub(super) fn heard_news(&mut self, pc: &PairedPc, games: Vec<(GameId, String)>) -> Result<(), No> {
-        if pc.saves != SavesWith::Themselves {
-            return Err(No::ByHand);
-        }
-        if self.sharing_needs_backups() {
-            return Err(No::Off);
+        match pc.saves {
+            SavesWith::Off => return Err(No::Off),
+            SavesWith::Ask => return Err(No::ByHand),
+            SavesWith::Themselves => {}
         }
         let before = self.db.news(pc.id).unwrap_or_default();
         let mut room = HEAR_MOST.saturating_sub(before.len());

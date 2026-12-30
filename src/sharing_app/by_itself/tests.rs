@@ -351,10 +351,9 @@ fn what_waits_isnt_got_once_it_is_switched_off() {
     let offs: [fn(&mut AppState, i64); 3] = [
         |st, pc| st.ask_before_taking(pc),
         |st, pc| st.share_saves(pc, SavesWith::Ask),
-        |st, _| st.config.save_backups.enabled = false,
+        |st, pc| st.share_saves(pc, SavesWith::Off),
     ];
     for off in offs {
-        t.lap.config.save_backups.enabled = true;
         t.lap.share_saves(from, SavesWith::Themselves);
         t.lap.take_from(from, true);
         // (They wait while a game runs.)
