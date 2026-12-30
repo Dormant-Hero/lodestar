@@ -180,6 +180,42 @@ fn what_was_set_aside_goes_to_the_game_that_is_here_by_then() {
     assert!(!merge(&mut db, &lists), "only once");
 }
 
+/// By hand there, in Lutris here: only the player knows whether that is the same. The favourite isn't out of view until
+/// then, but no game of this PC is hidden by it.
+#[test]
+fn a_game_that_may_be_the_same_has_the_favourite_too() {
+    for (installed, was_off) in [(true, false), (true, true), (false, false)] {
+        let (mut db, pcs) = library();
+        let games = [game(7, "Paper Maze")];
+        let lists: [(&PairedPc, &[Shown]); 1] = [(&pcs[0], &games)];
+        merge(&mut db, &lists);
+        let entry = entries(&db)[0].id;
+        db.set_favorite(entry, true).unwrap();
+        db.set_hidden(entry, true).unwrap();
+        if was_off {
+            merge(&mut db, &[]);
+        }
+        let id = here(&mut db, "Paper Maze", installed);
+        assert!(merge(&mut db, &lists));
+        let g = db.get(id).unwrap().unwrap();
+        assert!(entries(&db).is_empty() && g.favorite && !g.hidden);
+    }
+}
+
+/// Renamed here after the player said which one it is.
+#[test]
+fn a_new_name_doesnt_bring_the_entry_back() {
+    let (mut db, pcs) = library();
+    let id = here(&mut db, "Paper Maze Deluxe", true);
+    let games = [game(7, "Paper Maze")];
+    let it =
+        GameRef { source: "lutris".into(), source_id: "paper maze deluxe".into(), name: "Paper Maze Deluxe".into() };
+    db.pick_game(pcs[0].id, &it, Some((7, "Paper Maze"))).unwrap();
+    db.set_user_name(id, Some("My maze")).unwrap();
+    merge(&mut db, &[(&pcs[0], &games)]);
+    assert!(entries(&db).is_empty());
+}
+
 #[test]
 fn the_players_word_makes_it_a_game_of_its_own() {
     let (mut db, pcs) = library();

@@ -94,7 +94,8 @@ impl Db {
         for (n, (pc, games)) in pcs.iter().enumerate() {
             for g in games {
                 let (place, sid) = (&places[&(n, g.told.id)], entry((n, g.told.id)));
-                if !matches!(place, Place::Maybe(_)) {
+                // (One of several here: it waits until the player says which.)
+                if !matches!(place, Place::Maybe(ids) if ids.len() != 1) {
                     put_back(&tx, &sid)?;
                 }
                 if *place == Place::Own && seen.insert(sid.clone()) {
@@ -116,13 +117,18 @@ impl Db {
             }
         }
         // (Where the entries go that aren't of their own any more.)
-        let mut to: HashMap<String, GameId> = HashMap::new();
+        let (mut to, mut unsure): (HashMap<String, GameId>, HashSet<GameId>) = Default::default();
         for (of, place) in &places {
             let id = match place {
                 Place::Here(id) => Some(*id),
                 Place::As(other) => id_of(&tx, &entry(*other))?,
+                // (By its name it is that one. Not known for sure, it doesn't hide it.)
+                Place::Maybe(ids) if ids.len() == 1 => Some(ids[0]),
                 Place::Own | Place::Maybe(_) => None,
             };
+            if matches!(place, Place::Maybe(_)) {
+                unsure.extend(id);
+            }
             to.extend(id.map(|id| (entry(*of), id)));
         }
         let mut had_by: HashMap<GameId, Vec<&Offer>> = HashMap::new();
@@ -143,7 +149,9 @@ impl Db {
             };
             match into {
                 Some(id) => {
-                    stays_hidden(&tx, e.id, id)?;
+                    if !unsure.contains(&id) {
+                        stays_hidden(&tx, e.id, id)?;
+                    }
                     fold_entry(&tx, e.id, id)?;
                     handed_over = true;
                 }
@@ -257,10 +265,11 @@ fn id_of(conn: &Connection, source_id: &str) -> Result<Option<GameId>> {
 /// The games of the PC `pc`, and what is known of them.
 fn said_of<'a>(conn: &Connection, pc: i64, games: &[&'a Shown]) -> Result<Theirs<'a>> {
     let mut theirs = Theirs { games: games.to_vec(), ..Default::default() };
-    // (`GameRef::key`: a launcher may give a number out again, so the name has to be the same too.)
+    // (`GameRef::key`: a launcher may give a number out again, so the name has to be the same too, now or before the player
+    // gave it another.)
     let mut st = conn.prepare(
         "SELECT g.id, s.theirs, s.note FROM sharing_games s
-         JOIN games g ON g.source || '-' || g.source_id = s.game AND COALESCE(g.user_name, g.name) = s.name
+         JOIN games g ON g.source || '-' || g.source_id = s.game AND s.name IN (g.user_name, g.name)
          WHERE s.pc = ?1 AND g.source <> ?2",
     )?;
     let said = st.query_map(params![pc, Source::Paired.key()], |r| {
