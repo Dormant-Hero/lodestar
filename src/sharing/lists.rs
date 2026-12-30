@@ -23,7 +23,6 @@ fn file(data: &Path, pc: i64) -> PathBuf {
     folder(data).join(format!("{pc}.json"))
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the switch comes next"))]
 pub fn keep(data: &Path, pc: i64, key: &PublicKey, games: Vec<Shown>) -> io::Result<()> {
     write_atomic_private(&file(data, pc), &serde_json::to_vec(&Kept { key: key.text(), games })?)
 }
@@ -41,7 +40,6 @@ pub fn forget(data: &Path, pc: i64) {
 }
 
 /// Only those of the PCs `pcs` are still wanted.
-#[expect(dead_code, reason = "the switch comes next")]
 pub fn keep_only(data: &Path, pcs: &[i64]) {
     for f in std::fs::read_dir(folder(data)).into_iter().flatten().flatten() {
         let name = f.file_name().to_string_lossy().into_owned();

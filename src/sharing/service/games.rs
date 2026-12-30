@@ -108,7 +108,6 @@ impl Asker {
     }
 
     /// … unless they are the list `known` ([`List::tag`]).
-    #[cfg_attr(not(test), expect(dead_code, reason = "the library asks so, soon"))]
     pub fn installed_since(&self, known: Option<String>) -> Answered<List> {
         self.ask(|link| list(link, known))
     }

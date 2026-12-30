@@ -37,7 +37,6 @@ pub fn source_id(key: &PublicKey, id: GameId) -> String {
 impl Db {
     /// Sharing was switched on or off: off, the next [`Db::merge_paired`] takes all such entries out.
     /// (Whether it was the other way before.)
-    #[cfg_attr(not(test), expect(dead_code, reason = "the switch comes next"))]
     pub fn list_paired(&self, on: bool) -> Result<bool> {
         if self.kv_get(OFF).is_none() == on {
             return Ok(false);

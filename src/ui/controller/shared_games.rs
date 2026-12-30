@@ -9,6 +9,7 @@ use crate::sharing_app::games_page::{
     gives_note, help, names_line, needs_line, notes, programs_line, room_line, stays_lines, steam_note, unread_line,
     wants_folder,
 };
+use crate::sharing_app::in_library::{SHOWS, SHOWS_NOTE};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -27,6 +28,8 @@ pub enum GamesAct {
     Gives(i64, bool),
     /// … PC games too.
     GivesPc(i64, bool),
+    /// Its games are in this library, or not.
+    Shows(i64, bool),
     /// Say what would come of this game.
     Pick(i64, GameId),
     Copy,
@@ -68,6 +71,7 @@ impl ControllerUi {
             GamesAct::Look(pc) => st.look_at_games(pc),
             GamesAct::Gives(pc, on) => st.give_games_to(pc, on),
             GamesAct::GivesPc(pc, on) => st.give_pc_games_to(pc, on),
+            GamesAct::Shows(pc, on) => st.show_games_of(pc, on),
             GamesAct::StartsWith(pc, game, program) => st.copied_starts_with(pc, game, &program),
             GamesAct::AddMyself(pc, game) => st.copied_seen(pc, Some(game)),
             GamesAct::Proton(path) => st.copy_with_proton(path),
@@ -165,6 +169,9 @@ impl ControllerUi {
 pub(super) fn of_pc(st: &AppState, pc: &PairedPc, v: &mut Vec<Item>) {
     let games = format!("Games on {}", pc.name);
     v.push(Item::action(games, act(GamesAct::Page(pc.id))).with_help(COPY_NOTE));
+    let shows = act(GamesAct::Shows(pc.id, !pc.shows));
+    let note = format!("{}. {SHOWS_NOTE}", crate::saves::EXPERIMENTAL);
+    v.push(Item::value(SHOWS, settings::on(pc.shows), shows).with_help(note));
     let switch = act(GamesAct::Gives(pc.id, !pc.gives));
     v.push(Item::value(GIVES, settings::on(pc.gives), switch).with_help(gives_note(&pc.name)));
     if pc.gives {

@@ -398,7 +398,7 @@ pub(crate) fn pretend(st: &mut AppState, pc: i64) {
 }
 
 /// Something that takes a while, on a thread of its own; `wake` when it is done.
-fn aside<T: Send + 'static>(ctx: &egui::Context, f: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
+pub(super) fn aside<T: Send + 'static>(ctx: &egui::Context, f: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
     let (tx, rx) = bounded(1);
     let ctx = ctx.clone();
     std::thread::spawn(move || {
@@ -410,7 +410,7 @@ fn aside<T: Send + 'static>(ctx: &egui::Context, f: impl FnOnce() -> T + Send + 
 }
 
 /// What came on a channel, or None: not yet. (Outer None: the thread ended without a word.)
-fn came<T>(rx: &Receiver<T>) -> Option<Option<T>> {
+pub(super) fn came<T>(rx: &Receiver<T>) -> Option<Option<T>> {
     match rx.try_recv() {
         Ok(t) => Some(Some(t)),
         Err(TryRecvError::Empty) => None,

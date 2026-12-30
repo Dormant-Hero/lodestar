@@ -297,7 +297,6 @@ impl super::Db {
     }
 
     /// Whether the games of the PC `pc` are in this library.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the switch comes next"))]
     pub fn show_games_of(&self, pc: i64, on: bool) -> Result<()> {
         self.conn.execute("UPDATE sharing_pcs SET shows = ?2 WHERE id = ?1", params![pc, on])?;
         Ok(())

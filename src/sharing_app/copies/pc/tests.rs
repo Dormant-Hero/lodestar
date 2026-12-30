@@ -46,8 +46,9 @@ fn plan(t: &Two) -> &Result<Found, End> {
     &copies(t).look.as_ref().unwrap().plans[0].found
 }
 
+/// (Not the entry for the one the other PC has: that is there as well until the lists are looked at again.)
 fn here(t: &Two, name: &str) -> Option<Game> {
-    t.lap.library.games.iter().find(|g| g.name == name).cloned()
+    t.lap.library.games.iter().find(|g| g.source != Source::Paired && g.name == name).cloned()
 }
 
 fn start(t: &Two) -> &Start {
