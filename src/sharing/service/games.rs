@@ -17,8 +17,10 @@ use super::saves::{Answered, Answering, Asked, Asker, Installed, LIST, Not, PIEC
 use super::saves::{answer_of, refusal, send, some, whole};
 use crate::model::GameId;
 use crate::saves::received::No;
+use crate::saves_app::name_key;
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::atomic::Ordering;
 
@@ -65,10 +67,27 @@ fn fit_to_show(name: &str) -> String {
 
 fn to_show(mut s: Shown) -> Shown {
     s.told.name = fit_to_show(&s.told.name);
+    s.told.version = s.told.version.map(|v| fit_to_show(&v));
     if let Some(r) = &mut s.told.rom {
         r.console = fit_to_show(&r.console);
     }
     s
+}
+
+/// So many games of one name on one system are believed. (No library has more, and each is compared with all others.)
+const MOST_OF_ONE_NAME: usize = 100;
+
+fn not_too_many_alike(games: &mut Vec<Shown>) {
+    let mut of: HashMap<(String, Option<String>), usize> = HashMap::new();
+    let before = games.len();
+    games.retain(|g| {
+        let n = of.entry((name_key(&g.told.name), g.told.rom.as_ref().map(|r| r.console.clone()))).or_default();
+        *n += 1;
+        *n <= MOST_OF_ONE_NAME
+    });
+    if games.len() < before {
+        log::warn!("sharing: {} games with the name of many others are left out", before - games.len());
+    }
 }
 
 /// The games of the other PC that this one may copy.
@@ -98,7 +117,10 @@ fn list(link: &mut Link, known: Option<String>) -> Result<Result<List, Not>, wir
         },
     )?;
     let (tag, same, looking) = of.into_inner();
-    Ok(games.map(|games| List { games: (!same).then_some(games), tag, looking }))
+    Ok(games.map(|mut games| {
+        not_too_many_alike(&mut games);
+        List { games: (!same).then_some(games), tag, looking }
+    }))
 }
 
 impl Asker {

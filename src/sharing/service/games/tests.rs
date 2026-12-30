@@ -211,11 +211,23 @@ fn a_pc_that_may_not_have_games_gets_none() {
 fn what_a_pc_tells_of_is_fit_to_be_shown() {
     let mut s = shown(1);
     s.told.name = format!("Quest\n\u{202e}is here{}", "!".repeat(5000));
+    s.told.version = Some("version".repeat(5000));
     s.told.rom = Some(Rom { console: "x\0y".into(), crc: None, serial: None, region: None });
     let s = to_show(s);
     assert!(s.told.name.starts_with("Quest is here!!") && s.told.name.chars().count() == LONGEST, "{}", s.told.name);
+    assert_eq!(s.told.version.as_deref().map(str::len), Some(LONGEST));
     assert_eq!(s.told.rom.unwrap().console, "xy");
     assert_eq!(fit_to_show("\u{200b}\n"), "(no name)");
+}
+
+/// Each of them is compared with all others of its name, so a list can't be made of one name.
+#[test]
+fn no_list_is_full_of_one_name() {
+    let mut all: Vec<Shown> = (0..500).map(shown).collect();
+    all.iter_mut().skip(1).for_each(|s| s.told.name = "Same".into());
+    all[0].told.name = "Another".into();
+    not_too_many_alike(&mut all);
+    assert_eq!(all.len(), 1 + MOST_OF_ONE_NAME);
 }
 
 #[test]
