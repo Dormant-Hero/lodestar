@@ -726,7 +726,7 @@ impl DesktopUi {
                 fills.center
             }))
             .show(ui, |ui| {
-                self.filter_chips(ui);
+                self.filter_chips(ui, st);
                 if shown.view.is_empty() {
                     self.empty_view(ui, st);
                 } else if view_mode == DesktopView::Grid {
@@ -752,7 +752,7 @@ impl DesktopUi {
             .size_range(f.min..=width.stop.unwrap_or(f.max))
             .show_separator_line(false)
             .show(ui, |ui| {
-                self.filter_chips(ui);
+                self.filter_chips(ui, st);
                 if shown.view.is_empty() {
                     ui.add_space(16.0);
                     ui.vertical_centered(|ui| ui.label(egui::RichText::new("No games").color(pal.dim)));

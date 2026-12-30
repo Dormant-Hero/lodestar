@@ -4249,6 +4249,20 @@ fn another_pcs_games_are_hidden_where_they_are_listed() {
     assert!(ui.src_sel.is_empty(), "the library isn't left empty");
 }
 
+/// A game that can't be copied isn't in the library: from there it is one click to the page that says why.
+#[test]
+fn the_other_pcs_games_lead_to_those_that_are_missing() {
+    let (mut t, mut ui) = theirs_in_the_library();
+    let link = "Is one missing? See all games on Desktop";
+    let page = frame_with(&mut ui, &mut t.lap, vec![]);
+    assert!(drawn_at(&page, link).is_none(), "only where one looks at them");
+    ui.src_sel = vec![SrcKey::source(Source::Paired)];
+    frame_with(&mut ui, &mut t.lap, vec![]);
+    let page = frame_with(&mut ui, &mut t.lap, vec![]);
+    let page = click_at(&mut ui, &mut t.lap, drawn_at(&page, link).expect("the way there"));
+    assert!(drawn_at(&page, "Games on Desktop").is_some());
+}
+
 /// Settings → Share between PCs → Games on <PC>: pick, read what would come, and only then copy.
 #[test]
 fn a_game_is_copied_from_another_pc_with_a_few_clicks() {
