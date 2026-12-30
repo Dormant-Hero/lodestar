@@ -503,7 +503,17 @@ impl Db {
 
     /// Add a game by hand (Source::Manual). Returns its id.
     pub fn add_manual(&mut self, name: &str, launch: LaunchSpec, art: Art) -> Result<GameId> {
-        let sid = format!("manual-{}-{}", now_unix(), fnv1a(name.as_bytes()));
+        let first = format!("manual-{}-{}", now_unix(), fnv1a(name.as_bytes()));
+        let (mut sid, mut n) = (first.clone(), 1);
+        // (Two of one name in the same second.)
+        while self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM games WHERE source = 'manual' AND source_id = ?1)",
+            [&sid],
+            |r| r.get(0),
+        )? {
+            n += 1;
+            sid = format!("{first}-{n}");
+        }
         self.add_manual_as(&sid, name, launch, art)
     }
 
