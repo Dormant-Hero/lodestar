@@ -116,12 +116,16 @@ impl ScanContext {
 pub enum Part {
     /// Epic's own launcher, read by the Heroic scanner (`epic_launcher.rs`).
     EpicLauncher,
+    /// Battle.net's own list of its games, read by the Wine-prefix scanner: Battle.net may be
+    /// writing it (`wine_launchers/battlenet.rs`).
+    BattleNetList,
 }
 
 impl Part {
     pub fn name(self) -> &'static str {
         match self {
             Part::EpicLauncher => "Epic Games Launcher",
+            Part::BattleNetList => "Battle.net's list of games",
         }
     }
 
@@ -129,6 +133,7 @@ impl Part {
     pub fn source(self) -> Source {
         match self {
             Part::EpicLauncher => Source::Epic,
+            Part::BattleNetList => Source::BattleNet,
         }
     }
 
@@ -139,6 +144,8 @@ impl Part {
                 matches!(launch, Some(LaunchSpec::Url(u)) if epic_launcher::is_link(u))
                     || installs.iter().any(|i| i.via == epic_launcher::VIA)
             }
+            // Which of its folders a game not listed is from isn't told: all of them stay.
+            Part::BattleNetList => true,
         }
     }
 }

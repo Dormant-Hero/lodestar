@@ -290,7 +290,14 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
             .iter()
             .map(|p| {
                 sc.spawn(|| {
-                    let (mut found, errors) = scan_prefix(&p.path);
+                    let (mut found, mut errors) = scan_prefix(&p.path);
+                    // Battle.net may be writing its list right now.
+                    for _ in 0..2 {
+                        if !errors.is_empty() {
+                            std::thread::sleep(std::time::Duration::from_millis(300));
+                            (found, errors) = scan_prefix(&p.path);
+                        }
+                    }
                     settle(&p.path, &mut found, || ProcTable::real().list());
                     (found, errors)
                 })
@@ -304,6 +311,7 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
     for (p, (found, errors)) in prefixes.into_iter().zip(scanned) {
         for e in errors {
             log::warn!("wine launchers: {e}");
+            ctx.part_errors.push(super::Part::BattleNetList, e);
         }
         if !found.is_empty() {
             per_prefix.push((p, found));

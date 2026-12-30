@@ -520,3 +520,34 @@ fn ea_skips_steam_copies() {
     assert!(in_steam_library(Path::new("/home/u/.local/share/Steam/steamapps/common/Battlefield 2042")));
     assert!(!in_steam_library(Path::new("/home/u/Games/ea-app/drive_c/Program Files/EA Games/The Sims 4")));
 }
+
+/// Battle.net's list caught while it is written: its games stay as they are in the library, and the
+/// other stores' update.
+#[test]
+fn a_half_written_battle_net_list_takes_no_game_away() {
+    use crate::scan::{Part, ScanReport};
+    let (_t, home) = crate::scan::winprefix::tests::fixture_home();
+    let ctx = crate::scan::winprefix::tests::ctx(&home);
+    let mut db = crate::db::Db::open_memory().unwrap();
+    let mut merge = |ctx: &ScanContext| {
+        let report = ScanReport {
+            games: scan(ctx).unwrap(),
+            ok_sources: vec![Source::BattleNet, Source::Ubisoft],
+            part_errors: ctx.part_errors.take(),
+            ..Default::default()
+        };
+        db.merge_report(&report).unwrap();
+        let games = db.load_all().unwrap();
+        let there = |s: Source| games.iter().filter(|g| g.source == s && g.installed).count();
+        let failed: Vec<Part> = report.part_errors.iter().map(|e| e.part).collect();
+        (there(Source::BattleNet), there(Source::Ubisoft), failed)
+    };
+    let (bnet, ubisoft, failed) = merge(&ctx);
+    assert!(bnet > 0 && ubisoft > 0 && failed.is_empty());
+    let list = home.join("Faugus/battlenet/drive_c/ProgramData/Battle.net/Agent/product.db");
+    std::fs::remove_file(home.join("Games/ubisoft/system.reg")).unwrap();
+    for half in [&[][..], &[0xff, 0xff]] {
+        std::fs::write(&list, half).unwrap();
+        assert_eq!(merge(&ctx), (bnet, 0, vec![Part::BattleNetList]));
+    }
+}

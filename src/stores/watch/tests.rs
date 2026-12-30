@@ -106,7 +106,7 @@ fn battle_nets_own_list_counts_and_a_half_written_one_waits() {
     std::fs::write(&db, &whole).unwrap();
     w.quiet();
     assert_eq!(w.seen(), 0, "the same games as before");
-    std::fs::write(&db, []).unwrap();
+    std::fs::write(&db, [0x0a, 0x02, 0x0a, 0x09]).unwrap();
     w.until("its games are gone", || w.seen() == 1);
 }
 
