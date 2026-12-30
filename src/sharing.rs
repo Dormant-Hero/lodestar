@@ -1,6 +1,7 @@
 //! Sharing between the player's own PCs on their home network.
 //!
 //! * `copy`: copying a game from another PC.
+//! * `entries`: which games of the paired PCs are listed in this library.
 //! * `find`: finding the other PCs on the home network, and being found.
 //! * `firewall`: the command that lets the other PC in.
 //! * `games`: which game of the other PC is which game here.
@@ -16,6 +17,8 @@
 //! two together uses ring's HKDF and HMAC.
 
 pub mod copy;
+#[cfg_attr(not(test), expect(dead_code, reason = "the next commit lists them"))]
+pub mod entries;
 pub mod find;
 pub mod firewall;
 pub mod games;
