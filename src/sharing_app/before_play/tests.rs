@@ -3,6 +3,7 @@ use super::super::saves::Which;
 use super::super::saves::tests::{GAMES, Two, id, pc, read, save, went};
 use super::*;
 use crate::config::OneGameAtATime;
+use crate::db::sharing::SavesWith;
 
 /// Two PCs with the switch on, and games that end as soon as they start.
 fn two() -> Two {
@@ -201,10 +202,10 @@ fn a_pc_that_is_off_and_has_newer_saves_is_named() {
 #[test]
 fn a_pc_that_doesnt_share_by_itself_any_more_isnt_called_away() {
     type Off = fn(&mut AppState);
-    let by_hand: Off = |st| st.share_by_itself(pc(st).id, false);
+    let by_hand: Off = |st| st.share_saves(pc(st).id, SavesWith::Ask);
     let backups: Off = |st| st.config.save_backups.enabled = false;
-    let by_hand_said = "\"Share saves by itself\" is off on Desktop. You can still get them on the game's page.";
-    let backups_said = "Save backups are off on Desktop. Turn them on there to get them.";
+    let by_hand_said = "Saves don't go \"By themselves\" on Desktop. You can still get them on the game's page.";
+    let backups_said = "Desktop doesn't share saves now. Look there in Settings, Share between PCs.";
     for (off, said) in [(by_hand, by_hand_said), (backups, backups_said)] {
         let mut t = two();
         let quest = id(&t.lap, QUEST);

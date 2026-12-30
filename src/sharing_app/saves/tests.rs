@@ -70,6 +70,9 @@ impl Two {
         two.lap.config.sharing.name = "Laptop".into();
         two.lap.sharing_switched();
         two.connect();
+        for st in [&mut two.desk, &mut two.lap] {
+            st.share_saves(pc(st).id, SavesWith::Ask);
+        }
         two
     }
 
@@ -435,6 +438,30 @@ fn getting_all_on_both_at_once_brings_both_in_step() {
     }
 }
 
+/// A PC whose saves are switched off gets none and takes none, whoever asks.
+#[test]
+fn a_pc_with_saves_off_neither_gives_nor_takes() {
+    let mut t = Two::new(GAMES, GAMES);
+    save(&t.desk, "quest", "slot.sav", "desk");
+    save(&t.lap, "racer", "slot.sav", "lap");
+    let (to, from) = (pc(&t.desk).id, pc(&t.lap).id);
+    let said = |st: &AppState| line(st);
+    t.lap.share_saves(from, SavesWith::Off);
+    t.desk.get_saves(to, Which::All);
+    t.settle();
+    assert_eq!(read(&t.desk, "racer", "slot.sav"), None);
+    t.desk.send_saves(to, None);
+    t.settle();
+    assert!(said(&t.desk).starts_with("Laptop doesn't share saves now."), "{}", said(&t.desk));
+    assert!(t.lap.sharing.exchanges.offered.is_empty() && read(&t.lap, "quest", "slot.sav").is_none());
+    let quest = id(&t.lap, "Made-up Quest");
+    assert!(crate::ui::desktop::shared_saves::of_game(&t.lap, quest).is_empty(), "nothing of it is shown");
+    t.lap.share_saves(from, SavesWith::Ask);
+    t.desk.get_saves(to, Which::All);
+    t.settle();
+    assert_eq!(read(&t.desk, "racer", "slot.sav").as_deref(), Some("lap"));
+}
+
 #[test]
 fn what_keeps_saves_from_coming_is_said() {
     let mut t = Two::new(&GAMES[..2], &GAMES[1..]);
@@ -448,14 +475,14 @@ fn what_keeps_saves_from_coming_is_said() {
     let quest = id(&t.desk, "Made-up Quest");
     assert_eq!(get(&mut t, quest), "Made-up Quest: It isn't on Laptop.");
     t.lap.config.save_backups.enabled = false;
-    assert_eq!(get(&mut t, racer), "Racer: Save backups are off on Laptop. Turn them on there first.");
+    assert_eq!(get(&mut t, racer), "Racer: Laptop doesn't share saves now. Look there in Settings, Share between PCs.");
     t.lap.config.save_backups.enabled = true;
     // Hidden there: it isn't told of.
     let there = id(&t.lap, "Racer");
     t.lap.library.games.iter_mut().find(|g| g.id == there).unwrap().hidden = true;
     assert_eq!(get(&mut t, racer), "Racer: It isn't on Laptop.");
     t.desk.config.save_backups.enabled = false;
-    assert_eq!(get(&mut t, racer), "Save backups are off on this PC. Turn them on there first.");
+    assert_eq!(get(&mut t, racer), "Save backups are off on this PC. Turn them on first.");
     t.desk.config.save_backups.enabled = true;
     // Sharing off there.
     t.lap.config.sharing.enabled = false;

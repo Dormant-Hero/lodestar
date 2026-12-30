@@ -26,6 +26,11 @@
   - This has only been tried with made-up games so far, so it still needs testing.
 - Games from other stores and Java games can't be copied yet.
 
+### Saves between your PCs (experimental)
+- **You choose for each paired PC whether saves go between the two**: Off, When I ask, or By themselves. It is in Settings →
+  Share between PCs. With Off, nothing of it is shown and that PC gets no saves from here. PCs you paired before keep doing
+  what they did, and a newly paired one starts with Off.
+
 ### Save backups
 - **One "Saves" button on the game's page** has everything for its saves: back up now, restore the latest, all backups, and
   its save folders and choices. It shows only what makes sense for that game. A second button appears beside it only when

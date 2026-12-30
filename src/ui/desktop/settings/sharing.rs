@@ -3,10 +3,10 @@
 //! networks it shares on. The work and the words are in `sharing_app.rs`.
 
 use super::*;
-use crate::db::sharing::PairedPc;
+use crate::db::sharing::{PairedPc, SavesWith};
 use crate::sharing::pair::{Side, clean_name};
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
-use crate::sharing_app::by_itself::{BY_ITSELF, KEEP, asks_first, by_itself_note, takes_note};
+use crate::sharing_app::by_itself::{CHOICES, KEEP, asks_first, saves_note, takes_note};
 use crate::sharing_app::games_page::{FORGET, GIVES, GIVES_PC, GIVES_PC_NOTE, gives_note, unread_line};
 use crate::sharing_app::saves::{Answered, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
@@ -57,8 +57,8 @@ enum Do {
     AskFirst(i64),
     AlwaysGet(i64),
     StopGetting(i64),
-    /// Saves go to and from this PC without a click, or not.
-    ByItself(i64, bool),
+    /// Whether saves go to and from this PC.
+    Saves(i64, SavesWith),
     /// It may copy games from here, or not.
     Gives(i64, bool),
     /// … PC games too.
@@ -224,12 +224,26 @@ fn pc_row(ui: &mut Ui, p: &mut SharingPage, pc: &PairedPc, status: &Status, pal:
     act
 }
 
-/// Getting and sending saves: the buttons, how it goes, and what is asked.
+/// Whether saves go between the two; once they do, getting and sending them: the buttons, how it goes, and what is
+/// asked.
 fn saves_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, status: &Status, pal: &Pal) -> Option<Do> {
     let mut act = None;
+    row(ui, pal, "Saves", &[(saves_note(pc), pal.dim)], |ui| {
+        let shown = CHOICES.iter().find(|c| c.0 == pc.saves).map_or("", |c| c.1);
+        egui::ComboBox::from_id_salt(("ls_saves_with", pc.id)).width(150.0).selected_text(shown).show_ui(ui, |ui| {
+            for (how, name) in CHOICES {
+                if ui.selectable_label(how == pc.saves, name).clicked() && how != pc.saves {
+                    act = Some(Do::Saves(pc.id, how));
+                }
+            }
+        });
+    });
+    if pc.saves == SavesWith::Off {
+        return act;
+    }
     if st.sharing_needs_backups() {
         let says = "Sharing saves needs save backups: whatever is replaced is backed up first.";
-        row(ui, pal, "Saves", &[(says.to_string(), pal.dim)], |ui| {
+        row(ui, pal, "Save backups", &[(says.to_string(), pal.dim)], |ui| {
             if ui.button("Turn on save backups").clicked() {
                 act = Some(Do::TurnOnBackups);
             }
@@ -239,9 +253,9 @@ fn saves_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, status: &Status, pal: &
     let ex = &st.sharing.exchanges;
     let ready = status.pcs.get(&pc.key).is_some_and(|p| p.connected) && !ex.busy(pc.id);
     let line = exchange_line(st, pc);
-    let hint = format!("Continue where you left off on {}. Newer saves only.", pc.name);
+    let hint = "Newer saves only.".to_string();
     let says = if line.is_none() { vec![(hint, pal.dim)] } else { vec![] };
-    row(ui, pal, "Saves", &says, |ui| {
+    row(ui, pal, "Saves of all games", &says, |ui| {
         if ex.busy(pc.id) {
             if ui.button("Stop").clicked() {
                 act = Some(Do::StopGetting(pc.id));
@@ -301,10 +315,6 @@ fn saves_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, status: &Status, pal: &
             }
         });
     }
-    let mut on = pc.by_itself;
-    if switch_row(ui, BY_ITSELF, &by_itself_note(&pc.name), &mut on, pal) {
-        act = Some(Do::ByItself(pc.id, on));
-    }
     if let Some(why) = st.by_itself_trouble(pc) {
         rows::warning(ui, pal, &why);
     }
@@ -314,7 +324,7 @@ fn saves_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, status: &Status, pal: &
                 act = Some(Do::AskFirst(pc.id));
             }
         });
-    } else if pc.by_itself {
+    } else if pc.saves == SavesWith::Themselves {
         row(ui, pal, "Ask first", &[(asks_first(&pc.name), pal.dim)], |ui| {
             if ui.button("Always get them").clicked() {
                 act = Some(Do::AlwaysGet(pc.id));
@@ -558,7 +568,7 @@ fn do_it(st: &mut AppState, p: &mut SharingPage, act: Option<Do>) -> bool {
         Some(Do::AskFirst(pc)) => st.ask_before_taking(pc),
         Some(Do::AlwaysGet(pc)) => st.take_from(pc, true),
         Some(Do::StopGetting(pc)) => st.stop_getting_saves(pc),
-        Some(Do::ByItself(pc, on)) => st.share_by_itself(pc, on),
+        Some(Do::Saves(pc, how)) => st.share_saves(pc, how),
         Some(Do::NewSaves(pc, get, always)) => st.answer_new_saves(&pc, get, always),
         Some(Do::Gives(pc, on)) => st.give_games_to(pc, on),
         Some(Do::GivesPc(pc, on)) => st.give_pc_games_to(pc, on),

@@ -4,7 +4,7 @@
 use super::emulation_ui::{ChipTone, tone};
 use super::{Action, Pal};
 use crate::app::AppState;
-use crate::db::sharing::PairedPc;
+use crate::db::sharing::{PairedPc, SavesWith};
 use crate::model::GameId;
 use crate::sharing_app::saves::{Answered, CARDS, Shown, exchange_line};
 use egui::{RichText, Ui};
@@ -49,7 +49,7 @@ impl WithPc {
     }
 }
 
-/// Only while sharing runs: nothing for those who don't use it.
+/// Only while sharing runs, for the PCs whose saves go here: nothing for those who don't use it.
 pub(crate) fn of_game(st: &AppState, id: GameId) -> Vec<WithPc> {
     let Some(status) = st.sharing.status() else { return vec![] };
     let ex = &st.sharing.exchanges;
@@ -65,7 +65,7 @@ pub(crate) fn of_game(st: &AppState, id: GameId) -> Vec<WithPc> {
             question: ex.open.iter().find(|o| (o.pc(), o.game()) == (pc.id, id)).map(|o| st.open_shown(o)),
         }
     };
-    st.sharing.pcs.iter().map(with).collect()
+    st.sharing.pcs.iter().filter(|p| p.saves != SavesWith::Off).map(with).collect()
 }
 
 /// For a game whose saves are on a memory card: why there is nothing to click.

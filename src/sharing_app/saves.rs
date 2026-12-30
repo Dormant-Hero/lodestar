@@ -7,7 +7,7 @@
 //! tries again after ([`AppState::gives_way`]).
 
 use crate::app::AppState;
-use crate::db::sharing::PairedPc;
+use crate::db::sharing::{PairedPc, SavesWith};
 use crate::model::{GameId, format_last_played, now_unix};
 use crate::saves::archive::GameRef;
 use crate::saves::received::No;
@@ -483,7 +483,8 @@ pub const CARDS: &str = "Saves on memory cards can't be shared between your PCs 
 fn why_not(no: No, pc: Option<&str>) -> String {
     let on = pc.map_or("this PC".to_string(), str::to_string);
     match no {
-        No::Off => format!("Save backups are off on {on}. Turn them on there first."),
+        No::Off if pc.is_none() => "Save backups are off on this PC. Turn them on first.".into(),
+        No::Off => format!("{on} doesn't share saves now. Look there in Settings, Share between PCs."),
         No::NotThere => format!("It isn't on {on}."),
         No::Online => "It is an online game: its servers keep the progress.".into(),
         No::Cloud => "Its store's cloud keeps its saves already.".into(),
@@ -843,7 +844,7 @@ impl AppState {
     fn drop_what_isnt_wanted(&mut self) {
         let off = self.sharing_needs_backups();
         let pcs = &self.sharing.pcs;
-        let wanted = |pc: i64| !off && pcs.iter().any(|p| p.id == pc && p.by_itself && p.takes);
+        let wanted = |pc: i64| !off && pcs.iter().any(|p| p.id == pc && p.saves == SavesWith::Themselves && p.takes);
         let goes = |p: &Pair| p.by == By::News && !wanted(p.pc);
         self.sharing.exchanges.drop_todo(goes);
         self.sharing.exchanges.stop_now(goes);
@@ -890,7 +891,7 @@ impl AppState {
     /// What another PC wants of this one.
     fn answer_question(&mut self, q: Question) {
         let Some(pc) = self.sharing.pcs.iter().find(|p| p.key == q.from).cloned() else { return };
-        let off = self.sharing_needs_backups();
+        let off = self.sharing_needs_backups() || pc.saves == SavesWith::Off;
         // (Games of the library only: a memory card, an item of the save backups too, isn't one.)
         let there = |st: &AppState, id| st.library.get(id).is_some_and(|g| can_back_up(g) && !g.hidden);
         // (Whoever asked may be gone: then a reply goes nowhere.)
@@ -944,8 +945,8 @@ impl AppState {
             }
             Asked::Newer { game, known, reply } => {
                 let no = match () {
-                    _ if !pc.by_itself => No::ByHand,
                     _ if off => No::Off,
+                    _ if pc.saves != SavesWith::Themselves => No::ByHand,
                     _ if !there(self, game) => No::NotThere,
                     _ => return self.say_which(game, known, reply),
                 };

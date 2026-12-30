@@ -55,7 +55,7 @@ mod score;
 mod scroll;
 mod settings;
 mod shared_games;
-mod shared_saves;
+pub(crate) mod shared_saves;
 mod sources_ui;
 mod stats;
 mod statusbar;

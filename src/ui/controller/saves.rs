@@ -4,6 +4,7 @@
 //! category". Nothing shows while save backups are off, except the switch in Settings.
 
 use super::*;
+use crate::db::sharing::SavesWith;
 use crate::saves::rules::{Keep, When};
 use crate::saves::{RESTORE_NOTE, UNKNOWN_GAME, cloud_name, cloud_note, size_label, store};
 use crate::saves_app::cards::{self, Pick};
@@ -155,7 +156,7 @@ impl ControllerUi {
         restoring(st, id, &mut v);
         let view = st.saves.view.as_ref().filter(|(v, _)| *v == id).and_then(|(_, v)| v.as_ref());
         if on_card {
-            if st.sharing.status().is_some() && !st.sharing.pcs.is_empty() {
+            if st.sharing.status().is_some() && st.sharing.pcs.iter().any(|p| p.saves != SavesWith::Off) {
                 v.push(Item::info("Your other PCs", crate::sharing_app::saves::CARDS));
             }
         } else if let Some(view) = view {

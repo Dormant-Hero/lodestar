@@ -13,7 +13,7 @@ use super::saves::{By, Pair, Todo, Went, Which, some_names};
 use crate::app::AppState;
 use crate::autostart::{self, OpenIn};
 use crate::config::WhenClosing;
-use crate::db::sharing::{News, PairedPc, Tell};
+use crate::db::sharing::{News, PairedPc, SavesWith, Tell};
 use crate::model::{Game, GameId, now_unix};
 use crate::saves::archive::GameRef;
 use crate::saves::changes::Seen;
@@ -197,8 +197,8 @@ fn answer<A, T, E>(slot: &mut Option<(A, Receiver<Result<T, E>>)>, gone: E) -> O
 
 impl AppState {
     /// Whether saves go to and from the PC `pc` without a click: the player's switch.
-    pub(crate) fn share_by_itself(&mut self, pc: i64, on: bool) {
-        if let Err(e) = self.db.share_by_itself(pc, on) {
+    pub(crate) fn share_saves(&mut self, pc: i64, how: SavesWith) {
+        if let Err(e) = self.db.share_saves(pc, how) {
             log::warn!("sharing: {e:#}");
         }
         self.sharing.by_itself.with.remove(&pc);
@@ -210,7 +210,7 @@ impl AppState {
         if !self.config.sharing.enabled || self.sharing_needs_backups() {
             return vec![];
         }
-        self.sharing.pcs.iter().filter(|p| p.by_itself).cloned().collect()
+        self.sharing.pcs.iter().filter(|p| p.saves == SavesWith::Themselves).cloned().collect()
     }
 
     /// A game was played, or its saves came from the PC `from`: the others are told, once its files are settled.
@@ -559,7 +559,7 @@ impl AppState {
 
     /// The PC `pc` has other saves of `games` now.
     pub(super) fn heard_news(&mut self, pc: &PairedPc, games: Vec<(GameId, String)>) -> Result<(), No> {
-        if !pc.by_itself {
+        if pc.saves != SavesWith::Themselves {
             return Err(No::ByHand);
         }
         if self.sharing_needs_backups() {
@@ -758,7 +758,7 @@ impl AppState {
 
     /// How the saves of `game` stand with the PC `pc`, for the game's page; true: that PC has others.
     pub(crate) fn by_itself_line(&self, pc: &PairedPc, game: GameId) -> Option<(String, bool)> {
-        let w = self.sharing.by_itself.with.get(&pc.id).filter(|_| pc.by_itself)?;
+        let w = self.sharing.by_itself.with.get(&pc.id).filter(|_| pc.saves == SavesWith::Themselves)?;
         if w.news.iter().any(|a| a.here == game) {
             let new = format!("{} has new saves.", pc.name);
             let why = w.stuck.get(&game).map(|why| format!(" {why}"));
@@ -778,7 +778,7 @@ impl AppState {
 
     /// The new saves on the PC `pc` that wait for the player's word: the games' numbers there, and in words.
     pub(crate) fn new_saves_of(&self, pc: &PairedPc) -> Option<(Vec<GameId>, String)> {
-        let w = self.sharing.by_itself.with.get(&pc.id).filter(|_| pc.by_itself && !pc.takes)?;
+        let w = self.sharing.by_itself.with.get(&pc.id).filter(|_| pc.saves == SavesWith::Themselves && !pc.takes)?;
         let today = now_unix();
         let waits =
             |a: &&Arrived| !(0..LATER).contains(&(today - a.news.asked)) && !self.sharing.exchanges.has(pc.id, a.here);
@@ -834,28 +834,37 @@ impl AppState {
         let name = &pc.name;
         Some(match self.sharing.by_itself.with.get(&pc.id)?.refused? {
             Refused::Older => format!("Update Lodestar on {name}, then saves can go there by themselves."),
-            Refused::ByHand => format!("Turn on \"{BY_ITSELF}\" on {name} too."),
-            Refused::Off => format!("Save backups are off on {name}. Turn them on there."),
+            Refused::ByHand => format!("Choose \"{BY_ITSELF}\" for saves on {name} too."),
+            Refused::Off => format!("{name} doesn't share saves now. Look there in Settings, Share between PCs."),
         })
     }
 }
 
-/// The switch, the same in both modes.
-pub const BY_ITSELF: &str = "Share saves by itself";
+/// The choices for a PC's saves, the same in both modes.
+pub const BY_ITSELF: &str = "By themselves";
+pub const CHOICES: [(SavesWith, &str); 3] =
+    [(SavesWith::Off, "Off"), (SavesWith::Ask, "When I ask"), (SavesWith::Themselves, BY_ITSELF)];
 
 pub const KEEP: &str = "Keep Lodestar running";
 // (One line each: the page cuts what is longer.)
 const KEEP_NOTE: &str = "It starts in the tray when you log in, and closing its window keeps it there.";
 const NO_TRAY: &str = "There is no system tray now. Without one its window opens when you log in.";
 
-/// What it does.
-pub fn by_itself_note(pc: &str) -> String {
-    format!("After you play, {pc} hears of the new saves. Lodestar has to be open on both PCs.")
+/// What the one in use does.
+pub fn saves_note(pc: &PairedPc) -> String {
+    let name = &pc.name;
+    match pc.saves {
+        SavesWith::Off => format!("Go on in a game where you left off on {name}: its saves can go between the two."),
+        SavesWith::Ask => format!("Continue where you left off on {name}. Only when you ask for it."),
+        SavesWith::Themselves => {
+            format!("After you play, {name} hears of the new saves. Lodestar has to be open on both PCs.")
+        }
+    }
 }
 
 /// What "Always" means for `pc`.
 pub fn takes_note(pc: &PairedPc) -> String {
-    if pc.by_itself {
+    if pc.saves == SavesWith::Themselves {
         format!("Newer saves from {} are got without asking, once no game runs here.", pc.name)
     } else {
         format!("Saves that {} sends are got without asking.", pc.name)

@@ -179,6 +179,10 @@ impl AppState {
     }
 
     fn reload_sharing(&mut self) {
+        // (Of an update: with save backups off no saves went anywhere.)
+        if let Err(e) = self.db.settle_saves(self.config.save_backups.enabled) {
+            log::warn!("sharing: {e:#}");
+        }
         let pcs = self.db.paired_pcs();
         let known = pcs.is_ok();
         self.sharing.pcs = pcs.unwrap_or_default();

@@ -4,10 +4,10 @@
 
 use super::osk::{Osk, Purpose};
 use super::*;
-use crate::db::sharing::PairedPc;
+use crate::db::sharing::{PairedPc, SavesWith};
 use crate::sharing::pair::Side;
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
-use crate::sharing_app::by_itself::{BY_ITSELF, KEEP, asks_first, by_itself_note, takes_note};
+use crate::sharing_app::by_itself::{CHOICES, KEEP, asks_first, saves_note, takes_note};
 use crate::sharing_app::saves::{Answered, Open, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
     BLOCKED, COPY, EXPERIMENTAL_NOTE, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
@@ -42,8 +42,9 @@ pub enum SharingAct {
     AskFirst(i64),
     AlwaysGet(i64),
     StopGetting(i64),
-    /// Saves go to and from this PC without a click, or not.
-    ByItself(i64, bool),
+    /// Whether saves go to and from this PC: the choices, and one of them.
+    PickSaves(i64),
+    Saves(i64, SavesWith),
     /// To its new saves: get them, and always.
     NewSaves(i64, bool, bool),
     KeepRunning,
@@ -140,7 +141,22 @@ impl ControllerUi {
             SharingAct::AskFirst(pc) => st.ask_before_taking(pc),
             SharingAct::AlwaysGet(pc) => st.take_from(pc, true),
             SharingAct::StopGetting(pc) => st.stop_getting_saves(pc),
-            SharingAct::ByItself(pc, on) => st.share_by_itself(pc, on),
+            SharingAct::PickSaves(id) => {
+                let Some(pc) = st.sharing.pcs.iter().find(|p| p.id == id) else { return };
+                let row = |(how, name)| {
+                    let used = if how == pc.saves { "In use" } else { "" };
+                    let says = saves_note(&PairedPc { saves: how, ..pc.clone() });
+                    Item::value(name, used, act(SharingAct::Saves(id, how))).with_help(says)
+                };
+                let title = format!("Saves with {}", pc.name);
+                let mut m = Menu::new(MenuKind::Confirm, title, CHOICES.map(row).to_vec(), now).wide();
+                m.select_act(&act(SharingAct::Saves(id, pc.saves)));
+                self.menus.push(m);
+            }
+            SharingAct::Saves(pc, how) => {
+                self.menus.pop();
+                st.share_saves(pc, how);
+            }
             SharingAct::NewSaves(id, get, always) => {
                 if let Some(pc) = st.sharing.pcs.iter().find(|p| p.id == id).cloned() {
                     st.answer_new_saves(&pc, get, always);
@@ -244,6 +260,13 @@ fn sharing_items(st: &AppState, command: Option<String>) -> Vec<Item> {
 /// Getting and sending saves with `pc`, of `game` alone or of all.
 fn saves_items(st: &AppState, pc: &PairedPc, status: &Status, game: Option<GameId>, v: &mut Vec<Item>) {
     let name = &pc.name;
+    if game.is_none() {
+        let used = CHOICES.iter().find(|c| c.0 == pc.saves).map_or("", |c| c.1);
+        v.push(Item::value("Saves", used, act(SharingAct::PickSaves(pc.id))).with_help(saves_note(pc)));
+    }
+    if pc.saves == SavesWith::Off {
+        return;
+    }
     if st.sharing_needs_backups() {
         let help = "Sharing saves needs save backups: whatever is replaced is backed up first.";
         v.push(Item::action("Turn on save backups", act(SharingAct::TurnOnBackups)).with_help(help));
@@ -290,15 +313,13 @@ fn saves_items(st: &AppState, pc: &PairedPc, status: &Status, game: Option<GameI
     if game.is_some() {
         return;
     }
-    let switch = act(SharingAct::ByItself(pc.id, !pc.by_itself));
-    v.push(Item::value(BY_ITSELF, settings::on(pc.by_itself), switch).with_help(by_itself_note(name)));
     if let Some(why) = st.by_itself_trouble(pc) {
         v.push(Item::info("Not yet", why));
     }
     if pc.takes {
         let ask = Item::action(format!("Ask before getting {name}'s saves"), act(SharingAct::AskFirst(pc.id)));
         v.push(ask.with_help(takes_note(pc)));
-    } else if pc.by_itself {
+    } else if pc.saves == SavesWith::Themselves {
         let always = Item::action(format!("Always get saves from {name}"), act(SharingAct::AlwaysGet(pc.id)));
         v.push(always.with_help(asks_first(name)));
     }
@@ -307,7 +328,7 @@ fn saves_items(st: &AppState, pc: &PairedPc, status: &Status, game: Option<GameI
 /// The same in a game's Saves menu. Nothing for those who don't share.
 pub(super) fn game_items(st: &AppState, id: GameId, v: &mut Vec<Item>) {
     let Some(status) = st.sharing.status().filter(|_| !st.sharing_needs_backups()) else { return };
-    if !st.sharing.pcs.is_empty() {
+    if st.sharing.pcs.iter().any(|p| p.saves != SavesWith::Off) {
         v.push(Item::heading("Your other PCs"));
     }
     for pc in &st.sharing.pcs {
@@ -414,6 +435,28 @@ mod tests {
         let asked = sharing_items(&t.lap, None);
         assert!(asked.iter().any(|i| i.label == "Desktop wants to send its saves"));
         assert!(find(&asked, "Get them").is_some() && find(&asked, "Always from Desktop").is_some());
+    }
+
+    /// Off, when asked, by themselves: chosen from a list. While it is off nothing else is there of saves.
+    #[test]
+    fn whether_saves_go_to_a_pc_is_chosen_there() {
+        use crate::sharing_app::saves::tests::{GAMES, Two, id};
+        let mut t = Two::new(GAMES, GAMES);
+        let (pc, quest) = (t.desk.sharing.pcs[0].id, id(&t.desk, "Made-up Quest"));
+        let mut ui = ControllerUi::new();
+        for (how, name) in CHOICES.into_iter().rev() {
+            ui.menu_act(&mut t.desk, act(SharingAct::Page), 0.0);
+            ui.menu_act(&mut t.desk, act(SharingAct::PickSaves(pc)), 0.0);
+            assert_eq!(labels(&ui.menus.last().unwrap().items), CHOICES.map(|c| c.1));
+            ui.menu_act(&mut t.desk, act(SharingAct::Saves(pc, how)), 0.0);
+            let page = sharing_items(&t.desk, None);
+            let row = page.iter().find(|i| i.label == "Saves").unwrap();
+            assert_eq!((t.desk.sharing.pcs[0].saves, row.value.as_deref()), (how, Some(name)));
+            let mut its = vec![];
+            game_items(&t.desk, quest, &mut its);
+            let on = how != SavesWith::Off;
+            assert_eq!((labels(&page).contains(&"Get saves from Laptop"), its.is_empty()), (on, !on), "{name}");
+        }
     }
 
     #[test]
