@@ -153,6 +153,73 @@ fn a_windows_game_starts_with_a_proton_and_a_windows_folder_of_this_pc() {
     assert!(!copies(&t).done[0].saves);
 }
 
+/// The Windows folder of `launch`, as Proton makes it.
+fn makes(launch: &LaunchSpec) -> Result<(), String> {
+    let prefix = crate::model::ItchProton::of(launch).prefix.unwrap();
+    fs::create_dir_all(prefix.join("drive_c/windows")).unwrap();
+    ["system.reg", "user.reg"].iter().for_each(|f| fs::write(prefix.join(f), "").unwrap());
+    Ok(())
+}
+
+/// The saves of a Windows game go into its Windows folder, so that is made first: with the tick on, and never while a
+/// game runs. They are still wanted after a restart.
+#[test]
+fn a_windows_folder_is_made_for_the_saves() {
+    let (mut t, quest) = two("Games/Quest/quest.exe", b"MZ");
+    proton(&t.lap, "GE-Proton10-4", 1);
+    t.lap.sharing.copies.maker = Maker(makes);
+    // (Without backups of saves none are asked for yet.)
+    t.lap.config.save_backups.enabled = false;
+    // Its files got here, and the player starts another game.
+    put(&t.lap, "Games/Quest/quest.exe", b"MZ", 0o755);
+    let racer = t.lap.library.games.iter().find(|g| g.name == "Racer").unwrap().id;
+    t.lap.launcher.pretend_running(racer);
+    let (desk, into) = (pc(&t.lap).id, t.lap.paths.home.join("Games"));
+    let about = About {
+        pc: desk,
+        game: quest,
+        name: NAME.into(),
+        into,
+        main: "Quest/quest.exe".into(),
+        saves: true,
+        rom: false,
+        proton: None,
+        prefix: None,
+    };
+    t.lap.db.add_copy("c1", &about).unwrap();
+    t.lap.add_copied("c1".into(), about, true);
+    assert!(t.until(|t| copies(t).is_made_ready(desk, quest)));
+    let prefix = t.lap.paths.home.join(format!("Games/Lodestar/{NAME}"));
+    let since = std::time::Instant::now();
+    t.until(|_| since.elapsed().as_millis() > 300);
+    assert!(!prefix.exists() && here(&t, NAME).is_none(), "not while a game runs");
+    t.lap.launcher.pretend_ended(racer);
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    assert!(prefix.join("drive_c/windows").is_dir());
+    let g = here(&t, NAME).unwrap();
+    assert_eq!(crate::model::ItchProton::of(g.launch.as_ref().unwrap()).prefix, Some(prefix));
+    assert!(copies(&t).done[0].saves && t.lap.db.copies().unwrap().is_empty());
+    assert_eq!(copies(&t).saves_of, [(desk, quest)], "backups of saves are off");
+    t.restart();
+    assert!(t.until(|t| copies(t).saves_of == [(desk, quest)]));
+}
+
+/// No Windows folder could be made: the game is here all the same, and the one message says how to get its saves.
+#[test]
+fn without_a_windows_folder_the_player_is_told_to_start_it_first() {
+    let (mut t, quest) = two("Games/Quest/quest.exe", b"MZ");
+    proton(&t.lap, "GE-Proton10-4", 1);
+    t.pick(quest);
+    assert!(t.lap.copy_games_and(true));
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    let g = here(&t, NAME).unwrap();
+    assert_eq!(start(&t), &Start::Here(g.id));
+    assert!(!copies(&t).done[0].saves && copies(&t).saves_of.is_empty());
+    assert!(t.until(|t| !t.lap.toasts.is_empty()));
+    let said: Vec<_> = t.lap.toasts.iter().map(|m| m.text.clone()).collect();
+    assert!(said.len() == 1 && said[0].contains("start it once"), "{said:?}");
+}
+
 /// The files can come first and Proton later: also after a restart nothing of it is lost.
 #[test]
 fn a_windows_game_waits_for_a_proton() {
@@ -255,6 +322,7 @@ fn arrived(t: &Two, main: &str) -> About {
         rom: false,
         proton: None,
         saves: false,
+        prefix: None,
     };
     t.lap.db.add_copy("c1", &about).unwrap();
     about

@@ -8,7 +8,7 @@ use super::shared_games::files;
 use crate::app::AppState;
 use crate::model::GameId;
 use crate::sharing_app::games_page::programs_line;
-use crate::sharing_app::in_library::{ELSEWHERE, SAVES_TOO};
+use crate::sharing_app::in_library::{ELSEWHERE, MAKES_FOLDER, SAVES_TOO};
 use crate::ui::widgets::lazy_spinner;
 use egui::{RichText, Ui};
 
@@ -87,6 +87,13 @@ pub(super) fn question(ctx: &egui::Context, st: &mut AppState, pal: &Pal, fam: &
 
 /// Under the button of a game that is being copied: how far it is, and Cancel. What Cancel is for: this copy.
 pub(super) fn progress_line(ui: &mut Ui, st: &AppState, id: GameId, pal: &Pal) -> Option<String> {
+    if st.is_made_ready(id) {
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            lazy_spinner(ui, 14.0, pal.accent);
+            ui.add(egui::Label::new(RichText::new(MAKES_FOLDER).size(12.5).color(pal.text)).wrap());
+        });
+    }
     let copy = st.copy_of(id)?;
     let (line, trouble) = st.copy_line(copy);
     let mut drop = None;

@@ -18,6 +18,8 @@ pub struct Arrived {
     now: HashMap<GameId, GameId>,
     /// Names of games the player wasn't told of yet, and since when the first one is here.
     untold: Vec<String>,
+    /// Those of them that have to be started once before their saves can come, and the PC that has these.
+    start_first: Vec<(String, String)>,
     since: Option<Instant>,
 }
 
@@ -75,8 +77,10 @@ impl AppState {
         }
     }
 
-    pub(in crate::sharing_app) fn tell_it_is_here(&mut self, name: String) {
+    /// `start_first`: its saves of this PC can't come before its first start.
+    pub(in crate::sharing_app) fn tell_it_is_here(&mut self, name: String, start_first: Option<String>) {
         let a = &mut self.sharing.in_library.arrived;
+        a.start_first.extend(start_first.map(|pc| (name.clone(), pc)));
         a.untold.push(name);
         a.since.get_or_insert_with(Instant::now);
     }
@@ -96,10 +100,21 @@ impl AppState {
         let a = &mut self.sharing.in_library.arrived;
         a.since = None;
         let names = std::mem::take(&mut a.untold);
-        self.notify_long(match names.as_slice() {
+        let first = std::mem::take(&mut a.start_first);
+        let mut line = match names.as_slice() {
             [one] => format!("{one} is copied, and in your library."),
             all => format!("{} games are copied, and in your library: {}.", all.len(), some_names(all)),
-        });
+        };
+        if let Some((_, pc)) = first.first() {
+            let whose = if names.len() == 1 {
+                "its saves, start it once and close it".to_string()
+            } else {
+                let games: Vec<String> = first.iter().map(|f| f.0.clone()).collect();
+                format!("the saves of {}, start each once and close it", some_names(&games))
+            };
+            line += &format!(" To get {whose}, then go to the page Games on {pc}.");
+        }
+        self.notify_long(line);
     }
 }
 

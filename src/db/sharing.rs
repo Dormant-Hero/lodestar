@@ -583,6 +583,7 @@ pub(super) mod tests {
             rom,
             proton: None,
             saves: false,
+            prefix: None,
         };
         for (copy, pc, rom) in [("z", 1, true), ("a", 2, true), ("m", 1, false)] {
             db.add_copy(copy, &about(pc, rom)).unwrap();

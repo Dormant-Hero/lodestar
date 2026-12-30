@@ -84,12 +84,30 @@ fn the_message_waits_until_the_player_is_done() {
     let (mut t, _) = with_pc_games(&[]);
     let racer = t.lap.library.games.iter().find(|g| g.name == "Racer").unwrap().id;
     t.lap.launcher.pretend_running(racer);
-    t.lap.tell_it_is_here("Paper Maze".into());
+    t.lap.tell_it_is_here("Paper Maze".into(), None);
     t.lap.tell_what_is_here();
     assert!(told(&t).is_empty());
     t.lap.launcher.pretend_ended(racer);
     t.lap.tell_what_is_here();
     assert_eq!(told(&t).len(), 1);
+}
+
+/// Without their Windows folders the saves can't come yet: that is in the same message.
+#[test]
+fn the_message_says_which_games_have_to_be_started_first() {
+    let (mut t, _) = with_pc_games(&[]);
+    let desk = Some("Desktop".to_string());
+    t.lap.tell_it_is_here("Paper Maze".into(), desk.clone());
+    t.lap.tell_what_is_here();
+    t.lap.tell_it_is_here("Paper Maze".into(), None);
+    t.lap.tell_it_is_here("Long Road".into(), desk);
+    t.lap.tell_what_is_here();
+    let page = "then go to the page Games on Desktop.";
+    let one =
+        format!("Paper Maze is copied, and in your library. To get its saves, start it once and close it, {page}");
+    let all = "2 games are copied, and in your library: Paper Maze, Long Road.";
+    let two = format!("{all} To get the saves of Long Road, start each once and close it, {page}");
+    assert_eq!(told(&t), [one, two]);
 }
 
 /// The scan finds an emulated game, perhaps under another name: by its file it is known which one it is.

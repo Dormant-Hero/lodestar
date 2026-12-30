@@ -116,6 +116,7 @@ impl Two {
             rom: true,
             proton: None,
             saves: false,
+            prefix: None,
         };
         Copy::start(&self.data(), about, l.entries).unwrap()
     }

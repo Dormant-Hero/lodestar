@@ -68,6 +68,7 @@ impl Place {
             rom: self.rom,
             proton: None,
             saves: false,
+            prefix: None,
         }
     }
 

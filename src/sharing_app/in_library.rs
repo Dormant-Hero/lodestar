@@ -14,7 +14,7 @@ use crate::sharing::identity::PublicKey;
 use crate::sharing::lists;
 use crate::sharing::service::{List, Not};
 pub(crate) use ask::pretend;
-pub use ask::{ELSEWHERE, FromPc, Offers, Question, SAVES_TOO};
+pub use ask::{ELSEWHERE, FromPc, MAKES_FOLDER, Offers, Question, SAVES_TOO};
 use crossbeam_channel::Receiver;
 use std::collections::HashMap;
 use std::path::Path;

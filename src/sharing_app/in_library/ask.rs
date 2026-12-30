@@ -19,6 +19,10 @@ use std::path::PathBuf;
 pub const SAVES_TOO: &str = "Get its saves too";
 /// Where the player can say more than the question asks: the page "Games on <PC>".
 pub const ELSEWHERE: &str = "Another folder…";
+const GETS_READY: &str = "Getting ready";
+/// What that is, while it goes on.
+pub const MAKES_FOLDER: &str =
+    "Making its Windows folder, so that its saves have a place. The first time, Proton's runtime may be downloaded.";
 /// The player didn't want the saves the last time (kv).
 const NO_SAVES: &str = "sharing_copies_without_saves";
 
@@ -92,6 +96,7 @@ impl FromPc {
             FromPc::Paused(_) => "Goes on where it stopped".into(),
             FromPc::Stuck { .. } => "What is in the way is said below".into(),
             FromPc::Asks | FromPc::NoProton => "It is copied. Opens the page where you can finish it".into(),
+            FromPc::Busy(GETS_READY) => MAKES_FOLDER.into(),
             FromPc::Busy(_) => "One moment".into(),
         }
     }
@@ -194,6 +199,9 @@ impl AppState {
                 _ => FromPc::Coming(percent),
             });
         }
+        if c.is_made_ready(o.pc, o.theirs) {
+            return Some(FromPc::Busy(GETS_READY));
+        }
         if c.is_adding(o.pc, o.theirs) {
             return Some(FromPc::Busy("Being added"));
         }
@@ -214,6 +222,11 @@ impl AppState {
     /// The copy of `game` that is under way.
     pub(crate) fn copy_of(&self, game: GameId) -> Option<&Row> {
         self.sharing.in_library.offers.by_game.get(&game)?.iter().find_map(|o| self.coming(o))
+    }
+
+    /// `game` is here, and gets its Windows folder ([`MAKES_FOLDER`]).
+    pub(crate) fn is_made_ready(&self, game: GameId) -> bool {
+        self.pc_button(game) == Some(FromPc::Busy(GETS_READY))
     }
 
     /// How far a copy is, of 1.

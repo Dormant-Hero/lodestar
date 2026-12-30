@@ -48,7 +48,33 @@ pub(super) struct Adding {
     pub about: About,
     /// It was copied just now, and isn't one that was left open.
     new: bool,
-    found: Receiver<Starts>,
+    /// What starts it, and whether its saves have a place now. None: not begun yet.
+    found: Option<Receiver<(Starts, bool)>>,
+}
+
+/// Makes the Windows folder that this runs in.
+type Make = fn(&LaunchSpec) -> Result<(), String>;
+
+/// (Tests never start a Proton of this PC.)
+pub(super) struct Maker(pub(super) Make);
+
+impl Default for Maker {
+    fn default() -> Maker {
+        Maker(if cfg!(test) { |_| Err("not in tests".into()) } else { crate::launch::itch::make_prefix })
+    }
+}
+
+/// The Windows folder of a game that isn't started yet, so that its saves have somewhere to go.
+fn has_place_for_saves(found: &Starts, about: &About, home: &Path, make: Make) -> bool {
+    let (Starts::Proton(info, proton, umu), Some(prefix)) = (found, &about.prefix) else { return true };
+    if crate::launch::itch::complete(prefix) {
+        return true;
+    }
+    let made = make(&windows_launch_with(&info.exe, proton, prefix, umu.clone(), home));
+    if let Err(e) = &made {
+        log::warn!("sharing: no Windows folder for a copied game: {e}");
+    }
+    made.is_ok()
 }
 
 /// The folder of the game itself, of the one it was copied into.
@@ -197,12 +223,39 @@ impl AppState {
 
     /// A PC game is in its place: into the library with it. (Its program is looked at on the side.)
     pub(super) fn add_copied(&mut self, copy: String, about: About, new: bool) {
-        let (ctx, about_it) = (self.scan_ctx_here(), about.clone());
-        let found = aside(self.ctx(), move || {
-            let About { into, main, proton, .. } = &about_it;
-            starts(&ctx, &own_folder(into, main), &into.join(main), proton.as_deref())
-        });
-        self.sharing.copies.adding.push(Adding { copy, about, new, found });
+        self.sharing.copies.adding.push(Adding { copy, about, new, found: None });
+        self.begin_adding();
+    }
+
+    /// (Making a Windows folder may take a while, and umu may have to get its runtime first: not while a game runs.)
+    fn begin_adding(&mut self) {
+        // (One Windows folder at a time.)
+        let made = |a: &Adding| a.about.prefix.is_some() && a.found.is_some();
+        let mut waits =
+            self.no_launch || !self.launcher.active_games().is_empty() || self.sharing.copies.adding.iter().any(made);
+        let mut now = vec![];
+        for (n, a) in self.sharing.copies.adding.iter().enumerate().filter(|(_, a)| a.found.is_none()) {
+            let makes = a.about.prefix.is_some();
+            if !(makes && waits) {
+                now.push(n);
+            }
+            waits |= makes;
+        }
+        if now.is_empty() {
+            return;
+        }
+        let (ctx, make) = (self.scan_ctx_here(), self.sharing.copies.maker.0);
+        let wake = self.ctx().clone();
+        for n in now {
+            let a = &mut self.sharing.copies.adding[n];
+            let (ctx, about) = (ctx.clone(), a.about.clone());
+            a.found = Some(aside(&wake, move || {
+                let About { into, main, proton, .. } = &about;
+                let found = starts(&ctx, &own_folder(into, main), &into.join(main), proton.as_deref());
+                let place = has_place_for_saves(&found, &about, &ctx.home, make);
+                (found, place)
+            }));
+        }
     }
 
     /// The player says which program starts the game that was copied. (The same one again: there may be a Proton now.)
@@ -213,30 +266,57 @@ impl AppState {
         let Ok(main) = program.strip_prefix(&c.done[at].into) else { return };
         let Some(main) = main.to_str().map(str::to_string) else { return };
         let d = c.done.remove(at);
-        let about = About { pc, game, name: d.name, into: d.into, main, rom: false, proton: d.proton, saves: d.saves };
+        let about = About {
+            pc,
+            game,
+            name: d.name,
+            into: d.into,
+            main,
+            rom: false,
+            proton: d.proton,
+            saves: d.saves,
+            prefix: None,
+        };
         self.add_copied(d.copy, about, false);
     }
 
     pub(super) fn poll_added(&mut self) {
         let c = &mut self.sharing.copies;
         let mut came_in = vec![];
-        c.adding.retain(|a| match came(&a.found) {
+        c.adding.retain(|a| match a.found.as_ref().and_then(came) {
             None => true,
             Some(found) => {
-                came_in.push((a.copy.clone(), a.about.clone(), a.new, found.unwrap_or(Starts::Which(vec![]))));
+                let found = found.unwrap_or((Starts::Which(vec![]), false));
+                came_in.push((a.copy.clone(), a.about.clone(), a.new, found));
                 false
             }
         });
         for (copy, about, new, found) in came_in {
             self.copied_was_added(copy, about, new, found);
         }
+        self.begin_adding();
     }
 
-    fn copied_was_added(&mut self, copy: String, about: About, new: bool, found: Starts) {
-        let About { pc, game, name, into, main, proton, saves, .. } = about;
+    fn copied_was_added(&mut self, copy: String, mut about: About, new: bool, (found, place): (Starts, bool)) {
+        let entry = self.entry_of(about.pc, about.game);
+        if matches!(found, Starts::Proton(..)) && about.prefix.is_none() {
+            let had = entry.and_then(|e| self.prefix_of_entry(e));
+            let its = had.unwrap_or_else(|| new_prefix(&self.paths.home, &about.name, &self.library.games));
+            about.prefix = Some(its);
+            if about.saves {
+                // (Noted, so that it is the same one after a restart.)
+                if let Err(e) = self.db.add_copy(&copy, &about) {
+                    log::warn!("sharing: {e:#}");
+                }
+                return self.add_copied(copy, about, new);
+            }
+        }
+        let About { pc, game, name, into, main, proton, saves, prefix, .. } = about;
+        // (Without a Windows folder there is nowhere to put them yet.)
+        let start_first = saves && !place;
+        let saves = saves && place;
         let its_pc = self.sharing.pcs.iter().find(|p| p.id == pc).map(|p| p.name.clone());
         let paired = its_pc.is_some();
-        let entry = self.entry_of(pc, game);
         let start = match found {
             Starts::Which(programs) => Start::Which(programs),
             Starts::NoProton => Start::NoProton,
@@ -244,8 +324,7 @@ impl AppState {
                 let (info, launch, platform) = match found {
                     Starts::Proton(info, proton, umu) => {
                         let home = &self.paths.home;
-                        let had = entry.and_then(|e| self.prefix_of_entry(e));
-                        let prefix = had.unwrap_or_else(|| new_prefix(home, &name, &self.library.games));
+                        let prefix = prefix.unwrap_or_default();
                         let launch = windows_launch_with(&info.exe, &proton, &prefix, umu, home);
                         (info, Some(launch), "windows")
                     }
@@ -278,7 +357,7 @@ impl AppState {
                     self.pick_game(pc, id, Some((game, &name)));
                 }
                 self.copied_is_noted(&copy);
-                self.tell_it_is_here(name.clone());
+                self.tell_it_is_here(name.clone(), its_pc.clone().filter(|_| start_first));
                 Start::Here(id)
             }
         };
@@ -292,7 +371,7 @@ impl AppState {
             (Some(pc), Start::NoProton) => format!("{} is copied, but needs Proton: page Games on {pc}.", d.name),
             _ => String::new(),
         };
-        let its_saves = saves && !d.start.is_open();
+        let its_saves = saves && paired && !d.start.is_open();
         c.done.push(d);
         if its_saves {
             self.saves_of_copied(pc, game);
