@@ -390,7 +390,7 @@ fn entries(dir: &Path, out: &mut Found) -> Vec<(std::ffi::OsString, PathBuf)> {
             continue;
         };
         let path = e.path();
-        if out.skips(&path) {
+        if out.skips(&path) || super::restore::is_stage(&e.file_name()) {
             continue;
         }
         match kind_of(&path) {
@@ -528,6 +528,19 @@ mod tests {
 
     fn rels(f: &Found, root: &Path) -> Vec<String> {
         f.roots.get(root).map(|s| s.iter().map(|p| p.to_string_lossy().into_owned()).collect()).unwrap_or_default()
+    }
+
+    /// What an interrupted restore left in a save folder isn't one of the saves.
+    #[test]
+    fn a_restores_own_folder_is_no_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("saves");
+        for f in ["a.sav", "sub/b.sav", ".lodestar-restore-1-2/0.old", "sub/.lodestar-restore-1-2/1"] {
+            touch(&root.join(f));
+        }
+        let mut f = Found::default();
+        walk(&Pattern::new(dir.path(), "saves", false), &[], &mut f);
+        assert_eq!(rels(&f, &root), ["a.sav", "sub/b.sav"]);
     }
 
     #[test]

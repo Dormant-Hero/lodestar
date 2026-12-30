@@ -50,6 +50,12 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 const STAGE_PREFIX: &str = ".lodestar-restore-";
+
+/// A folder of a restore's own in a save folder, by its name. What is in it is no save.
+pub fn is_stage(name: &std::ffi::OsStr) -> bool {
+    name.to_string_lossy().starts_with(STAGE_PREFIX)
+}
+
 /// Room kept free on a drive beyond what a restore writes there (as a backup keeps).
 const STAGE_MARGIN: u64 = 1024 * 1024 * 1024;
 
@@ -1066,7 +1072,7 @@ fn tidy_after(j: &Journal) -> (bool, Vec<PathBuf>) {
         }
     }
     for s in &j.stages {
-        let ours = s.file_name().is_some_and(|n| n.to_string_lossy().starts_with(STAGE_PREFIX));
+        let ours = s.file_name().is_some_and(is_stage);
         if !ours || walk::kind_of(s) != FsKind::Dir {
             continue;
         }

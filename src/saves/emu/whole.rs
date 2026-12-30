@@ -93,7 +93,7 @@ fn list_in(dir: &Path, rel: &Path, skip: &[PathBuf], depth: usize, out: &mut Lis
         let e = e.map_err(|_| NotWhole::Unread)?;
         let (path, at) = (e.path(), rel.join(e.file_name()));
         any = true;
-        if skip.iter().any(|s| path.starts_with(s)) {
+        if skip.iter().any(|s| path.starts_with(s)) || crate::saves::restore::is_stage(&e.file_name()) {
             continue;
         }
         if !e.file_name().to_str().is_some_and(|n| archive::plain_rel(n).is_some()) {
