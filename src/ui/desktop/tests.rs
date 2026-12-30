@@ -4209,6 +4209,46 @@ fn saves_are_got_from_another_pc_with_a_few_clicks() {
     assert!(drawn_at(&shown(&mut other, &mut t.lap), "Desktop wants to send its saves").is_none());
 }
 
+/// A PC's games are in the library of the other one, and the desktop view shows them.
+fn theirs_in_the_library() -> (crate::sharing_app::saves::tests::Two, DesktopUi) {
+    use crate::sharing_app::games::tests::{QUEST, rom_here};
+    use crate::sharing_app::saves::tests::{GAMES, Two, pc};
+    let mut t = Two::new(GAMES, GAMES);
+    rom_here(&mut t.desk, QUEST, "sony_playstation", &["ps1/q.chd"]);
+    let lap = pc(&t.desk).id;
+    t.desk.give_games_to(lap, true);
+    assert!(t.until(|t| t.lap.library.games.iter().any(|g| g.source == Source::Paired)));
+    let mut ui = DesktopUi::new();
+    frame_with(&mut ui, &mut t.lap, vec![]);
+    (t, ui)
+}
+
+/// "Your other PCs" in the sidebar, right-click: its games can be hidden from there, and there are no saves to back up.
+#[test]
+fn another_pcs_games_are_hidden_where_they_are_listed() {
+    let (mut t, mut ui) = theirs_in_the_library();
+    t.lap.config.save_backups.enabled = true;
+    let page = frame_with(&mut ui, &mut t.lap, vec![]);
+    let row = drawn_at(&page, "Your other PCs").expect("the row").center();
+    let press = |pressed| egui::Event::PointerButton {
+        pos: row,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame_with(&mut ui, &mut t.lap, vec![egui::Event::PointerMoved(row)]);
+    frame_with(&mut ui, &mut t.lap, vec![press(true)]);
+    frame_with(&mut ui, &mut t.lap, vec![press(false)]);
+    let menu = frame_with(&mut ui, &mut t.lap, vec![]);
+    assert!(drawn_at(&menu, "Back up saves of these games").is_none());
+    let hide = drawn_at(&menu, "Hide these games").expect("the entry");
+    ui.src_sel = vec![SrcKey::source(Source::Paired)];
+    click_at(&mut ui, &mut t.lap, hide);
+    assert!(t.lap.sharing.pcs.iter().all(|p| !p.shows));
+    assert!(t.lap.library.games.iter().all(|g| g.source != Source::Paired));
+    assert!(ui.src_sel.is_empty(), "the library isn't left empty");
+}
+
 /// Settings → Share between PCs → Games on <PC>: pick, read what would come, and only then copy.
 #[test]
 fn a_game_is_copied_from_another_pc_with_a_few_clicks() {

@@ -13,7 +13,6 @@ impl SrcKey {
         SrcKey(g.source_group_key())
     }
 
-    #[cfg(test)]
     pub fn source(s: Source) -> SrcKey {
         SrcKey(s.key())
     }

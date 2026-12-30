@@ -168,7 +168,7 @@ impl DesktopUi {
         let pal = self.pal;
         let mut clicked: Option<(SrcKey, bool)> = None;
         let saves = st.config.save_backups.enabled;
-        let mut asked = None;
+        let (mut asked, mut hide) = (None, false);
         for &(s, n) in &self.counts.sources {
             let selected = self.src_sel.contains(&s);
             let foc = self.side_nav.is(|e| *e == Entry::Source(s));
@@ -180,13 +180,24 @@ impl DesktopUi {
             if r.clicked() {
                 clicked = Some((s, multi_key(ui)));
             }
-            if let Some(k) = games_menu(&r, n, saves) {
+            // (Another PC's games have no saves here to back up.)
+            let theirs = s == SrcKey::source(crate::model::Source::Paired);
+            let picked = games_menu_with(&r, n, saves && !theirs, |ui| {
+                if theirs && ui.button("Hide these games").on_hover_text(crate::sharing_app::in_library::BACK).clicked()
+                {
+                    hide = true;
+                }
+            });
+            if let Some(k) = picked {
                 asked = Some((k, s));
             }
         }
         if let Some((k, s)) = asked {
             let ids = section_games(st, |g| !g.hidden && s.matches(g));
             self.for_section(k, s.label(), ids);
+        }
+        if hide {
+            self.push(Action::HideTheirGames);
         }
         if let Some((s, multi)) = clicked {
             self.pick_value(FilterValue::Source(s), multi);
