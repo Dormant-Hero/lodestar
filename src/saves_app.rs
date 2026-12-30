@@ -363,7 +363,7 @@ pub enum SaveStatus {
 }
 
 /// Settings, while save backups are off and there are some.
-pub const KEPT: &str = "The backups you have stay here, and so do the copies a sync keeps of what it replaces.";
+pub const KEPT: &str = "The backups you have stay here. A sync still keeps a copy of what it replaces.";
 
 /// What keeps the saves safe while only the sync between PCs is on.
 pub const SYNC_KEEPS: &str = "A sync keeps a copy of what it replaces.";

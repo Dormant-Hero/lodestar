@@ -480,3 +480,32 @@ fn a_look_counts_for_more_than_what_a_pc_told() {
     t.desk.close_card(to, quest);
     assert_eq!(t.desk.newer_lines(quest), ["Played on both PCs"]);
 }
+
+/// With save backups off, the backups the player has stay, whatever the rule for old ones says: a sync only makes its
+/// own copy.
+#[test]
+fn a_sync_leaves_old_backups_while_backups_are_off() {
+    use crate::saves::archive::{self, Kind, Plan, RootIn};
+    let mut t = all_the_same();
+    let quest = id(&t.desk, QUEST);
+    t.desk.config.save_backups.set_keep_rule(crate::saves::rules::Keep::Days(7));
+    t.desk.config.save_backups.enabled = false;
+    t.desk.saves_switched();
+    t.settle();
+    let game = t.desk.save_ref(quest).unwrap();
+    let dir = crate::saves::store::game_dir(&t.desk.saves_ctx().folder, &game);
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = [20, 21, 22].map(|days| {
+        let created = now_unix() - days * 86400;
+        let path = t.desk.paths.home.join(".local/share/quest");
+        let roots = vec![RootIn { path, portable: "<home>/.local/share/quest".into(), files: vec!["slot.sav".into()] }];
+        let at = crate::saves::store::new_path(&dir, created);
+        archive::write(&at, &Plan { game: game.clone(), kind: Kind::Manual, created, roots, skipped: vec![] }).unwrap();
+        at
+    });
+    save(&t.lap, "quest", "slot.sav", "two");
+    look(&mut t);
+    choose(&mut t, Choice::Get);
+    assert_eq!(both(&t)[0].as_deref(), Some("two"));
+    assert!(old.iter().all(|p| p.exists()));
+}

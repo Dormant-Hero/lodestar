@@ -750,6 +750,8 @@ pub struct Limits {
     /// Games (by key) whose saves are being restored, or are coming from another PC: none of those copies goes for
     /// its size meanwhile.
     pub busy: std::collections::HashSet<String>,
+    /// Save backups are off: only those copies go, and every other backup stays as it is.
+    pub only_copies: bool,
 }
 
 impl Limits {
@@ -763,6 +765,7 @@ impl Limits {
             total: mb(c.total_limit_mb),
             own: c.own.values().flatten().cloned().collect(),
             from_pcs: Some(FROM_PCS_MOST),
+            only_copies: !c.enabled,
             ..Default::default()
         }
     }
@@ -953,6 +956,9 @@ pub fn enforce(folder: &Path, m: Option<&Manifest>, limits: &Limits, just_made: 
             tidy.thinned.extend(tidy.removed.pop());
             list.retain(|x| x.path != b.path);
         }
+        if limits.only_copies {
+            continue;
+        }
         // How long they are kept (regular ones; "before a restore" ones always stay).
         let regular: Vec<&Backup> = list.iter().filter(|b| b.kind != Kind::BeforeRestore).collect();
         let mut stays = vec![false; regular.len()];
@@ -997,7 +1003,7 @@ pub fn enforce(folder: &Path, m: Option<&Manifest>, limits: &Limits, just_made: 
         }
     }
     // The total: the oldest of all games first.
-    if let Some(max) = limits.total {
+    if let Some(max) = limits.total.filter(|_| !limits.only_copies) {
         loop {
             let total: u64 = games.iter().map(|l| counted(l)).sum();
             if total <= max {
@@ -1714,6 +1720,22 @@ mod tests {
         assert_eq!((t.thinned.len(), old.exists()), (1, false));
         assert!([asked, by_hand, own].iter().chain(&last).all(|p| p.exists()));
         assert_eq!(list_all(&f.folder, &Split::default())[0].len(), 13);
+    }
+
+    /// Save backups are off: the player's own backups stay whatever the limits say, and the copies still go.
+    #[test]
+    fn with_backups_off_only_copies_from_other_pcs_go() {
+        let f = folder();
+        let own: Vec<PathBuf> = (0..4).map(|n| make(&f, "a", 600 * DAY + n, Kind::Manual, 900)).collect();
+        let copies: Vec<PathBuf> = (0..8).map(|n| copy(&f, 700 * DAY + n, Some(false))).collect();
+        let mut limits =
+            Limits { keep: Keep::Last(1), per_game: Some(1), total: Some(1), only_copies: true, ..at_most(1) };
+        enforce(&f.folder, None, &limits, &[], 701 * DAY);
+        assert!(own.iter().all(|p| p.exists()));
+        assert_eq!(there(&copies)[..4], [false, false, false, true]);
+        limits.only_copies = false;
+        enforce(&f.folder, None, &limits, &[], 701 * DAY);
+        assert!(!own[0].exists());
     }
 
     /// The clock was set back: which are the last ones goes by their own times, and what was just made stays.
