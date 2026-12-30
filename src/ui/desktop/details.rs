@@ -1154,6 +1154,16 @@ fn saves_chip(st: &AppState, id: crate::model::GameId) -> Option<SavesChip> {
     if !st.marks_page() {
         return None;
     }
+    // (Newer saves on another PC come before what the backups say.)
+    if let Some(m) = st.newer_mark(id) {
+        return Some(SavesChip {
+            label: m.label,
+            says: m.says,
+            ok: false,
+            plain: false,
+            menu: (id, st.saves_menu(id)),
+        });
+    }
     let newest = |when: i64| format!("Newest backup: {}.", crate::saves::store::when_in_text(when));
     let (label, says, ok) = match st.save_status(id)? {
         SaveStatus::Last { when, .. } => ("Has backups".into(), newest(when), true),

@@ -75,7 +75,7 @@ fn after_a_play_the_other_pc_hears_of_the_saves_and_gets_them_with_a_click() {
     t.for_a_while(Duration::from_millis(500));
     assert_eq!(read(&t.lap, "quest", "slot.sav"), None);
     assert_eq!(notices(&t.lap), ["Desktop has new saves of Made-up Quest. Get them on its page."]);
-    assert_eq!(line(&t.lap, QUEST).as_deref(), Some("Desktop has new saves."));
+    assert_eq!(line(&t.lap, QUEST).as_deref(), Some("Newer saves on Desktop"));
     assert_eq!(line(&t.desk, QUEST).as_deref(), Some("Laptop doesn't have this PC's newest saves yet."));
     assert_eq!((line(&t.lap, "Racer"), line(&t.desk, "Racer")), (None, None));
     let from = pc(&t.lap).id;

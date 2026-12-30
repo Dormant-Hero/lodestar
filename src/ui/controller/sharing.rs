@@ -8,7 +8,7 @@ use crate::db::sharing::{PairedPc, SavesWith};
 use crate::sharing::pair::Side;
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
 use crate::sharing_app::by_itself::{BACKUPS_TOO, CHOICES, EITHER_WAY, KEEP, asks_first, saves_note, takes_note};
-use crate::sharing_app::saves::card::{Choice, asks_there};
+use crate::sharing_app::saves::card::{BACKED_UP_FIRST, Choice};
 use crate::sharing_app::saves::{Answered, Open, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
     BLOCKED, COPY, EXPERIMENTAL_NOTE, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
@@ -38,6 +38,8 @@ pub enum SharingAct {
     LookAtSaves(i64),
     SyncClear(i64),
     LeaveClear(i64),
+    /// Leave a game out of that, or don't: whether it is picked then.
+    PickClear(i64, GameId, bool),
     /// The question about a game's saves with this PC, and an answer to it.
     AskSaves(i64, GameId),
     Answer(i64, GameId, Answered),
@@ -134,6 +136,7 @@ impl ControllerUi {
             SharingAct::LookAtSaves(pc) => st.get_saves(pc, Which::LookAll),
             SharingAct::SyncClear(pc) => st.sync_the_clear(pc),
             SharingAct::LeaveClear(pc) => st.leave_the_clear(pc),
+            SharingAct::PickClear(pc, game, picked) => st.pick_clear(pc, game, picked),
             SharingAct::AskSaves(pc, game) => {
                 let open = st.sharing.exchanges.open.iter().find(|o| (o.pc(), o.game()) == (pc, game));
                 let Some(open) = open else { return };
@@ -326,7 +329,9 @@ fn saves_items(st: &AppState, pc: &PairedPc, status: &Status, game: Option<GameI
         let label = st.library.get(o.game()).map_or_else(String::new, |g| g.display_name().to_string());
         v.push(Item::value(label, what, act(SharingAct::AskSaves(o.pc(), o.game()))).with_help(st.open_shown(o).title));
     }
-    if let Some((line, _)) = game.and_then(|g| st.by_itself_line(pc, g)) {
+    // (Newer ones there are said at the top of the game's menu.)
+    let said = game.is_some_and(|g| !st.newer_lines(g).is_empty());
+    if let Some((line, _)) = game.and_then(|g| st.by_itself_line(pc, g)).filter(|l| !(l.1 && said)) {
         v.push(Item::info(name, line));
     }
     let its = game.is_none() || ex.reports.get(&pc.id).is_some_and(|r| r.of == game);
@@ -340,8 +345,18 @@ fn saves_items(st: &AppState, pc: &PairedPc, status: &Status, game: Option<GameI
         v.push(Item::action("Stop", act(SharingAct::StopGetting(pc.id))));
     } else if game.is_none() {
         if let Some(sum) = ex.sum(pc.id).filter(|s| s.clear()) {
-            let help = format!("What is replaced is backed up first. {}", asks_there(name));
-            v.push(Item::action(sum.does(name), act(SharingAct::SyncClear(pc.id))).with_help(help));
+            for c in st.clear_games(pc.id) {
+                let what = match (c.picked, c.get) {
+                    (false, _) => "Stays as it is",
+                    (true, true) => "Get",
+                    (true, false) => "Send",
+                };
+                let pick = act(SharingAct::PickClear(pc.id, c.game, !c.picked));
+                v.push(Item::value(c.name, what, pick).with_help("Select to leave this game as it is, or not"));
+            }
+            if !sum.none_picked() {
+                v.push(Item::action(sum.does(name), act(SharingAct::SyncClear(pc.id))).with_help(BACKED_UP_FIRST));
+            }
             v.push(Item::action("Not now", act(SharingAct::LeaveClear(pc.id))));
         }
         if status.pcs.get(&pc.key).is_some_and(|p| p.connected) {

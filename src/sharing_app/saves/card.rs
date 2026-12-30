@@ -31,9 +31,11 @@ pub(super) enum Found {
 /// What a look at all games found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sum {
-    /// Those that are newer there (that PC's numbers), and those that are newer here.
-    pub there: Vec<GameId>,
+    /// Those that are newer there, with their numbers there, and those that are newer here.
+    pub there: Vec<(GameId, GameId)>,
     pub here: Vec<GameId>,
+    /// Those of them that the player leaves as they are.
+    pub left: BTreeSet<GameId>,
     pub same: usize,
     /// The player keeps both PCs' as they are.
     pub apart: usize,
@@ -51,13 +53,43 @@ impl Sum {
 
     /// What that click does.
     pub fn does(&self, pc: &str) -> String {
-        match (self.there.len(), self.here.len()) {
+        let (get, send) = self.goes();
+        match (get.len(), send.len()) {
+            (0, 0) => "None picked".into(),
             (n, 0) => format!("Get {n} from {pc}"),
             (0, n) => format!("Send {n} to {pc}"),
             (get, send) => format!("Get {get}, send {send}"),
         }
     }
 }
+
+impl Sum {
+    /// What the click gets (their numbers there) and sends.
+    fn goes(&self) -> (Vec<GameId>, Vec<GameId>) {
+        let stays = |id: &GameId| self.left.contains(id);
+        let get = self.there.iter().filter(|g| !stays(&g.0)).map(|g| g.1).collect();
+        (get, self.here.iter().copied().filter(|g| !stays(g)).collect())
+    }
+
+    /// Nothing is left for the click.
+    pub fn none_picked(&self) -> bool {
+        self.goes() == (vec![], vec![])
+    }
+}
+
+/// A game that the one click for all of them would get or send.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clear {
+    pub game: GameId,
+    pub name: String,
+    /// It is got; else sent.
+    pub get: bool,
+    /// Not left out by the player.
+    pub picked: bool,
+}
+
+/// Said wherever saves may be replaced.
+pub const BACKED_UP_FIRST: &str = "Whatever is replaced gets backed up first.";
 
 /// Who has the latest saves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,7 +110,10 @@ impl Card {
         let Found::Both { came, compared: c, .. } = &self.found else {
             return if matches!(self.found, Found::NoneThere(n) if n > 0) { Ahead::Here } else { Ahead::Same };
         };
+        // (A date that is still to come is of a clock that was wrong: then the dates say nothing.)
+        let to_come = |s: &Side| s.newest.is_some_and(|t| t > now_unix() + CLOCKS_APART);
         let by_dates = match (c.here.newest, c.there.newest) {
+            _ if to_come(&c.here) || to_come(&c.there) => Ahead::Unknown,
             (Some(here), Some(there)) if here > there => Ahead::SeemsHere,
             (Some(here), Some(there)) if here == there => Ahead::Unknown,
             (_, Some(_)) => Ahead::SeemsThere,
@@ -148,10 +183,8 @@ pub struct CardShown {
     pub works: bool,
 }
 
-/// What becomes of saves that are sent.
-pub fn asks_there(pc: &str) -> String {
-    format!("Sending asks on {pc} first, unless it always gets this PC's saves.")
-}
+/// How far a right clock may be ahead of this PC's (seconds).
+const CLOCKS_APART: i64 = 600;
 
 fn when_line(s: &Side) -> String {
     if s.files == 0 {
@@ -160,6 +193,14 @@ fn when_line(s: &Side) -> String {
     let files = if s.files == 1 { "1 file".to_string() } else { format!("{} files", s.files) };
     let size = format!("{files}, {}", size_label(s.bytes));
     s.newest.map_or(size.clone(), |t| format!("Last changed {} · {size}", when_in_text(t)))
+}
+
+impl Open {
+    /// It asks because the game was played on both PCs.
+    pub(in crate::sharing_app) fn both_went_on(&self) -> bool {
+        let both = |s: &Stand| matches!(s, Stand::Ask(d) if d.contains(&Doubt::BothChanged));
+        matches!(self, Open::Whose { compared, .. } if both(&compared.stand))
+    }
 }
 
 impl Exchanges {
@@ -227,7 +268,6 @@ impl AppState {
         };
         let (get, send) = ((format!("Get from {pc}"), Choice::Get), (format!("Send to {pc}"), Choice::Send));
         let (not_now, close) = (("Not now".to_string(), Choice::Close), ("Close".to_string(), Choice::Close));
-        let asks = asks_there(pc);
         let none = "No saves yet".to_string();
         let (title, sides, lines, choices, main) = match &card.found {
             Found::NoneThere(0) => {
@@ -236,7 +276,7 @@ impl AppState {
             Found::NoneThere(n) => {
                 let files = if *n == 1 { "1 file".into() } else { format!("{n} files") };
                 let title = format!("{pc} has no saves of it yet");
-                (title, sides(files, none), vec![asks], vec![send, not_now], Some(Choice::Send))
+                (title, sides(files, none), vec![], vec![send, not_now], Some(Choice::Send))
             }
             Found::Same { here, there } => {
                 let title = "Both have the same saves".to_string();
@@ -265,18 +305,12 @@ impl AppState {
                         lines.push(format!("With {pc}'s saves, these go from this PC: {}.", some_names(&c.go)));
                     }
                     if some_here {
-                        lines.push(match ahead {
-                            Ahead::Here => {
-                                format!("Get from {pc} replaces this PC's newer saves. They are backed up first.")
-                            }
-                            _ => "This PC's saves are backed up before they are replaced.".into(),
-                        });
-                        if ahead == Ahead::There {
-                            lines.push(format!(
-                                "Send to {pc} replaces its newer saves. They are backed up there first."
-                            ));
+                        lines.push(BACKED_UP_FIRST.into());
+                        match ahead {
+                            Ahead::Here => lines.push("Getting would replace this PC's newer saves.".into()),
+                            Ahead::There => lines.push(format!("Sending would replace {pc}'s newer saves.")),
+                            _ => {}
                         }
-                        lines.push(asks);
                     }
                     let main = match ahead {
                         Ahead::Here => Some(Choice::Send),
@@ -315,10 +349,47 @@ impl AppState {
         }
     }
 
-    /// A PC that has told of newer saves of `game`.
+    /// A PC that is known to have newer saves of `game`.
     pub(crate) fn newer_on(&self, game: GameId) -> Option<i64> {
-        let newer = |pc: &&PairedPc| self.by_itself_line(pc, game).is_some_and(|l| l.1);
-        self.sharing.pcs.iter().find(newer).map(|p| p.id)
+        self.sharing.pcs.iter().find(|pc| self.newer_there(pc, game).is_some()).map(|p| p.id)
+    }
+
+    /// For the game's page, a line for each PC that is known to have newer saves; nothing where they can't be got.
+    pub(crate) fn newer_lines(&self, game: GameId) -> Vec<String> {
+        if self.newer_on(game).is_none() || self.backup_folder_away(Some(game)).is_some() {
+            return vec![];
+        }
+        let menu = self.saves_menu(game);
+        let can =
+            |pc: &&PairedPc| menu.groups.iter().flatten().any(|e| e.what == crate::saves_app::menu::Do::Sync(pc.id));
+        let line = |pc: &PairedPc| self.by_itself_line(pc, game).filter(|l| l.1).map(|l| l.0);
+        self.sharing.pcs.iter().filter(can).filter_map(line).collect()
+    }
+
+    /// The mark on the game's page while that is so, whatever its backups say.
+    pub(crate) fn newer_mark(&self, game: GameId) -> Option<SyncMark> {
+        let shown = !self.newer_lines(game).is_empty();
+        self.sync_mark(game).filter(|m| shown && m.how == Marked::Wants)
+    }
+
+    /// The games one click would get or send, by name.
+    pub(crate) fn clear_games(&self, pc: i64) -> Vec<Clear> {
+        let Some(sum) = self.sharing.exchanges.sum(pc) else { return vec![] };
+        let one = |game: GameId, get| Clear { game, name: self.name_of(game), get, picked: !sum.left.contains(&game) };
+        let (get, send) = (sum.there.iter().map(|g| one(g.0, true)), sum.here.iter().map(|g| one(*g, false)));
+        let mut all: Vec<Clear> = get.chain(send).collect();
+        all.sort_by_key(|c| (!c.get, c.name.to_lowercase()));
+        all
+    }
+
+    /// Leave this one out of that click, or don't.
+    pub(crate) fn pick_clear(&mut self, pc: i64, game: GameId, picked: bool) {
+        let Some(sum) = self.sharing.exchanges.sums.get_mut(&pc) else { return };
+        if picked {
+            sum.left.remove(&game)
+        } else {
+            sum.left.insert(game)
+        };
     }
 
     /// None: nothing is known of it yet. Of several PCs, the one that wants the player most. (From what the PCs have told
@@ -328,12 +399,18 @@ impl AppState {
         let of = |pc: &PairedPc| {
             let name = &pc.name;
             let note = self.db.shared_game(pc.id, &its).ok().and_then(|s| s.note).filter(|n| !n.apart);
+            if let Some(n) = self.newer_there(pc, game) {
+                let says = match n.both {
+                    true => "Both went on since they were last the same.".into(),
+                    false => format!("{name} has new saves."),
+                };
+                return Some(SyncMark { label: n.label, says, how: Marked::Wants });
+            }
             let (label, how, says) = match (self.by_itself_line(pc, game), note) {
-                (Some((says, true)), _) => (format!("Newer saves on {name}"), Marked::Wants, says),
-                (Some((says, false)), Some(n)) if self.told_all(pc, game, &n) => {
+                (Some((says, _)), Some(n)) if self.told_all(pc, game, &n) => {
                     (format!("In step with {name}"), Marked::InStep, says)
                 }
-                (Some((says, false)), _) => (format!("Not on {name} yet"), Marked::Plain, says),
+                (Some((says, _)), _) => (format!("Not on {name} yet"), Marked::Plain, says),
                 (None, Some(n)) => {
                     let says = format!("Both PCs had the same saves on {}.", when_in_text(n.at));
                     (format!("Synced with {name}"), Marked::Plain, says)
@@ -360,15 +437,20 @@ impl AppState {
     /// The one click for all games where it is clear who is ahead: the newer ones are got, then this PC's are offered.
     /// (Each is compared anew. Where it isn't clear any more it is asked.)
     pub(crate) fn sync_the_clear(&mut self, pc: i64) {
-        let Some(sum) = self.sharing.exchanges.sum(pc).cloned().filter(Sum::clear) else { return };
-        self.sharing.exchanges.sums.remove(&pc);
-        if sum.there.is_empty() {
-            return self.offer_saves(pc, sum.here);
+        let Some((get, send)) = self.sharing.exchanges.sum(pc).map(Sum::goes) else { return };
+        // (An empty list would mean all games, there as here.)
+        match (get.is_empty(), send.is_empty()) {
+            (true, true) => return,
+            (true, false) => {
+                self.sharing.exchanges.sums.remove(&pc);
+                return self.offer_saves(pc, send);
+            }
+            _ => {}
         }
         // (The questions that are open stay.)
-        self.get_saves(pc, Which::Offered(sum.there));
-        if !sum.here.is_empty() {
-            self.sharing.exchanges.then_send.push((pc, sum.here));
+        self.get_saves(pc, Which::Offered(get));
+        if !send.is_empty() {
+            self.sharing.exchanges.then_send.push((pc, send));
         }
     }
 
@@ -434,7 +516,7 @@ impl AppState {
             self.looked(&pair, |ex, p| {
                 let sum = ex.sums.entry(p.pc).or_default();
                 match c.stand {
-                    Stand::Newer => sum.there.push(p.there),
+                    Stand::Newer => sum.there.push((p.here, p.there)),
                     Stand::NothingNewer(true) if apart => sum.apart += 1,
                     Stand::NothingNewer(true) => sum.here.push(p.here),
                     _ => sum.same += 1,
@@ -466,8 +548,7 @@ impl AppState {
 pub(super) fn sum_line(ex: &Exchanges, pc: &PairedPc) -> Option<String> {
     let sum = ex.sums.get(&pc.id)?;
     let open: Vec<&Open> = ex.open.iter().filter(|o| o.pc() == pc.id).collect();
-    let both = |o: &&&Open| matches!(o, Open::Whose { compared, .. } if matches!(&compared.stand, Stand::Ask(d) if d.contains(&Doubt::BothChanged)));
-    let both = open.iter().filter(both).count();
+    let both = open.iter().filter(|o| o.both_went_on()).count();
     let not = ex.reports.get(&pc.id).map_or(0, |r| r.went.iter().filter(|w| matches!(w.2, Went::Not(_))).count());
     let parts = [
         (sum.there.len(), format!("newer on {}", pc.name)),

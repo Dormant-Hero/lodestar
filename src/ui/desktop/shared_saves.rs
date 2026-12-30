@@ -39,6 +39,13 @@ pub(crate) struct WithPc {
     question: Option<Shown>,
 }
 
+impl WithPc {
+    /// That this PC has newer ones is said at the top.
+    pub(crate) fn newer_is_said(&mut self) {
+        self.stands.take_if(|s| s.1);
+    }
+}
+
 #[cfg(test)]
 impl WithPc {
     pub(super) fn asks(&self) -> bool {

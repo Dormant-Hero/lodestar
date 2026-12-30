@@ -9,7 +9,7 @@ use crate::sharing::pair::{Side, clean_name};
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
 use crate::sharing_app::by_itself::{BACKUPS_TOO, CHOICES, EITHER_WAY, KEEP, asks_first, saves_note, takes_note};
 use crate::sharing_app::games_page::{FORGET, GIVES, GIVES_PC, GIVES_PC_NOTE, gives_note, unread_line};
-use crate::sharing_app::saves::card::asks_there;
+use crate::sharing_app::saves::card::BACKED_UP_FIRST;
 use crate::sharing_app::saves::{Answered, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
     BLOCKED, COPY, EXPERIMENTAL_NOTE, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
@@ -56,6 +56,8 @@ enum Do {
     SyncClear(i64),
     /// … or not.
     LeaveClear(i64),
+    /// Whether that is for this game too.
+    PickClear(i64, crate::model::GameId, bool),
     Answer(i64, crate::model::GameId, Answered),
     /// To a PC that wants to send its saves: get them, and always.
     Offer(i64, bool, bool),
@@ -231,6 +233,30 @@ fn pc_row(ui: &mut Ui, p: &mut SharingPage, pc: &PairedPc, status: &Status, pal:
     act
 }
 
+/// The games one click would get or send, each with its tick.
+fn clear_list(ui: &mut Ui, st: &AppState, pc: &PairedPc, pal: &Pal) -> Option<Do> {
+    let mut act = None;
+    let games = st.clear_games(pc.id);
+    egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 14, top: 2, bottom: 6 }).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        hint_text(ui, "Untick a game to leave it as it is.", pal);
+        for (get, heading) in [(true, format!("Get from {}", pc.name)), (false, format!("Send to {}", pc.name))] {
+            let mut its = games.iter().filter(|c| c.get == get).peekable();
+            if its.peek().is_some() {
+                ui.add_space(4.0);
+                ui.label(RichText::new(heading).size(12.5).color(pal.dim));
+            }
+            for c in its {
+                let mut picked = c.picked;
+                if ui.push_id(c.game, |ui| ui.checkbox(&mut picked, &c.name)).inner.changed() {
+                    act = Some(Do::PickClear(pc.id, c.game, picked));
+                }
+            }
+        }
+    });
+    act
+}
+
 /// Whether saves go between the two; once they do, getting and sending them: the buttons, how it goes, and what is
 /// asked.
 fn saves_with(ui: &mut Ui, st: &AppState, p: &SharingPage, pc: &PairedPc, status: &Status, pal: &Pal) -> Option<Do> {
@@ -283,18 +309,16 @@ fn saves_with(ui: &mut Ui, st: &AppState, p: &SharingPage, pc: &PairedPc, status
         None => {}
     }
     if let Some(sum) = ex.sum(pc.id).filter(|s| s.clear()) {
-        let says = "Where it is clear who is ahead.".to_string();
-        row(ui, pal, "Get and send the newer ones", &[(says, pal.dim)], |ui| {
+        act = clear_list(ui, st, pc, pal).or(act.take());
+        row(ui, pal, "Get and send the newer ones", &[(BACKED_UP_FIRST.to_string(), pal.dim)], |ui| {
             // (Laid out from the right.)
-            if ui.add_enabled(ready, egui::Button::new(sum.does(&pc.name))).clicked() {
+            if ui.add_enabled(ready && !sum.none_picked(), egui::Button::new(sum.does(&pc.name))).clicked() {
                 act = Some(Do::SyncClear(pc.id));
             }
             if ui.button("Not now").clicked() {
                 act = Some(Do::LeaveClear(pc.id));
             }
         });
-        // (It wraps here; the row's own line is cut.)
-        rows::note(ui, pal, &format!("What is replaced is backed up first. {}", asks_there(&pc.name)));
     }
     for (game, why) in exchange_misses(st, pc.id) {
         rows::note(ui, pal, &format!("{game}: {why}"));
@@ -581,6 +605,7 @@ fn do_it(st: &mut AppState, p: &mut SharingPage, act: Option<Do>) -> bool {
         Some(Do::LookAtSaves(pc)) => st.get_saves(pc, Which::LookAll),
         Some(Do::SyncClear(pc)) => st.sync_the_clear(pc),
         Some(Do::LeaveClear(pc)) => st.leave_the_clear(pc),
+        Some(Do::PickClear(pc, game, picked)) => st.pick_clear(pc, game, picked),
         Some(Do::Answer(pc, game, a)) => st.answer_saves(pc, game, &a),
         Some(Do::Offer(pc, get, always)) => st.answer_offer(pc, get, always),
         Some(Do::AskFirst(pc)) => st.ask_before_taking(pc),

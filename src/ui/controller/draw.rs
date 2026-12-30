@@ -618,6 +618,9 @@ fn saves_mark(st: &mut AppState, id: GameId) -> Option<(String, bool)> {
     }
     st.look_for_page(id);
     let status = st.save_status(id)?;
+    if let Some(m) = st.newer_mark(id) {
+        return Some((m.label, false));
+    }
     if status == crate::saves_app::SaveStatus::Synced {
         let m = st.sync_mark(id)?;
         return Some((m.label, m.how == crate::sharing_app::saves::card::Marked::InStep));

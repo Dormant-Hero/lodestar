@@ -243,7 +243,9 @@ impl ControllerUi {
         if !st.saves_menu(id).is_empty()
             && let Some(status) = st.save_status(id)
         {
+            let newer = st.newer_mark(id);
             let value = match status.short(crate::model::now_unix()) {
+                _ if newer.is_some() => newer.map(|m| m.label).unwrap_or_default(),
                 _ if status.backed_up() && st.folder_doubt(id).is_some() => super::draw::CHECK_FOLDER.into(),
                 v if v.is_empty() => {
                     let synced = status == crate::saves_app::SaveStatus::Synced;

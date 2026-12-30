@@ -51,6 +51,8 @@ pub(crate) struct Saves {
     new_folders: Vec<String>,
     /// The picker for another folder in its place is open.
     choosing: bool,
+    /// Which of the player's other PCs are known to have newer saves, a line for each.
+    newer: Vec<String>,
     /// The player's other PCs, to get its saves from and send them to.
     pcs: Vec<WithPc>,
 }
@@ -88,9 +90,14 @@ impl Saves {
                 }
             }
         }
+        let (newer, mut pcs) = (st.newer_lines(id), shared_saves::of_game(st, id));
+        if !newer.is_empty() {
+            pcs.iter_mut().for_each(WithPc::newer_is_said);
+        }
         Some(Saves {
             id,
             status,
+            newer,
             number: st.number_ask(id).filter(|a| !a.answered),
             now: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64),
             backups,
@@ -106,7 +113,7 @@ impl Saves {
             unsure: st.unsure_line(id),
             doubt: st.folder_doubt(id).map(|d| (d.folder.clone(), d.line(&st.paths.home))),
             choosing: st.choosing_another_folder(),
-            pcs: shared_saves::of_game(st, id),
+            pcs,
         })
     }
 }
@@ -168,12 +175,21 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
         SaveStatus::InBackups { .. } => (Icon::SavedCheck, pal.accent),
         _ => (Icon::Save, pal.dim),
     };
-    ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-        paint_icon(ui.painter(), r, icon, colour);
-        let text = RichText::new(s.status.line(s.now)).size(look.text_pt).color(pal.text);
-        ui.add(egui::Label::new(text).wrap());
-    });
+    let mut line = |icon, colour, text: String, of_text| {
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+            paint_icon(ui.painter(), r, icon, colour);
+            ui.add(egui::Label::new(RichText::new(text).size(look.text_pt).color(of_text)).wrap());
+        });
+    };
+    // (With newer saves on another PC, that backups are off isn't what to know.)
+    if s.newer.is_empty() || s.status != SaveStatus::Synced {
+        line(icon, colour, s.status.line(s.now), pal.text);
+    }
+    let warn = tone(ChipTone::Warn, pal);
+    for newer in &s.newer {
+        line(Icon::Save, warn, newer.clone(), warn);
+    }
     if let Some(note) = &s.unread {
         ui.add_space(4.0);
         ui.add(egui::Label::new(RichText::new(note).size(look.text_pt - 1.0).color(tone(ChipTone::Warn, pal))).wrap());

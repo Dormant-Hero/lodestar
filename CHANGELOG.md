@@ -33,7 +33,10 @@
 - **"Sync with" shows which PC has the latest saves** before anything is replaced. It is in a game's Saves menu, and takes
   the place of the buttons for getting and sending saves. A card says when the saves last changed on each PC, and you get
   them, send them, or leave everything as it is. For all games at once there is "Sync saves" in Settings → Share between
-  PCs: it counts what is newer where, and one click does the clear ones. Games played on both PCs are left for you.
+  PCs: it counts what is newer where and names the games, and one click does the clear ones. Untick a game to leave it as
+  it is. Games played on both PCs are left for you.
+- **The game's page says when another PC has newer saves**, on the save mark and in the Saves part, or that the game was
+  played on both PCs.
 - **Saves go between your PCs with save backups off too.** Lodestar still keeps a copy of whatever a sync replaces, before it
   replaces it. The copies are in your backup folder, and Settings → Save backups lists them. To find your games' saves,
   Lodestar downloads its list of save locations, as it does for save backups. PCs whose saves waited because save backups

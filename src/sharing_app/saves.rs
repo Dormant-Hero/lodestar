@@ -21,7 +21,7 @@ use crate::saves_app::can_back_up;
 use crate::sharing::games::{Match, Told, matches, tell};
 use crate::sharing::service::{Asked, Asker, Got, Not, Progress, Question};
 use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed, Ordering::SeqCst};

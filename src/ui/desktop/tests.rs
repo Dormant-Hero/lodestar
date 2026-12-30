@@ -4395,6 +4395,12 @@ fn saves_are_got_from_another_pc_with_a_few_clicks() {
     assert!(whole(&page, line), "{:?}", page.iter().map(|p| p.1.text()).collect::<Vec<_>>());
     assert!(drawn_at(&page, "Both PCs have saves of Made-up Quest").is_some());
     assert_eq!(read(&t.desk, "racer", "slot.sav"), None, "only looked");
+    // Which one it is can be seen, and left out.
+    click_at(&mut ui, &mut t.desk, drawn_last_at(&page, "Racer").expect("its name"));
+    let page = shown(&mut ui, &mut t.desk);
+    assert!(drawn_at(&page, "None picked").is_some() && drawn_at(&page, "Get 1 from Laptop").is_none());
+    click_at(&mut ui, &mut t.desk, drawn_last_at(&page, "Racer").unwrap());
+    let page = shown(&mut ui, &mut t.desk);
     click_at(&mut ui, &mut t.desk, drawn_at(&page, "Get 1 from Laptop").expect("the clear one"));
     t.settle();
     assert_eq!(read(&t.desk, "racer", "slot.sav").as_deref(), Some("new"));

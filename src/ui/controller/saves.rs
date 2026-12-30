@@ -103,7 +103,12 @@ impl ControllerUi {
         let status = st.save_status(id);
         let menu = st.saves_menu(id);
         if let Some(status) = &status {
-            v.push(Item::info("Saves", status.line(crate::model::now_unix())));
+            let mut lines = st.newer_lines(id);
+            // (That backups are off matters less then.)
+            if lines.is_empty() || *status != crate::saves_app::SaveStatus::Synced {
+                lines.insert(0, status.line(crate::model::now_unix()));
+            }
+            v.push(Item::info("Saves", lines.join("\n")));
         }
         let entries = |g: &Vec<Entry>| g.iter().filter_map(|e| entry_item(st, id, e)).collect::<Vec<_>>();
         // (The last group is where its folders and choices are: after all there is to say.)

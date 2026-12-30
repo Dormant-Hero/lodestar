@@ -77,6 +77,15 @@ impl Refused {
     }
 }
 
+/// Newer saves on another PC, in words.
+pub(super) struct Newer {
+    pub label: String,
+    /// This PC's went on as well.
+    pub both: bool,
+    /// Why they didn't come by themselves.
+    pub why: Option<String>,
+}
+
 /// News of a game that is here too.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Arrived {
@@ -770,14 +779,33 @@ impl AppState {
         }
     }
 
+    /// The PC `pc` is known to have newer saves of `game`: from what it told, or a question that is open about them.
+    pub(super) fn newer_there(&self, pc: &PairedPc, game: GameId) -> Option<Newer> {
+        let said = |both: bool, why| {
+            let label = if both { "Played on both PCs".into() } else { format!("Newer saves on {}", pc.name) };
+            Some(Newer { label, both, why })
+        };
+        if pc.saves == SavesWith::Off {
+            return None;
+        }
+        let asks = |o: &&super::saves::Open| (o.pc(), o.game()) == (pc.id, game) && o.both_went_on();
+        if self.sharing.exchanges.open.iter().any(|o| asks(&o)) {
+            return said(true, None);
+        }
+        let w = self.sharing.by_itself.with.get(&pc.id).filter(|_| pc.saves == SavesWith::Themselves)?;
+        w.news.iter().find(|a| a.here == game)?;
+        // (This PC told of new ones too, since both had the same.)
+        let own = self.save_ref(game)?;
+        let note = self.db.shared_game(pc.id, &own).ok().and_then(|s| s.note);
+        said(!Self::has_heard(w, &own, note.as_ref()), w.stuck.get(&game).cloned())
+    }
+
     /// How the saves of `game` stand with the PC `pc`, for the game's page; true: that PC has others.
     pub(crate) fn by_itself_line(&self, pc: &PairedPc, game: GameId) -> Option<(String, bool)> {
-        let w = self.sharing.by_itself.with.get(&pc.id).filter(|_| pc.saves == SavesWith::Themselves)?;
-        if w.news.iter().any(|a| a.here == game) {
-            let new = format!("{} has new saves.", pc.name);
-            let why = w.stuck.get(&game).map(|why| format!(" {why}"));
-            return Some((new + &why.unwrap_or_default(), true));
+        if let Some(n) = self.newer_there(pc, game) {
+            return Some((n.why.map_or(n.label.clone(), |why| format!("{}. {why}", n.label)), true));
         }
+        let w = self.sharing.by_itself.with.get(&pc.id).filter(|_| pc.saves == SavesWith::Themselves)?;
         let own = self.game_info(self.library.get(game)?).game;
         let note = self.db.shared_game(pc.id, &own).ok().and_then(|s| s.note);
         if !Self::has_heard(w, &own, note.as_ref()) {
