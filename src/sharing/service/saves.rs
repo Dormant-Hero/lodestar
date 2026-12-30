@@ -70,9 +70,17 @@ pub enum Asked {
     /// Whether `game`'s saves are others than the `known`: which.
     Newer { game: GameId, known: Option<String>, reply: Sender<Result<Option<State>, No>> },
     /// Which games are installed, to be copied there.
-    Installed { reply: Sender<Result<Vec<Shown>, No>> },
+    Installed { reply: Sender<Result<Installed, No>> },
     /// The files of `game`, to be copied there.
     Files { game: GameId, reply: Sender<Result<Arc<Given>, No>> },
+}
+
+/// The games of a PC that another one may copy.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Installed {
+    pub games: Vec<Shown>,
+    /// Not all of them were looked at yet: more can be copied soon.
+    pub looking: bool,
 }
 
 /// Why asking the other PC came to nothing.
@@ -356,7 +364,7 @@ pub(super) struct Answering<'a> {
     /// The games, while they are being told in pieces.
     pub told: Vec<Told>,
     /// … those that may be copied, likewise.
-    pub shown: Vec<Shown>,
+    pub shown: Installed,
     /// The last games it asked for the files of, to copy them, with the name of each list.
     pub lists: Vec<(String, Reader)>,
 }
@@ -423,7 +431,7 @@ impl Answering<'_> {
                     Err(no) => Answer::No(no),
                 }
             }
-            Request::Installed { from } => self.installed(link, from)?,
+            Request::Installed { from, known } => self.installed(link, from, known)?,
             Request::Files { game, now } => self.files(link, game, now)?,
             Request::More { list, from } => self.more(&list, from),
             Request::Piece { list, file, from, size } => return self.piece_of(link, &list, file, from, size),

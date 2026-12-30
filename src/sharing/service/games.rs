@@ -13,10 +13,12 @@ use super::super::link::Link;
 use super::super::pair::clean_text;
 use super::super::wire;
 use super::links::{Answer, HELLO, Request};
-use super::saves::{Answered, Answering, Asked, Asker, LIST, Not, PIECE, STALLED, WAIT_MOST};
+use super::saves::{Answered, Answering, Asked, Asker, Installed, LIST, Not, PIECE, STALLED, WAIT_MOST};
 use super::saves::{answer_of, refusal, send, some, whole};
 use crate::model::GameId;
 use crate::saves::received::No;
+use sha2::{Digest, Sha256};
+use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::sync::atomic::Ordering;
 
@@ -69,19 +71,46 @@ fn to_show(mut s: Shown) -> Shown {
     s
 }
 
+/// The games of the other PC that this one may copy.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct List {
+    /// None: those that are known.
+    pub games: Option<Vec<Shown>>,
+    /// Which list it is. (None: that Lodestar is older.)
+    pub tag: Option<String>,
+    /// More can be copied soon.
+    pub looking: bool,
+}
+
+fn list(link: &mut Link, known: Option<String>) -> Result<Result<List, Not>, wire::Error> {
+    let of = RefCell::new((None, false, false));
+    let games = whole(
+        link,
+        |from| Request::Installed { from, known: known.clone() },
+        |a| match a {
+            Answer::Installed { games, more, tag, same, looking } => {
+                // (The first message says which list it is.)
+                let mut of = of.borrow_mut();
+                *of = (tag.or(of.0.take()), same, of.2 || looking);
+                Ok((games.into_iter().map(to_show).collect(), more))
+            }
+            other => Err(Box::new(other)),
+        },
+    )?;
+    let (tag, same, looking) = of.into_inner();
+    Ok(games.map(|games| List { games: (!same).then_some(games), tag, looking }))
+}
+
 impl Asker {
     /// The games installed there, if this PC may copy them.
     pub fn installed(&self) -> Answered<Vec<Shown>> {
-        self.ask(|link| {
-            whole(
-                link,
-                |from| Request::Installed { from },
-                |a| match a {
-                    Answer::Installed { games, more } => Ok((games.into_iter().map(to_show).collect(), more)),
-                    other => Err(Box::new(other)),
-                },
-            )
-        })
+        self.ask(|link| Ok(list(link, None)?.map(|l| l.games.unwrap_or_default())))
+    }
+
+    /// … unless they are the list `known` ([`List::tag`]).
+    #[cfg_attr(not(test), expect(dead_code, reason = "the library asks so, soon"))]
+    pub fn installed_since(&self, known: Option<String>) -> Answered<List> {
+        self.ask(|link| list(link, known))
     }
 
     /// The files of `game` there, for the player to see.
@@ -167,6 +196,13 @@ fn bytes(link: &mut Link, size: usize) -> Result<Vec<u8>, wire::Error> {
     Ok(bytes)
 }
 
+/// Which list this is, told by all that is in it.
+fn tag_of(games: &[Shown]) -> String {
+    let mut all = Sha256::new();
+    games.iter().for_each(|g| all.update(serde_json::to_vec(g).unwrap_or_default()));
+    all.finalize().iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
 impl Answering<'_> {
     fn may_have_games(&self) -> bool {
         self.inner.gives.lock().contains(&self.from)
@@ -178,7 +214,7 @@ impl Answering<'_> {
     }
 
     /// The games that are installed, from the one at `from` on.
-    pub fn installed(&mut self, link: &mut Link, from: usize) -> Result<Answer, wire::Error> {
+    pub fn installed(&mut self, link: &mut Link, from: usize, known: Option<String>) -> Result<Answer, wire::Error> {
         if self.may_have_games() && from == 0 {
             match self.app(link, |reply| Asked::Installed { reply })?.unwrap_or(Err(No::Failed)) {
                 Ok(shown) => self.shown = shown,
@@ -186,11 +222,13 @@ impl Answering<'_> {
             }
         }
         if !self.may_have_games() {
-            self.shown.clear();
+            self.shown = Installed::default();
             return Ok(Answer::No(No::Off));
         }
-        let (games, more) = some(&self.shown, from);
-        Ok(Answer::Installed { games, more })
+        let tag = (from == 0).then(|| tag_of(&self.shown.games));
+        let (same, looking) = (tag.is_some() && tag == known, self.shown.looking);
+        let (games, more) = if same { (vec![], false) } else { some(&self.shown.games, from) };
+        Ok(Answer::Installed { games, more, tag, same, looking })
     }
 
     /// The files of `game`, as many as go in one message.

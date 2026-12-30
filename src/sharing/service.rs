@@ -17,7 +17,7 @@ pub use links::Trouble;
 #[cfg(test)]
 pub use pairing::Other;
 pub use pairing::{Pairing, Step, typed_address};
-pub use saves::{Asked, Asker, Got, Not, Progress, Question};
+pub use saves::{Asked, Asker, Got, Installed, Not, Progress, Question};
 
 use super::find::Finder;
 use super::home::{Network, NoNetwork};

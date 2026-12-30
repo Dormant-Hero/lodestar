@@ -15,6 +15,7 @@ use crate::sharing::copy::folder::Unfit;
 use crate::sharing::copy::give::{Cant, Given};
 use crate::sharing::copy::list::What;
 use crate::sharing::games::{PcSays, Shown, tell};
+use crate::sharing::service::Installed;
 use crossbeam_channel::Sender;
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -64,13 +65,13 @@ impl AppState {
     }
 
     /// `pc` wants to know which games it can have.
-    pub(super) fn games_to_show(&self, pc: &PairedPc) -> Result<Vec<Shown>, No> {
+    pub(super) fn games_to_show(&self, pc: &PairedPc) -> Result<Installed, No> {
         if !pc.gives {
             return Err(No::Off);
         }
         let games = self.library.games.iter().filter(|g| g.installed && !g.hidden);
-        let shown = |g| Some(Shown { told: tell(g)?, size: g.size_bytes, pc: pc::says(g, pc.gives_pc) });
-        Ok(games.filter_map(shown).collect())
+        let shown = |g| Some(Shown { told: tell(g)?, size: g.size_bytes, pc: pc::says(g, pc.gives_pc), ready: false });
+        Ok(Installed { games: games.filter_map(shown).collect(), looking: false })
     }
 
     /// `pc` wants to copy `game`: which files that are.

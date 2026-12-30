@@ -59,7 +59,7 @@ impl Two {
                     Some(Question { what: Asked::Games { reply }, .. }) => drop(reply.send(vec![])),
                     Some(Question { what: Asked::Installed { reply }, .. }) => {
                         asked.fetch_add(1, Ordering::Relaxed);
-                        drop(reply.send(Ok((0..MANY).map(shown).collect())));
+                        drop(reply.send(Ok(Installed { games: (0..MANY).map(shown).collect(), looking: true })));
                     }
                     Some(Question { what: Asked::Files { reply, .. }, .. }) => drop(reply.send(Err(No::NotThere))),
                     _ => std::thread::sleep(Duration::from_millis(2)),
@@ -135,7 +135,7 @@ const MANY: GameId = 3_000;
 fn shown(id: GameId) -> Shown {
     let name = format!("{id:0200}");
     let told = Told { id, name, source: "steam".into(), store_id: None, installed: true, version: None, rom: None };
-    Shown { told, size: Some(id as u64), pc: None }
+    Shown { told, size: Some(id as u64), pc: None, ready: false }
 }
 
 #[test]
@@ -143,6 +143,21 @@ fn the_games_that_are_installed_there_are_told() {
     let t = Two::new(FILES);
     assert_eq!(t.shown().unwrap(), (0..MANY).map(shown).collect::<Vec<_>>());
     assert_eq!(t.asked.load(Ordering::Relaxed), 1);
+}
+
+/// The same list isn't sent again; that more comes soon is told all the same.
+#[test]
+fn a_list_that_is_known_isnt_told_again() {
+    let t = Two::new(FILES);
+    let ask = |known: Option<&str>| {
+        let asker = t.lap.asker(t.keys.1);
+        asker.installed_since(known.map(Into::into)).recv().unwrap().unwrap()
+    };
+    let first = ask(None);
+    assert_eq!((first.games.as_ref().unwrap().len(), first.looking), (MANY as usize, true));
+    let again = ask(first.tag.as_deref());
+    assert_eq!(again, List { games: None, ..first.clone() });
+    assert_eq!(ask(Some("another")), first);
 }
 
 const FILES: &[&str] = &["quest.cue", "tracks/one, a little longer than a block.bin", "tracks/two.bin"];

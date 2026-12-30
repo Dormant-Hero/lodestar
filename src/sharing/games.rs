@@ -54,6 +54,9 @@ pub struct Shown {
     /// Of a PC game: whether its files can be asked for. None: an emulated one, or that Lodestar can't copy PC games.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pc: Option<PcSays>,
+    /// It was looked at there, and can be copied. (Not so of a PC with an older Lodestar.)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ready: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
