@@ -18,6 +18,7 @@ pub use ask::{ELSEWHERE, FromPc, MAKES_FOLDER, Offers, Question, SAVES_TOO};
 use crossbeam_channel::Receiver;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The switch for it, per PC.
@@ -64,6 +65,10 @@ struct Ask {
 /// The library has the games of those lists now, and no others (after each scan, and when a list changed). Whether that
 /// changed anything.
 pub fn merge(db: &mut Db, data: &Path) -> anyhow::Result<bool> {
+    // (A scan and a list that came may get here together: the lists have to be read after the other one is through, or
+    // an older one would get in last.)
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     let pcs: Vec<PairedPc> = db.paired_pcs()?.into_iter().filter(|p| p.shows).collect();
     let all: Vec<Vec<Shown>> = pcs.iter().map(|p| lists::of(data, p.id, &p.key).unwrap_or_default()).collect();
     // (What can't be copied isn't offered.)
