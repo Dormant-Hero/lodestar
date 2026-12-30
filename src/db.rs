@@ -217,6 +217,7 @@ impl Db {
         // 0.19: play history (`history.rs`).
         conn.execute_batch(sessions::CREATE)?;
         conn.execute_batch(sharing::CREATE)?;
+        conn.execute_batch(paired::CREATE)?;
         sharing::upgrade(&conn)?;
         Ok(Db { conn })
     }
@@ -817,18 +818,12 @@ impl Db {
     /// (`art::tidy`).
     pub fn art_rows(&self) -> Result<Vec<crate::art::tidy::ArtRow>> {
         let mut st = self.conn.prepare("SELECT id, added, art_json, user_art_json, fetched_art_json FROM games")?;
-        let rows = st.query_map([], |r| {
-            Ok((
-                r.get::<_, GameId>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-            ))
-        })?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+        let mut rows: Vec<paired::Pictures> = rows.collect::<rusqlite::Result<_>>()?;
+        // (An entry that is set aside has its pictures when it comes back.)
+        rows.extend(paired::pictures_aside(&self.conn)?);
         let mut out = vec![];
-        for row in rows {
-            let (id, added, scanned, user, fetched) = row?;
+        for (id, added, scanned, user, fetched) in rows {
             let fetched: Art = json_or_default(&fetched);
             let referenced = [json_or_default::<Art>(&scanned), json_or_default::<Art>(&user), fetched.clone()]
                 .into_iter()
@@ -1526,6 +1521,7 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
 mod emu_dupes;
 mod emu_roms;
 mod fold;
+pub mod paired;
 mod sessions;
 pub mod sharing;
 

@@ -1,0 +1,313 @@
+//! The games that only a paired PC has, as entries of this library ([`Source::Paired`]).
+//!
+//! They come from the lists the paired PCs gave (`sharing_app::in_library`), and go with them: a PC that is switched
+//! off or unpaired takes its games out at once. What the player gave such an entry (a favourite, tags, a place in a
+//! collection, that it is hidden) is set aside, and there again when the PC is.
+//! An entry whose game gets here by any way hands all that to the game.
+
+use super::sharing::PairedPc;
+use super::{Copies, Db, MergeStats, Renames, USER_DATA, fold, upsert_scanned};
+use crate::emulation::platforms;
+use crate::library::user;
+use crate::model::{Game, GameId, ScannedGame, Source, sort_key};
+use crate::sharing::entries::{Place, Theirs, places};
+use crate::sharing::games::{Shown, tell_of_library};
+use crate::sharing::identity::PublicKey;
+use anyhow::Result;
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::{HashMap, HashSet};
+
+/// The entries that are set aside: `row` has every column as stored, `places` where it was in the collections.
+/// (An older Lodestar never reads it.)
+pub(super) const CREATE: &str = "CREATE TABLE IF NOT EXISTS sharing_aside (
+        source_id TEXT PRIMARY KEY,
+        row TEXT NOT NULL,
+        places TEXT NOT NULL
+    );";
+
+/// So much of a PC's key tells it from the player's others.
+const SHORT: usize = 16;
+
+/// `Game::source_id` of the game `id` of the PC `key`.
+pub fn source_id(key: &PublicKey, id: GameId) -> String {
+    format!("{}/{id}", &key.text()[..SHORT])
+}
+
+impl Db {
+    /// Sharing was switched on or off: off, the next [`Db::merge_paired`] takes all such entries out.
+    /// (Whether it was the other way before.)
+    #[cfg_attr(not(test), expect(dead_code, reason = "the switch comes next"))]
+    pub fn list_paired(&self, on: bool) -> Result<bool> {
+        if self.kv_get(OFF).is_none() == on {
+            return Ok(false);
+        }
+        if on {
+            self.kv_delete(OFF)?
+        } else {
+            self.kv_set(OFF, "1")?
+        }
+        Ok(true)
+    }
+
+    /// The games of these PCs are those in the library now, but for the ones that are here in another way. Whether
+    /// that changed anything.
+    pub fn merge_paired(&mut self, pcs: &[(&PairedPc, Vec<&Shown>)]) -> Result<bool> {
+        let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        // (Looked at now: a scan may have begun before the player switched one off.)
+        let on = shown_now(&tx)?;
+        let pcs: Vec<_> = pcs.iter().filter(|(pc, _)| on.contains(&pc.id)).collect();
+        let before = listed(&tx)?;
+        if pcs.iter().all(|(_, games)| games.is_empty()) && before.is_empty() {
+            return Ok(false);
+        }
+        let theirs = pcs.iter().map(|(pc, games)| said_of(&tx, pc.id, games)).collect::<Result<Vec<_>>>()?;
+        let here: Vec<_> = not_paired(&tx)?.iter().filter_map(tell_of_library).collect();
+        let places = places(&here, &theirs);
+
+        let (mut seen, mut new) = (HashSet::new(), HashMap::new());
+        let entry = |(n, id): (usize, GameId)| source_id(&pcs[n].0.key, id);
+        for (n, (pc, games)) in pcs.iter().enumerate() {
+            for g in games {
+                let (place, sid) = (&places[&(n, g.told.id)], entry((n, g.told.id)));
+                if !matches!(place, Place::Maybe(_)) {
+                    put_back(&tx, &sid)?;
+                }
+                if *place == Place::Own && seen.insert(sid.clone()) {
+                    let scanned = scanned(g, sid.clone(), &pc.name);
+                    let known = id_of(&tx, &sid)?.is_some();
+                    write(&tx, &scanned)?;
+                    if !known {
+                        new.insert((sort_key(&scanned.name), scanned.platform), sid);
+                    }
+                }
+            }
+        }
+        // (Where the entries go that aren't of their own any more.)
+        let mut to: HashMap<String, GameId> = HashMap::new();
+        for (of, place) in &places {
+            let id = match place {
+                Place::Here(id) => Some(*id),
+                Place::As(other) => id_of(&tx, &entry(*other))?,
+                Place::Own | Place::Maybe(_) => None,
+            };
+            to.extend(id.map(|id| (entry(*of), id)));
+        }
+        for e in listed(&tx)?.into_iter().filter(|e| !seen.contains(&e.source_id)) {
+            // (Another PC has it too, and this one was switched off.)
+            let its_twin = || new.get(&(sort_key(&e.name), e.platform.clone()));
+            let into = match to.get(&e.source_id) {
+                Some(id) => Some(*id),
+                None => its_twin().map(|sid| id_of(&tx, sid)).transpose()?.flatten(),
+            };
+            match into {
+                Some(id) => fold_entry(&tx, e.id, id)?,
+                None => set_aside(&tx, &e)?,
+            }
+        }
+        let changed = listed(&tx)? != before;
+        tx.commit()?;
+        Ok(changed)
+    }
+}
+
+/// Whether sharing is on, as far as the entries go (kv).
+const OFF: &str = "sharing_lists_off";
+
+fn shown_now(conn: &Connection) -> Result<HashSet<i64>> {
+    let mut st =
+        conn.prepare("SELECT id FROM sharing_pcs WHERE shows = 1 AND NOT EXISTS (SELECT 1 FROM kv WHERE key = ?1)")?;
+    Ok(st.query_map([OFF], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+}
+
+/// An entry, as far as another PC can change it.
+#[derive(PartialEq)]
+struct Entry {
+    id: GameId,
+    source_id: String,
+    name: String,
+    platform: Option<String>,
+    size: Option<i64>,
+    label: Option<String>,
+}
+
+fn listed(conn: &Connection) -> Result<Vec<Entry>> {
+    let mut st = conn.prepare(
+        "SELECT id, source_id, name, platform, size_bytes, source_label FROM games WHERE source = ?1 ORDER BY id",
+    )?;
+    let all = st.query_map([Source::Paired.key()], |r| {
+        let (id, source_id, name) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        Ok(Entry { id, source_id, name, platform: r.get(3)?, size: r.get(4)?, label: r.get(5)? })
+    })?;
+    Ok(all.collect::<rusqlite::Result<_>>()?)
+}
+
+fn not_paired(conn: &Connection) -> Result<Vec<Game>> {
+    let mut st = conn.prepare(&format!("SELECT {} FROM games WHERE source <> ?1", Db::COLS))?;
+    let all = st.query_map([Source::Paired.key()], Db::row_to_game)?;
+    Ok(all.collect::<rusqlite::Result<_>>()?)
+}
+
+fn id_of(conn: &Connection, source_id: &str) -> Result<Option<GameId>> {
+    let mut st = conn.prepare_cached("SELECT id FROM games WHERE source = ?1 AND source_id = ?2")?;
+    Ok(st.query_row(params![Source::Paired.key(), source_id], |r| r.get(0)).optional()?)
+}
+
+/// The games of the PC `pc`, and what is known of them.
+fn said_of<'a>(conn: &Connection, pc: i64, games: &[&'a Shown]) -> Result<Theirs<'a>> {
+    let mut theirs = Theirs { games: games.to_vec(), ..Default::default() };
+    // (`GameRef::key`: a launcher may give a number out again, so the name has to be the same too.)
+    let mut st = conn.prepare(
+        "SELECT g.id, s.theirs, s.note FROM sharing_games s
+         JOIN games g ON g.source || '-' || g.source_id = s.game AND COALESCE(g.user_name, g.name) = s.name
+         WHERE s.pc = ?1 AND g.source <> ?2",
+    )?;
+    let said = st.query_map(params![pc, Source::Paired.key()], |r| {
+        Ok((r.get::<_, GameId>(0)?, r.get::<_, Option<GameId>>(1)?, r.get::<_, Option<String>>(2)?))
+    })?;
+    for s in said {
+        let (here, picked, note) = s?;
+        match super::sharing::which(picked, note.and_then(|n| serde_json::from_str(&n).ok()).as_ref()) {
+            Some(Some(there)) => drop(theirs.same.insert(there, here)),
+            Some(None) => drop(theirs.without.insert(here)),
+            None => {}
+        }
+    }
+    Ok(theirs)
+}
+
+fn scanned(g: &Shown, source_id: String, pc: &str) -> ScannedGame {
+    let mut s = ScannedGame::new(Source::Paired, source_id, g.told.name.clone());
+    s.installed = false;
+    s.platform = match &g.told.rom {
+        Some(r) => Some(platforms::by_id(&r.console).map_or_else(|| r.console.clone(), |p| p.name.into())),
+        None => g.told.version.clone(),
+    };
+    s.size_bytes = g.size;
+    s.source_label = Some(format!("On {pc}"));
+    s
+}
+
+/// (Added at no time: what another PC has is never new here.)
+fn write(conn: &Connection, g: &ScannedGame) -> Result<()> {
+    let nothing = HashSet::new();
+    let mut renames = Renames { vanished: HashMap::new(), new_names: HashMap::new() };
+    let copies = Copies { seen: &HashSet::new(), named: HashMap::new() };
+    upsert_scanned(conn, g, &nothing, &copies, &mut renames, 0, &mut MergeStats::default())
+}
+
+/// The game of the entry `from` is the game `to` now, which was added when it was.
+fn fold_entry(conn: &Connection, from: GameId, to: GameId) -> Result<()> {
+    conn.execute("UPDATE games SET added = (SELECT added FROM games WHERE id = ?2) WHERE id = ?1", [from, to])?;
+    fold::fold_into(conn, from, to)
+}
+
+/// The game of the entry isn't listed any more. What the player gave it is kept, if they did.
+fn set_aside(conn: &Connection, e: &Entry) -> Result<()> {
+    let mut colls = collections(conn)?;
+    let places: Vec<(u64, usize)> =
+        colls.iter().filter_map(|c| Some((c.id, c.games.iter().position(|g| *g == e.id)?))).collect();
+    let theirs: bool =
+        conn.query_row(&format!("SELECT ({USER_DATA}) FROM games WHERE id = ?1"), [e.id], |r| r.get(0))?;
+    if theirs || !places.is_empty() {
+        let row = {
+            let mut st = conn.prepare("SELECT * FROM games WHERE id = ?1")?;
+            let cols: Vec<String> = st.column_names().map(Into::into).collect();
+            st.query_row([e.id], |r| {
+                cols.iter()
+                    .enumerate()
+                    .map(|(i, c)| Ok((c.clone(), as_json(r.get(i)?))))
+                    .collect::<rusqlite::Result<serde_json::Map<_, _>>>()
+            })?
+        };
+        conn.execute(
+            "INSERT OR REPLACE INTO sharing_aside (source_id, row, places) VALUES (?1, ?2, ?3)",
+            params![e.source_id, serde_json::to_string(&row)?, serde_json::to_string(&places)?],
+        )?;
+    }
+    if user::replace_in(&mut colls, e.id, None) {
+        keep_collections(conn, &colls)?;
+    }
+    conn.execute("DELETE FROM games WHERE id = ?1", [e.id])?;
+    Ok(())
+}
+
+/// The entry `source_id` as the player had it, when it was set aside.
+fn put_back(conn: &Connection, source_id: &str) -> Result<()> {
+    let mut st = conn.prepare_cached("SELECT row, places FROM sharing_aside WHERE source_id = ?1")?;
+    let aside = st.query_row([source_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional()?;
+    let Some((row, places)) = aside else { return Ok(()) };
+    let row: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&row).unwrap_or_default();
+    // (Another version's library may have had others.)
+    let mut has = conn.prepare_cached("SELECT 1 FROM pragma_table_info('games') WHERE name = ?1")?;
+    let mut kept = vec![];
+    for (col, value) in row {
+        if has.exists([&col])? {
+            kept.push((col, from_json(value)));
+        }
+    }
+    let cols: Vec<&str> = kept.iter().map(|(c, _)| c.as_str()).collect();
+    let marks = vec!["?"; cols.len()].join(", ");
+    let values = rusqlite::params_from_iter(kept.iter().map(|(_, v)| v));
+    // (Never over one that is there.)
+    let sql = format!("INSERT OR IGNORE INTO games ({}) VALUES ({marks})", cols.join(", "));
+    let came = !cols.is_empty() && conn.execute(&sql, values)? > 0;
+    conn.execute("DELETE FROM sharing_aside WHERE source_id = ?1", [source_id])?;
+    let places: Vec<(u64, usize)> = serde_json::from_str(&places).unwrap_or_default();
+    let Some(id) = id_of(conn, source_id)?.filter(|_| came && !places.is_empty()) else { return Ok(()) };
+    let mut colls = collections(conn)?;
+    for (coll, at) in places {
+        if let Some(c) = colls.iter_mut().find(|c| c.id == coll && !c.is_smart() && !c.games.contains(&id)) {
+            c.games.insert(at.min(c.games.len()), id);
+        }
+    }
+    keep_collections(conn, &colls)
+}
+
+/// A game's id, when it was added, and its three columns of pictures.
+pub(super) type Pictures = (GameId, i64, String, String, String);
+
+/// … of each entry that is set aside.
+pub(super) fn pictures_aside(conn: &Connection) -> Result<Vec<Pictures>> {
+    let mut st = conn.prepare(
+        "SELECT row ->> 'id', 0, row ->> 'art_json', row ->> 'user_art_json', row ->> 'fetched_art_json'
+         FROM sharing_aside WHERE json_valid(row) AND row ->> 'id' IS NOT NULL",
+    )?;
+    let text = |r: &rusqlite::Row, i| Ok::<_, rusqlite::Error>(r.get::<_, Option<String>>(i)?.unwrap_or_default());
+    let all = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, text(r, 2)?, text(r, 3)?, text(r, 4)?)))?;
+    Ok(all.collect::<rusqlite::Result<_>>()?)
+}
+
+fn as_json(v: Value) -> serde_json::Value {
+    match v {
+        Value::Integer(i) => i.into(),
+        Value::Real(f) => f.into(),
+        Value::Text(t) => t.into(),
+        // (No column holds bytes.)
+        Value::Null | Value::Blob(_) => serde_json::Value::Null,
+    }
+}
+
+fn from_json(v: serde_json::Value) -> Value {
+    match v {
+        serde_json::Value::String(s) => Value::Text(s),
+        serde_json::Value::Number(n) => {
+            n.as_i64().map_or_else(|| Value::Real(n.as_f64().unwrap_or(0.0)), Value::Integer)
+        }
+        _ => Value::Null,
+    }
+}
+
+fn collections(conn: &Connection) -> Result<Vec<user::UserCollection>> {
+    let all =
+        conn.query_row("SELECT value FROM kv WHERE key = ?1", [user::KV], |r| r.get::<_, String>(0)).optional()?;
+    Ok(all.map(|s| user::parse(&s)).unwrap_or_default())
+}
+
+fn keep_collections(conn: &Connection, colls: &[user::UserCollection]) -> Result<()> {
+    conn.execute("UPDATE kv SET value = ?2 WHERE key = ?1", params![user::KV, serde_json::to_string(colls)?])?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

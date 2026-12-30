@@ -22,6 +22,7 @@ pub mod by_itself;
 pub mod copies;
 pub mod games;
 pub mod games_page;
+pub mod in_library;
 pub mod saves;
 
 /// A PC paired with the code that never connected since is forgotten after a day.

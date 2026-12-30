@@ -23,7 +23,8 @@ pub(super) const CREATE: &str = "CREATE TABLE IF NOT EXISTS sharing_pcs (
         takes INTEGER NOT NULL DEFAULT 0,
         by_itself INTEGER NOT NULL DEFAULT 0,
         gives INTEGER NOT NULL DEFAULT 0,
-        gives_pc INTEGER NOT NULL DEFAULT 0
+        gives_pc INTEGER NOT NULL DEFAULT 0,
+        shows INTEGER NOT NULL DEFAULT 1
     );
     CREATE TABLE IF NOT EXISTS sharing_games (
         pc INTEGER NOT NULL,
@@ -65,12 +66,12 @@ pub(super) const CREATE: &str = "CREATE TABLE IF NOT EXISTS sharing_pcs (
         about TEXT
     );";
 
-/// What a library from an earlier Lodestar lacks: from before saves went by themselves, before games were copied, or before PC games were.
-/// After [`CREATE`].
+/// What a library from an earlier Lodestar lacks: from before saves went by themselves, before games were copied, before
+/// PC games were, or before another PC's games were in the library. After [`CREATE`].
 pub(super) fn upgrade(conn: &rusqlite::Connection) -> Result<()> {
-    for column in ["by_itself", "gives", "gives_pc"] {
+    for (column, on) in [("by_itself", 0), ("gives", 0), ("gives_pc", 0), ("shows", 1)] {
         if !conn.prepare("SELECT 1 FROM pragma_table_info('sharing_pcs') WHERE name = ?1")?.exists([column])? {
-            conn.execute_batch(&format!("ALTER TABLE sharing_pcs ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0;"))?;
+            conn.execute_batch(&format!("ALTER TABLE sharing_pcs ADD COLUMN {column} INTEGER NOT NULL DEFAULT {on};"))?;
         }
     }
     if !conn.prepare("SELECT 1 FROM pragma_table_info('sharing_copies') WHERE name = 'about'")?.exists([])? {
@@ -81,6 +82,13 @@ pub(super) fn upgrade(conn: &rusqlite::Connection) -> Result<()> {
 
 /// `sharing_games.theirs`: the game isn't there, by the player's word.
 const NONE: GameId = -1;
+
+/// Which game of the other PC it is, by the player's word or the saves that went (None: nothing says so; Some(None): it
+/// isn't there).
+pub(super) fn which(picked: Option<GameId>, note: Option<&Note>) -> Option<Option<GameId>> {
+    let theirs = picked.or(note.map(|n| n.game))?;
+    Some((theirs != NONE).then_some(theirs))
+}
 
 /// What is kept for a paired PC, and goes with it.
 const OF_A_PC: [&str; 4] = ["sharing_games", "sharing_tells", "sharing_news", "sharing_copies"];
@@ -109,6 +117,9 @@ pub struct PairedPc {
     pub gives: bool,
     /// … also PC games, which are programs: a permission of its own. (Nothing without the first.)
     pub gives_pc: bool,
+    /// Its games are in this library too ([`Source::Paired`](crate::model::Source::Paired)), as far as it gives them:
+    /// that is what the player has to allow there, so this is on until they switch it off.
+    pub shows: bool,
 }
 
 /// A game that is copied from a paired PC.
@@ -203,14 +214,27 @@ impl super::Db {
 
     pub fn paired_pcs(&self) -> Result<Vec<PairedPc>> {
         let mut st = self.conn.prepare(
-            "SELECT id, key, name, address, paired, seen, takes, by_itself, gives, gives_pc FROM sharing_pcs ORDER BY id",
+            "SELECT id, key, name, address, paired, seen, takes, by_itself, gives, gives_pc, shows FROM sharing_pcs
+             ORDER BY id",
         )?;
         let rows = st.query_map([], |r| {
             let key = PublicKey::parse(&r.get::<_, String>(1)?);
             let (id, name, address) = (r.get(0)?, r.get(2)?, r.get(3)?);
             let (paired, seen, takes, by_itself) = (r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?);
-            let (gives, gives_pc) = (r.get(8)?, r.get(9)?);
-            Ok(key.map(|key| PairedPc { id, key, name, address, paired, seen, takes, by_itself, gives, gives_pc }))
+            let (gives, gives_pc, shows) = (r.get(8)?, r.get(9)?, r.get(10)?);
+            Ok(key.map(|key| PairedPc {
+                id,
+                key,
+                name,
+                address,
+                paired,
+                seen,
+                takes,
+                by_itself,
+                gives,
+                gives_pc,
+                shows,
+            }))
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().flatten().collect())
     }
@@ -269,6 +293,13 @@ impl super::Db {
     /// Whether PC games are among them. (Taken back with the first permission: that one alone doesn't bring it again.)
     pub fn give_pc_games_to(&self, pc: i64, on: bool) -> Result<()> {
         self.conn.execute("UPDATE sharing_pcs SET gives_pc = ?2 WHERE id = ?1", params![pc, on])?;
+        Ok(())
+    }
+
+    /// Whether the games of the PC `pc` are in this library.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the switch comes next"))]
+    pub fn show_games_of(&self, pc: i64, on: bool) -> Result<()> {
+        self.conn.execute("UPDATE sharing_pcs SET shows = ?2 WHERE id = ?1", params![pc, on])?;
         Ok(())
     }
 
@@ -368,9 +399,8 @@ impl super::Db {
         })?;
         let of = |(game, name, picked, note): (String, String, Option<GameId>, Option<String>)| {
             let note: Option<Note> = note.and_then(|n| serde_json::from_str(&n).ok());
-            let theirs = picked.or(note.as_ref().map(|n| n.game))?;
-            let (theirs, note) = ((theirs != NONE).then_some(theirs), note.filter(|n| n.game == theirs));
-            Some(Shared { game, name, theirs, note })
+            let theirs = which(picked, note.as_ref())?;
+            Some(Shared { game, name, theirs, note: note.filter(|n| Some(n.game) == theirs) })
         };
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().filter_map(of).collect())
     }
@@ -460,16 +490,16 @@ fn has_tables(conn: &rusqlite::Connection) -> bool {
             r.get(0)
         })
         .unwrap();
-    n == 6
+    n == 7
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::db::Db;
     use crate::sharing::identity::Identity;
 
-    fn key() -> PublicKey {
+    pub fn key() -> PublicKey {
         Identity::read(&Identity::new_key().unwrap()).unwrap().public()
     }
 
@@ -503,7 +533,8 @@ mod tests {
             db.conn
                 .execute_batch(
                     "ALTER TABLE sharing_pcs DROP COLUMN by_itself; ALTER TABLE sharing_pcs DROP COLUMN gives;
-                     ALTER TABLE sharing_pcs DROP COLUMN gives_pc; ALTER TABLE sharing_copies DROP COLUMN about;
+                     ALTER TABLE sharing_pcs DROP COLUMN gives_pc; ALTER TABLE sharing_pcs DROP COLUMN shows;
+                     ALTER TABLE sharing_copies DROP COLUMN about;
                      INSERT INTO sharing_copies (copy, pc) VALUES ('old', 1);
                      DROP TABLE sharing_tells; DROP TABLE sharing_news;",
                 )
@@ -512,11 +543,14 @@ mod tests {
         let db = Db::open(&path).unwrap();
         let pc = db.paired_pcs().unwrap().remove(0);
         assert_eq!((pc.key, pc.takes, pc.by_itself, pc.gives, pc.gives_pc), (laptop, true, false, false, false));
+        assert!(pc.shows, "that PC decides what it gives");
         let old = Copying { copy: "old".into(), pc: 1, paused: false, about: None };
         assert_eq!(db.copies().unwrap(), [old]);
         db.share_by_itself(pc.id, true).unwrap();
         db.give_games_to(pc.id, true).unwrap();
         assert!(!db.paired_pcs().unwrap()[0].gives_pc, "a permission of its own");
+        db.show_games_of(pc.id, false).unwrap();
+        assert!(!db.paired_pcs().unwrap()[0].shows);
         db.give_pc_games_to(pc.id, true).unwrap();
         drop(db);
         let db = Db::open(&path).unwrap();

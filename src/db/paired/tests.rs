@@ -1,0 +1,251 @@
+use super::super::sharing::tests::key;
+use super::*;
+use crate::library::user::UserCollection;
+use crate::model::{Art, Metadata};
+use crate::saves::archive::GameRef;
+use crate::sharing::games::{Rom, Told};
+
+fn game(id: GameId, name: &str) -> Shown {
+    let version = Some("windows".into());
+    let source = "manual".into();
+    let told = Told { id, name: name.into(), source, store_id: None, installed: true, version, rom: None };
+    Shown { told, size: Some(5 << 20), pc: None, ready: true }
+}
+
+fn rom(id: GameId, name: &str) -> Shown {
+    let mut g = game(id, name);
+    (g.told.source, g.told.version) = ("emulator".into(), None);
+    g.told.rom = Some(Rom { console: "sega_dreamcast".into(), crc: None, serial: None, region: None });
+    g
+}
+
+/// A library with two paired PCs, "Desktop" and "Tower".
+fn library() -> (Db, Vec<PairedPc>) {
+    let db = Db::open_memory().unwrap();
+    for name in ["Desktop", "Tower"] {
+        db.add_paired_pc(&key(), name, "", 1).unwrap();
+    }
+    let pcs = db.paired_pcs().unwrap();
+    (db, pcs)
+}
+
+fn merge(db: &mut Db, lists: &[(&PairedPc, &[Shown])]) -> bool {
+    let lists: Vec<_> = lists.iter().map(|(pc, games)| (*pc, games.iter().collect())).collect();
+    db.merge_paired(&lists).unwrap()
+}
+
+fn entries(db: &Db) -> Vec<Game> {
+    db.load_all().unwrap().into_iter().filter(|g| g.source == Source::Paired).collect()
+}
+
+fn names(db: &Db) -> Vec<String> {
+    entries(db).into_iter().map(|g| g.name).collect()
+}
+
+fn here(db: &mut Db, name: &str, installed: bool) -> GameId {
+    let mut g = ScannedGame::new(Source::Lutris, name.to_lowercase(), name);
+    (g.installed, g.platform) = (installed, Some("windows".into()));
+    db.merge_scan(&[g], &[]).unwrap();
+    db.load_all().unwrap().iter().find(|g| g.name == name && g.source != Source::Paired).unwrap().id
+}
+
+#[test]
+fn games_of_another_pc_are_listed_as_not_installed() {
+    let (mut db, pcs) = library();
+    assert!(merge(&mut db, &[(&pcs[0], &[game(7, "Paper Maze"), rom(8, "Star Garden")])]));
+    let all = entries(&db);
+    assert_eq!(names(&db), ["Paper Maze", "Star Garden"]);
+    assert!(all.iter().all(|g| !g.installed && g.launch.is_none() && g.missing.is_none() && g.last_played.is_none()));
+    assert!(all.iter().all(|g| g.added == 0), "they aren't new here");
+    assert_eq!((all[0].platform.as_deref(), all[1].platform.as_deref()), (Some("windows"), Some("Sega Dreamcast")));
+    assert_eq!((all[0].size_bytes, all[0].source_label.as_deref()), (Some(5 << 20), Some("On Desktop")));
+    assert_eq!(all[0].source_id, source_id(&pcs[0].key, 7));
+    // The same list again changes nothing; another name does.
+    assert!(!merge(&mut db, &[(&pcs[0], &[game(7, "Paper Maze"), rom(8, "Star Garden")])]));
+    assert!(merge(&mut db, &[(&pcs[0], &[game(7, "Paper Maze 2"), rom(8, "Star Garden")])]));
+    assert_eq!(entries(&db)[0].id, all[0].id);
+}
+
+#[test]
+fn without_such_a_pc_nothing_is_written() {
+    let (mut db, _) = library();
+    here(&mut db, "Quest", true);
+    let writes = |db: &Db| db.conn.query_row("SELECT total_changes()", [], |r| r.get::<_, i64>(0)).unwrap();
+    let before = writes(&db);
+    assert!(!merge(&mut db, &[]));
+    assert_eq!(writes(&db), before);
+}
+
+/// Switched off, unpaired, or no longer on that PC: the entry goes at once, and what the player gave it comes back.
+#[test]
+fn what_the_player_gave_an_entry_is_there_when_its_pc_is_again() {
+    let (mut db, pcs) = library();
+    let games = [game(7, "Paper Maze"), game(8, "Long Road"), game(9, "Lantern Hill"), game(10, "Quest")];
+    merge(&mut db, &[(&pcs[0], &games)]);
+    let id = |db: &Db, name: &str| entries(db).iter().find(|g| g.name == name).map(|g| g.id);
+    let (maze, road, hill) = ["Paper Maze", "Long Road", "Lantern Hill"].map(|n| id(&db, n).unwrap()).into();
+    db.set_favorite(maze, true).unwrap();
+    db.set_user_name(maze, Some("The Maze")).unwrap();
+    db.set_user_art(maze, &Art { cover: Some("/art/user/maze.png".into()), ..Default::default() }).unwrap();
+    db.set_hidden(road, true).unwrap();
+    let coll = |games| UserCollection { id: 1, name: "Mine".into(), games, rule: None };
+    user::save(&db, &[coll(vec![5_000, hill, 5_001])]);
+
+    assert!(merge(&mut db, &[]));
+    assert!(entries(&db).is_empty());
+    assert_eq!(user::load(&db), [coll(vec![5_000, 5_001])]);
+    let mut kept: Vec<GameId> = db.art_rows().unwrap().iter().map(|r| r.id).collect();
+    kept.sort_unstable();
+    assert_eq!(kept, [maze, road, hill], "their pictures aren't tidied away");
+    // (The PC is paired anew: another number, the same key.)
+    db.remove_paired_pc(&pcs[0].key).unwrap();
+    db.add_paired_pc(&pcs[0].key, "Desktop", "", 2).unwrap();
+    let again = db.paired_pcs().unwrap().remove(1);
+    assert!(again.key == pcs[0].key && again.id != pcs[0].id);
+
+    merge(&mut db, &[(&again, &games)]);
+    let all = entries(&db);
+    let of = |id| all.iter().find(|g| g.id == id).unwrap();
+    assert_eq!((of(maze).favorite, of(maze).display_name()), (true, "The Maze"));
+    assert_eq!(of(maze).art.cover.as_deref(), Some("/art/user/maze.png".as_ref()));
+    assert!(of(road).hidden);
+    assert_eq!(user::load(&db), [coll(vec![5_000, hill, 5_001])]);
+    assert_eq!(all.len(), 4);
+    let left: i64 = db.conn.query_row("SELECT COUNT(*) FROM sharing_aside", [], |r| r.get(0)).unwrap();
+    assert_eq!(left, 0);
+}
+
+#[test]
+fn a_hidden_entry_stays_hidden_when_the_list_comes_again() {
+    let (mut db, pcs) = library();
+    merge(&mut db, &[(&pcs[0], &[game(7, "Paper Maze")])]);
+    let id = entries(&db)[0].id;
+    db.set_hidden(id, true).unwrap();
+    merge(&mut db, &[(&pcs[0], &[game(7, "Paper Maze: Deluxe"), game(8, "Long Road")])]);
+    assert_eq!(entries(&db).iter().map(|g| g.hidden).collect::<Vec<_>>(), [false, true]);
+}
+
+#[test]
+fn a_game_that_is_here_already_isnt_listed_twice() {
+    let (mut db, pcs) = library();
+    for (name, installed) in [("Paper Maze", true), ("Long Road", false)] {
+        here(&mut db, name, installed);
+    }
+    let mut on_server = ScannedGame::new(Source::Romm, "3", "Star Garden");
+    (on_server.installed, on_server.platform) = (false, Some("Sega Dreamcast".into()));
+    db.merge_scan(&[on_server], &[]).unwrap();
+    let mut games = [game(7, "Paper Maze"), game(8, "Long Road"), rom(9, "Star Garden"), rom(10, "Quest")];
+    // (By hand there and in Lutris here: it may be the same.)
+    assert!(merge(&mut db, &[(&pcs[0], &games)]));
+    assert_eq!(names(&db), ["Quest"]);
+    (games[0].told.source, games[1].told.source) = ("lutris".into(), "lutris".into());
+    assert!(!merge(&mut db, &[(&pcs[0], &games)]));
+}
+
+/// Copied, or got here in any other way.
+#[test]
+fn a_game_that_gets_here_takes_over_what_its_entry_had() {
+    let (mut db, pcs) = library();
+    let games = [game(7, "Paper Maze")];
+    merge(&mut db, &[(&pcs[0], &games)]);
+    let entry = entries(&db)[0].id;
+    db.set_favorite(entry, true).unwrap();
+    user::save(&db, &[UserCollection { id: 1, name: "Mine".into(), games: vec![entry], rule: None }]);
+    let id = here(&mut db, "Paper Maze", true);
+    let added = db.get(id).unwrap().unwrap().added;
+    let it = GameRef { source: "lutris".into(), source_id: "paper maze".into(), name: "Paper Maze".into() };
+    db.pick_game(pcs[0].id, &it, Some((7, "Paper Maze"))).unwrap();
+    assert!(merge(&mut db, &[(&pcs[0], &games)]));
+    assert!(entries(&db).is_empty());
+    let g = db.get(id).unwrap().unwrap();
+    assert!(g.favorite && added > 0);
+    assert_eq!(g.added, added, "it is new here from now on");
+    assert_eq!(user::load(&db)[0].games, [id]);
+}
+
+#[test]
+fn the_players_word_makes_it_a_game_of_its_own() {
+    let (mut db, pcs) = library();
+    here(&mut db, "Paper Maze", true);
+    let games = [game(7, "Paper Maze")];
+    assert!(!merge(&mut db, &[(&pcs[0], &games)]));
+    let it = GameRef { source: "lutris".into(), source_id: "paper maze".into(), name: "Paper Maze".into() };
+    db.pick_game(pcs[0].id, &it, None).unwrap();
+    assert!(merge(&mut db, &[(&pcs[0], &games)]));
+    assert_eq!(names(&db), ["Paper Maze"]);
+}
+
+/// … and what the player gave it stays with it while one of them has it.
+#[test]
+fn a_game_that_two_pcs_have_is_one_entry() {
+    let (mut db, pcs) = library();
+    let (desk, tower) = ([game(1, "Paper Maze")], [game(4, "Paper Maze"), game(5, "Long Road")]);
+    merge(&mut db, &[(&pcs[0], &desk), (&pcs[1], &tower)]);
+    assert_eq!(names(&db), ["Long Road", "Paper Maze"]);
+    let label = |db: &Db| {
+        let g = entries(db).remove(1);
+        (g.source_label.unwrap(), g.favorite)
+    };
+    db.set_favorite(entries(&db)[1].id, true).unwrap();
+    assert_eq!(label(&db), ("On Desktop".into(), true));
+    merge(&mut db, &[(&pcs[1], &tower)]);
+    assert_eq!(label(&db), ("On Tower".into(), true));
+    merge(&mut db, &[(&pcs[0], &desk), (&pcs[1], &tower)]);
+    assert_eq!(names(&db).len(), 2);
+    assert_eq!(label(&db), ("On Desktop".into(), true));
+}
+
+/// "Include owned games that are not installed" off: its store doesn't list the game, so the other PC's entry is the only
+/// one. On again, there is one still, and it is the store's.
+#[test]
+fn it_is_one_game_whether_or_not_its_store_lists_it() {
+    let (mut db, pcs) = library();
+    let mut games = [game(7, "Paper Maze")];
+    games[0].told.source = "lutris".into();
+    let lists: [(&PairedPc, &[Shown]); 1] = [(&pcs[0], &games)];
+    let all = |db: &Db| {
+        let its = db.load_all().unwrap().into_iter().filter(|g| g.name == "Paper Maze");
+        its.map(|g| (g.source, g.favorite)).collect::<Vec<_>>()
+    };
+    here(&mut db, "Paper Maze", false);
+    merge(&mut db, &lists);
+    assert_eq!(all(&db), [(Source::Lutris, false)]);
+    db.merge_scan(&[ScannedGame::new(Source::Lutris, "quest", "Quest")], &[Source::Lutris]).unwrap();
+    merge(&mut db, &lists);
+    assert_eq!(all(&db), [(Source::Paired, false)]);
+    db.set_favorite(entries(&db)[0].id, true).unwrap();
+    here(&mut db, "Paper Maze", false);
+    merge(&mut db, &lists);
+    assert_eq!(all(&db), [(Source::Lutris, true)]);
+}
+
+/// Also when a list was read before that.
+#[test]
+fn a_pc_that_was_switched_off_isnt_listed() {
+    let (mut db, pcs) = library();
+    let (desk, tower) = ([game(1, "Paper Maze")], [game(5, "Long Road")]);
+    let both: [(&PairedPc, &[Shown]); 2] = [(&pcs[0], &desk), (&pcs[1], &tower)];
+    merge(&mut db, &both);
+    db.show_games_of(pcs[0].id, false).unwrap();
+    assert!(merge(&mut db, &both));
+    assert_eq!(names(&db), ["Long Road"]);
+    db.list_paired(false).unwrap();
+    assert!(merge(&mut db, &both));
+    assert!(entries(&db).is_empty());
+    db.list_paired(true).unwrap();
+    assert!(merge(&mut db, &both));
+    assert_eq!(names(&db), ["Long Road"]);
+}
+
+/// Scans, whatever they find, leave them alone: they are neither missing nor removed.
+#[test]
+fn a_scan_doesnt_touch_them() {
+    let (mut db, pcs) = library();
+    merge(&mut db, &[(&pcs[0], &[game(7, "Paper Maze")])]);
+    let before = entries(&db);
+    db.set_fetched(before[0].id, &Art::default(), &Metadata::default()).unwrap();
+    let every: Vec<Source> = crate::scan::scanners().iter().flat_map(|s| s.sources).copied().collect();
+    db.merge_scan(&[], &every).unwrap();
+    let after = entries(&db);
+    assert_eq!((after.len(), after[0].id, after[0].missing), (1, before[0].id, None));
+}

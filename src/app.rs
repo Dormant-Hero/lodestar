@@ -1628,6 +1628,7 @@ pub(crate) fn scan_into_library(
             r.found += 1;
         }
     }
+    list_other_pcs(db, scan_ctx);
     if addons_on {
         built_in_done(&report);
         let mut addon_ctx = scan_ctx.clone();
@@ -1699,6 +1700,7 @@ pub(crate) fn scan_into_library(
         report.per_source.extend(more.per_source);
         report.duplicates_dropped += more.duplicates_dropped;
         report.elapsed += more.elapsed;
+        list_other_pcs(db, scan_ctx);
     }
     Ok((report, stats))
 }
@@ -1706,6 +1708,14 @@ pub(crate) fn scan_into_library(
 /// How many of `games` the library didn't have when the scan began. (What another PC has isn't found here.)
 fn new_here(games: &[Game], known: &std::collections::HashSet<GameId>) -> usize {
     games.iter().filter(|g| g.source != Source::Paired && !known.contains(&g.id)).count()
+}
+
+/// The games of the paired PCs, but for those that are here since the last time. (No library of this PC's: not in the
+/// report.)
+fn list_other_pcs(db: &mut Db, scan_ctx: &ScanContext) {
+    if let Err(e) = crate::sharing_app::in_library::merge(db, &scan_ctx.data_dir) {
+        log::warn!("library: the other PCs' games: {e:#}");
+    }
 }
 
 #[cfg(test)]

@@ -8,6 +8,7 @@
 //! * `home`: which network this PC is on, and whether it is the player's own.
 //! * `identity`: this Lodestar's own key, and how a key is written.
 //! * `link`: an encrypted connection to another Lodestar (TLS 1.3 with both keys checked).
+//! * `lists`: the games each paired PC said it has.
 //! * `service`: what runs while sharing is on: listening, calling the paired PCs, pairing.
 //! * `wire`: the messages on it, each with its length and a limit.
 //! * `pair`: making two PCs known to each other with a short code.
@@ -17,7 +18,6 @@
 //! two together uses ring's HKDF and HMAC.
 
 pub mod copy;
-#[cfg_attr(not(test), expect(dead_code, reason = "the next commit lists them"))]
 pub mod entries;
 pub mod find;
 pub mod firewall;
@@ -25,6 +25,7 @@ pub mod games;
 pub mod home;
 pub mod identity;
 pub mod link;
+pub mod lists;
 pub mod pair;
 pub mod service;
 pub mod wire;
