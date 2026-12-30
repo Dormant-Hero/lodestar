@@ -5,6 +5,9 @@
 //!   (`Software\[Wow6432Node\]Electronic Arts\EA Desktop` `ClientPath`). `EALauncher.exe` next to
 //!   it is the registered `origin2://` handler (and what Lutris runs to open the client);
 //!   `Link2EA.exe` handles `link2ea://` (Steam / Epic copies of EA games).
+//! * An update of the EA app can go into a folder named after its version instead, beside the
+//!   first one: `…\EA Desktop\<version>\EA Desktop\EADesktop.exe` (seen by Faugus Launcher, which
+//!   moves it; Lodestar only looks there).
 //! * Every EA-installer game folder holds `__Installer/installerdata.xml`: `<contentIDs>`,
 //!   `<gameTitles><gameTitle locale=…>`, `<runtime><launcher><filePath>` (the game's exe, written
 //!   as `[HKEY_LOCAL_MACHINE\SOFTWARE\<publisher>\<title>\Install Dir]Game\Bin\x.exe`).
@@ -62,7 +65,10 @@ pub fn ea_launcher(p: &PrefixData) -> Option<(PathBuf, bool)> {
         reg.and_then(|k| k.get_str("InstallLocation"))
             .and_then(|d| p.path_of(&format!("{}\\EADesktop.exe", d.trim_end_matches('\\')))),
     );
-    cands.extend(p.path_of("C:\\Program Files\\Electronic Arts\\EA Desktop\\EA Desktop\\EADesktop.exe"));
+    // The registry names none that is there: the newest one's folder, then the first one's.
+    let base = p.path_of("C:\\Program Files\\Electronic Arts\\EA Desktop");
+    cands.extend(base.iter().flat_map(|b| version_dirs(b)).map(|d| d.join("EA Desktop/EADesktop.exe")));
+    cands.extend(base.map(|b| b.join("EA Desktop/EADesktop.exe")));
     if let Some(c) = cands.into_iter().find(|c| c.is_file()) {
         return Some((c, true));
     }
@@ -75,9 +81,19 @@ pub fn ea_launcher(p: &PrefixData) -> Option<(PathBuf, bool)> {
     Some((origin, false))
 }
 
+/// The folders in `base` named after a version ("13.5.0.5976"), the newest first.
+fn version_dirs(base: &Path) -> Vec<PathBuf> {
+    let version = |name: &str| -> Option<Vec<u64>> { name.split('.').map(|n| n.parse().ok()).collect() };
+    let entries = std::fs::read_dir(base).into_iter().flatten().flatten();
+    let mut v: Vec<(Vec<u64>, PathBuf)> =
+        entries.filter_map(|e| Some((version(e.file_name().to_str()?)?, e.path()))).collect();
+    v.sort_by(|a, b| b.cmp(a));
+    v.into_iter().map(|(_, d)| d).collect()
+}
+
 /// The program that takes `origin2://` links: the EA app's `EALauncher.exe` (its registered
 /// handler), else the client itself.
-fn link_handler(client: &Path, ea_app: bool) -> PathBuf {
+pub fn link_handler(client: &Path, ea_app: bool) -> PathBuf {
     if ea_app && let Some(l) = client.parent().map(|d| d.join("EALauncher.exe")).filter(|l| l.is_file()) {
         return l;
     }

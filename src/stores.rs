@@ -126,7 +126,13 @@ impl StoreApp {
 
 /// The helper's arguments that open the store app `exe` in `prefix`.
 pub fn open_args(store: Source, prefix: &Prefix, exe: &Path) -> Args {
-    let mut a = Args::new(Kind::Open, &prefix.path, exe, &prefix.runner);
+    // EA's own shortcut starts the launcher beside the app.
+    let exe = if store == Source::Ea && exe.ends_with("EADesktop.exe") {
+        wine_launchers::ea::link_handler(exe, true)
+    } else {
+        exe.to_path_buf()
+    };
+    let mut a = Args::new(Kind::Open, &prefix.path, &exe, &prefix.runner);
     a.client = client_name(store).unwrap_or("").into();
     a
 }

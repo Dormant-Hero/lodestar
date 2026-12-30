@@ -453,6 +453,47 @@ fn ea_app_real_layout() {
     assert_eq!(launchers_in(&pfx), vec![(Source::Ea, client.join("EADesktop.exe"))]);
 }
 
+/// The EA app updates itself into a folder named after its version. It is found when the registry
+/// still names one that is gone, or none at all, and no file is touched.
+#[test]
+fn the_ea_app_is_found_in_its_version_folder() {
+    let t = tempfile::tempdir().unwrap();
+    let pfx = t.path();
+    let base = pfx.join("drive_c/Program Files/Electronic Arts/EA Desktop");
+    let put = |dir: &str| {
+        let d = base.join(dir).join("EA Desktop");
+        std::fs::create_dir_all(&d).unwrap();
+        for f in ["EADesktop.exe", "EALauncher.exe"] {
+            std::fs::write(d.join(f), "").unwrap();
+        }
+        d.join("EADesktop.exe")
+    };
+    let registry = |version: Option<&str>| {
+        let mut s = "WINE REGISTRY Version 2\n;; All keys relative to \\\\Machine\n\n#arch=win64\n".to_string();
+        if let Some(v) = version {
+            let dir = format!("C:\\\\Program Files\\\\Electronic Arts\\\\EA Desktop\\\\{v}\\\\EA Desktop");
+            s += &format!(
+                "\n[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop] 1700000000\n\"ClientPath\"=\"{dir}\\\\EADesktop.exe\"\n"
+            );
+        }
+        std::fs::write(pfx.join("system.reg"), s).unwrap();
+    };
+    let found = || launchers_in(pfx).into_iter().find(|(s, _)| *s == Source::Ea).map(|(_, e)| e);
+    let old = put("13.9.0.5900");
+    registry(None);
+    assert_eq!(found(), Some(old.clone()), "only a version folder, the registry says nothing");
+    let new = put("13.10.0.6000");
+    std::fs::create_dir_all(base.join("VC")).unwrap();
+    registry(Some("13.5.0.5700"));
+    assert_eq!(found(), Some(new.clone()), "the registry names one that is gone: the newest there is");
+    registry(Some("13.9.0.5900"));
+    assert_eq!(found(), Some(old), "one that is there is the one EA uses");
+    // Opened the way EA's own shortcut does.
+    let prefix = Prefix { path: pfx.into(), origin: String::new(), runner: winprefix::Runner::Unknown };
+    assert_eq!(crate::stores::open_args(Source::Ea, &prefix, &new).exe, new.with_file_name("EALauncher.exe"));
+    assert!(base.join("13.9.0.5900").is_dir() && !base.join("EA Desktop").exists(), "nothing moved");
+}
+
 #[test]
 fn ea_logs_and_installerdata() {
     use super::ea::{client_log_installs, install_log_location};
