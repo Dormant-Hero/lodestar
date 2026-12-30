@@ -96,9 +96,9 @@ fn store_id(g: &Game) -> Option<String> {
     }
 }
 
-/// What to say of `g`. None: it is nothing to share (it runs on another computer, or on a server).
+/// What to say of `g`. None: it is nothing to share (it runs on another computer, or is on one).
 pub fn tell(g: &Game) -> Option<Told> {
-    if matches!(g.source, Source::Moonlight | Source::Romm) {
+    if matches!(g.source, Source::Moonlight | Source::Romm | Source::Paired) {
         return None;
     }
     Some(Told {

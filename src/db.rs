@@ -1480,7 +1480,7 @@ fn adoptable(src: Source, old: &str, new: &str) -> bool {
         Source::Steam => old.starts_with("shortcut:") && new.starts_with("shortcut:"),
         Source::Heroic | Source::Manual | Source::Epic | Source::Gog | Source::Amazon => false,
         Source::BattleNet | Source::Ea | Source::Ubisoft | Source::Rockstar | Source::Riot | Source::HoYoPlay => false,
-        Source::Addon | Source::Romm => false,
+        Source::Addon | Source::Romm | Source::Paired => false,
         Source::Faugus | Source::Lutris | Source::Bottles | Source::Itch | Source::Desktop => true,
         Source::Minecraft | Source::Moonlight => true,
         // A renamed or moved ROM with the same clean name takes over its row.

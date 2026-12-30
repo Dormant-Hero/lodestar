@@ -181,7 +181,8 @@ fn the_details_page_says_to_install_it_in_epics_launcher() {
 fn every_library_source_has_a_settings_row() {
     let listed = libraries::listed_sources();
     for s in Source::ALL {
-        if s == Source::Manual {
+        // (Another PC's games are switched on for each PC: Settings → Share between PCs.)
+        if matches!(s, Source::Manual | Source::Paired) {
             continue;
         }
         assert!(listed.contains(&s), "{s:?} has no row in Settings → Libraries");

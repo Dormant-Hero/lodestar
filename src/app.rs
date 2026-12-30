@@ -736,7 +736,11 @@ impl AppState {
     /// shortcut (Steam's or a menu entry) into Faugus, Heroic or Lutris is only recognised as
     /// that game while that library is scanned too; without it the shortcut became a second copy.
     pub(crate) fn rescan_local_libraries(&mut self) {
-        let local = Source::ALL.iter().copied().filter(|s| !matches!(s, Source::Romm | Source::Addon)).collect();
+        let local = Source::ALL
+            .iter()
+            .copied()
+            .filter(|s| !matches!(s, Source::Romm | Source::Addon | Source::Paired))
+            .collect();
         self.rescan_only(Some(local));
     }
 
