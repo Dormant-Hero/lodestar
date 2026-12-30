@@ -65,6 +65,8 @@ pub struct SharingState {
     pub by_itself: by_itself::ByItself,
     /// Games that are copied from the paired PCs.
     pub copies: copies::Copies,
+    /// Which games of this PC can be copied.
+    pub ahead: games::ahead::Ahead,
     /// What each PC last asked for, to copy it.
     pub given: games::GivenTo,
     /// A game's start that waits for them.
@@ -135,6 +137,7 @@ impl AppState {
             self.reload_sharing();
         }
         self.poll_giving();
+        self.poll_ahead();
         self.poll_exchanges();
         self.poll_copies();
         let Some(since) = self.sharing.here else { return };

@@ -20,6 +20,7 @@ use crate::sharing::games::PcSays;
 use crossbeam_channel::Sender;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// Whether a store's own launcher keeps the games of this source.
 fn is_a_store(s: Source) -> bool {
@@ -274,6 +275,23 @@ impl Look {
         let mut given = game.files()?;
         given.options = args || self.options;
         Ok(given)
+    }
+
+    /// Whether it could be copied, and what that goes by. `never`: [`crate::saves::worker::pcs::never_a_games`].
+    pub(super) fn fits(
+        &self,
+        here: &Here,
+        lutris: &[lutris::Install],
+        never: &[PathBuf],
+        stop: &Arc<AtomicBool>,
+    ) -> (Result<(), Cant>, Vec<PathBuf>) {
+        let mut by: Vec<PathBuf> =
+            [&self.set, &self.install_dir, &self.program].into_iter().flatten().cloned().collect();
+        let fits = self.game(here, lutris, never.to_vec()).and_then(|(game, _)| {
+            by.extend(game.dir.iter().chain([&game.program]).cloned());
+            game.fits(stop.clone())
+        });
+        (fits, by)
     }
 
     /// Its folder and what starts it, with nothing known of its saves; and whether its launcher starts it with arguments.
