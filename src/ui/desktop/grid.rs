@@ -351,10 +351,19 @@ impl DesktopUi {
             let corner = pos2(cover.right() - 8.0, cover.bottom() - 8.0 - 3.0 * s - strip_h * over - banner_h);
             gamepad_badge(p, corner, 17.0 * s);
         }
+        let top = egui::Align2::LEFT_TOP;
         if running && paused {
-            pill(p, cover.left_top() + vec2(8.0, 8.0 + banner_top), "Paused", 11.0 * s, pal.text, pal.surface_alt);
+            pill(p, top, cover.left_top() + vec2(8.0, 8.0 + banner_top), "Paused", 11.0 * s, pal.text, pal.surface_alt);
         } else if running {
-            pill(p, cover.left_top() + vec2(8.0, 8.0 + banner_top), "Running", 11.0 * s, pal.accent_text, pal.accent);
+            pill(
+                p,
+                top,
+                cover.left_top() + vec2(8.0, 8.0 + banner_top),
+                "Running",
+                11.0 * s,
+                pal.accent_text,
+                pal.accent,
+            );
         }
         let mut low = cover.bottom() - 8.0 - 3.0 * s - strip_h * over - banner_h;
         let coming = self.coming.get(&g.id).copied();
@@ -368,7 +377,7 @@ impl DesktopUi {
             p.rect_filled(done, 2.0 * s, pal.accent);
         }
         if !g.installed {
-            let up = if coming.is_some() { 9.0 * s } else { 0.0 };
+            let up = if coming.is_some() { 11.0 * s } else { 0.0 };
             let says = match coming {
                 Some(part) => format!("Copying, {:.0} %", (part * 100.0).floor()),
                 // (Where it is says more: from there it can be copied.)
@@ -377,7 +386,8 @@ impl DesktopUi {
             };
             let r = pill(
                 p,
-                pos2(cover.left() + 8.0, cover.bottom() - 8.0 - 20.0 * s - strip_h * over - banner_h - up),
+                egui::Align2::LEFT_BOTTOM,
+                pos2(cover.left() + 8.0, cover.bottom() - 8.0 - strip_h * over - banner_h - up),
                 &says,
                 10.5 * s,
                 Color32::from_gray(225),
