@@ -1,0 +1,56 @@
+//! What the folded row of a paired PC says, the same in both modes: how it is set up, or what waits there for the
+//! player.
+
+use super::by_itself::CHOICES;
+use super::pc_line;
+use crate::app::AppState;
+use crate::db::sharing::{PairedPc, SavesWith};
+use crate::sharing::service::Status;
+
+/// Beside the name of a PC while its row is folded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Glance {
+    pub says: String,
+    /// The player is needed.
+    pub asks: bool,
+}
+
+/// "Saves: when I ask · Games: off".
+pub fn set_up(pc: &PairedPc) -> String {
+    let saves = CHOICES.iter().find(|c| c.0 == pc.saves).map_or("", |c| c.1);
+    let mut rest = saves.chars();
+    let saves: String = rest.next().into_iter().flat_map(char::to_lowercase).chain(rest).collect();
+    format!("Saves: {saves} · Games: {}", if pc.gives { "on" } else { "off" })
+}
+
+impl AppState {
+    /// What waits in the row of `pc`: saves on their way, or something the player is asked.
+    pub(crate) fn waits_with(&self, pc: &PairedPc) -> Option<Glance> {
+        let ex = &self.sharing.exchanges;
+        if ex.busy(pc.id) {
+            return Some(Glance { says: "Syncing saves…".into(), asks: false });
+        }
+        let open = ex.open.iter().filter(|o| o.pc() == pc.id).count();
+        let says = match open {
+            _ if pc.saves == SavesWith::Off => return None,
+            _ if ex.offered.iter().any(|o| o.0 == pc.id) => "Wants to send its saves".into(),
+            1 => "1 game needs your answer".into(),
+            n if n > 1 => format!("{n} games need your answer"),
+            _ if self.new_saves_of(pc).is_some() => "Has new saves".into(),
+            _ if ex.sum(pc.id).is_some_and(|s| s.clear()) => "Newer saves found".into(),
+            _ if self.by_itself_trouble(pc).is_some() => "Saves can't go there yet".into(),
+            _ => return None,
+        };
+        Some(Glance { says, asks: true })
+    }
+
+    /// What the folded row says: that, or how the PC is set up.
+    pub(crate) fn glance(&self, pc: &PairedPc) -> Glance {
+        self.waits_with(pc).unwrap_or_else(|| Glance { says: set_up(pc), asks: false })
+    }
+
+    /// The row of the only PC opens by itself while something waits there.
+    pub(crate) fn opens_itself(&self, pc: &PairedPc, status: &Status) -> bool {
+        self.sharing.pcs.len() == 1 && (self.waits_with(pc).is_some() || pc_line(pc, Some(status)).1)
+    }
+}

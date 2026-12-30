@@ -17,6 +17,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+pub mod at_a_glance;
 pub mod before_play;
 pub mod by_itself;
 pub mod copies;
@@ -179,7 +180,7 @@ impl AppState {
         }
     }
 
-    fn reload_sharing(&mut self) {
+    pub(crate) fn reload_sharing(&mut self) {
         // (Of an update: with save backups off no saves went anywhere.)
         if let Err(e) = self.db.settle_saves(self.config.save_backups.enabled) {
             log::warn!("sharing: {e:#}");

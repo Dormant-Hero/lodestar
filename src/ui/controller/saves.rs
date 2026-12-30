@@ -110,12 +110,16 @@ impl ControllerUi {
             }
             v.push(Item::info("Saves", lines.join("\n")));
         }
-        let entries = |g: &Vec<Entry>| g.iter().filter_map(|e| entry_item(st, id, e)).collect::<Vec<_>>();
         // (The last group is where its folders and choices are: after all there is to say.)
         let last = menu.groups.last().filter(|g| g.iter().any(|e| e.what == Do::Choices));
         let first = &menu.groups[..menu.groups.len() - usize::from(last.is_some())];
+        // (Newer saves on another PC: the menu opens on getting them.)
+        let mut first: Vec<Entry> = first.iter().flatten().cloned().collect();
+        let wanted = menu.wanted.as_ref().filter(|w| matches!(w.what, Do::Sync(_)) && w.waits.is_none());
+        first.sort_by_key(|e| Some(e) != wanted);
+        let item = |e: &Entry| entry_item(st, id, e);
         if last.is_none() {
-            v.extend(first.iter().flat_map(entries));
+            v.extend(first.iter().filter_map(item));
             return v;
         }
         if let Some(doubt) = st.folder_doubt(id) {
@@ -156,7 +160,7 @@ impl ControllerUi {
                 ),
             ));
         }
-        v.extend(first.iter().flat_map(entries));
+        v.extend(first.iter().filter_map(item));
         // (Not first: the menu opens on the first one.)
         if let Some((folder, _)) = unsure {
             use crate::saves_app::doubt::{RIGHT, SURE_HELP};
@@ -178,7 +182,7 @@ impl ControllerUi {
         } else {
             v.push(Item::info("Backups", "Looking…"));
         }
-        v.extend(last.into_iter().flat_map(entries));
+        v.extend(last.into_iter().flatten().filter_map(item));
         v
     }
 

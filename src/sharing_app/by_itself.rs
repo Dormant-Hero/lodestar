@@ -891,7 +891,8 @@ impl AppState {
     }
 }
 
-/// The choices for a PC's saves, the same in both modes.
+/// The choice whether saves go to and from a PC, the same in both modes.
+pub const SHARE_SAVES: &str = "Share saves";
 pub const BY_ITSELF: &str = "By themselves";
 pub const CHOICES: [(SavesWith, &str); 3] =
     [(SavesWith::Off, "Off"), (SavesWith::Ask, "When I ask"), (SavesWith::Themselves, BY_ITSELF)];
@@ -908,28 +909,26 @@ pub const EITHER_WAY: &str = "A sync keeps a copy of what it replaces either way
 
 /// What the one in use does.
 pub fn saves_note(pc: &PairedPc) -> String {
-    let name = &pc.name;
     match pc.saves {
-        SavesWith::Off => format!("Go on in a game where you left off on {name}."),
-        SavesWith::Ask => format!("Continue where you left off on {name}. Only when you ask for it."),
-        SavesWith::Themselves => {
-            format!("After you play, {name} hears of the new saves. Lodestar has to be open on both PCs.")
-        }
+        SavesWith::Off => format!("Go on in a game where you left off on {}.", pc.name),
+        // (Short: a button and the choice are beside it.)
+        SavesWith::Ask => "Only when you ask for it.".into(),
+        SavesWith::Themselves => "After you play. Lodestar has to be open on both.".into(),
     }
 }
 
-/// What "Always" means for `pc`.
+/// The switch for "Always".
+pub const TAKES: &str = "Get its newer saves without asking";
+
+/// What it does for `pc`, as it is now.
 pub fn takes_note(pc: &PairedPc) -> String {
-    if pc.saves == SavesWith::Themselves {
+    if !pc.takes {
+        format!("Lodestar tells you when {} has new saves. You get them with a click.", pc.name)
+    } else if pc.saves == SavesWith::Themselves {
         format!("Newer saves from {} are got without asking, once no game runs here.", pc.name)
     } else {
         format!("Saves that {} sends are got without asking.", pc.name)
     }
-}
-
-/// … and what happens without it.
-pub fn asks_first(pc: &str) -> String {
-    format!("Lodestar tells you when {pc} has new saves. You get them with a click.")
 }
 
 #[cfg(test)]

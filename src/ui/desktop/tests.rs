@@ -4336,6 +4336,109 @@ fn sharing_between_pcs_is_off_and_marked_experimental() {
     assert!(drawn_at(&shown, "Show a code").is_none());
 }
 
+/// Settings → Share between PCs: a click on the row of this PC, which opens it.
+fn open_pc(ui: &mut DesktopUi, st: &mut AppState, name: &str) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
+    frame_with(ui, st, vec![]);
+    let page = frame_with(ui, st, vec![]);
+    click_at(ui, st, drawn_at(&page, name).expect("its row"));
+    frame_with(ui, st, vec![]);
+    frame_with(ui, st, vec![])
+}
+
+/// A PC is one row that says how it is set up; all there is to do with it is under it, and nothing got lost. With one
+/// paired, both ways to pair are behind one button.
+#[test]
+fn a_paired_pc_is_one_row_until_it_is_opened() {
+    use crate::db::sharing::SavesWith;
+    use crate::sharing_app::by_itself::{SHARE_SAVES, TAKES};
+    use crate::sharing_app::games_page::{GIVES, GIVES_PC};
+    use crate::sharing_app::saves::tests::{GAMES, Two, pc};
+    let mut t = Two::new(GAMES, GAMES);
+    let id = pc(&t.desk).id;
+    t.desk.share_saves(id, SavesWith::Themselves);
+    t.desk.give_games_to(id, true);
+    let mut ui = DesktopUi::new();
+    ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
+    let st = &mut t.desk;
+    let shown = |ui: &mut DesktopUi, st: &mut AppState| {
+        frame_with(ui, st, vec![]);
+        frame_with(ui, st, vec![])
+    };
+    let says = "Saves: by themselves · Games: on";
+    let inside = [SHARE_SAVES, "Sync saves…", "By themselves", TAKES, "Games", "Games on Laptop…", GIVES, GIVES_PC];
+    let has = |page: &[(egui::Rect, std::sync::Arc<egui::Galley>)], text: &str| {
+        page.iter().any(|(_, g)| g.text() == text && !g.elided)
+    };
+    let page = shown(&mut ui, st);
+    for text in ["Laptop", "Connected", says, "Pair a PC…"] {
+        assert!(has(&page, text), "{text}");
+    }
+    // ("Games" is a page of Settings too.)
+    let folded = inside.iter().filter(|t| **t != "Games");
+    for text in folded.chain(&["Remove…", "Show a code", "Type a code"]) {
+        assert!(!has(&page, text), "{text}");
+    }
+    let page = open_pc(&mut ui, st, "Laptop");
+    for text in inside.iter().chain(&["Remove…"]) {
+        assert!(has(&page, text), "{text}");
+    }
+    // (Each choice's line is drawn whole beside its buttons.)
+    for how in [SavesWith::Off, SavesWith::Ask, SavesWith::Themselves] {
+        st.share_saves(id, how);
+        let page = shown(&mut ui, st);
+        assert!(has(&page, &crate::sharing_app::by_itself::saves_note(&st.sharing.pcs[0])), "{how:?}");
+    }
+    let page = shown(&mut ui, st);
+    click_at(&mut ui, st, drawn_at(&page, "Pair a PC…").unwrap());
+    let page = shown(&mut ui, st);
+    assert!(has(&page, "Show a code") && has(&page, "Type a code"));
+    // By keyboard too, and folded again.
+    let page = click_at(&mut ui, st, drawn_at(&page, "Laptop").unwrap());
+    assert!(!has(&page, "Games on Laptop…"));
+    let row = drawn_at(&shown(&mut ui, st), "Laptop").unwrap();
+    assert!(tab_to(&mut ui, st, row), "reached by keyboard");
+    press_key(&mut ui, st, egui::Key::Enter);
+    assert!(has(&shown(&mut ui, st), "Games on Laptop…"));
+    // Removing asks first.
+    let page = shown(&mut ui, st);
+    click_at(&mut ui, st, drawn_at(&page, "Remove…").unwrap());
+    let page = shown(&mut ui, st);
+    assert!(has(&page, "Remove Laptop?") && st.sharing.pcs.len() == 1);
+    click_at(&mut ui, st, drawn_at(&page, "Remove").unwrap());
+    assert!(st.sharing.pcs.is_empty());
+    let page = shown(&mut ui, st);
+    assert!(has(&page, "No PC is paired yet.") && has(&page, "Show a code"), "nothing to unfold with none paired");
+}
+
+/// The only PC's row opens while something waits there; with two of them the row says so and stays folded.
+#[test]
+fn a_pc_where_something_waits_says_so() {
+    use crate::sharing_app::saves::tests::{GAMES, Two, save};
+    for two in [false, true] {
+        let mut t = Two::new(GAMES, GAMES);
+        save(&t.desk, "quest", "slot.sav", "here");
+        save(&t.lap, "quest", "slot.sav", "there");
+        if two {
+            let other = crate::sharing::identity::Identity::new_key().unwrap();
+            let key = crate::sharing::identity::Identity::read(&other).unwrap().public();
+            t.desk.db.add_paired_pc(&key, "Attic", "192.168.1.31:28757", crate::model::now_unix()).unwrap();
+            t.desk.reload_sharing();
+        }
+        let id = t.desk.sharing.pcs[0].id;
+        t.desk.get_saves(id, crate::sharing_app::saves::Which::LookAll);
+        t.settle();
+        let mut ui = DesktopUi::new();
+        ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
+        frame_with(&mut ui, &mut t.desk, vec![]);
+        let page = frame_with(&mut ui, &mut t.desk, vec![]);
+        let said = drawn_at(&page, "1 game needs your answer").is_some();
+        let open = drawn_at(&page, "Use Laptop's").is_some();
+        assert_eq!((said, open), (two, !two));
+        let page = open_pc(&mut ui, &mut t.desk, "Laptop");
+        assert_eq!(drawn_at(&page, "Use Laptop's").is_some(), two, "the player has the last word");
+    }
+}
+
 /// Saves are switched on for a PC and save backups are off: right under the choice it asks about those, once.
 #[test]
 fn turning_saves_on_asks_under_it_about_save_backups() {
@@ -4350,6 +4453,7 @@ fn turning_saves_on_asks_under_it_about_save_backups() {
         st.config.save_backups.enabled = false;
         let mut ui = DesktopUi::new();
         ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
+        open_pc(&mut ui, st, "Laptop");
         let pick = |ui: &mut DesktopUi, st: &mut AppState, from: &str, to: &str| {
             frame_with(ui, st, vec![]);
             let page = frame_with(ui, st, vec![]);
@@ -4383,7 +4487,7 @@ fn saves_are_got_from_another_pc_with_a_few_clicks() {
         frame_with(ui, st, vec![])
     };
     ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
-    let page = shown(&mut ui, &mut t.desk);
+    let page = open_pc(&mut ui, &mut t.desk, "Laptop");
     click_at(&mut ui, &mut t.desk, drawn_at(&page, "Sync saves…").expect("the button"));
     t.settle();
     let page = shown(&mut ui, &mut t.desk);
@@ -4454,7 +4558,7 @@ fn a_game_is_copied_from_another_pc_with_a_few_clicks() {
     // Off for each PC at first, and said to need testing.
     let mut other = DesktopUi::new();
     other.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
-    let page = shown(&mut other, &mut t.desk);
+    let page = open_pc(&mut other, &mut t.desk, "Laptop");
     assert!(drawn_at(&page, crate::sharing_app::games_page::GIVES).is_some() && !pc(&t.desk).gives);
     t.desk.give_games_to(lap, true);
     let mut ui = DesktopUi::new();

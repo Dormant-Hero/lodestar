@@ -454,6 +454,9 @@ pub enum MenuKind {
     /// Settings → Share between your PCs, and pairing one over it.
     Sharing,
     SharingPair,
+    /// All there is to do with a paired PC, and both ways to pair one.
+    SharingPc(i64),
+    SharingWays,
     /// The games of a paired PC, and what would come of one of them.
     SharedGames(i64),
     SharedGame,

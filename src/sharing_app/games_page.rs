@@ -188,7 +188,9 @@ impl AppState {
         let off = |g: &Shown| g.pc == Some(PcSays::Not(No::Off));
         there.iter().any(off).then(|| {
             let name = &pc.name;
-            format!("To copy PC games too, turn on \"{GIVES_PC}\" on {name}: Settings, Share between PCs.")
+            format!(
+                "To copy PC games too, turn on \"{GIVES_PC}\" on {name}: Settings, Share between PCs, under this PC's name."
+            )
         })
     }
 
@@ -201,7 +203,7 @@ impl AppState {
             Not::Older => format!("{name} has an older Lodestar. Update it there first."),
             Not::No(No::Off) => {
                 format!(
-                    "{name} doesn't let this PC copy its games. Turn on \"{GIVES}\" there: Settings, Share between PCs."
+                    "{name} doesn't let this PC copy its games. Turn on \"{GIVES}\" there: Settings, Share between PCs, under this PC's name."
                 )
             }
             _ => format!("{name} didn't say which games it has. Try again."),

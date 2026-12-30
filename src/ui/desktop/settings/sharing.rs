@@ -7,7 +7,9 @@ use crate::db::sharing::{PairedPc, SavesWith};
 use crate::saves_app::menu::NOT_CONNECTED;
 use crate::sharing::pair::{Side, clean_name};
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
-use crate::sharing_app::by_itself::{BACKUPS_TOO, CHOICES, EITHER_WAY, KEEP, asks_first, saves_note, takes_note};
+use crate::sharing_app::by_itself::{
+    BACKUPS_TOO, CHOICES, EITHER_WAY, KEEP, SHARE_SAVES, TAKES, saves_note, takes_note,
+};
 use crate::sharing_app::games_page::{FORGET, GIVES, GIVES_PC, GIVES_PC_NOTE, gives_note, unread_line};
 use crate::sharing_app::saves::card::BACKED_UP_FIRST;
 use crate::sharing_app::saves::{Answered, Which, exchange_line, exchange_misses};
@@ -19,6 +21,9 @@ use crate::ui::desktop::emulation_ui::{
 };
 use crate::ui::desktop::shared_games::{self, GamesPage};
 use crate::ui::desktop::shared_saves::question;
+use crate::ui::widgets::{Icon, paint_icon, truncated, with_alpha};
+use egui::{Response, Sense, pos2};
+use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 
 /// The page's own state while Settings is open.
@@ -32,6 +37,10 @@ pub(crate) struct SharingPage {
     code: String,
     /// What was wrong with what was typed.
     wrong: Option<String>,
+    /// The rows of the PCs that were opened or folded here.
+    rows: BTreeMap<i64, bool>,
+    /// "Pair a PC…" was clicked: both ways are shown.
+    ways: bool,
     /// Remove was clicked for this PC once: it asks.
     removing: Option<i64>,
     /// Saves were just switched on for this PC, and save backups are off: it asks about those.
@@ -61,8 +70,8 @@ enum Do {
     Answer(i64, crate::model::GameId, Answered),
     /// To a PC that wants to send its saves: get them, and always.
     Offer(i64, bool, bool),
-    AskFirst(i64),
-    AlwaysGet(i64),
+    /// Its newer saves are got without asking, or not.
+    Takes(i64, bool),
     StopGetting(i64),
     /// Whether saves go to and from this PC.
     Saves(i64, SavesWith),
@@ -83,6 +92,8 @@ enum Do {
 
 pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> bool {
     if let Some(games) = &mut d.sharing.games {
+        // (Back leads to where its button is.)
+        d.sharing.rows.insert(games.pc, true);
         let (back, go) = shared_games::page(ui, st, games, pal);
         if back || go.is_some() {
             d.sharing.games = None;
@@ -125,9 +136,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     rows::page_heading(ui, "Your PCs", pal);
     card(ui, pal, |ui| {
         for pc in &st.sharing.pcs {
-            act = pc_row(ui, p, pc, &status, pal).or(act.take());
-            act = saves_with(ui, st, p, pc, &status, pal).or(act.take());
-            act = games_with(ui, st, pc, pal).or(act.take());
+            act = pc_row(ui, st, p, pc, (&status, all_open), pal).or(act.take());
             row_separator(ui, pal);
         }
         if let Some(line) = unread_line(st.sharing.copies.unread) {
@@ -158,7 +167,24 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             row_separator(ui, pal);
         }
         match &status.pairing {
-            Some(pairing) => act = pairing_box(ui, p, pairing, pal).or(act.take()),
+            Some(pairing) => {
+                p.ways = false;
+                act = pairing_box(ui, p, pairing, pal).or(act.take());
+                // (The new one is open: it has to be set up.)
+                if let Step::Done(name) = &pairing.step
+                    && let Some(pc) = st.sharing.pcs.iter().find(|pc| pc.name == *name)
+                {
+                    p.rows.entry(pc.id).or_insert(true);
+                }
+            }
+            // (With one paired it is seldom needed.)
+            None if !st.sharing.pcs.is_empty() && !p.ways => {
+                row(ui, pal, "Another PC", &[], |ui| {
+                    if ui.button("Pair a PC…").clicked() {
+                        p.ways = true;
+                    }
+                });
+            }
             None => {
                 let on = matches!(status.place, Place::On(..));
                 let says = "Do this on both PCs: one shows a code, you type it on the other.";
@@ -203,21 +229,101 @@ fn where_it_runs(ui: &mut Ui, st: &AppState, status: Option<&Status>, pal: &Pal)
     act
 }
 
-fn pc_row(ui: &mut Ui, p: &mut SharingPage, pc: &PairedPc, status: &Status, pal: &Pal) -> Option<Do> {
+/// A paired PC: its row, and under it, once that is open, all there is to do with it.
+fn pc_row(
+    ui: &mut Ui,
+    st: &AppState,
+    p: &mut SharingPage,
+    pc: &PairedPc,
+    (status, all_open): (&Status, bool),
+    pal: &Pal,
+) -> Option<Do> {
+    // (What opened by itself stays open once that is dealt with.)
+    if st.opens_itself(pc, status) {
+        p.rows.entry(pc.id).or_insert(true);
+    }
+    let open = all_open || p.rows.get(&pc.id).copied().unwrap_or(false);
+    let (line, warn) = pc_line(pc, Some(status));
+    if pc_head(ui, st, pc, status, open, pal).clicked() {
+        p.rows.insert(pc.id, !open);
+        p.removing.take_if(|id| *id == pc.id);
+    }
+    if !open {
+        return None;
+    }
+    let mut act = None;
+    egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 0, top: 0, bottom: 6 }).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        if warn {
+            rows::warning(ui, pal, &line);
+        }
+        act = saves_with(ui, st, p, pc, status, pal);
+        row_separator(ui, pal);
+        act = games_with(ui, st, pc, pal).or(act.take());
+        row_separator(ui, pal);
+        act = remove_row(ui, p, pc, pal).or(act.take());
+    });
+    act
+}
+
+/// Its row: an arrow, the name and how it is connected, and at the right, while it is folded, what waits there or how
+/// it is set up.
+fn pc_head(ui: &mut Ui, st: &AppState, pc: &PairedPc, status: &Status, open: bool, pal: &Pal) -> Response {
     let (line, warn) = pc_line(pc, Some(status));
     let connected = status.pcs.get(&pc.key).is_some_and(|c| c.connected);
-    let color = match (warn, connected) {
-        (true, _) => tone(ChipTone::Warn, pal),
-        (_, true) => tone(ChipTone::Good, pal),
-        _ => pal.dim,
+    let (line, color) = match (warn, connected) {
+        // (Why is under the row, in full.)
+        (true, _) => ("Can't connect".to_string(), tone(ChipTone::Warn, pal)),
+        (_, true) => (line, tone(ChipTone::Good, pal)),
+        _ => (line, pal.dim),
     };
+    let glance = st.glance(pc);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+    let r = ui.interact(rect, ui.scope_id().with(("ls_sharing_pc", pc.id)), Sense::click());
+    let label = format!("{}, {line}, {}", pc.name, glance.says);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, true, &label));
+    ui.ctx().accesskit_node_builder(r.id, |n| n.set_expanded(open));
+    let p = ui.painter();
+    let on = r.hovered() || r.has_focus();
+    if on {
+        p.rect_filled(rect.shrink2(vec2(3.0, 1.0)), 6.0, with_alpha(pal.text, 8));
+    }
+    if r.has_focus() {
+        let ring = ui.visuals().selection.stroke;
+        p.rect_stroke(rect.shrink2(vec2(3.0, 1.0)), 6.0, ring, egui::StrokeKind::Inside);
+    }
+    let left = rect.left() + 14.0;
+    let chevron = egui::Rect::from_center_size(pos2(left + 7.0, rect.center().y), vec2(13.0, 13.0));
+    let icon = if open { Icon::ChevronDown } else { Icon::ChevronRight };
+    paint_icon(p, chevron, icon, if on { pal.text } else { pal.dim });
+    let mut right = rect.right() - 14.0;
+    if !open {
+        let color = if glance.asks { tone(ChipTone::Warn, pal) } else { pal.dim };
+        let font = egui::FontId::proportional(12.5);
+        let g = truncated(p, &glance.says, font, color, (right - left) * 0.6);
+        right -= g.size().x;
+        p.galley(pos2(right, rect.center().y - g.size().y / 2.0), g, color);
+        right -= 16.0;
+    }
+    let (x, w) = (left + 26.0, (right - left - 26.0).max(40.0));
+    let name = truncated(p, &pc.name, egui::FontId::proportional(14.0), pal.text, w);
+    let line = truncated(p, &line, egui::FontId::proportional(11.5), color, w);
+    let y = rect.center().y - (name.size().y + 1.0 + line.size().y) / 2.0;
+    let under = y + name.size().y + 1.0;
+    p.galley(pos2(x, y), name, pal.text);
+    p.galley(pos2(x, under), line, color);
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn remove_row(ui: &mut Ui, p: &mut SharingPage, pc: &PairedPc, pal: &Pal) -> Option<Do> {
     let mut act = None;
     let asking = p.removing == Some(pc.id);
-    let says =
-        if asking { ("Remove it? To connect again, pair the two again.".into(), pal.text) } else { (line, color) };
-    row(ui, pal, &pc.name, &[says], |ui| {
+    // (Never "this PC": that is the one the player sits at.)
+    let title = format!("Remove {}{}", pc.name, if asking { "?" } else { "" });
+    let says = "To connect again, pair the two again.".to_string();
+    row(ui, pal, &title, &[(says, if asking { pal.text } else { pal.dim })], |ui| {
         if !asking {
-            if ui.button("Remove").clicked() {
+            if ui.button("Remove…").clicked() {
                 p.removing = Some(pc.id);
             }
             return;
@@ -239,11 +345,12 @@ fn clear_list(ui: &mut Ui, st: &AppState, pc: &PairedPc, pal: &Pal) -> Option<Do
     let games = st.clear_games(pc.id);
     egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 14, top: 2, bottom: 6 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 4.0;
         hint_text(ui, "Untick a game to leave it as it is.", pal);
         for (get, heading) in [(true, format!("Get from {}", pc.name)), (false, format!("Send to {}", pc.name))] {
             let mut its = games.iter().filter(|c| c.get == get).peekable();
             if its.peek().is_some() {
-                ui.add_space(4.0);
+                ui.add_space(6.0);
                 ui.label(RichText::new(heading).size(12.5).color(pal.dim));
             }
             for c in its {
@@ -257,19 +364,35 @@ fn clear_list(ui: &mut Ui, st: &AppState, pc: &PairedPc, pal: &Pal) -> Option<Do
     act
 }
 
-/// Whether saves go between the two; once they do, getting and sending them: the buttons, how it goes, and what is
-/// asked.
+/// Whether saves go between the two; once they do, the sync of all games: how it goes, and what is asked.
 fn saves_with(ui: &mut Ui, st: &AppState, p: &SharingPage, pc: &PairedPc, status: &Status, pal: &Pal) -> Option<Do> {
     let mut act = None;
-    row(ui, pal, "Saves", &[(saves_note(pc), pal.dim)], |ui| {
+    let ex = &st.sharing.exchanges;
+    let ready = status.pcs.get(&pc.key).is_some_and(|p| p.connected) && !ex.busy(pc.id);
+    row(ui, pal, SHARE_SAVES, &[(saves_note(pc), pal.dim)], |ui| {
+        // (Laid out from the right.)
         let shown = CHOICES.iter().find(|c| c.0 == pc.saves).map_or("", |c| c.1);
-        egui::ComboBox::from_id_salt(("ls_saves_with", pc.id)).width(150.0).selected_text(shown).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt(("ls_saves_with", pc.id)).width(130.0).selected_text(shown).show_ui(ui, |ui| {
             for (how, name) in CHOICES {
                 if ui.selectable_label(how == pc.saves, name).clicked() && how != pc.saves {
                     act = Some(Do::Saves(pc.id, how));
                 }
             }
         });
+        if pc.saves == SavesWith::Off {
+            return;
+        }
+        if ex.busy(pc.id) {
+            if ui.button("Stop").clicked() {
+                act = Some(Do::StopGetting(pc.id));
+            }
+            return;
+        }
+        let sync = ui.add_enabled(ready, egui::Button::new("Sync saves…"));
+        let sync = sync.on_hover_text("See which PC has the latest saves of each game. Nothing is changed by that.");
+        if sync.on_disabled_hover_text(NOT_CONNECTED).clicked() {
+            act = Some(Do::LookAtSaves(pc.id));
+        }
     });
     if pc.saves == SavesWith::Off {
         return act;
@@ -285,23 +408,7 @@ fn saves_with(ui: &mut Ui, st: &AppState, p: &SharingPage, pc: &PairedPc, status
             }
         });
     }
-    let ex = &st.sharing.exchanges;
-    let ready = status.pcs.get(&pc.key).is_some_and(|p| p.connected) && !ex.busy(pc.id);
     let line = exchange_line(st, pc);
-    let hint = "See which PC has the latest saves of each game. Nothing is changed by that.".to_string();
-    let says = if line.is_none() { vec![(hint, pal.dim)] } else { vec![] };
-    row(ui, pal, "Saves of all games", &says, |ui| {
-        if ex.busy(pc.id) {
-            if ui.button("Stop").clicked() {
-                act = Some(Do::StopGetting(pc.id));
-            }
-            return;
-        }
-        let sync = ui.add_enabled(ready, egui::Button::new("Sync saves…"));
-        if sync.on_disabled_hover_text(NOT_CONNECTED).clicked() {
-            act = Some(Do::LookAtSaves(pc.id));
-        }
-    });
     // (Under the row, where a long one wraps: the row's own line is cut.)
     match line {
         Some((line, true)) => rows::warning(ui, pal, &line),
@@ -360,18 +467,11 @@ fn saves_with(ui: &mut Ui, st: &AppState, p: &SharingPage, pc: &PairedPc, status
     if let Some(why) = st.by_itself_trouble(pc) {
         rows::warning(ui, pal, &why);
     }
-    if pc.takes {
-        row(ui, pal, "Always get them", &[(takes_note(pc), pal.dim)], |ui| {
-            if ui.button("Ask first").clicked() {
-                act = Some(Do::AskFirst(pc.id));
-            }
-        });
-    } else if pc.saves == SavesWith::Themselves {
-        row(ui, pal, "Ask first", &[(asks_first(&pc.name), pal.dim)], |ui| {
-            if ui.button("Always get them").clicked() {
-                act = Some(Do::AlwaysGet(pc.id));
-            }
-        });
+    if pc.takes || pc.saves == SavesWith::Themselves {
+        let mut on = pc.takes;
+        if switch_row(ui, TAKES, &takes_note(pc), &mut on, pal) {
+            act = Some(Do::Takes(pc.id, on));
+        }
     }
     act
 }
@@ -608,8 +708,8 @@ fn do_it(st: &mut AppState, p: &mut SharingPage, act: Option<Do>) -> bool {
         Some(Do::PickClear(pc, game, picked)) => st.pick_clear(pc, game, picked),
         Some(Do::Answer(pc, game, a)) => st.answer_saves(pc, game, &a),
         Some(Do::Offer(pc, get, always)) => st.answer_offer(pc, get, always),
-        Some(Do::AskFirst(pc)) => st.ask_before_taking(pc),
-        Some(Do::AlwaysGet(pc)) => st.take_from(pc, true),
+        Some(Do::Takes(pc, true)) => st.take_from(pc, true),
+        Some(Do::Takes(pc, false)) => st.ask_before_taking(pc),
         Some(Do::StopGetting(pc)) => st.stop_getting_saves(pc),
         Some(Do::Saves(pc, how)) => {
             if st.share_saves(pc, how) {

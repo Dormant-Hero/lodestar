@@ -1158,7 +1158,7 @@ fn the_end_line(end: &End, pc: &str) -> String {
             Not::Older => format!("{pc} has another version of Lodestar. Update Lodestar on both PCs."),
             Not::No(No::Off) => {
                 format!(
-                    "{pc} doesn't give this PC such games. Turn that on there: Settings, Share between PCs, under this PC."
+                    "{pc} doesn't give this PC such games. Turn that on there: Settings, Share between PCs, under this PC's name."
                 )
             }
             Not::No(No::NotThere) => format!("The game isn't on {pc} any more."),
