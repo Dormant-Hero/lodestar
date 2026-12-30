@@ -193,10 +193,20 @@ impl Keep {
                               for a month, and one a month after that."
                 .to_string(),
         };
-        format!(
-            "{what} The newest backup from each place it has saved in, one that held far more than the later \
-             ones, and those made before a restore always stay."
-        )
+        format!("{what} A few older ones stay too, so a good save isn't lost.")
+    }
+
+    /// Which older ones those are.
+    pub fn stay_too(self) -> Option<&'static str> {
+        const THEY: &str = "Always kept: the newest backup from each place a game has saved in, one that held far \
+                            more than the later ones, and those made before a restore.";
+        (self != Keep::Last(0)).then_some(THEY)
+    }
+
+    /// Both, where nothing can be hovered: each on a line of its own.
+    pub fn says_all(self, of_one: bool) -> String {
+        let says = if of_one { self.says_of_one() } else { self.says() };
+        self.stay_too().map_or(says.clone(), |too| format!("{says}\n{too}"))
     }
 
     /// The same, said of one game on its own page.
@@ -283,6 +293,21 @@ mod tests {
         for bad in ["", "last", "last:0", "days:0", "days:-1", "last:x", "hours:3", "Thinned "] {
             assert_eq!(Keep::parse(bad), None, "{bad:?}");
         }
+    }
+
+    /// Short, with the exact rule apart from it. Of every backup kept there is none.
+    #[test]
+    fn what_stays_is_said_short_and_exactly() {
+        for k in Keep::CHOICES {
+            let (says, rule) = (k.says(), k.stay_too());
+            assert_eq!(rule.is_none(), k == Keep::Last(0));
+            assert_eq!(says.contains("A few older ones stay too"), rule.is_some(), "{says}");
+            assert_eq!(k.says_all(false).lines().count(), 1 + usize::from(rule.is_some()));
+        }
+        assert_eq!(
+            Keep::Last(5).says_of_one(),
+            "It keeps its last 5 backups. A few older ones stay too, so a good save isn't lost."
+        );
     }
 
     #[test]

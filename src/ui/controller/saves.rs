@@ -400,7 +400,10 @@ impl ControllerUi {
         let when = c.when();
         v.push(Item::value("When to back up", when.label(), Act::SavesWhenMenu(None)).with_help(when.says()));
         let keep = c.keep_rule();
-        v.push(Item::value("How long to keep backups", keep.label(), Act::SavesKeepMenu(None)).with_help(keep.says()));
+        v.push(
+            Item::value("How long to keep backups", keep.label(), Act::SavesKeepMenu(None))
+                .with_help(keep.says_all(false)),
+        );
         v.push(
             Item::value(
                 "Mark games that are backed up",
@@ -483,7 +486,7 @@ impl ControllerUi {
         let cur = if id.is_some() { game_rules(st, id).keep() } else { Some(all) };
         let row = |k: Option<Keep>| {
             let k_used = k.unwrap_or(all);
-            let says = if id.is_some() { k_used.says_of_one() } else { k_used.says() };
+            let says = k_used.says_all(id.is_some());
             (k.map_or_else(|| same(&all.label()), Keep::label), Act::SavesKeep(id, k), says)
         };
         let title = "How long to keep backups";
@@ -746,7 +749,7 @@ pub(super) fn own_choices(st: &AppState, id: GameId, head: &str, v: &mut Vec<Ite
     v.extend(when);
     v.push(
         Item::value("How long to keep backups", or_same(own.keep().map(Keep::label)), Act::SavesKeepMenu(Some(id)))
-            .with_help(own.keep().unwrap_or(all.keep_rule()).says_of_one()),
+            .with_help(own.keep().unwrap_or(all.keep_rule()).says_all(true)),
     );
 }
 

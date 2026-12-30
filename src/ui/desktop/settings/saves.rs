@@ -54,7 +54,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         if c.enabled {
             row_separator(ui, pal);
             let when = c.when();
-            choice_row(ui, pal, "When to back up", &when.says(), |ui| {
+            choice_row(ui, pal, "When to back up", &when.says(), None, |ui| {
                 if let Some(w) = pick_combo(ui, "ls_saves_when", when, &When::CHOICES, When::label) {
                     c.set_when(w);
                     ch = true;
@@ -155,7 +155,7 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
         });
         row_separator(ui, pal);
         let keep = st.config.save_backups.keep_rule();
-        choice_row(ui, pal, "How long to keep backups", &keep.says(), |ui| {
+        choice_row(ui, pal, "How long to keep backups", &keep.says(), keep.stay_too(), |ui| {
             if let Some(k) = pick_combo(ui, "ls_saves_keep", keep, &Keep::CHOICES, Keep::label) {
                 st.config.save_backups.set_keep_rule(k);
                 ch = true;
@@ -429,11 +429,15 @@ fn advanced(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
 
 /// A [`row`] with a drop-down, and under both what the choice in use does, in full (a row's own
 /// sub-line is cut to the room beside the drop-down).
-fn choice_row(ui: &mut Ui, pal: &Pal, title: &str, says: &str, right: impl FnOnce(&mut Ui)) {
+/// `more`: the exact rule, for who points at it.
+fn choice_row(ui: &mut Ui, pal: &Pal, title: &str, says: &str, more: Option<&str>, right: impl FnOnce(&mut Ui)) {
     row(ui, pal, title, &[], right);
     egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 14, top: 0, bottom: 8 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(says).size(11.5).color(pal.dim)).wrap());
+        let line = ui.add(egui::Label::new(RichText::new(says).size(11.5).color(pal.dim)).wrap());
+        if let Some(more) = more {
+            line.on_hover_text(more);
+        }
     });
 }
 

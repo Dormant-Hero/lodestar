@@ -429,9 +429,12 @@ fn pickers(ui: &mut Ui, s: &Choices, pal: &Pal, small: f32, acts: &mut Vec<Actio
     if let Some(k) = pick_combo(ui, "ls_saves_own_keep", s.own.1, &keeps, label) {
         acts.push(Action::SavesKeep(id, k));
     }
-    let says = s.own.1.unwrap_or(s.all.1).says_of_one();
+    let keep = s.own.1.unwrap_or(s.all.1);
     ui.add_space(2.0);
-    ui.add(egui::Label::new(RichText::new(says).size(small).color(pal.dim)).wrap());
+    let line = ui.add(egui::Label::new(RichText::new(keep.says_of_one()).size(small).color(pal.dim)).wrap());
+    if let Some(more) = keep.stay_too() {
+        line.on_hover_text(more);
+    }
 }
 
 /// A choice's name inside a sentence.
