@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 /// The switch for it, per PC.
 pub const SHOWS: &str = "Show its games in my library";
 pub const SHOWS_NOTE: &str =
-    "Those it lets this PC copy, like games that aren't installed. Switched off, they are gone.";
+    "The games it lets this PC copy are listed with those that aren't installed. Turn this off to hide them.";
 
 /// A connected PC is asked again after this. (That is one short message, unless its list changed.)
 const EVERY: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5 * 60_000 });
