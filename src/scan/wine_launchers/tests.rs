@@ -172,6 +172,26 @@ fn ubisoft_ea_rockstar_games() {
 }
 
 #[test]
+fn a_ubisoft_game_loads_until_its_uninstall_entry_is_there() {
+    let (_t, home) = fixture();
+    let pfx = home.join("Games/ubisoft");
+    let loading = |v: &[Found]| -> Vec<String> { v.iter().filter(|f| f.loading).map(|f| f.id.clone()).collect() };
+    // 635 has the entry, 5595 doesn't.
+    let (mut found, _) = scan_prefix(&pfx);
+    assert_eq!(loading(&found), ["5595"]);
+    let app = |at: &Path| Proc {
+        cmdline: vec!["C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\upc.exe".into()],
+        env: vec![("WINEPREFIX".into(), at.display().to_string())],
+        ..Default::default()
+    };
+    settle(&pfx, &mut found, || vec![app(&pfx)]);
+    assert_eq!(loading(&found), ["5595"], "Ubisoft Connect is open there");
+    settle(&pfx, &mut found, || vec![app(&home.join("Games/other"))]);
+    assert_eq!(loading(&found), [""; 0], "closed: the game counts, entry or not");
+    settle(&pfx, &mut found, || panic!("nothing loads, nobody is asked"));
+}
+
+#[test]
 fn ea_files() {
     let d = parse_installerdata(
         "<DiPManifest><contentIDs><contentID> 71867 </contentID></contentIDs><gameTitles>\

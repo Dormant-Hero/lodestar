@@ -253,6 +253,7 @@ impl Registry {
     }
 
     /// Non-empty string value of a key.
+    #[cfg(test)]
     pub fn get_str(&self, path: &str, name: &str) -> Option<&str> {
         self.key(path)?.get_str(name)
     }

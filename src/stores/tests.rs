@@ -42,3 +42,22 @@ fn a_folder_says_who_made_it() {
     assert_eq!(maker("Steam shortcut 3221225472"), Some("Steam"));
     assert_eq!(maker("~/Games/battlenet"), None);
 }
+
+#[test]
+fn a_game_that_still_loads_waits_and_an_installed_one_stays() {
+    use crate::model::ScannedGame;
+    use crate::scan::ScanReport;
+    let t = tempfile::tempdir().unwrap();
+    let mut db = crate::db::Db::open(&t.path().join("library.db")).unwrap();
+    let game = |id: &str, loading: bool| ScannedGame { loading, ..ScannedGame::new(Source::Ubisoft, id, id) };
+    let mut gone = game("gone", false);
+    gone.installed = false;
+    db.merge_scan(&[game("had", false), gone], &[Source::Ubisoft]).unwrap();
+    let mut report = ScanReport {
+        games: vec![game("had", true), game("gone", true), game("new", true), game("ready", false)],
+        ..Default::default()
+    };
+    hold_loading(&db, &mut report);
+    let left: Vec<&str> = report.games.iter().map(|g| g.source_id.as_str()).collect();
+    assert_eq!(left, ["had", "ready"], "installed before: as it was. Not installed or new: waits");
+}

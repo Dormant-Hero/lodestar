@@ -229,6 +229,7 @@ pub fn scan(prefix: &Path) -> anyhow::Result<Vec<Found>> {
             exe: client.clone(),
             args: vec![format!("--exec=launch {code}")],
             launch_ids: vec![],
+            loading: false,
         });
     }
     Ok(out)

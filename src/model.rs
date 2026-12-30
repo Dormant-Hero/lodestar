@@ -1325,6 +1325,10 @@ pub struct ScannedGame {
     /// game's row folds into this one after the scan (`scan::claims`). Not stored.
     #[serde(skip)]
     pub same_as: Option<SameAs>,
+    /// Its store app is still loading it: not in the library as installed yet
+    /// (`stores::hold_loading`). Not stored.
+    #[serde(skip)]
+    pub loading: bool,
 }
 
 /// An add-on game's claim on a game another library lists: `"same_as": {"source", "id",
@@ -1377,6 +1381,7 @@ impl ScannedGame {
             source_label: None,
             service: None,
             same_as: None,
+            loading: false,
         }
     }
 }

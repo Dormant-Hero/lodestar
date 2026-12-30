@@ -458,7 +458,7 @@ pub fn ea(p: &PrefixData) -> Vec<Found> {
         if out.iter().any(|f| f.id == id) {
             continue;
         }
-        out.push(Found { source: Source::Ea, id, name, install_dir: c.dir, exe, args, launch_ids });
+        out.push(Found { source: Source::Ea, id, name, install_dir: c.dir, exe, args, launch_ids, loading: false });
     }
     out
 }

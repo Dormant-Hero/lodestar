@@ -21,6 +21,7 @@ pub mod stores;
 
 use super::ScanContext;
 use super::winprefix::{self, Hive, Prefix, Registry};
+use crate::client_launch::procs::{Proc, ProcTable, main_procs};
 use crate::model::*;
 use std::cell::OnceCell;
 use std::collections::HashSet;
@@ -39,6 +40,24 @@ pub struct Found {
     /// The ids the store client may know the game by, in the order a launch request tries them
     /// (EA app: content id, then offer id). Empty for the other stores.
     pub launch_ids: Vec<String>,
+    /// No sign yet that all of it is there: a Ubisoft game has its entry from the start of its
+    /// download, and one for uninstalling it after the last file. True only while it may still
+    /// load, see [`settle`].
+    pub loading: bool,
+}
+
+/// Settle which of the games `found` in `prefix` still load: only while their store app runs
+/// there. With the app closed a game counts as it is. `procs` is asked only when needed.
+pub fn settle(prefix: &Path, found: &mut [Found], procs: impl FnOnce() -> Vec<Proc>) {
+    if !found.iter().any(|f| f.loading) {
+        return;
+    }
+    let procs = procs();
+    for f in found.iter_mut().filter(|f| f.loading) {
+        let client = crate::client_launch::client_name(f.source).unwrap_or("");
+        let mains: Vec<String> = crate::client_launch::default_main(client).iter().map(|m| m.to_string()).collect();
+        f.loading = !main_procs(&procs, prefix, &mains).is_empty();
+    }
 }
 
 /// A prefix being looked at, with its registry hives read on first use.
@@ -170,8 +189,8 @@ pub(crate) fn slug(s: &str) -> String {
     out.trim_end_matches('-').to_string()
 }
 
-/// Every installed launcher game of one prefix. Errors (an unreadable `product.db`) are returned
-/// next to whatever else was found.
+/// Every installed launcher game of one prefix (`loading` as far as its own files tell). Errors
+/// (an unreadable `product.db`) are returned next to whatever else was found.
 pub fn scan_prefix(prefix: &Path) -> (Vec<Found>, Vec<String>) {
     let p = PrefixData::new(prefix);
     let mut errors = vec![];
@@ -251,6 +270,7 @@ pub fn helper_args(prefix: &Prefix, f: &Found) -> crate::client_launch::Args {
 fn to_game(_ctx: &ScanContext, prefix: &Prefix, f: Found, source_id: String) -> ScannedGame {
     let launch = helper_args(prefix, &f).spec();
     let mut g = ScannedGame::new(f.source, source_id, f.name);
+    g.loading = f.loading;
     g.installed = true;
     g.platform = Some("windows".into());
     g.launch = Some(launch);
@@ -266,7 +286,16 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
     // One thread per prefix: a prefix with a store client reads its registry hives (a Proton
     // prefix's system.reg is several MB), and those reads shouldn't add up. Order is kept.
     let scanned: Vec<(Vec<Found>, Vec<String>)> = std::thread::scope(|sc| {
-        let handles: Vec<_> = prefixes.iter().map(|p| sc.spawn(|| scan_prefix(&p.path))).collect();
+        let handles: Vec<_> = prefixes
+            .iter()
+            .map(|p| {
+                sc.spawn(|| {
+                    let (mut found, errors) = scan_prefix(&p.path);
+                    settle(&p.path, &mut found, || ProcTable::real().list());
+                    (found, errors)
+                })
+            })
+            .collect();
         handles
             .into_iter()
             .map(|h| h.join().unwrap_or_else(|_| (vec![], vec!["a prefix scan panicked".into()])))

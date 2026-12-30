@@ -136,6 +136,25 @@ fn maker(origin: &str) -> Option<&str> {
     origin.split_once(": ").map(|(m, _)| m)
 }
 
+/// A game its store app still loads isn't installed yet: it waits outside the library until it is
+/// there. One the library has as installed stays as it is.
+pub fn hold_loading(db: &crate::db::Db, report: &mut crate::scan::ScanReport) {
+    let mut held: Vec<Source> = vec![];
+    report.games.retain(|g| {
+        let hold = g.loading && !db.has_installed(g.source, &g.source_id);
+        if hold {
+            log::info!("{} is still loading in its store app", g.name);
+            held.push(g.source);
+        }
+        !hold
+    });
+    for s in held {
+        if let Some((_, r)) = report.per_source.iter_mut().find(|(x, _)| *x == s) {
+            r.found = r.found.saturating_sub(1);
+        }
+    }
+}
+
 /// `--store-apps`: the list as text.
 pub fn report(ctx: &ScanContext, procs: &[Proc]) -> String {
     let mut out = String::new();

@@ -924,6 +924,12 @@ impl Db {
         self.has_game_key(source.key(), source_id)
     }
 
+    /// Is (source, source id) in the library, as installed?
+    pub fn has_installed(&self, source: Source, source_id: &str) -> bool {
+        let sql = "SELECT 1 FROM games WHERE source = ?1 AND source_id = ?2 AND installed";
+        self.conn.query_row(sql, params![source.key(), source_id], |_| Ok(())).optional().ok().flatten().is_some()
+    }
+
     /// [`Db::has_game`] by the library's key.
     pub fn has_game_key(&self, source: &str, source_id: &str) -> bool {
         self.conn
