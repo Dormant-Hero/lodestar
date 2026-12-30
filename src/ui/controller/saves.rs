@@ -3,13 +3,14 @@
 //! choices, are menus of their own), Settings → General's block and the Library menu's "Back up saves of this
 //! category". Nothing shows while save backups are off, except the switch in Settings.
 
+use super::sharing::SharingAct;
 use super::*;
 use crate::db::sharing::SavesWith;
 use crate::saves::rules::{Keep, When};
 use crate::saves::{RESTORE_NOTE, UNKNOWN_GAME, cloud_name, cloud_note, size_label, store};
 use crate::saves_app::KEPT;
 use crate::saves_app::cards::{self, Pick};
-use crate::saves_app::menu::{Do, Entry, GAME_RUNS};
+use crate::saves_app::menu::{Do, Entry, GAME_RUNS, NOT_CONNECTED};
 use std::path::PathBuf;
 
 /// The game menu's value: how many backups the game has and the newest one's day ("3 · 17 Dec";
@@ -38,6 +39,7 @@ fn entry_item(st: &AppState, id: GameId, e: &Entry) -> Option<Item> {
         Do::BackUp => Act::BackUpSaves(id),
         Do::RestoreLatest => Act::AskRestoreSaves(id, st.page_latest(id)?.path),
         Do::All => Act::SavesAll(id),
+        Do::Sync(pc) => Act::Sharing(SharingAct::Sync(*pc, id)),
         Do::Card(key) => Act::BackupsGame(key.clone()),
         Do::Choices | Do::AddFolder => Act::SavesChoices(id),
         Do::AnotherBackupFolder => Act::ChooseBackupFolder,
@@ -45,6 +47,7 @@ fn entry_item(st: &AppState, id: GameId, e: &Entry) -> Option<Item> {
     };
     let value = match (&e.what, e.waits) {
         (_, Some(GAME_RUNS)) => "Close the game first".to_string(),
+        (_, Some(NOT_CONNECTED)) => "Not connected".to_string(),
         (_, Some(_)) => "Wait a moment".to_string(),
         (Do::RestoreLatest, None) => st.page_latest(id).map(|b| store::day_label(b.created)).unwrap_or_default(),
         _ => String::new(),

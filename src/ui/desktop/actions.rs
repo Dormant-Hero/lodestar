@@ -93,8 +93,7 @@ pub(crate) enum Action {
     AnotherSaveFolder(GameId, std::path::PathBuf),
     SaveFolderRight(GameId, std::path::PathBuf),
     /// … get them from a paired PC (its id), or offer them to it; the answer to the question about them.
-    GetSaves(i64, GameId),
-    SendSaves(i64, GameId),
+    SyncSaves(i64, GameId),
     AnswerSaves(i64, GameId, crate::sharing_app::saves::Answered),
     /// Menu → Save backups, Settings' "Backups use …" row: the Save backups page (backups.rs).
     BackupsPage,
@@ -375,8 +374,7 @@ impl DesktopUi {
             Action::SavesNumber(id, of, same) => st.answer_number(id, &of, same),
             Action::AnotherSaveFolder(id, old) => st.choose_another_folder(id, old),
             Action::SaveFolderRight(id, folder) => st.folder_is_right(id, folder),
-            Action::GetSaves(pc, id) => st.get_saves(pc, crate::sharing_app::saves::Which::Game(id)),
-            Action::SendSaves(pc, id) => st.send_saves(pc, Some(id)),
+            Action::SyncSaves(pc, id) => self.open_sync(st, pc, id),
             Action::AnswerSaves(pc, id, a) => st.answer_saves(pc, id, &a),
             Action::BackupsPage => self.open_backups_page(st, backups::BackupsPage::default()),
             Action::BackupsOf(key) => self.open_backups_page(st, backups::BackupsPage::of(key)),

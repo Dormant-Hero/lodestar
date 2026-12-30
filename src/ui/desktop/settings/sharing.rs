@@ -4,10 +4,12 @@
 
 use super::*;
 use crate::db::sharing::{PairedPc, SavesWith};
+use crate::saves_app::menu::NOT_CONNECTED;
 use crate::sharing::pair::{Side, clean_name};
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
 use crate::sharing_app::by_itself::{BACKUPS_TOO, CHOICES, EITHER_WAY, KEEP, asks_first, saves_note, takes_note};
 use crate::sharing_app::games_page::{FORGET, GIVES, GIVES_PC, GIVES_PC_NOTE, gives_note, unread_line};
+use crate::sharing_app::saves::card::asks_there;
 use crate::sharing_app::saves::{Answered, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
     BLOCKED, COPY, EXPERIMENTAL_NOTE, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
@@ -49,9 +51,11 @@ enum Do {
     NewKey,
     ShareHere(crate::sharing::home::Network),
     StopSharingOn(crate::db::sharing::SharedNetwork),
-    /// Get the saves of all games from this PC, or offer it all of this one's.
-    GetSaves(i64),
-    SendSaves(i64),
+    /// Look at the saves of all games on both, and then do what is clear.
+    LookAtSaves(i64),
+    SyncClear(i64),
+    /// … or not.
+    LeaveClear(i64),
     Answer(i64, crate::model::GameId, Answered),
     /// To a PC that wants to send its saves: get them, and always.
     Offer(i64, bool, bool),
@@ -258,7 +262,7 @@ fn saves_with(ui: &mut Ui, st: &AppState, p: &SharingPage, pc: &PairedPc, status
     let ex = &st.sharing.exchanges;
     let ready = status.pcs.get(&pc.key).is_some_and(|p| p.connected) && !ex.busy(pc.id);
     let line = exchange_line(st, pc);
-    let hint = "Newer saves only.".to_string();
+    let hint = "See which PC has the latest saves of each game. Nothing is changed by that.".to_string();
     let says = if line.is_none() { vec![(hint, pal.dim)] } else { vec![] };
     row(ui, pal, "Saves of all games", &says, |ui| {
         if ex.busy(pc.id) {
@@ -267,14 +271,9 @@ fn saves_with(ui: &mut Ui, st: &AppState, p: &SharingPage, pc: &PairedPc, status
             }
             return;
         }
-        // (Laid out from the right.)
-        let send = ui.add_enabled(ready, egui::Button::new("Send saves"));
-        if send.on_hover_text(format!("Offer this PC's saves to {}. It asks there first.", pc.name)).clicked() {
-            act = Some(Do::SendSaves(pc.id));
-        }
-        let get = ui.add_enabled(ready, egui::Button::new("Get saves"));
-        if get.on_hover_text(format!("Get the newer saves of all games from {}", pc.name)).clicked() {
-            act = Some(Do::GetSaves(pc.id));
+        let sync = ui.add_enabled(ready, egui::Button::new("Sync saves…"));
+        if sync.on_disabled_hover_text(NOT_CONNECTED).clicked() {
+            act = Some(Do::LookAtSaves(pc.id));
         }
     });
     // (Under the row, where a long one wraps: the row's own line is cut.)
@@ -282,6 +281,20 @@ fn saves_with(ui: &mut Ui, st: &AppState, p: &SharingPage, pc: &PairedPc, status
         Some((line, true)) => rows::warning(ui, pal, &line),
         Some((line, false)) => rows::note(ui, pal, &line),
         None => {}
+    }
+    if let Some(sum) = ex.sum(pc.id).filter(|s| s.clear()) {
+        let says = "Where it is clear who is ahead.".to_string();
+        row(ui, pal, "Get and send the newer ones", &[(says, pal.dim)], |ui| {
+            // (Laid out from the right.)
+            if ui.add_enabled(ready, egui::Button::new(sum.does(&pc.name))).clicked() {
+                act = Some(Do::SyncClear(pc.id));
+            }
+            if ui.button("Not now").clicked() {
+                act = Some(Do::LeaveClear(pc.id));
+            }
+        });
+        // (It wraps here; the row's own line is cut.)
+        rows::note(ui, pal, &format!("What is replaced is backed up first. {}", asks_there(&pc.name)));
     }
     for (game, why) in exchange_misses(st, pc.id) {
         rows::note(ui, pal, &format!("{game}: {why}"));
@@ -565,8 +578,9 @@ fn do_it(st: &mut AppState, p: &mut SharingPage, act: Option<Do>) -> bool {
         Some(Do::NewKey) => st.replace_sharing_key(),
         Some(Do::ShareHere(n)) => st.share_on(&n),
         Some(Do::StopSharingOn(n)) => st.stop_sharing_on(&n),
-        Some(Do::GetSaves(pc)) => st.get_saves(pc, Which::All),
-        Some(Do::SendSaves(pc)) => st.send_saves(pc, None),
+        Some(Do::LookAtSaves(pc)) => st.get_saves(pc, Which::LookAll),
+        Some(Do::SyncClear(pc)) => st.sync_the_clear(pc),
+        Some(Do::LeaveClear(pc)) => st.leave_the_clear(pc),
         Some(Do::Answer(pc, game, a)) => st.answer_saves(pc, game, &a),
         Some(Do::Offer(pc, get, always)) => st.answer_offer(pc, get, always),
         Some(Do::AskFirst(pc)) => st.ask_before_taking(pc),

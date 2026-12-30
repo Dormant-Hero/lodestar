@@ -438,6 +438,8 @@ pub enum MenuKind {
     Songs,
     /// A game's saves (saves.rs), and the two lists it opens.
     SaveBackups(GameId),
+    /// "Sync with …": which PC has the latest saves of a game (`sharing_app/saves/card.rs`).
+    SyncSaves(i64, GameId),
     SavesAll(GameId),
     SavesChoices(GameId),
     /// "Restore the backup from …?" over them.

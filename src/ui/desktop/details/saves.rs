@@ -329,6 +329,7 @@ pub(crate) fn action(id: GameId, what: &Do) -> Action {
         Do::RestoreLatest => Action::RestoreSaves(id),
         Do::All => Action::AllBackups(id),
         Do::Choices | Do::AddFolder => Action::SaveBackups(id),
+        Do::Sync(pc) => Action::SyncSaves(*pc, id),
         Do::Card(key) => Action::BackupsOf(key.clone()),
         Do::AnotherBackupFolder => Action::ChooseBackupFolder,
         Do::StartAgain => Action::StartBackupsAgain,

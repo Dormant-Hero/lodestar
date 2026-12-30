@@ -60,6 +60,7 @@ mod sources_ui;
 mod stats;
 mod statusbar;
 mod style;
+mod sync_ui;
 mod targets;
 mod theme_creator;
 mod tiles;

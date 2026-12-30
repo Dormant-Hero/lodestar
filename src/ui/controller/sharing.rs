@@ -8,6 +8,7 @@ use crate::db::sharing::{PairedPc, SavesWith};
 use crate::sharing::pair::Side;
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
 use crate::sharing_app::by_itself::{BACKUPS_TOO, CHOICES, EITHER_WAY, KEEP, asks_first, saves_note, takes_note};
+use crate::sharing_app::saves::card::{Choice, asks_there};
 use crate::sharing_app::saves::{Answered, Open, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
     BLOCKED, COPY, EXPERIMENTAL_NOTE, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
@@ -30,9 +31,13 @@ pub enum SharingAct {
     /// A paired PC (its id): ask to remove it, and do it.
     AskRemove(i64),
     Remove(i64),
-    /// Get saves from a PC (of one game, or all), or offer it this one's.
-    Get(i64, Option<GameId>),
-    Send(i64, Option<GameId>),
+    /// A game's saves here and on a PC: which are the latest, and the player's choice then.
+    Sync(i64, GameId),
+    OnCard(i64, GameId, Choice),
+    /// The same for all games: look, then do what is clear, or not.
+    LookAtSaves(i64),
+    SyncClear(i64),
+    LeaveClear(i64),
     /// The question about a game's saves with this PC, and an answer to it.
     AskSaves(i64, GameId),
     Answer(i64, GameId, Answered),
@@ -113,8 +118,22 @@ impl ControllerUi {
                 }
                 self.menus.pop();
             }
-            SharingAct::Get(pc, game) => st.get_saves(pc, game.map_or(Which::All, Which::Game)),
-            SharingAct::Send(pc, game) => st.send_saves(pc, game),
+            SharingAct::Sync(pc, game) => {
+                // (Chosen all the same while it has to wait: the line says why.)
+                let menu = st.saves_menu(game);
+                let mut its = menu.groups.iter().flatten().filter(|e| e.what == crate::saves_app::menu::Do::Sync(pc));
+                if its.any(|e| e.waits.is_none()) {
+                    st.look_with(pc, game);
+                    let (title, items) = sync_items(st, pc, game);
+                    let m = Menu::new(MenuKind::SyncSaves(pc, game), title, items, now);
+                    self.menus.push(m.with_subtitle(crate::ui::game_name(st, game)).wide());
+                }
+            }
+            SharingAct::OnCard(_, _, Choice::Close) => self.pop_menu(st),
+            SharingAct::OnCard(pc, game, c) => st.choose_on_card(pc, game, &c),
+            SharingAct::LookAtSaves(pc) => st.get_saves(pc, Which::LookAll),
+            SharingAct::SyncClear(pc) => st.sync_the_clear(pc),
+            SharingAct::LeaveClear(pc) => st.leave_the_clear(pc),
             SharingAct::AskSaves(pc, game) => {
                 let open = st.sharing.exchanges.open.iter().find(|o| (o.pc(), o.game()) == (pc, game));
                 let Some(open) = open else { return };
@@ -188,6 +207,17 @@ impl ControllerUi {
             && self.menus.iter().any(|m| matches!(m.kind, MenuKind::SaveBackups(_)))
         {
             self.refresh_save_backups(st);
+        }
+        for m in &mut self.menus {
+            if let MenuKind::SyncSaves(pc, game) = m.kind {
+                let (title, items) = sync_items(st, pc, game);
+                if m.items != items {
+                    m.title = title;
+                    m.replace_items(items);
+                    // (A press meant for what was there must not replace saves.)
+                    m.select_act(&act(SharingAct::OnCard(pc, game, Choice::Close)));
+                }
+            }
         }
         if !self.menus.iter().any(|m| matches!(m.kind, MenuKind::Sharing | MenuKind::SharingPair)) {
             return;
@@ -308,11 +338,17 @@ fn saves_items(st: &AppState, pc: &PairedPc, status: &Status, game: Option<GameI
     }
     if ex.busy(pc.id) {
         v.push(Item::action("Stop", act(SharingAct::StopGetting(pc.id))));
-    } else if status.pcs.get(&pc.key).is_some_and(|p| p.connected) {
-        let get = act(SharingAct::Get(pc.id, game));
-        v.push(Item::action(format!("Get saves from {name}"), get).with_help("Only where they are newer."));
-        let send = act(SharingAct::Send(pc.id, game));
-        v.push(Item::action(format!("Send saves to {name}"), send).with_help("It asks there first."));
+    } else if game.is_none() {
+        if let Some(sum) = ex.sum(pc.id).filter(|s| s.clear()) {
+            let help = format!("What is replaced is backed up first. {}", asks_there(name));
+            v.push(Item::action(sum.does(name), act(SharingAct::SyncClear(pc.id))).with_help(help));
+            v.push(Item::action("Not now", act(SharingAct::LeaveClear(pc.id))));
+        }
+        if status.pcs.get(&pc.key).is_some_and(|p| p.connected) {
+            let help = "See which PC has the latest saves of each game. Nothing is changed by that.";
+            let look = act(SharingAct::LookAtSaves(pc.id));
+            v.push(Item::action(format!("Sync saves with {name}…"), look).with_help(help));
+        }
     }
     if game.is_some() {
         return;
@@ -329,12 +365,27 @@ fn saves_items(st: &AppState, pc: &PairedPc, status: &Status, game: Option<GameI
     }
 }
 
-/// The same in a game's Saves menu. Nothing for those who don't share.
+/// "Sync with …": who has the latest saves, a line for each PC, and what can be done.
+fn sync_items(st: &AppState, pc: i64, game: GameId) -> (String, Vec<Item>) {
+    let c = st.sync_card(pc, game);
+    let mut v: Vec<Item> = vec![];
+    for s in c.sides {
+        v.push(Item::info(if s.latest { format!("{} (latest)", s.name) } else { s.name }, s.when));
+    }
+    if !c.lines.is_empty() {
+        v.push(Item::info(if c.works { "Please wait" } else { "Good to know" }, c.lines.join("\n")));
+    }
+    // The sensible one first; without one, what changes nothing.
+    let first = c.main.unwrap_or(Choice::Close);
+    let (one, rest): (Vec<_>, Vec<_>) = c.choices.into_iter().partition(|(_, a)| *a == first);
+    let item = |(label, a)| Item::action(label, act(SharingAct::OnCard(pc, game, a)));
+    v.extend(one.into_iter().chain(rest).map(item));
+    (c.title, v)
+}
+
+/// The same in a game's Saves menu, each naming its PC. Nothing for those who don't share.
 pub(super) fn game_items(st: &AppState, id: GameId, v: &mut Vec<Item>) {
     let Some(status) = st.sharing.status() else { return };
-    if st.sharing.pcs.iter().any(|p| p.saves != SavesWith::Off) {
-        v.push(Item::heading("Your other PCs"));
-    }
     for pc in &st.sharing.pcs {
         saves_items(st, pc, &status, Some(id), v);
     }
@@ -414,8 +465,8 @@ mod tests {
         let mut ui = ControllerUi::new();
         ui.menu_act(&mut t.desk, act(SharingAct::Page), 0.0);
         let find = |v: &[Item], label: &str| v.iter().find(|i| i.label == label).and_then(|i| i.act.clone());
-        let get = find(&sharing_items(&t.desk, None), "Get saves from Laptop").unwrap();
-        ui.menu_act(&mut t.desk, get, 0.0);
+        let look = find(&sharing_items(&t.desk, None), "Sync saves with Laptop…").unwrap();
+        ui.menu_act(&mut t.desk, look, 0.0);
         t.settle();
         // On the page, and in the game's Saves menu.
         let quest = id(&t.desk, "Made-up Quest");
@@ -432,10 +483,25 @@ mod tests {
         ui.menu_act(&mut t.desk, theirs, 0.0);
         t.settle();
         assert_eq!(read(&t.desk, "quest", "slot.sav").as_deref(), Some("there"));
-        // Offered: the other PC asks.
-        let send = act(SharingAct::Send(t.desk.sharing.pcs[0].id, None));
+        // One game, from its Saves menu: who has the latest, and offered. The other PC asks.
+        save(&t.desk, "quest", "slot.sav", "went on");
+        let pc = t.desk.sharing.pcs[0].id;
+        ui.menu_act(&mut t.desk, act(SharingAct::Sync(pc, quest)), 0.0);
+        t.settle();
+        ui.refresh_sharing(&mut t.desk);
+        // (No heading over nothing in the game's Saves menu.)
+        let mut its = vec![];
+        game_items(&t.desk, quest, &mut its);
+        assert!(its.iter().all(|i| i.label != "Your other PCs"));
+        let m = ui.menus.last().unwrap();
+        assert_eq!((m.title.as_str(), &m.items[0].label[..]), ("This PC has the latest saves", "This PC (latest)"));
+        assert_eq!(labels(&m.items), ["Send to Laptop", "Get from Laptop", "Not now"]);
+        assert_eq!(m.selected_act(), Some(&act(SharingAct::OnCard(pc, quest, Choice::Close))), "a stray press");
+        let send = find(&m.items, "Send to Laptop").unwrap();
         ui.menu_act(&mut t.desk, send, 0.0);
         t.settle();
+        ui.menu_act(&mut t.desk, act(SharingAct::OnCard(pc, quest, Choice::Close)), 0.0);
+        assert!(!ui.menus.iter().any(|m| matches!(m.kind, MenuKind::SyncSaves(..))));
         let asked = sharing_items(&t.lap, None);
         assert!(asked.iter().any(|i| i.label == "Desktop wants to send its saves"));
         assert!(find(&asked, "Get them").is_some() && find(&asked, "Always from Desktop").is_some());
@@ -459,7 +525,8 @@ mod tests {
             let mut its = vec![];
             game_items(&t.desk, quest, &mut its);
             let on = how != SavesWith::Off;
-            assert_eq!((labels(&page).contains(&"Get saves from Laptop"), its.is_empty()), (on, !on), "{name}");
+            // (Its entry is in the list both modes share. More is only said once there is something to say.)
+            assert_eq!((labels(&page).contains(&"Sync saves with Laptop…"), its.is_empty()), (on, true), "{name}");
         }
     }
 

@@ -20,6 +20,8 @@ pub enum Do {
     Choices,
     /// The same, for adding its save folder.
     AddFolder,
+    /// Look at them here and on this paired PC, to get or send them (`sharing_app/saves/card.rs`).
+    Sync(i64),
     /// The backup folder isn't there: another one, or the same made again.
     AnotherBackupFolder,
     StartAgain,
@@ -50,6 +52,8 @@ impl SavesMenu {
 
 pub const GAME_RUNS: &str = "Close the game first: saves are never restored while a game runs";
 pub const BUSY: &str = "Wait for the backup or restore running";
+pub const NOT_CONNECTED: &str = "It isn't connected now. Lodestar has to be open on both PCs";
+pub const ON_THEIR_WAY: &str = "Saves are on their way between the two PCs";
 
 impl AppState {
     /// A backup or a restore is running, of any game.
@@ -110,6 +114,7 @@ impl AppState {
                 first.push(entry(Do::All, &label, "Its backups, and what each of them holds"));
             }
         }
+        let sync = self.sync_entries(id, &status);
         let mut last = vec![];
         if !matches!(status, SaveStatus::NoRom | SaveStatus::Streamed) {
             let help = "Where its saves are, when they are backed up and how many backups are kept";
@@ -131,7 +136,33 @@ impl AppState {
             }
             _ => None,
         };
-        SavesMenu { groups: [first, last].into_iter().filter(|g| !g.is_empty()).collect(), wanted }
+        // (Newer ones on another PC come before a backup of these.)
+        let newer = self.newer_on(id).and_then(|pc| sync.iter().find(|e| e.what == Do::Sync(pc)).cloned());
+        let wanted = match wanted {
+            Some(Entry { what: Do::AddFolder, .. }) => wanted,
+            _ => newer.or(wanted),
+        };
+        SavesMenu { groups: [first, sync, last].into_iter().filter(|g| !g.is_empty()).collect(), wanted }
+    }
+
+    /// "Sync with …" for each paired PC its saves may go to.
+    fn sync_entries(&self, id: GameId, status: &SaveStatus) -> Vec<Entry> {
+        use crate::db::sharing::SavesWith;
+        let no = matches!(status, SaveStatus::OnCard(_) | SaveStatus::NoRom | SaveStatus::Streamed);
+        let there = self.library.get(id).is_some_and(|g| g.installed && super::can_back_up(g));
+        let Some(now) = self.sharing.status().filter(|_| there && !no) else { return vec![] };
+        let entry = |pc: &crate::db::sharing::PairedPc| Entry {
+            what: Do::Sync(pc.id),
+            label: format!("Sync with {}…", pc.name),
+            help: "See which PC has the latest saves, then get or send them",
+            waits: match () {
+                _ if self.restore_waits(id) => Some(GAME_RUNS),
+                _ if !now.pcs.get(&pc.key).is_some_and(|p| p.connected) => Some(NOT_CONNECTED),
+                _ if self.sharing.exchanges.busy(pc.id) => Some(ON_THEIR_WAY),
+                _ => None,
+            },
+        };
+        self.sharing.pcs.iter().filter(|p| p.saves != SavesWith::Off).map(entry).collect()
     }
 
     /// Nothing backs up the saves of `id` but the player.

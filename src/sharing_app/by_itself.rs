@@ -179,7 +179,7 @@ fn tell_of(game: &GameRef) -> Tell {
 }
 
 /// The saves the note has for this PC, in short. (Of a file only its name and content count.)
-fn digest_of(note: &Note) -> String {
+pub(super) fn digest_of(note: &Note) -> String {
     State::of(note.mine.iter().map(|(name, m)| (name.as_str(), m.sha.as_str(), 0))).digest
 }
 

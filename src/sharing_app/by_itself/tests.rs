@@ -222,7 +222,7 @@ fn switched_off_nothing_is_sent_or_kept() {
     save(&t.desk, "quest", "slot.sav", "one");
     // (Stage by hand still works, and leaves no word to tell either.)
     let from = pc(&t.lap).id;
-    t.lap.get_saves(from, Which::All);
+    t.lap.get_saves(from, Which::Offered(vec![]));
     t.settle();
     save(&t.desk, "quest", "slot.sav", "two");
     t.played(QUEST);
@@ -309,7 +309,7 @@ fn saves_that_changed_without_a_play_from_here_are_told_of() {
     let mut t = Two::new(GAMES, GAMES);
     save(&t.desk, "quest", "slot.sav", "one");
     let from = pc(&t.lap).id;
-    t.lap.get_saves(from, Which::All);
+    t.lap.get_saves(from, Which::Offered(vec![]));
     t.settle();
     save(&t.desk, "quest", "slot.sav", "two");
     // (Never on both: that isn't told of without a play.)

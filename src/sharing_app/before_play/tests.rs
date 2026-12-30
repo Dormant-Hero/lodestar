@@ -515,7 +515,7 @@ fn a_list_that_doesnt_come_ends_the_wait() {
     play(&mut t.lap, QUEST);
     wait_for_question(&mut t);
     // (It is still connected, as far as this one knows.)
-    t.lap.get_saves(from, Which::All);
+    t.lap.get_saves(from, Which::Offered(vec![]));
     t.desk.config.sharing.enabled = false;
     t.desk.sharing_switched();
     assert!(t.lap.before_play_question().is_some_and(|q| q.busy));

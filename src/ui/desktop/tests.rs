@@ -4318,16 +4318,19 @@ fn saves_are_got_from_another_pc_with_a_few_clicks() {
     };
     ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
     let page = shown(&mut ui, &mut t.desk);
-    click_at(&mut ui, &mut t.desk, drawn_at(&page, "Get saves").expect("the button"));
+    click_at(&mut ui, &mut t.desk, drawn_at(&page, "Sync saves…").expect("the button"));
     t.settle();
     let page = shown(&mut ui, &mut t.desk);
-    let line = "Got the saves of 1 game. Nothing newer for 1 game. Your answer is needed for 1 game.";
+    let line = "1 newer on Laptop, 1 for you to look at.";
     // (Drawn, and not cut off at the end.)
     let whole = |page: &[(egui::Rect, std::sync::Arc<egui::Galley>)], text: &str| {
         page.iter().any(|(_, g)| g.text() == text && !g.elided)
     };
     assert!(whole(&page, line), "{:?}", page.iter().map(|p| p.1.text()).collect::<Vec<_>>());
     assert!(drawn_at(&page, "Both PCs have saves of Made-up Quest").is_some());
+    assert_eq!(read(&t.desk, "racer", "slot.sav"), None, "only looked");
+    click_at(&mut ui, &mut t.desk, drawn_at(&page, "Get 1 from Laptop").expect("the clear one"));
+    t.settle();
     assert_eq!(read(&t.desk, "racer", "slot.sav").as_deref(), Some("new"));
     // The same question on the game's page.
     ui.dlg.settings = None;
@@ -4339,10 +4342,21 @@ fn saves_are_got_from_another_pc_with_a_few_clicks() {
     click_at(&mut ui, &mut t.desk, drawn_at(&page, "Use Laptop's").expect("an answer"));
     t.settle();
     assert_eq!(read(&t.desk, "quest", "slot.sav").as_deref(), Some("there"));
-    // Offered: the laptop's page asks.
-    let page = shown(&mut ui, &mut t.desk);
-    click_at(&mut ui, &mut t.desk, drawn_last_at(&page, "Send saves").expect("the button"));
+    // One game, from its Saves menu. Offered: the laptop's page asks.
+    save(&t.desk, "quest", "slot.sav", "went on");
+    ui.dlg.settings = None;
+    ui.push(Action::SyncSaves(t.desk.sharing.pcs[0].id, quest));
+    shown(&mut ui, &mut t.desk);
     t.settle();
+    let page = shown(&mut ui, &mut t.desk);
+    for text in ["This PC has the latest saves", "Latest", "Get from Laptop", "Not now"] {
+        assert!(drawn_at(&page, text).is_some(), "{text}");
+    }
+    click_at(&mut ui, &mut t.desk, drawn_last_at(&page, "Send to Laptop").expect("the button"));
+    t.settle();
+    let page = shown(&mut ui, &mut t.desk);
+    click_at(&mut ui, &mut t.desk, drawn_last_at(&page, "Close").expect("a way out"));
+    assert!(ui.dlg.sync.is_none());
     let mut other = DesktopUi::new();
     other.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
     let page = shown(&mut other, &mut t.lap);
