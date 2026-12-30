@@ -7,6 +7,7 @@
 //!
 //! A game is only taken for another by itself when nothing speaks against it; else the player is asked.
 
+use crate::emulation::platforms;
 use crate::model::{Game, GameId, Source};
 use crate::saves::received::No;
 use crate::saves_app::name_key;
@@ -54,6 +55,9 @@ pub struct Shown {
     /// Of a PC game: whether its files can be asked for. None: an emulated one, or that Lodestar can't copy PC games.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pc: Option<PcSays>,
+    /// It was looked at there, and can be copied. (Not so of a PC with an older Lodestar.)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ready: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,9 +100,9 @@ fn store_id(g: &Game) -> Option<String> {
     }
 }
 
-/// What to say of `g`. None: it is nothing to share (it runs on another computer, or on a server).
+/// What to say of `g`. None: it is nothing to share (it runs on another computer, or is on one).
 pub fn tell(g: &Game) -> Option<Told> {
-    if matches!(g.source, Source::Moonlight | Source::Romm) {
+    if matches!(g.source, Source::Moonlight | Source::Romm | Source::Paired) {
         return None;
     }
     Some(Told {
@@ -115,6 +119,15 @@ pub fn tell(g: &Game) -> Option<Told> {
             region: e.region.clone(),
         }),
     })
+}
+
+/// … of any game of the library, to know what is here already: one on a ROM server is the ROM.
+pub fn tell_of_library(g: &Game) -> Option<Told> {
+    let console = g.platform.as_deref().filter(|_| g.source == Source::Romm).and_then(platforms::by_name);
+    let Some(console) = console else { return tell(g) };
+    let rom = Rom { console: console.id.into(), crc: None, serial: None, region: None };
+    let (name, source) = (g.name.clone(), g.source.key().to_string());
+    Some(Told { id: g.id, name, source, store_id: None, installed: false, version: None, rom: Some(rom) })
 }
 
 /// Both are known, and … the same / not the same.

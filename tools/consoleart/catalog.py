@@ -234,6 +234,7 @@ COLLECTIONS = [
     E("minecraft", "Minecraft", "Instances", "", 100, "cubes", sat=0.35),
     E("moonlight", "Moonlight", "Streaming", "", 228, "stream", sat=0.55, screen="tiles"),
     E("romm", "RomM", "Your server", "", 270, "server", sat=0.5),
+    E("paired", "Your other PCs", "On your network", "", 190, "computer", sat=0.5),
     E("emulator", "Emulators", "Retro games", "", 315, "cartridge", sat=0.55),
     E("desktop", "Shortcuts", "From the app menu", "", 236, "apps", sat=0.55),
     E("manual", "Manual", "Added by you", "", 60, "plus", sat=0.55),

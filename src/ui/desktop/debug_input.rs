@@ -536,6 +536,9 @@ impl DesktopUi {
                 crate::sharing_app::copies::pretend(st, pc);
             }
             self.push(Action::GamesOn(pc));
+        } else if let Some(rest) = what.strip_prefix("their-games") {
+            // their-games-question|-coming|-off: the selected game, which a paired PC has.
+            crate::sharing_app::in_library::pretend(st, rest, self.selected.unwrap_or(id));
         } else if let Some(rest) = what.strip_prefix("settings-emulation-") {
             let mut d = settings::SettingsDlg::new(settings::Tab::Emulation);
             d.emu = emulation_ui::EmuPage::debug(rest);

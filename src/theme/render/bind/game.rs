@@ -107,11 +107,11 @@ pub(super) fn field(name: &str) -> Option<(Field, &str)> {
             }
         },
         "added" => |b, _, form, out| {
-            if let Some(g) = b.game {
+            if let Some(added) = b.game.and_then(Game::added_here) {
                 if form == Form::Raw {
-                    let _ = write!(out, "{}", g.added);
+                    let _ = write!(out, "{added}");
                 } else {
-                    out.push_str(&format_last_played(Some(g.added)));
+                    out.push_str(&format_last_played(Some(added)));
                 }
             }
         },

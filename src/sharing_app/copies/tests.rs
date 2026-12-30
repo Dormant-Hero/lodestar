@@ -14,7 +14,7 @@ fn two() -> (Two, GameId) {
     (t, quest)
 }
 
-pub(super) fn copies(t: &Two) -> &Copies {
+pub(in crate::sharing_app) fn copies(t: &Two) -> &Copies {
     &t.lap.sharing.copies
 }
 

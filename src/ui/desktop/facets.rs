@@ -846,6 +846,36 @@ mod tests {
         assert_eq!(LibSel::from_key(LibSel::NotInSteamLibrary.key()), LibSel::NotInSteamLibrary);
     }
 
+    /// Ready to copy, as what a store has is ready to install.
+    #[test]
+    fn games_of_another_pc_are_among_those_not_installed() {
+        let mut games: Vec<Game> = lib().games;
+        let before = Counts::compute(&Library::new(games.clone())).not_installed;
+        games.push(Game { source: Source::Paired, installed: false, ..game(9, &[], 0, None) });
+        let l = Library::new(games);
+        assert_eq!(Counts::compute(&l).not_installed, before + 1);
+        let mut ui = DesktopUi::new();
+        let mut shown = |sel, only| {
+            (ui.lib_sel, ui.filter.installed_only) = (sel, only);
+            ui.refresh_view_for(&l);
+            ids(&ui, &l).contains(&9)
+        };
+        assert!(shown(LibSel::NotInstalled, false) && shown(LibSel::All, false));
+        assert!(!shown(LibSel::All, true));
+        let cx = super::super::grouping::GroupCtx::now(crate::config::GroupBy::Installed);
+        let view: Vec<usize> = (0..l.games.len()).collect();
+        let groups = super::super::grouping::group_games(&l, &view, crate::config::GroupBy::Installed, &cx);
+        let of = groups.iter().find(|g| g.games.iter().any(|&i| l.games[i].id == 9)).unwrap();
+        assert_eq!(of.key, "not-installed");
+        // Controller mode's categories, and Installed in the sidebar, which is one of them.
+        let has = |kind| {
+            let c = crate::library::Collection { kind, name: String::new() };
+            l.collection_games(&c).iter().any(|&i| l.games[i].id == 9)
+        };
+        use crate::library::CollectionKind::{All, Installed, Source as Of};
+        assert!(has(All) && has(Of(Source::Paired)) && !has(Installed));
+    }
+
     #[test]
     fn not_installed_and_match_all() {
         let l = lib();

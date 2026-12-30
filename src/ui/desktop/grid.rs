@@ -351,17 +351,44 @@ impl DesktopUi {
             let corner = pos2(cover.right() - 8.0, cover.bottom() - 8.0 - 3.0 * s - strip_h * over - banner_h);
             gamepad_badge(p, corner, 17.0 * s);
         }
+        let top = egui::Align2::LEFT_TOP;
         if running && paused {
-            pill(p, cover.left_top() + vec2(8.0, 8.0 + banner_top), "Paused", 11.0 * s, pal.text, pal.surface_alt);
+            pill(p, top, cover.left_top() + vec2(8.0, 8.0 + banner_top), "Paused", 11.0 * s, pal.text, pal.surface_alt);
         } else if running {
-            pill(p, cover.left_top() + vec2(8.0, 8.0 + banner_top), "Running", 11.0 * s, pal.accent_text, pal.accent);
+            pill(
+                p,
+                top,
+                cover.left_top() + vec2(8.0, 8.0 + banner_top),
+                "Running",
+                11.0 * s,
+                pal.accent_text,
+                pal.accent,
+            );
         }
         let mut low = cover.bottom() - 8.0 - 3.0 * s - strip_h * over - banner_h;
+        let coming = self.coming.get(&g.id).copied();
+        if let Some(part) = coming {
+            let bar = Rect::from_min_max(
+                pos2(cover.left() + 8.0, cover.bottom() - 8.0 - 4.0 * s - strip_h * over - banner_h),
+                pos2(cover.right() - 8.0, cover.bottom() - 8.0 - strip_h * over - banner_h),
+            );
+            p.rect_filled(bar, 2.0 * s, Color32::from_black_alpha(175));
+            let done = Rect::from_min_size(bar.min, vec2((bar.width() * part).max(4.0 * s), bar.height()));
+            p.rect_filled(done, 2.0 * s, pal.accent);
+        }
         if !g.installed {
+            let up = if coming.is_some() { 11.0 * s } else { 0.0 };
+            let says = match coming {
+                Some(part) => format!("Copying, {:.0} %", (part * 100.0).floor()),
+                // (Where it is says more: from there it can be copied.)
+                None if g.source == crate::model::Source::Paired => g.source_name().to_string(),
+                None => "Not installed".into(),
+            };
             let r = pill(
                 p,
-                pos2(cover.left() + 8.0, cover.bottom() - 8.0 - 20.0 * s - strip_h * over - banner_h),
-                "Not installed",
+                egui::Align2::LEFT_BOTTOM,
+                pos2(cover.left() + 8.0, cover.bottom() - 8.0 - strip_h * over - banner_h - up),
+                &says,
                 10.5 * s,
                 Color32::from_gray(225),
                 Color32::from_black_alpha(175),
@@ -628,7 +655,8 @@ fn paint_placeholder_cover(
     p.galley(pos2(rect.center().x, name_top), gal, text);
 
     // Caption: the console of an emulated game (with its icon), else the source.
-    if caption_h >= 8.5 {
+    // (Which other PC has it is said by the pill in that corner.)
+    if caption_h >= 8.5 && g.source != crate::model::Source::Paired {
         let color = with_alpha(text, 110);
         let caption = match console {
             Some(pl) => crate::ui::platform_icons::console_name(pl.id),

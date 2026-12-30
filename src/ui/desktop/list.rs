@@ -169,8 +169,8 @@ fn value_text(lib: &crate::library::Library, g: &Game, sort: SortBy) -> String {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let none = || "—".to_string();
     match sort {
-        SortBy::Added => format_last_played(Some(g.added)),
-        SortBy::Modified => format_last_played(Some(g.modified.unwrap_or(g.added))),
+        SortBy::Added => g.added_here().map_or_else(none, |t| format_last_played(Some(t))),
+        SortBy::Modified => g.modified.or(g.added_here()).map_or_else(none, |t| format_last_played(Some(t))),
         SortBy::ReleaseYear => match crate::library::release_key(g) {
             Some((y, 0, _)) => y.to_string(),
             Some((y, m, 0)) => format!("{} {y}", MONTHS[m as usize - 1]),

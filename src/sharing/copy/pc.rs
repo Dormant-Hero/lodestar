@@ -16,6 +16,8 @@ use std::fs::{File, Metadata};
 use std::io::{self, Read};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A PC game to be copied, with links followed in all paths.
 #[derive(Clone, Debug, Default)]
@@ -29,6 +31,8 @@ pub struct PcGame {
     pub maybe_saves: HashSet<PathBuf>,
     /// What Lodestar put into the folder.
     pub ours: HashMap<PathBuf, Ours>,
+    /// Only what `fits` needs; and whether that is to stop.
+    pub glance: Option<Arc<AtomicBool>>,
 }
 
 fn open(p: &Path) -> io::Result<File> {
@@ -71,6 +75,12 @@ fn is_a_consoles(p: &Path) -> bool {
 }
 
 impl PcGame {
+    /// Whether it can be copied, without a look into its files but the one that starts it. (`files` may still find that
+    /// it can't, as things change.) Stopped, the answer means nothing.
+    pub fn fits(self, stop: Arc<AtomicBool>) -> Result<(), Cant> {
+        PcGame { glance: Some(stop), ..self }.files().map(drop)
+    }
+
     /// Its files. (Reads into many of them: not on the app's own thread.)
     pub fn files(&self) -> Result<Given, Cant> {
         let Some(dir) = &self.dir else { return self.one_file() };
@@ -81,6 +91,9 @@ impl PcGame {
         let mut links = vec![];
         let mut left = vec![(dir.clone(), top.to_string())];
         while let Some((dir, path)) = left.pop() {
+            if self.glance.as_ref().is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+                return Err(Cant::Failed);
+            }
             if is_a_prefix(&dir) {
                 return Err(Cant::Unfit(Unfit::Prefix));
             }
@@ -200,6 +213,9 @@ impl PcGame {
             given.keep(path, Why::Other);
             return Ok(());
         }
+        if self.glance.is_some() && p != self.program {
+            return given.push(p, Entry { path, what: What::File { size: m.len(), time: time(m), program: false } });
+        }
         let why = match open(&p) {
             Err(_) => Some(Why::Unread),
             Ok(f) if is_private(&f, &p, &path, &name, m.len()) => Some(Why::Private),
@@ -257,7 +273,6 @@ mod tests {
     use super::super::list::List;
     use super::*;
     use std::os::unix::fs::symlink;
-    use std::sync::Arc;
 
     struct Made {
         t: tempfile::TempDir,

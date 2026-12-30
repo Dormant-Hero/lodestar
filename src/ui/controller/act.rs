@@ -543,7 +543,7 @@ impl ControllerUi {
     }
 
     /// A game menu's "Details": its details page (from a home-page cover, B goes back home).
-    fn show_details_of(&mut self, st: &mut AppState, id: GameId, now: f64) {
+    pub(super) fn show_details_of(&mut self, st: &mut AppState, id: GameId, now: f64) {
         self.close_menus(st);
         if self.screen == Screen::Home {
             self.open_home_game(st, id, now);
@@ -720,16 +720,20 @@ impl ControllerUi {
             self.coll_key = Some(self.colls[i].collection.key());
             self.enter_collection(&st.library, i, now);
         }
-        let n = self.list_ids.len();
+        // (Not what only another PC has.)
+        let here = |id: &GameId| st.library.get(*id).is_some_and(|g| g.source != Source::Paired);
+        let of: Vec<usize> = (0..self.list_ids.len()).filter(|&i| here(&self.list_ids[i])).collect();
+        let n = of.len();
         if n == 0 {
             st.notify("No games to pick from");
             return;
         }
         let cur = if self.screen == Screen::Details { self.details.as_ref().map(|d| d.game) } else { None };
         let mut pick = random_below(n);
-        if n > 1 && Some(self.list_ids[pick]) == cur {
+        if n > 1 && Some(self.list_ids[of[pick]]) == cur {
             pick = (pick + 1 + random_below(n - 1)) % n;
         }
+        let pick = of[pick];
         self.game_sel = pick;
         self.remember();
         self.open_details(st, now);

@@ -938,14 +938,14 @@ S4	cond	{game.platform} == Windows	false
 S5	cond	{game.platform} == Windows	false
 S0	text	{game.added}	
 S1	text	{game.added}	9 Sep 2001
-S2	text	{game.added}	1 Jan 1970
-S3	text	{game.added}	1 Jan 1970
+S2	text	{game.added}	
+S3	text	{game.added}	
 S4	text	{game.added}	
 S5	text	{game.added}	
 S0	raw	{game.added}	
 S1	raw	{game.added}	1000000000
-S2	raw	{game.added}	0
-S3	raw	{game.added}	0
+S2	raw	{game.added}	
+S3	raw	{game.added}	
 S4	raw	{game.added}	
 S5	raw	{game.added}	
 S0	chips	a || b	a[-] ⟂ b[-]

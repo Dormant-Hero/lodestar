@@ -81,6 +81,9 @@ fn play_state_uses_the_store_caps() {
     assert_eq!(play_state(&g, None, Some(&caps(true))), PlayState::Install);
     assert_eq!(play_state(&g, Some(1), Some(&caps(true))), PlayState::Running);
     let gone = StoreCaps { not_in_steam_library: true, ..caps(true) };
+    let there = crate::sharing_app::in_library::FromPc::Copy("Desktop");
+    let paired = StoreCaps { from_pc: Some(there), ..caps(false) };
+    assert_eq!(play_state(&g, None, Some(&paired)), PlayState::FromPc(there));
     assert_eq!(play_state(&g, None, Some(&gone)), PlayState::OpenInSteam, "no longer in the Steam library");
     let epic = StoreCaps { in_epic_launcher: true, ..caps(true) };
     assert_eq!(play_state(&g, None, Some(&epic)), PlayState::OpenEpicLauncher, "only Epic's launcher had it");
@@ -181,7 +184,8 @@ fn the_details_page_says_to_install_it_in_epics_launcher() {
 fn every_library_source_has_a_settings_row() {
     let listed = libraries::listed_sources();
     for s in Source::ALL {
-        if s == Source::Manual {
+        // (Another PC's games are switched on for each PC: Settings → Share between PCs.)
+        if matches!(s, Source::Manual | Source::Paired) {
             continue;
         }
         assert!(listed.contains(&s), "{s:?} has no row in Settings → Libraries");

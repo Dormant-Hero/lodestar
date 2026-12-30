@@ -9,6 +9,7 @@ use crate::sharing_app::games_page::{
     gives_note, help, names_line, needs_line, notes, programs_line, room_line, stays_lines, steam_note, unread_line,
     wants_folder,
 };
+use crate::sharing_app::in_library::{ELSEWHERE, FromPc, Question, SAVES_TOO, SHOWS, SHOWS_NOTE};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -27,9 +28,17 @@ pub enum GamesAct {
     Gives(i64, bool),
     /// … PC games too.
     GivesPc(i64, bool),
+    /// Its games are in this library, or not.
+    Shows(i64, bool),
     /// Say what would come of this game.
     Pick(i64, GameId),
     Copy,
+    /// The button of a game of this library that another PC has.
+    FromPc(GameId),
+    /// The game that is asked about: its saves too, or not.
+    SavesToo(bool),
+    /// … and all there is to say of it.
+    Elsewhere,
     Steam(GameId),
     SteamPage(u32, String),
     /// What can be done with a copy, and doing it.
@@ -68,6 +77,7 @@ impl ControllerUi {
             GamesAct::Look(pc) => st.look_at_games(pc),
             GamesAct::Gives(pc, on) => st.give_games_to(pc, on),
             GamesAct::GivesPc(pc, on) => st.give_pc_games_to(pc, on),
+            GamesAct::Shows(pc, on) => st.show_games_of(pc, on),
             GamesAct::StartsWith(pc, game, program) => st.copied_starts_with(pc, game, &program),
             GamesAct::AddMyself(pc, game) => st.copied_seen(pc, Some(game)),
             GamesAct::Proton(path) => st.copy_with_proton(path),
@@ -78,8 +88,14 @@ impl ControllerUi {
                 let m = Menu::new(MenuKind::SharedGame, g.game.told.name.clone(), look_items(st), now);
                 self.menus.push(m.wide());
             }
+            GamesAct::FromPc(id) => {
+                self.close_menus(st);
+                self.press_from_pc(st, id, now);
+            }
+            GamesAct::SavesToo(on) => st.copy_with_saves(on),
+            GamesAct::Elsewhere => drop(st.ask_on_page()),
             GamesAct::Copy => {
-                if st.copy_games() {
+                if st.answer_copy(true) {
                     self.menus.retain(|m| m.kind != MenuKind::SharedGame);
                 }
             }
@@ -94,7 +110,12 @@ impl ControllerUi {
             }
             GamesAct::Pause(copy, on) => self.done_with(st, |st| st.pause_copy(&copy, on)),
             GamesAct::Again(copy, fewer) => self.done_with(st, |st| st.copy_again(&copy, fewer)),
-            GamesAct::Drop(copy) => self.done_with(st, |st| st.drop_copy(&copy)),
+            GamesAct::Drop(copy) => {
+                self.done_with(st, |st| st.drop_copy(&copy));
+                if !self.menus.iter().any(|m| matches!(m.kind, MenuKind::SharedGames(_))) {
+                    self.close_menus(st);
+                }
+            }
             GamesAct::Forget(copy) => self.done_with(st, |st| st.forget_copy(&copy)),
             GamesAct::Saves(pc, game) => st.saves_of_copied(pc, game),
             GamesAct::Seen(pc) => {
@@ -110,6 +131,21 @@ impl ControllerUi {
         self.refresh_shared_games(st);
     }
 
+    /// The button of a game that another PC has.
+    pub(super) fn press_from_pc(&mut self, st: &mut AppState, id: GameId, now: f64) {
+        let Some(from) = st.pc_button(id) else { return };
+        if !from.works() {
+            st.notify(from.tip());
+            return;
+        }
+        if let Some(pc) = st.press_from_pc(id) {
+            return self.games_act(st, GamesAct::Page(pc), now);
+        }
+        if let Some(q) = st.copy_question() {
+            self.menus.push(Menu::new(MenuKind::SharedGame, q.title, look_items(st), now).wide());
+        }
+    }
+
     /// An answer in the menu of a copy: that menu closes.
     fn done_with(&mut self, st: &mut AppState, f: impl FnOnce(&mut AppState)) {
         self.menus.pop_if(|m| m.kind == MenuKind::Confirm);
@@ -119,6 +155,7 @@ impl ControllerUi {
     /// Screenshot runs (`LODESTAR_CONTROLLER_OPEN=games-on[:copies]`): the games of the first paired PC, once it is
     /// connected, with made-up copies under way.
     pub(super) fn debug_games_on(&mut self, st: &mut AppState, now: f64) {
+        self.debug_their_games(st, now);
         let Some(what) = self.debug_launch.as_deref().and_then(|w| w.strip_prefix("games-on")) else { return };
         let copies = what == ":copies";
         let Some(pc) = st.sharing.pcs.first().map(|p| p.id).filter(|pc| st.connected_to(*pc)) else { return };
@@ -127,6 +164,28 @@ impl ControllerUi {
             crate::sharing_app::copies::pretend(st, pc);
         }
         self.games_act(st, GamesAct::Page(pc), now);
+    }
+
+    /// `LODESTAR_CONTROLLER_OPEN=their-games[-question|-coming|-off]:<name>`: that game of a paired PC, on its page.
+    fn debug_their_games(&mut self, st: &mut AppState, now: f64) {
+        use crate::library::CollectionKind;
+        let Some(rest) = self.debug_launch.as_deref().and_then(|w| w.strip_prefix("their-games")) else { return };
+        let (what, name) = rest.split_once(':').map(|(w, n)| (w.to_string(), n.to_string())).unwrap_or_default();
+        let Some(id) = st.library.games.iter().find(|g| g.name == name).map(|g| g.id) else { return };
+        if !matches!(st.pc_button(id), Some(FromPc::Copy(_))) {
+            return;
+        }
+        self.debug_launch = None;
+        self.refresh_collections(&st.library);
+        if let Some(all) = self.colls.iter().position(|c| c.collection.kind == CollectionKind::All) {
+            self.enter_collection(&st.library, all, now);
+        }
+        self.refresh_list(&st.library);
+        self.show_details_of(st, id, now);
+        if what == "-question" {
+            return self.press_from_pc(st, id, now);
+        }
+        crate::sharing_app::in_library::pretend(st, &what, id);
     }
 
     /// Per frame while one of the pages is open.
@@ -155,7 +214,14 @@ impl ControllerUi {
                 _ => continue,
             };
             if m.items != items {
+                // (The other PC has answered: the button that was asked for is where the player is.)
+                let copy = act(GamesAct::Copy);
+                let has = |v: &[Item]| v.iter().any(|i| i.act.as_ref() == Some(&copy));
+                let now = st.copy_question().is_some() && has(&items) && !has(&m.items);
                 m.replace_items(items);
+                if now {
+                    m.select_act(&copy);
+                }
             }
         }
     }
@@ -165,6 +231,9 @@ impl ControllerUi {
 pub(super) fn of_pc(st: &AppState, pc: &PairedPc, v: &mut Vec<Item>) {
     let games = format!("Games on {}", pc.name);
     v.push(Item::action(games, act(GamesAct::Page(pc.id))).with_help(COPY_NOTE));
+    let shows = act(GamesAct::Shows(pc.id, !pc.shows));
+    let note = format!("{}. {SHOWS_NOTE}", crate::saves::EXPERIMENTAL);
+    v.push(Item::value(SHOWS, settings::on(pc.shows), shows).with_help(note));
     let switch = act(GamesAct::Gives(pc.id, !pc.gives));
     v.push(Item::value(GIVES, settings::on(pc.gives), switch).with_help(gives_note(&pc.name)));
     if pc.gives {
@@ -299,9 +368,36 @@ fn game_item(pc: &PairedPc, g: &OnPage) -> Item {
     }
 }
 
+/// The one question before a game of the library is copied from the PC that has it.
+fn question_items(q: &Question) -> Vec<Item> {
+    let mut v = vec![];
+    v.extend(q.busy.as_ref().map(|b| Item::info("One moment", b)));
+    let title = |n: usize| if n == 0 && q.can { "Copy" } else { "Good to know" };
+    v.extend(q.lines.iter().enumerate().map(|(n, (line, _))| Item::info(title(n), line)));
+    if let Some((now, all)) = &q.proton {
+        let at = all.iter().position(|(n, _)| n == now).unwrap_or(0);
+        let next = all[(at + 1) % all.len()].1.clone();
+        v.push(match all.len() {
+            1 => Item::info("Starts with", now),
+            _ => Item::value("Starts with", now, act(GamesAct::Proton(next))),
+        });
+    }
+    v.extend(q.saves.map(|on| Item::value(SAVES_TOO, settings::on(on), act(GamesAct::SavesToo(!on)))));
+    if q.can {
+        v.push(Item::action("Copy", act(GamesAct::Copy)));
+    } else if q.elsewhere {
+        v.push(Item::action(ELSEWHERE, act(GamesAct::Elsewhere)));
+    }
+    v.push(Item::action("Cancel", Act::CloseMenu));
+    v
+}
+
 /// What would come of the game that was picked.
 fn look_items(st: &AppState) -> Vec<Item> {
     let close = Item::action("Cancel", Act::CloseMenu);
+    if let Some(q) = st.copy_question() {
+        return question_items(&q);
+    }
     let Some(look) = &st.sharing.copies.look else { return vec![close] };
     let pc = st.sharing.pcs.iter().find(|p| p.id == look.pc).map_or("the other PC", |p| p.name.as_str());
     if look.looking() {

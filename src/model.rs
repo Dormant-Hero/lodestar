@@ -54,6 +54,9 @@ pub enum Source {
     /// Games on the user's RomM server (`source_id` = RomM's ROM id); downloaded ones become
     /// emulated games (romm.rs).
     Romm,
+    /// Games that a paired PC of the player's has and this one doesn't (`db::sharing::PairedPc::shows`); a copied one becomes
+    /// a game of its own here.
+    Paired,
 }
 
 impl Source {
@@ -84,12 +87,13 @@ impl Source {
             Source::Addon => "No longer listed by its add-on".into(),
             Source::Moonlight => "No longer on the streaming host".into(),
             Source::Romm => "No longer on the RomM server".into(),
+            Source::Paired => "No longer on your other PC".into(),
             Source::Minecraft => "No longer in the Minecraft launcher".into(),
             s => format!("No longer in {}", s.display()),
         }
     }
 
-    pub const ALL: [Source; 22] = [
+    pub const ALL: [Source; 23] = [
         Source::Steam,
         Source::Faugus,
         Source::Heroic,
@@ -112,6 +116,7 @@ impl Source {
         Source::Addon,
         Source::Emulator,
         Source::Romm,
+        Source::Paired,
     ];
 
     /// Stable key used in the database and config. Never change these strings.
@@ -139,6 +144,7 @@ impl Source {
             Source::Addon => "addon",
             Source::Emulator => "emulator",
             Source::Romm => "romm",
+            Source::Paired => "paired",
         }
     }
 
@@ -170,6 +176,7 @@ impl Source {
             Source::Addon => "Add-on",
             Source::Emulator => "Emulators",
             Source::Romm => "RomM",
+            Source::Paired => "Your other PCs",
         }
     }
 }
@@ -1631,6 +1638,11 @@ impl Game {
     /// The action the Play button runs, when the user defined one.
     pub fn play_action(&self) -> Option<&GameAction> {
         self.edits.actions.iter().find(|a| a.play)
+    }
+
+    /// When it was added. None: never, as with what only another PC has.
+    pub fn added_here(&self) -> Option<i64> {
+        Some(self.added).filter(|t| *t > 0)
     }
 
     /// Steam app id for store games (not shortcuts).

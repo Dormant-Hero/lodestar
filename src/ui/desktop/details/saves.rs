@@ -76,6 +76,10 @@ fn open_id(id: GameId) -> egui::Id {
 impl Saves {
     /// Looks for the game's saves once (`look_for_page`) and takes what the section shows.
     pub(crate) fn of(st: &mut AppState, ctx: &egui::Context, id: GameId) -> Option<Saves> {
+        // (Its saves are on the PC that has it, until it is here.)
+        if st.library.get(id).is_some_and(|g| g.source == crate::model::Source::Paired) {
+            return None;
+        }
         st.look_for_page(id);
         let status = st.save_status(id)?;
         let backups = match st.page_saves(id) {

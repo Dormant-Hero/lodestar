@@ -56,7 +56,12 @@ fn a_pc_game_says_why_it_cant_be_copied() {
     let mut t = Two::new(GAMES, GAMES);
     let (desk, lap) = (pc(&t.lap), pc(&t.desk).id);
     let mut add = |name: &str, path: &str, platform: &str, jar: bool| {
-        let program = t.desk.paths.home.join(path).to_string_lossy().into_owned();
+        // (All of it is there: that PC looks beforehand what of it can be copied.)
+        let program = t.desk.paths.home.join(path);
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        let elf = [b"\x7fELF\x02\x01\x01".to_vec(), vec![0; 11], vec![62, 0], vec![0; 300]].concat();
+        std::fs::write(&program, if path.ends_with(".exe") { b"MZ".to_vec() } else { elf }).unwrap();
+        let program = program.to_string_lossy().into_owned();
         let (program, args) = if jar { ("java".into(), vec!["-jar".into(), program]) } else { (program, vec![]) };
         let launch = crate::model::LaunchSpec::Command { program, args, cwd: None, env: vec![] };
         let platform = Some(platform.to_string());
