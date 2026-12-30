@@ -81,7 +81,7 @@ fn a_game_installed_in_a_store_app_is_noticed_once() {
     w.install("4242");
     w.until("the new game", || w.seen() == 1);
     // The scan it asked for is done.
-    assert!(w.watch.scanned(w.ctx.clone()));
+    assert!(w.watch.look(w.ctx.clone()));
     w.quiet();
     assert_eq!(w.seen(), 1, "noticed once");
     w.save_registry(|t| t.replace("\\\\4242]", "\\\\4242gone\\\\x]"));
@@ -106,8 +106,25 @@ fn battle_nets_own_list_counts_and_a_half_written_one_waits() {
     std::fs::write(&db, &whole).unwrap();
     w.quiet();
     assert_eq!(w.seen(), 0, "the same games as before");
+    std::fs::write(&db, []).unwrap();
+    w.quiet();
+    assert_eq!(w.seen(), 0, "nor is one that is empty while it is written");
     std::fs::write(&db, [0x0a, 0x02, 0x0a, 0x09]).unwrap();
     w.until("its games are gone", || w.seen() == 1);
+}
+
+/// Battle.net's broken list doesn't keep a game of another store in the same folder from showing.
+#[test]
+fn a_list_that_cant_be_read_holds_up_nobody_else() {
+    let (_t, home) = fixture_home();
+    let prefix = home.join("Faugus/battlenet");
+    let had: Games = [(Source::BattleNet, "x".to_string()), (Source::Ubisoft, "y".to_string())].into();
+    std::fs::write(prefix.join("drive_c/ProgramData/Battle.net/Agent/product.db"), [0xff, 0xff]).unwrap();
+    let r = games_in(&prefix, &[], &had);
+    assert!(r.failed && !r.loading);
+    assert_eq!(r.games, [(Source::BattleNet, "x".to_string())].into(), "Battle.net's stay, the others are read");
+    let r = games_in(&prefix, &[Source::BattleNet.key().to_string()], &had);
+    assert!(!r.failed && r.games.is_empty(), "switched off: its list doesn't matter");
 }
 
 #[test]
@@ -115,7 +132,7 @@ fn a_store_switched_off_in_settings_isnt_watched() {
     let w = Watched::new(Notices::new());
     let mut ctx = w.ctx.clone();
     ctx.config.disabled_sources.push(Source::Ubisoft.key().into());
-    assert!(w.watch.scanned(ctx.clone()));
+    assert!(w.watch.look(ctx.clone()));
     w.until("the look after the scan", || w.watch.state.lock().looks == 2);
     w.install("4242");
     w.quiet();
@@ -132,7 +149,7 @@ fn no_store_app_no_thread() {
         assert!(since.elapsed() < Duration::from_secs(20));
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(!w.scanned(ctx), "the next scan starts another");
+    assert!(!w.look(ctx), "the next scan starts another");
 }
 
 #[test]

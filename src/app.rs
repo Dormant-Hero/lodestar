@@ -752,6 +752,7 @@ impl AppState {
             return;
         }
         self.scan.running = true;
+        self.watch_stores();
         self.scan.known_before = Some(self.library.games.iter().chain(&self.excl.games).map(|g| g.id).collect());
         let tx = self.bg_tx.clone();
         let ctx = self.ctx.clone();

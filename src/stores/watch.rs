@@ -7,7 +7,8 @@
 //! games asks for a scan of the library. Without the kernel's notices the files' times are looked
 //! at once a minute.
 //!
-//! What to watch is looked up after every scan ([`Watch::scanned`]). The thread ends when there is
+//! What to watch is looked up when a scan begins, so that nothing is missed that changes while it
+//! runs, and after it ([`Watch::look`]). The thread ends when there is
 //! no store app; the next scan starts another.
 
 use crate::client_launch::procs::ProcTable;
@@ -27,9 +28,10 @@ const SETTLED: Duration = Duration::from_secs(2);
 /// A list that couldn't be read (being written) is read again after this long, so many times.
 const AGAIN: Duration = Duration::from_secs(5);
 const TRIES: u32 = 3;
-/// A game that still loads is looked at again after this long: when the store app is closed
-/// meanwhile, nothing need be written.
+/// A game that still loads is looked at again after this long, then after twice as long and so on
+/// ([`LOOSER`] times): when the store app is closed meanwhile, nothing need be written.
 const LOADING: Duration = Duration::from_secs(20);
+const LOOSER: u32 = 4;
 /// How often the files' times are looked at without the kernel's notices.
 const LOOK_EVERY: Duration = Duration::from_secs(60);
 
@@ -46,8 +48,8 @@ struct Times {
 
 #[derive(Default)]
 struct State {
-    /// A scan is done: look up again what to watch.
-    scanned: Option<ScanContext>,
+    /// A scan begins or is done: look up again what to watch.
+    look: Option<ScanContext>,
     stop: bool,
     /// How often what to watch was looked up.
     #[cfg(test)]
@@ -77,7 +79,7 @@ impl Watch {
         let (wake, woken) = UnixStream::pair()?;
         wake.set_nonblocking(true)?;
         woken.set_nonblocking(true)?;
-        let state = Arc::new(Mutex::new(State { scanned: Some(ctx), ..Default::default() }));
+        let state = Arc::new(Mutex::new(State { look: Some(ctx), ..Default::default() }));
         let shared = state.clone();
         let thread = std::thread::Builder::new()
             .name("store-watch".into())
@@ -85,9 +87,9 @@ impl Watch {
         Ok(Watch { state, wake, thread })
     }
 
-    /// A scan of the library is done. False: there was no store app to watch, the thread ended.
-    pub fn scanned(&self, ctx: ScanContext) -> bool {
-        self.state.lock().scanned = Some(ctx);
+    /// A scan of the library begins or is done. False: there was no store app to watch, the thread ended.
+    pub fn look(&self, ctx: ScanContext) -> bool {
+        self.state.lock().look = Some(ctx);
         let _ = (&self.wake).write(&[1]);
         !self.thread.is_finished()
     }
@@ -110,6 +112,8 @@ struct Folder {
     /// Read it then.
     due: Option<Instant>,
     failed: u32,
+    /// How often a game was seen to load still, with nothing written meanwhile.
+    loading: u32,
     /// The files' times, looked at when the kernel gives no notices for it.
     times: Option<Vec<Option<SystemTime>>>,
 }
@@ -129,7 +133,7 @@ fn run(
             if s.stop {
                 return;
             }
-            s.scanned.take()
+            s.look.take()
         };
         if let Some(ctx) = next {
             off.clone_from(&ctx.config.disabled_sources);
@@ -163,6 +167,7 @@ fn run(
             if by_time || touched.iter().any(|t| t.is_for(&f.files)) {
                 f.due = Some(Instant::now() + times.settled);
                 f.failed = 0;
+                f.loading = 0;
             }
         }
     }
@@ -189,15 +194,17 @@ fn look_up(ctx: &ScanContext, mut before: Vec<Folder>, times: Times) -> Vec<Fold
             v.push(Folder { files: files_of(&p.path, &apps), ..f });
             continue;
         }
-        let (games, loading) = games_in(&p.path, off).unwrap_or_default();
-        v.push(Folder {
+        let mut f = Folder {
             files: files_of(&p.path, &apps),
-            games,
+            games: Games::new(),
             path: p.path,
-            due: loading.then(|| Instant::now() + times.loading),
+            due: None,
             failed: 0,
+            loading: 0,
             times: None,
-        });
+        };
+        read_again(&mut f, off, times);
+        v.push(f);
     }
     v
 }
@@ -211,40 +218,54 @@ fn files_of(prefix: &Path, apps: &[Source]) -> Vec<PathBuf> {
     if apps.contains(&Source::HoYoPlay) {
         v.push(prefix.join("user.reg"));
     }
+    if apps.contains(&Source::Riot) {
+        v.extend(crate::scan::winprefix::win_to_unix(prefix, "C:\\ProgramData\\Riot Games\\RiotClientInstalls.json"));
+    }
     if apps.contains(&Source::BattleNet) {
         v.extend(crate::scan::winprefix::win_to_unix(prefix, "C:\\ProgramData\\Battle.net\\Agent\\product.db"));
     }
     v
 }
 
-/// The games installed in `prefix`, and whether others still load. None: a list couldn't be read.
-fn games_in(prefix: &Path, off: &[String]) -> Option<(Games, bool)> {
+/// What reading a folder's games gave.
+struct Read {
+    games: Games,
+    /// Others still load.
+    loading: bool,
+    /// Battle.net's list couldn't be read: its games are those it `had`.
+    failed: bool,
+}
+
+fn games_in(prefix: &Path, off: &[String], had: &Games) -> Read {
     let (mut found, errors) = wine_launchers::scan_prefix(prefix);
-    if !errors.is_empty() {
-        return None;
-    }
-    found.retain(|f| !off.iter().any(|o| o == f.source.key()));
+    let is_off = |s: Source| off.iter().any(|o| o == s.key());
+    found.retain(|f| !is_off(f.source));
     wine_launchers::settle(prefix, &mut found, || ProcTable::real().list());
     let loading = found.iter().any(|f| f.loading);
-    Some((found.into_iter().filter(|f| !f.loading).map(|f| (f.source, f.id)).collect(), loading))
+    let mut games: Games = found.into_iter().filter(|f| !f.loading).map(|f| (f.source, f.id)).collect();
+    let failed = !errors.is_empty() && !is_off(Source::BattleNet);
+    if failed {
+        games.extend(had.iter().filter(|(s, _)| *s == Source::BattleNet).cloned());
+    }
+    Read { games, loading, failed }
 }
 
 /// Read `f`'s games again: did they change?
 fn read_again(f: &mut Folder, off: &[String], times: Times) -> bool {
-    f.due = None;
-    match games_in(&f.path, off) {
-        Some((games, loading)) => {
-            f.due = loading.then(|| Instant::now() + times.loading);
-            let other = games != f.games;
-            f.games = games;
-            other
-        }
-        None => {
-            f.failed += 1;
-            f.due = (f.failed < TRIES).then(|| Instant::now() + times.again);
-            false
-        }
+    let r = games_in(&f.path, off, &f.games);
+    let mut waits = vec![];
+    if r.failed {
+        f.failed += 1;
+        waits.extend((f.failed < TRIES).then_some(times.again));
     }
+    if r.loading {
+        waits.push(times.loading * 2u32.pow(f.loading.min(LOOSER)));
+        f.loading += 1;
+    }
+    f.due = waits.into_iter().min().map(|w| Instant::now() + w);
+    let other = r.games != f.games;
+    f.games = r.games;
+    other
 }
 
 fn file_times(files: &[PathBuf]) -> Vec<Option<SystemTime>> {

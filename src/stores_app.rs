@@ -240,12 +240,18 @@ impl AppState {
     pub(crate) fn stores_after_scan(&mut self) {
         self.stores.looked = None;
         self.stores.for_store = false;
+        self.watch_stores();
+    }
+
+    /// A scan begins or is done: watch the store apps that are here now. (From its beginning: a
+    /// game installed while it runs shows with the next one.)
+    pub(crate) fn watch_stores(&mut self) {
         if self.no_launch {
             return;
         }
         let mut sctx = crate::scan::ScanContext::from_config(&self.config);
         sctx.home = self.paths.home.clone();
-        if self.stores.watch.as_ref().is_some_and(|w| w.scanned(sctx.clone())) {
+        if self.stores.watch.as_ref().is_some_and(|w| w.look(sctx.clone())) {
             return;
         }
         let (changed, ctx) = (self.stores.changed.clone(), self.ctx().clone());
