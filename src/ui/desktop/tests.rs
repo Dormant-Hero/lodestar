@@ -4260,6 +4260,69 @@ fn offers_a_set_up(shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)]) -> bool
     ["Set up…", "Set up another…", "From a store…"].iter().any(|t| drawn_at(shown, t).is_some())
 }
 
+/// The store apps where one looks for them: ☰ → Stores, Add game and a source's
+/// right-click menu. Without a store app ☰ has no such line.
+#[test]
+fn a_store_app_opens_from_the_menus() {
+    use crate::stores_app::tests::{steam, windows};
+    let mut st = sort_lib();
+    st.no_launch = true;
+    let mut ui = DesktopUi::new();
+    ui.targets.on = true;
+    let draw = |ui: &mut DesktopUi, st: &mut AppState| {
+        for _ in 0..3 {
+            frame_with(ui, st, vec![]);
+        }
+        frame_with(ui, st, vec![])
+    };
+    let feature = |ui: &DesktopUi, name: &'static str| {
+        let at = ui.targets.centre(targets::Target::Feature(name))?;
+        Some(egui::Rect::from_center_size(at, egui::vec2(2.0, 2.0)))
+    };
+    draw(&mut ui, &mut st);
+    let menu = feature(&ui, "menu").expect("the menu button");
+    let shown = click_at(&mut ui, &mut st, menu);
+    assert!(drawn_at(&shown, "Statistics").is_some() && drawn_at(&shown, "Stores").is_none());
+    frame_with(&mut ui, &mut st, vec![key_press(egui::Key::Escape)]);
+
+    let bnet = windows(Source::BattleNet, "Faugus: Battle.net", "/h/bnet");
+    st.set_store_apps(vec![(steam(), false), (bnet, false)]);
+    let shown = click_at(&mut ui, &mut st, menu);
+    let line = drawn_at(&shown, "Stores").expect("☰ → Stores");
+    let shown = click_at(&mut ui, &mut st, line);
+    assert!(!offers_a_set_up(&shown));
+    let item = drawn_at(&shown, "Battle.net").expect("the store app in the menu");
+    click_at(&mut ui, &mut st, item);
+    assert!(st.toasts.last().unwrap().text.ends_with("Opening Battle.net…"));
+    st.toasts.clear();
+    frame_with(&mut ui, &mut st, vec![key_press(egui::Key::Escape)]);
+
+    // Where somebody looks who wants a game: Add game.
+    let shown = click_at(&mut ui, &mut st, menu);
+    let line = drawn_at(&shown, "Add game").expect("☰ → Add game");
+    let shown = click_at(&mut ui, &mut st, line);
+    let line = drawn_at(&shown, "From a store").expect("Add game → From a store");
+    let shown = click_at(&mut ui, &mut st, line);
+    assert!(drawn_at(&shown, "Battle.net").is_some() && !offers_a_set_up(&shown));
+    frame_with(&mut ui, &mut st, vec![key_press(egui::Key::Escape)]);
+
+    // A right-click on the source.
+    let shown = draw(&mut ui, &mut st);
+    let at = drawn_at(&shown, "Steam").expect("the Steam source").center();
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    for e in [egui::Event::PointerMoved(at), press(true), press(false)] {
+        frame_with(&mut ui, &mut st, vec![e]);
+    }
+    let item = drawn_at(&draw(&mut ui, &mut st), "Open Steam").expect("in its menu");
+    click_at(&mut ui, &mut st, item);
+    assert!(st.toasts.last().unwrap().text.ends_with("Opening Steam…"));
+}
+
 /// Settings → Libraries → Windows store apps: where each is, how many games, Open or Show; a
 /// store that is here twice has a row for each; one that isn't here has no button.
 #[test]

@@ -1,10 +1,67 @@
-//! The stores' own apps in desktop mode: the rows under a store in Settings → Libraries.
+//! The stores' own apps in desktop mode: the "Stores" menu (☰), "Open Battle.net" in a source's
+//! right-click menu, and the rows under a store in Settings → Libraries.
 
-use super::Pal;
+use super::{Action, DesktopUi, Pal};
+use crate::app::AppState;
 use crate::model::Source;
 use crate::stores_app::{LOOK_AGAIN, Listed};
 use crate::ui::widgets::{Icon, paint_icon, truncated, with_alpha};
 use egui::{Align, Layout, RichText, Sense, Ui, pos2, vec2};
+
+/// The hover text of the menus with store apps.
+pub(super) const MENU_TIP: &str = "Open a store's own app (experimental)";
+
+impl DesktopUi {
+    /// The "Stores" menu: every store app on this computer. Empty: says so (the button is on the
+    /// bar because the player put it there).
+    pub(super) fn stores_menu(&mut self, ui: &mut Ui, st: &AppState) {
+        ui.set_min_width(190.0);
+        match st.store_apps() {
+            None => {
+                ui.weak("Looking…");
+            }
+            Some([]) => {
+                ui.weak("No store apps found on this PC");
+            }
+            Some(apps) => {
+                for l in apps {
+                    if item(ui, st, l, l.name()) {
+                        self.push(Action::OpenStoreApp(Box::new(l.clone())));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A menu's item that opens `l`. True: clicked.
+fn item(ui: &mut Ui, st: &AppState, l: &Listed, label: String) -> bool {
+    let r = ui.button(label);
+    if let Some(why) = st.store_trouble(l) {
+        return r.on_hover_text(why).clicked();
+    }
+    match &l.place {
+        Some(p) => r.on_hover_text(format!("{p}\nExperimental")).clicked(),
+        None => r.on_hover_text("Experimental").clicked(),
+    }
+}
+
+/// The apps that install games of the source `s`, in its right-click menu. Returns the one to
+/// open.
+pub(super) fn open_items(ui: &mut Ui, st: &AppState, s: Option<Source>) -> Option<Action> {
+    let heroic = matches!(s, Some(Source::Epic | Source::Gog | Source::Amazon)).then_some(Source::Heroic);
+    let mut apps = s.into_iter().chain(heroic).flat_map(|s| st.apps_of(s)).peekable();
+    if apps.peek().is_some() {
+        ui.separator();
+    }
+    let mut chosen = None;
+    for l in apps {
+        if item(ui, st, l, format!("Open {}", l.name())) {
+            chosen = Some(Action::OpenStoreApp(Box::new(l.clone())));
+        }
+    }
+    chosen
+}
 
 /// Whose games a store has, for somebody who looks for a game and doesn't know the store.
 pub(super) fn known_for(s: Source) -> &'static str {

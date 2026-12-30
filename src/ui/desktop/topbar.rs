@@ -246,7 +246,7 @@ impl DesktopUi {
         }
         egui::Popup::menu(&menu_resp).show(|ui| {
             ui.set_min_width(230.0);
-            let add = ui.menu_button("Add game", |ui| self.add_game_menu(ui));
+            let add = ui.menu_button("Add game", |ui| self.add_game_menu(ui, st));
             if std::mem::take(&mut self.add_submenu_open) {
                 use egui::containers::menu::{MenuState, SubMenu};
                 let sub = SubMenu::id_from_widget_id(add.response.id);
@@ -296,6 +296,11 @@ impl DesktopUi {
                     .clicked()
             {
                 self.push(Action::GamerCard);
+            }
+            if st.store_apps().is_some_and(|a| !a.is_empty()) {
+                ui.menu_button("Stores", |ui| self.stores_menu(ui, st))
+                    .response
+                    .on_hover_text(super::store_apps::MENU_TIP);
             }
             ui.separator();
             ui.menu_button("Top bar", |ui| {
@@ -353,7 +358,7 @@ impl DesktopUi {
     }
 
     /// App menu → Add game ▸.
-    fn add_game_menu(&mut self, ui: &mut Ui) {
+    fn add_game_menu(&mut self, ui: &mut Ui, st: &AppState) {
         ui.set_min_width(190.0);
         if ui.button("Manually…").on_hover_text("Fill in the details yourself").clicked() {
             self.push(Action::AddManual);
@@ -385,6 +390,11 @@ impl DesktopUi {
             .clicked()
         {
             self.push(Action::AddCloud);
+        }
+        if st.store_apps().is_some_and(|a| !a.is_empty()) {
+            ui.menu_button("From a store", |ui| self.stores_menu(ui, st)).response.on_hover_text(
+                "Open the store's own app and install the game there: it appears in Lodestar by itself (experimental)",
+            );
         }
     }
 

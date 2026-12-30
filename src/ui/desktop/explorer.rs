@@ -167,6 +167,7 @@ impl DesktopUi {
     fn source_rows(&mut self, ui: &mut Ui, st: &AppState) {
         let pal = self.pal;
         let mut clicked: Option<(SrcKey, bool)> = None;
+        let mut open = None;
         let saves = st.config.save_backups.enabled;
         let mut asked = None;
         for &(s, n) in &self.counts.sources {
@@ -180,9 +181,13 @@ impl DesktopUi {
             if r.clicked() {
                 clicked = Some((s, multi_key(ui)));
             }
-            if let Some(k) = games_menu(&r, n, saves) {
+            let open_app = |ui: &mut Ui| open = super::store_apps::open_items(ui, st, s.as_source()).or(open.take());
+            if let Some(k) = games_menu_with(&r, n, saves, open_app) {
                 asked = Some((k, s));
             }
+        }
+        if let Some(a) = open {
+            self.push(a);
         }
         if let Some((k, s)) = asked {
             let ids = section_games(st, |g| !g.hidden && s.matches(g));
