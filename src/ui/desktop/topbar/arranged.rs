@@ -318,6 +318,14 @@ impl DesktopUi {
             }
             return;
         }
+        // On a short bar ☰ → Stores has it.
+        if item == TopBarItem::Stores {
+            if !short {
+                let r = self.stores_button(ui, st);
+                self.targets.record(Target::Feature("stores"), r.rect);
+            }
+            return;
+        }
         let d = &mut st.config.desktop;
         let (name, rect) = match item {
             TopBarItem::Name if fit.wordmark => {

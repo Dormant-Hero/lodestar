@@ -1,5 +1,5 @@
-//! The stores' own apps in desktop mode: the "Stores" menu (☰), "Open Battle.net" in a source's
-//! right-click menu, and the rows under a store in Settings → Libraries.
+//! The stores' own apps in desktop mode: the "Stores" menu (☰, the top bar), "Open Battle.net" in
+//! a source's right-click menu, and the rows under a store in Settings → Libraries.
 
 use super::{Action, DesktopUi, Pal};
 use crate::app::AppState;

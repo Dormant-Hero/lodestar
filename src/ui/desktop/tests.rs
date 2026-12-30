@@ -4260,8 +4260,8 @@ fn offers_a_set_up(shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)]) -> bool
     ["Set up…", "Set up another…", "From a store…"].iter().any(|t| drawn_at(shown, t).is_some())
 }
 
-/// The store apps where one looks for them: ☰ → Stores, Add game and a source's
-/// right-click menu. Without a store app ☰ has no such line.
+/// The store apps where one looks for them: ☰ → Stores, a source's right-click menu and, once
+/// the player put it there, the bar's own menu. Without a store app ☰ has no such line.
 #[test]
 fn a_store_app_opens_from_the_menus() {
     use crate::stores_app::tests::{steam, windows};
@@ -4321,6 +4321,14 @@ fn a_store_app_opens_from_the_menus() {
     let item = drawn_at(&draw(&mut ui, &mut st), "Open Steam").expect("in its menu");
     click_at(&mut ui, &mut st, item);
     assert!(st.toasts.last().unwrap().text.ends_with("Opening Steam…"));
+
+    // On the bar only once the player puts it there.
+    assert!(feature(&ui, "stores").is_none());
+    st.config.desktop.topbar.set(crate::config::TopBarItem::Stores, true);
+    draw(&mut ui, &mut st);
+    let bag = feature(&ui, "stores").expect("the button on the bar");
+    let shown = click_at(&mut ui, &mut st, bag);
+    assert!(drawn_at(&shown, "Battle.net").is_some() && !offers_a_set_up(&shown));
 }
 
 /// Settings → Libraries → Windows store apps: where each is, how many games, Open or Show; a

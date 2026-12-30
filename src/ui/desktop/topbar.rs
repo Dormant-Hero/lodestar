@@ -550,6 +550,13 @@ impl DesktopUi {
         r
     }
 
+    /// The menu of the stores' own apps (off the bar until the player puts it there).
+    fn stores_button(&mut self, ui: &mut Ui, st: &AppState) -> Response {
+        let r = icon_button(ui, Icon::Stores, false, BAR_H, super::store_apps::MENU_TIP);
+        egui::Popup::menu(&r).show(|ui| self.stores_menu(ui, st));
+        r
+    }
+
     fn set_view(&mut self, d: &mut DesktopConfig, v: DesktopView) {
         d.view = v;
         self.scroll_to_sel = true;
@@ -1202,6 +1209,20 @@ mod tests {
     fn the_level_shows_its_number_only_before_it_goes() {
         let form = |room| ChipForm::for_room(room, 100.0, 50.0);
         assert_eq!([form(120.0), form(99.0), form(49.0)], [Some(ChipForm::Full), Some(ChipForm::Short), None]);
+    }
+
+    /// The Stores menu isn't missed while it's off the bar: no ••• appears for it, on the standard
+    /// bar or one arranged before there was a Stores menu.
+    #[test]
+    fn the_stores_menu_brings_no_more_button() {
+        let mut arranged = TopBarChoice::default();
+        arranged.set_lanes(&crate::config::Lanes::today());
+        for mut tb in [TopBarChoice::default(), arranged] {
+            assert!(!tb.shows(TopBarItem::Stores) && !More::taken_off(&tb, DesktopView::Grid).any(), "{tb:?}");
+            tb.set(TopBarItem::Stores, true);
+            tb.set(TopBarItem::Stores, false);
+            assert!(!More::taken_off(&tb, DesktopView::Grid).any(), "taken off again: {tb:?}");
+        }
     }
 
     /// By default nothing is taken off the bar, so the More menu shows only on a short bar,

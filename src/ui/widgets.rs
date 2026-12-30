@@ -374,6 +374,8 @@ pub enum Icon {
     Warning,
     /// A die showing five (random game).
     Dice,
+    /// A shopping bag: the stores' own apps.
+    Stores,
     /// A floppy disk with a tick: the game's saves are backed up.
     SavedCheck,
     /// A floppy disk: save backups (its saves changed since the last backup, or none yet).
@@ -537,6 +539,12 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.add(Shape::closed_line(vec![p(0.0, -6.5), p(7.0, 5.5), p(-7.0, 5.5)], st));
             painter.line_segment([p(0.0, -2.0), p(0.0, 1.8)], st);
             painter.circle_filled(p(0.0, 3.8), 0.95 * u, color);
+        }
+        Icon::Stores => {
+            let bag = vec![p(-6.0, -2.5), p(6.0, -2.5), p(7.0, 7.0), p(-7.0, 7.0)];
+            painter.add(Shape::closed_line(bag, st));
+            let handle = vec![p(-3.0, 0.5), p(-3.0, -4.0), p(-1.8, -6.3), p(1.8, -6.3), p(3.0, -4.0), p(3.0, 0.5)];
+            painter.add(Shape::line(handle, st));
         }
         Icon::Dice => {
             let r = Rect::from_center_size(c, vec2(13.0 * u, 13.0 * u));

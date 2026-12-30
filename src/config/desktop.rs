@@ -399,6 +399,9 @@ pub enum TopBarItem {
     /// The gamer card's level. Whether it shows is the gamer card's own choice
     /// (`gamer_card.bar_chip`); the layout says where.
     Card,
+    /// The menu of the stores' own apps. Off the bar until the player puts it there
+    /// ([`TopBarItem::starts_off`]).
+    Stores,
 }
 
 impl TopBarItem {
@@ -432,6 +435,7 @@ impl TopBarItem {
             TopBarItem::Sidebar => "sidebar",
             TopBarItem::Details => "details",
             TopBarItem::Card => "card",
+            TopBarItem::Stores => "stores",
         }
     }
 
@@ -440,14 +444,16 @@ impl TopBarItem {
         TopBarItem::PLACED.into_iter().find(|i| i.key() == key)
     }
 
-    /// Every item a layout can place: the controls and the gamer card's level.
-    pub const PLACED: [TopBarItem; 12] = [
+    /// Every item a layout can place, in the order they go back onto the bar: the controls, the
+    /// gamer card's level and the stores' menu.
+    pub const PLACED: [TopBarItem; 13] = [
         TopBarItem::Name,
         TopBarItem::Views,
         TopBarItem::Card,
         TopBarItem::CoverSize,
         TopBarItem::Search,
         TopBarItem::Show,
+        TopBarItem::Stores,
         TopBarItem::Random,
         TopBarItem::Group,
         TopBarItem::Sort,
@@ -455,6 +461,12 @@ impl TopBarItem {
         TopBarItem::Sidebar,
         TopBarItem::Details,
     ];
+
+    /// Not on the bar by default, so an update brings nobody a new button: the player puts it
+    /// there. It isn't missed when it's off either (not "taken off", not in the More menu).
+    pub fn starts_off(self) -> bool {
+        self == TopBarItem::Stores
+    }
 
     /// Where an item is in today's order, the default.
     pub fn default_lane(self) -> Lane {
@@ -479,6 +491,7 @@ impl TopBarItem {
             TopBarItem::Sidebar => "Sidebar button",
             TopBarItem::Details => "Details panel button",
             TopBarItem::Card => "Gamer card level",
+            TopBarItem::Stores => "Stores",
         }
     }
 }
@@ -502,6 +515,15 @@ pub struct Lanes {
 impl Lanes {
     /// Today's order: the default for everyone who doesn't customise the bar.
     pub fn today() -> Lanes {
+        let mut l = Lanes::order();
+        for lane in [Lane::Left, Lane::Right] {
+            l.lane_mut(lane).retain(|i| !i.starts_off());
+        }
+        l
+    }
+
+    /// Today's order with the items that start off the bar: where each goes when it is put there.
+    pub fn order() -> Lanes {
         let lane = |l: Lane| TopBarItem::PLACED.into_iter().filter(|i| i.default_lane() == l).collect();
         Lanes { left: lane(Lane::Left), middle: vec![], right: lane(Lane::Right) }
     }
@@ -618,13 +640,20 @@ impl TopBarChoice {
         if self.hidden.iter().any(|x| x == key) {
             return false;
         }
-        !self.customised() || [&self.left, &self.middle, &self.right].into_iter().flatten().flatten().any(|k| k == key)
+        if !self.customised() {
+            return !item.starts_off();
+        }
+        [&self.left, &self.middle, &self.right].into_iter().flatten().flatten().any(|k| k == key)
     }
 
     /// Put `item` on the bar or take it off. Back on a customised bar, it goes to the part it is
-    /// in by default, where today's order puts it among what is there.
+    /// in by default, where today's order puts it among what is there. An item that starts off
+    /// the bar has no place in the standard one: putting it there arranges the bar.
     pub fn set(&mut self, item: TopBarItem, shown: bool) {
-        if !self.customised() {
+        if !self.customised() && !(item.starts_off() && shown) {
+            if item.starts_off() {
+                return;
+            }
             set_listed(&mut self.hidden, item.key(), !shown);
             return;
         }
@@ -632,7 +661,7 @@ impl TopBarChoice {
         lanes.remove(item);
         if shown {
             let home = item.default_lane();
-            let order = Lanes::today();
+            let order = Lanes::order();
             let rank = |i: &TopBarItem| order.lane(home).iter().position(|x| x == i);
             let lane = lanes.lane_mut(home);
             let at = lane.iter().take_while(|i| rank(i).is_some_and(|r| Some(r) < rank(&item))).count();
@@ -657,7 +686,7 @@ impl TopBarChoice {
         self.middle = ids(&lanes.middle);
         self.right = ids(&lanes.right);
         for i in TopBarItem::PLACED {
-            set_listed(&mut self.hidden, i.key(), lanes.find(i).is_none());
+            set_listed(&mut self.hidden, i.key(), lanes.find(i).is_none() && !i.starts_off());
         }
     }
 }
