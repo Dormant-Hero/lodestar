@@ -89,14 +89,14 @@ impl Db {
         let here: Vec<_> = all_here.iter().filter_map(tell_of_library).collect();
         let places = places(&here, &theirs);
 
-        let (mut seen, mut new) = (HashSet::new(), HashMap::new());
+        let (mut seen, mut new, mut back) = (HashSet::new(), HashMap::new(), vec![]);
         let entry = |(n, id): (usize, GameId)| source_id(&pcs[n].0.key, id);
         for (n, (pc, games)) in pcs.iter().enumerate() {
             for g in games {
                 let (place, sid) = (&places[&(n, g.told.id)], entry((n, g.told.id)));
                 // (One of several here: it waits until the player says which.)
                 if !matches!(place, Place::Maybe(ids) if ids.len() != 1) {
-                    put_back(&tx, &sid)?;
+                    back.extend(put_back(&tx, &sid)?);
                 }
                 if *place == Place::Own && seen.insert(sid.clone()) {
                     let scanned = scanned(g, sid.clone(), &pc.name);
@@ -112,10 +112,11 @@ impl Db {
             // (What was given to the entry of a PC that is off is for this one now.)
             for (sid, named) in names_aside(&tx)? {
                 if new.contains_key(&named) && !seen.contains(&sid) {
-                    put_back(&tx, &sid)?;
+                    back.extend(put_back(&tx, &sid)?);
                 }
             }
         }
+        into_collections(&tx, &back)?;
         // (Where the entries go that aren't of their own any more.)
         let (mut to, mut unsure): (HashMap<String, GameId>, HashSet<GameId>) = Default::default();
         for (of, place) in &places {
@@ -135,7 +136,7 @@ impl Db {
         for o in offered.iter().filter(|o| !o.maybe) {
             had_by.entry(o.game).or_default().push(o);
         }
-        let mut handed_over = false;
+        let (mut handed_over, mut gone) = (false, vec![]);
         for e in listed(&tx)?.into_iter().filter(|e| !seen.contains(&e.source_id)) {
             // (Another PC has it too, maybe under another name, and this one was switched off.)
             let there = |o: &&Offer| pcs.iter().position(|p| p.0.id == o.pc).map(|n| entry((n, o.theirs)));
@@ -155,9 +156,10 @@ impl Db {
                     fold_entry(&tx, e.id, id)?;
                     handed_over = true;
                 }
-                None => set_aside(&tx, &e)?,
+                None => gone.push(e),
             }
         }
+        set_aside(&tx, &gone)?;
         let to_fill: HashSet<GameId> = all_here.iter().filter(|g| can_be_filled(g)).map(|g| g.id).collect();
         let mut now = vec![];
         for (of, place) in &places {
@@ -328,41 +330,51 @@ fn stays_hidden(conn: &Connection, from: GameId, to: GameId) -> Result<()> {
     Ok(())
 }
 
-/// The game of the entry isn't listed any more. What the player gave it is kept, if they did.
-fn set_aside(conn: &Connection, e: &Entry) -> Result<()> {
+/// The games of these entries aren't listed any more. What the player gave them is kept, if they did.
+fn set_aside(conn: &Connection, gone: &[Entry]) -> Result<()> {
+    if gone.is_empty() {
+        return Ok(());
+    }
+    // (Read and written once: with a PC that is switched off thousands may go.)
     let mut colls = collections(conn)?;
-    let places: Vec<(u64, usize)> =
-        colls.iter().filter_map(|c| Some((c.id, c.games.iter().position(|g| *g == e.id)?))).collect();
-    let theirs: bool =
-        conn.query_row(&format!("SELECT ({USER_DATA}) FROM games WHERE id = ?1"), [e.id], |r| r.get(0))?;
-    if theirs || !places.is_empty() {
-        let row = {
-            let mut st = conn.prepare("SELECT * FROM games WHERE id = ?1")?;
-            let cols: Vec<String> = st.column_names().map(Into::into).collect();
-            st.query_row([e.id], |r| {
+    let mut at: HashMap<GameId, Vec<(u64, usize)>> = HashMap::new();
+    for c in &colls {
+        c.games.iter().enumerate().for_each(|(i, g)| at.entry(*g).or_default().push((c.id, i)));
+    }
+    let mut given = conn.prepare(&format!("SELECT ({USER_DATA}) FROM games WHERE id = ?1"))?;
+    let mut whole = conn.prepare("SELECT * FROM games WHERE id = ?1")?;
+    let cols: Vec<String> = whole.column_names().map(Into::into).collect();
+    let mut keep = conn.prepare("INSERT OR REPLACE INTO sharing_aside (source_id, row, places) VALUES (?1, ?2, ?3)")?;
+    let mut delete = conn.prepare("DELETE FROM games WHERE id = ?1")?;
+    for e in gone {
+        let places = at.get(&e.id).map(Vec::as_slice).unwrap_or_default();
+        if !places.is_empty() || given.query_row([e.id], |r| r.get(0))? {
+            let row = whole.query_row([e.id], |r| {
                 cols.iter()
                     .enumerate()
                     .map(|(i, c)| Ok((c.clone(), as_json(r.get(i)?))))
                     .collect::<rusqlite::Result<serde_json::Map<_, _>>>()
-            })?
-        };
-        conn.execute(
-            "INSERT OR REPLACE INTO sharing_aside (source_id, row, places) VALUES (?1, ?2, ?3)",
-            params![e.source_id, serde_json::to_string(&row)?, serde_json::to_string(&places)?],
-        )?;
+            })?;
+            keep.execute(params![e.source_id, serde_json::to_string(&row)?, serde_json::to_string(places)?])?;
+        }
+        delete.execute([e.id])?;
     }
-    if user::replace_in(&mut colls, e.id, None) {
+    let ids: HashSet<GameId> = gone.iter().map(|e| e.id).collect();
+    if ids.iter().any(|id| at.contains_key(id)) {
+        colls.iter_mut().for_each(|c| c.games.retain(|g| !ids.contains(g)));
         keep_collections(conn, &colls)?;
     }
-    conn.execute("DELETE FROM games WHERE id = ?1", [e.id])?;
     Ok(())
 }
 
-/// The entry `source_id` as the player had it, when it was set aside.
-fn put_back(conn: &Connection, source_id: &str) -> Result<()> {
+/// An entry that is back, and where it was in the collections.
+type Back = (GameId, Vec<(u64, usize)>);
+
+/// The entry `source_id` as the player had it, when it was set aside. Its places are for [`into_collections`].
+fn put_back(conn: &Connection, source_id: &str) -> Result<Option<Back>> {
     let mut st = conn.prepare_cached("SELECT row, places FROM sharing_aside WHERE source_id = ?1")?;
     let aside = st.query_row([source_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional()?;
-    let Some((row, places)) = aside else { return Ok(()) };
+    let Some((row, places)) = aside else { return Ok(None) };
     let row: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&row).unwrap_or_default();
     // (Another version's library may have had others.)
     let mut has = conn.prepare_cached("SELECT 1 FROM pragma_table_info('games') WHERE name = ?1")?;
@@ -380,12 +392,21 @@ fn put_back(conn: &Connection, source_id: &str) -> Result<()> {
     let came = !cols.is_empty() && conn.execute(&sql, values)? > 0;
     conn.execute("DELETE FROM sharing_aside WHERE source_id = ?1", [source_id])?;
     let places: Vec<(u64, usize)> = serde_json::from_str(&places).unwrap_or_default();
-    let Some(id) = id_of(conn, source_id)?.filter(|_| came && !places.is_empty()) else { return Ok(()) };
+    Ok(id_of(conn, source_id)?.filter(|_| came && !places.is_empty()).map(|id| (id, places)))
+}
+
+/// In the order they had there.
+fn into_collections(conn: &Connection, back: &[Back]) -> Result<()> {
+    if back.is_empty() {
+        return Ok(());
+    }
     let mut colls = collections(conn)?;
-    for (coll, at) in places {
-        if let Some(c) = colls.iter_mut().find(|c| c.id == coll && !c.is_smart() && !c.games.contains(&id)) {
-            c.games.insert(at.min(c.games.len()), id);
-        }
+    for c in colls.iter_mut().filter(|c| !c.is_smart()) {
+        let has: HashSet<GameId> = c.games.iter().copied().collect();
+        let of = |(id, places): &Back| places.iter().find(|p| p.0 == c.id).map(|p| (p.1, *id));
+        let mut its: Vec<(usize, GameId)> = back.iter().filter_map(of).filter(|p| !has.contains(&p.1)).collect();
+        its.sort_unstable();
+        its.into_iter().for_each(|(at, id)| c.games.insert(at.min(c.games.len()), id));
     }
     keep_collections(conn, &colls)
 }

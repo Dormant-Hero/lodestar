@@ -180,6 +180,23 @@ fn what_was_set_aside_goes_to_the_game_that_is_here_by_then() {
     assert!(!merge(&mut db, &lists), "only once");
 }
 
+/// Those of a PC that is switched off, among others, and in more than one collection.
+#[test]
+fn collections_have_the_same_order_when_the_pc_is_back() {
+    let (mut db, pcs) = library();
+    let games: Vec<_> = (1..=6).map(|n| game(n, &format!("Game {n}"))).collect();
+    let lists: [(&PairedPc, &[Shown]); 1] = [(&pcs[0], &games)];
+    merge(&mut db, &lists);
+    let id: Vec<GameId> = entries(&db).iter().map(|g| g.id).collect();
+    let of = |n, games: &[GameId]| UserCollection { id: n, name: n.to_string(), games: games.to_vec(), rule: None };
+    let had = [of(1, &[id[3], 900, id[0], id[1], 901, id[5]]), of(2, &[id[1], id[0]]), of(3, &[902])];
+    user::save(&db, &had);
+    merge(&mut db, &[]);
+    assert_eq!(user::load(&db), [of(1, &[900, 901]), of(2, &[]), of(3, &[902])]);
+    merge(&mut db, &lists);
+    assert_eq!(user::load(&db), had);
+}
+
 /// By hand there, in Lutris here: only the player knows whether that is the same. The favourite isn't out of view until
 /// then, but no game of this PC is hidden by it.
 #[test]
