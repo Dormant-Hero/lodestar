@@ -27,6 +27,10 @@
 - Games from other stores and Java games can't be copied yet.
 
 ### Save backups
+- **One "Saves" button on the game's page** has everything for its saves: back up now, restore the latest, all backups, and
+  its save folders and choices. It shows only what makes sense for that game. A second button appears beside it only when
+  something needs you, such as saves that nothing backs up by itself. The same list opens from the save mark on the page,
+  from the right-click menu, and in controller mode under Options → Saves.
 - **Remove a backup you don't need any more**, on the game's page, on the Save backups page, in Settings and in controller
   mode: open what it holds, then choose Remove this backup. Lodestar asks first, and says when it is the only backup left,
   or when other games' saves are in it too. A backup that is being restored, or that an interrupted restore still needs,

@@ -395,6 +395,8 @@ impl ControllerUi {
             }
             Act::Read => {}
             Act::SaveBackupsMenu(id) => self.open_save_backups(st, id, now),
+            Act::SavesAll(id) => self.open_saves_list(st, id, MenuKind::SavesAll(id), now),
+            Act::SavesChoices(id) => self.open_saves_list(st, id, MenuKind::SavesChoices(id), now),
             Act::OptiScalerMenu(id) => self.open_optiscaler(st, id, now),
             Act::AskOptiOff(id) => self.ask_opti_off(id, now),
             Act::OptiOff(id) => self.opti_off(st, id),

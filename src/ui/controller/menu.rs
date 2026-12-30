@@ -201,6 +201,9 @@ pub enum Act {
     RecordComboAgain,
     /// The game menu's "Save backups" (saves.rs): its side menu.
     SaveBackupsMenu(GameId),
+    /// All backups of a game, and its save folders and choices, both from its Saves menu.
+    SavesAll(GameId),
+    SavesChoices(GameId),
     /// The game menu's "OptiScaler" (optiscaler.rs): its side menu.
     OptiScalerMenu(GameId),
     /// Its Turn off: ask first (a centred confirm).
@@ -433,8 +436,10 @@ pub enum MenuKind {
     MenuComboRecord,
     /// A place's "Song" (music_place.rs).
     Songs,
-    /// A game's save backups (saves.rs).
+    /// A game's saves (saves.rs), and the two lists it opens.
     SaveBackups(GameId),
+    SavesAll(GameId),
+    SavesChoices(GameId),
     /// "Restore the backup from …?" over them.
     RestoreSaves(GameId),
     /// One game or the whole card, out of this backup of a memory card.

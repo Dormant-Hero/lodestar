@@ -65,6 +65,11 @@ impl AppState {
         self.page_saves(id).or(menu).map_or_else(|| self.backups_of(id), |v| v.backups.clone())
     }
 
+    /// The one of them "Restore latest" puts back.
+    pub fn page_latest(&self, id: GameId) -> Option<Backup> {
+        latest_of(&self.page_backups(id)).cloned()
+    }
+
     /// What can be done about the saves of `id` now: only what makes sense for it. Empty: nothing.
     pub fn saves_menu(&self, id: GameId) -> SavesMenu {
         let Some(status) = self.save_status(id).filter(|s| *s != SaveStatus::Off) else { return Default::default() };
