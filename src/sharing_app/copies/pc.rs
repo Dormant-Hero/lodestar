@@ -130,7 +130,7 @@ pub(super) fn protons_for(ctx: &ScanContext, plans: &mut [Plan]) -> Vec<ProtonVe
 const LONGEST_PREFIX: usize = 200;
 
 /// A Windows folder for the game `name`: a new one, never one that is there or that another game is to get.
-fn new_prefix(home: &Path, name: &str, games: &[Game]) -> PathBuf {
+fn new_prefix(home: &Path, name: &str, games: &[Game], promised: &[&Path]) -> PathBuf {
     // (Also one that only its launch options name: any text with it in counts.)
     let names = |g: &Game, p: &Path| {
         let its = p.to_string_lossy();
@@ -145,7 +145,7 @@ fn new_prefix(home: &Path, name: &str, games: &[Game]) -> PathBuf {
     };
     let first = default_prefix_in(home, &name[..name.floor_char_boundary(LONGEST_PREFIX)]);
     let (mut its, mut n) = (first.clone(), 1);
-    while its.symlink_metadata().is_ok() || games.iter().any(|g| names(g, &its)) {
+    while its.symlink_metadata().is_ok() || promised.contains(&&*its) || games.iter().any(|g| names(g, &its)) {
         n += 1;
         its = first.with_file_name(format!("{} {n}", first.file_name().unwrap_or_default().to_string_lossy()));
     }
@@ -301,7 +301,10 @@ impl AppState {
         let entry = self.entry_of(about.pc, about.game);
         if matches!(found, Starts::Proton(..)) && about.prefix.is_none() {
             let had = entry.and_then(|e| self.prefix_of_entry(e));
-            let its = had.unwrap_or_else(|| new_prefix(&self.paths.home, &about.name, &self.library.games));
+            // (That of another copy isn't made yet, and its game isn't in the library.)
+            let promised: Vec<&Path> =
+                self.sharing.copies.adding.iter().filter_map(|a| a.about.prefix.as_deref()).collect();
+            let its = had.unwrap_or_else(|| new_prefix(&self.paths.home, &about.name, &self.library.games, &promised));
             about.prefix = Some(its);
             if about.saves {
                 // (Noted, so that it is the same one after a restart.)

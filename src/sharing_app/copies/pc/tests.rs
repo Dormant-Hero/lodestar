@@ -257,16 +257,17 @@ fn a_new_prefix_is_one_that_nobody_has() {
     let of = |name: &str| home.join("Games/Lodestar").join(name);
     let id = t.lap.add_game(NewGame { name: "Another".into(), ..Default::default() }).unwrap();
     let mut g = t.lap.library.get(id).unwrap().clone();
-    assert_eq!(new_prefix(&home, "Quest", std::slice::from_ref(&g)), of("Quest"));
+    assert_eq!(new_prefix(&home, "Quest", std::slice::from_ref(&g), &[]), of("Quest"));
     let options = format!("WINEPREFIX='{}' %command%", of("Quest").display());
     g.launch_override = Some(LaunchOverride { options, ..Default::default() });
     g.edits.itch.prefix = Some(of("Quest 2"));
-    assert_eq!(new_prefix(&home, "Quest", &[g]), of("Quest 3"));
+    assert_eq!(new_prefix(&home, "Quest", &[g], &[]), of("Quest 3"));
+    assert_eq!(new_prefix(&home, "Quest", &[], &[&of("Quest")]), of("Quest 2"), "another copy gets that one");
     for name in ["\u{30af}".repeat(200), "q".repeat(200), "..".into(), "a/../../b".into()] {
-        let first = new_prefix(&home, &name, &[]);
+        let first = new_prefix(&home, &name, &[], &[]);
         assert_eq!(first.parent(), of("x").parent(), "{name}");
         fs::create_dir_all(&first).unwrap();
-        fs::create_dir(new_prefix(&home, &name, &[])).unwrap();
+        fs::create_dir(new_prefix(&home, &name, &[], &[])).unwrap();
     }
 }
 
@@ -483,4 +484,23 @@ fn a_game_whose_pc_is_gone_is_still_noted() {
     t.lap.sharing.copies = Default::default();
     t.lap.sharing.copies.maker = Maker(makes);
     assert!(t.until(|t| here(t, NAME).is_some() && t.lap.db.copies().unwrap().is_empty()));
+}
+
+/// Two copies of one name: each has a Windows folder of its own.
+#[test]
+fn games_of_one_name_dont_share_a_windows_folder() {
+    let (mut t, quest) = two("Games/Quest/quest.exe", b"MZ");
+    proton(&t.lap, "GE-Proton10-4", 1);
+    t.lap.sharing.copies.maker = Maker(makes);
+    for (copy, about) in [("c1", windows_copy(&t, quest, "Quest")), ("c2", windows_copy(&t, 4000, "Quest b"))] {
+        t.lap.db.add_copy(copy, &about).unwrap();
+        t.lap.add_copied(copy.into(), about, true);
+    }
+    assert!(t.until(|t| copies(t).done.len() == 2));
+    let all = t.lap.library.games.iter().filter(|g| g.name == NAME && g.source == Source::Manual);
+    let its = |g: &Game| crate::model::ItchProton::of(g.launch.as_ref().unwrap()).prefix.unwrap();
+    let mut all: Vec<_> = all.map(its).collect();
+    all.sort();
+    let of = |n: &str| t.lap.paths.home.join("Games/Lodestar").join(n);
+    assert_eq!(all, [of(NAME), of(&format!("{NAME} 2"))]);
 }
