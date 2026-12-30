@@ -50,7 +50,7 @@ fn the_list_counts_each_apps_own_games() {
     let said: Vec<(String, usize, bool)> =
         st.store_apps().unwrap().iter().map(|l| (l.name(), l.games, l.open)).collect();
     let want =
-        [("Steam", 0, false), ("Ubisoft Connect: Lutris", 2, true), ("Ubisoft Connect: Faugus", 1, false)];
+        [("Steam", 0, false), ("Ubisoft Connect (from Lutris)", 2, true), ("Ubisoft Connect (from Faugus)", 1, false)];
     assert_eq!(said, want.map(|(n, g, o)| (n.to_string(), g, o)));
     assert_eq!(st.apps_of(Source::Ubisoft).count(), 2);
 }

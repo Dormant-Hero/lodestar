@@ -318,7 +318,7 @@ impl DesktopUi {
             }
             return;
         }
-        // On a short bar ☰ → Stores has it.
+        // On a short bar ☰ → Store apps has it.
         if item == TopBarItem::Stores {
             if !short {
                 let r = self.stores_button(ui, st);

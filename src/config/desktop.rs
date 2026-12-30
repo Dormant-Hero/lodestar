@@ -491,7 +491,7 @@ impl TopBarItem {
             TopBarItem::Sidebar => "Sidebar button",
             TopBarItem::Details => "Details panel button",
             TopBarItem::Card => "Gamer card level",
-            TopBarItem::Stores => "Stores",
+            TopBarItem::Stores => "Store apps",
         }
     }
 }

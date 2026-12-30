@@ -65,8 +65,16 @@ fn two_apps_of_one_store_are_told_apart() {
     ];
     let said: Vec<Option<String>> = told_apart(&apps, Path::new("/h"));
     let said: Vec<Option<&str>> = said.iter().map(|s| s.as_deref()).collect();
-    let want =
-        [None, None, Some("Lutris"), Some("Faugus"), Some("one"), Some("two"), Some("~/Games/r"), Some("~/Other/r")];
+    let want = [
+        None,
+        None,
+        Some("from Lutris"),
+        Some("from Faugus"),
+        Some("one"),
+        Some("two"),
+        Some("~/Games/r"),
+        Some("~/Other/r"),
+    ];
     assert_eq!(said, want);
 }
 
@@ -87,4 +95,19 @@ fn a_game_that_still_loads_waits_and_an_installed_one_stays() {
     hold_loading(&db, &mut report);
     let left: Vec<&str> = report.games.iter().map(|g| g.source_id.as_str()).collect();
     assert_eq!(left, ["had", "ready"], "installed before: as it was. Not installed or new: waits");
+}
+
+#[test]
+fn a_stores_apps_are_listed_together() {
+    let app = |store, name: &str| StoreApp { store, place: Place::Linux { program: name.into(), args: vec![] } };
+    let list =
+        [app(Source::Steam, "s"), app(Source::BattleNet, "1"), app(Source::Ea, "e"), app(Source::BattleNet, "2")];
+    let names: Vec<String> = together(list.to_vec())
+        .into_iter()
+        .map(|a| match a.place {
+            Place::Linux { program, .. } => program,
+            Place::Windows { .. } => unreachable!(),
+        })
+        .collect();
+    assert_eq!(names, ["s", "1", "2", "e"]);
 }

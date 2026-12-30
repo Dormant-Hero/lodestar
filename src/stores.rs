@@ -38,10 +38,22 @@ pub enum Place {
 }
 
 /// The store apps on this computer: Linux ones first, then the Windows ones in the order their
-/// folders are found. Reads files: not on the UI thread.
+/// folders are found, those of one store together. Reads files: not on the UI thread.
 pub fn apps(ctx: &ScanContext) -> Vec<StoreApp> {
     let mut v = linux_apps(ctx);
     v.extend(windows_apps(ctx));
+    together(v)
+}
+
+/// The apps of a store that is here more than once follow its first one.
+fn together(mut v: Vec<StoreApp>) -> Vec<StoreApp> {
+    let mut order: Vec<Source> = vec![];
+    for a in &v {
+        if !order.contains(&a.store) {
+            order.push(a.store);
+        }
+    }
+    v.sort_by_key(|a| order.iter().position(|s| *s == a.store));
     v
 }
 
@@ -93,6 +105,7 @@ impl StoreApp {
             Source::Epic => "Epic Games Launcher",
             Source::Itch => "itch",
             Source::Rockstar => "Rockstar Games Launcher",
+            Source::Riot => "Riot Client",
             s => s.display(),
         }
     }
@@ -127,7 +140,7 @@ impl StoreApp {
 }
 
 /// What tells the apps of one store apart when it is here more than once: who made each one's
-/// folder, or the folder's name where that says too little. None for a store that is here once.
+/// folder ("from Lutris"), or the folder's name where that says too little. None for a store that is here once.
 pub fn told_apart(apps: &[StoreApp], home: &Path) -> Vec<Option<String>> {
     fn of(a: &StoreApp) -> Option<(Option<&str>, PathBuf)> {
         match &a.place {
@@ -149,7 +162,7 @@ pub fn told_apart(apps: &[StoreApp], home: &Path) -> Vec<Option<String>> {
             if others.is_empty() {
                 None
             } else if let Some(by) = by.filter(|_| others.iter().all(|(o, _)| *o != by)) {
-                Some(by.to_string())
+                Some(format!("from {by}"))
             } else if others.iter().all(|(_, o)| folder(o) != folder(&at)) {
                 Some(folder(&at))
             } else {

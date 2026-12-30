@@ -40,10 +40,10 @@ pub(crate) struct Listed {
 }
 
 impl Listed {
-    /// "Battle.net", or "Battle.net: Lutris" when that store is here more than once.
+    /// "Battle.net", or "Battle.net (from Lutris)" when that store is here more than once.
     pub fn name(&self) -> String {
         match &self.which {
-            Some(w) => format!("{}: {w}", self.app.name()),
+            Some(w) => format!("{} ({w})", self.app.name()),
             None => self.app.name().to_string(),
         }
     }
@@ -85,6 +85,19 @@ impl Listed {
             None => "Try again. If it happens every time, its Proton or Wine may not work with it.".to_string(),
         };
         format!("{name} closed again before its window came up. {next}")
+    }
+}
+
+/// Whose games a store has, for somebody who looks for a game and doesn't know the store.
+pub fn known_for(s: Source) -> &'static str {
+    match s {
+        Source::BattleNet => "Blizzard's games, such as Diablo and Overwatch",
+        Source::Ea => "EA's games, such as The Sims and Battlefield",
+        Source::Ubisoft => "Ubisoft's games, such as Assassin's Creed and Far Cry",
+        Source::Rockstar => "Rockstar's games, such as Grand Theft Auto and Red Dead Redemption",
+        Source::Riot => "Riot's games, such as League of Legends",
+        Source::HoYoPlay => "HoYoverse's games, such as Genshin Impact",
+        _ => "",
     }
 }
 
@@ -158,6 +171,16 @@ impl AppState {
             self.ctx().request_repaint_after(LOOK_AGAIN);
         }
         self.stores.list.as_deref()
+    }
+
+    /// There is a store app, as far as is known. (Unlike `store_apps` it looks nothing up.)
+    pub(crate) fn any_store_app(&self) -> bool {
+        self.stores.list.as_ref().is_some_and(|l| !l.is_empty())
+    }
+
+    /// The name of the app of the store `s`, if one is here. (Looks nothing up either.)
+    pub(crate) fn store_app_name(&self, s: Source) -> Option<&'static str> {
+        self.stores.list.iter().flatten().find(|l| l.app.store == s).map(|l| l.app.name())
     }
 
     /// Those of one store.

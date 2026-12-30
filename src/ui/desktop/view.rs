@@ -98,6 +98,13 @@ impl DesktopUi {
             || !self.no_filters_on_top()
     }
 
+    /// How many games of the library the search fits, whatever the filters say.
+    pub(crate) fn found_in_library(&self, lib: &crate::library::Library) -> usize {
+        let mut v = lib.filter(&Filter { search: self.filter.search.clone(), ..Default::default() });
+        crate::search::leave_out_loose(&self.filter.search, &mut v, |i| lib.games[i].display_name());
+        v.len()
+    }
+
     /// The empty view's Clear filters: the Show: preset and the sidebar, not the search, and
     /// not the collection you are in (like Clear all on the chips).
     pub(crate) fn clear_filters(&mut self, d: &mut crate::config::DesktopConfig) {

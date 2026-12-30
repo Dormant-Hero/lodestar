@@ -867,10 +867,16 @@ impl DesktopUi {
                 let filtered = self.filtered_besides_search(&st.config.desktop);
                 // Only the collection you are in narrows the games: it has none to show.
                 let empty_place = !search && !filtered && self.coll_sel.is_some();
+                let found = if search { self.found_in_library(&st.library) } else { 0 };
+                let hidden = match found {
+                    1 => "1 game fits the search, but the filters hide it.".to_string(),
+                    n => format!("{n} games fit the search, but the filters hide them."),
+                };
                 let (title, hint) = match (search, filtered) {
                     _ if empty_place => {
                         ("No games here yet", "Pick another place in the sidebar, or show all games.")
                     }
+                    (true, true) if found > 0 && self.coll_sel.is_none() => ("No games match", hidden.as_str()),
                     (true, false) => ("No games match", "Try another search, or clear it."),
                     (false, _) => ("No games match", "Try clearing the filters."),
                     (true, true) => ("No games match", "Try clearing the search or the filters."),
@@ -887,6 +893,11 @@ impl DesktopUi {
                     }
                 } else if (filtered || !search) && ui.button("Clear filters").clicked() {
                     self.clear_filters(&mut st.config.desktop);
+                }
+                if search && found == 0 && st.any_store_app() {
+                    ui.add_space(18.0);
+                    ui.label(egui::RichText::new("Not in your library? Install it in its store's own app.").color(pal.dim));
+                    ui.menu_button("From a store", |ui| self.stores_menu(ui, st)).response.on_hover_text(store_apps::MENU_TIP);
                 }
             }
         });

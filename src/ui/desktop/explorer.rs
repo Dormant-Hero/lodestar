@@ -136,7 +136,7 @@ impl DesktopUi {
                     back_hint(ui, &pal);
                 }
             };
-            if let Some(k) = games_menu_with(&r, n, saves, hide_item) {
+            if let Some(k) = games_menu_with(&r, n, saves, |_| {}, hide_item) {
                 asked = Some((k, sel, label));
             }
         }
@@ -181,8 +181,14 @@ impl DesktopUi {
             if r.clicked() {
                 clicked = Some((s, multi_key(ui)));
             }
+            // A click only lists its games.
+            if r.hovered()
+                && let Some(name) = s.as_source().and_then(|s| st.store_app_name(s))
+            {
+                r.clone().on_hover_text(format!("Right-click to open {name}"));
+            }
             let open_app = |ui: &mut Ui| open = super::store_apps::open_items(ui, st, s.as_source()).or(open.take());
-            if let Some(k) = games_menu_with(&r, n, saves, open_app) {
+            if let Some(k) = games_menu_with(&r, n, saves, open_app, |_| {}) {
                 asked = Some((k, s));
             }
         }
@@ -637,18 +643,25 @@ pub(crate) enum RowPick {
 /// Right-click menu on an explorer row: Download artwork…, and Back up saves of these games
 /// when `saves` (save backups are on).
 fn games_menu(r: &Response, n: usize, saves: bool) -> Option<RowPick> {
-    games_menu_with(r, n, saves, |_| {})
+    games_menu_with(r, n, saves, |_| {}, |_| {})
 }
 
-/// [`games_menu`] with `extra` items after its own.
-fn games_menu_with(r: &Response, n: usize, saves: bool, extra: impl FnOnce(&mut Ui)) -> Option<RowPick> {
+/// [`games_menu`] with `first` before its own items and `last` after them.
+fn games_menu_with(
+    r: &Response,
+    n: usize,
+    saves: bool,
+    first: impl FnOnce(&mut Ui),
+    last: impl FnOnce(&mut Ui),
+) -> Option<RowPick> {
     let mut chosen = None;
     r.context_menu(|ui| {
         ui.set_min_width(220.0);
+        first(ui);
         if let Some(k) = games_menu_items(ui, n, saves) {
             chosen = Some(k);
         }
-        extra(ui);
+        last(ui);
     });
     chosen
 }

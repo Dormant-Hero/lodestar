@@ -12,7 +12,7 @@ use crate::app::AppState;
 use crate::model::Source;
 use crate::scan::Part;
 use crate::scan::epic_launcher::Detection;
-use crate::stores_app::{EXPERIMENTAL_NOTE, Listed};
+use crate::stores_app::{EXPERIMENTAL_NOTE, Listed, known_for};
 use crate::ui::widgets::{Icon, lazy_spinner, mix, paint_icon, toggle_switch, with_alpha};
 use egui::{Align, Layout, RichText, Sense, Ui, pos2, vec2};
 use std::path::{Path, PathBuf};
@@ -84,10 +84,11 @@ const GROUPS: &[Group] = &[
         apps: false,
     },
     Group {
-        title: "Windows store apps",
+        title: "More stores",
         hint: Some(
-            "The stores' own apps, each in its own Windows folder. Sign in and install games there: the games \
-             appear in Lodestar by themselves. Apps that Lutris, Bottles, Faugus, Heroic or Steam set up are found.",
+            "These stores have an app for Windows only, which runs here like a Windows game. Open it, sign in and \
+             install games there: they appear in Lodestar by themselves. Lodestar finds the ones set up with Lutris, \
+             Bottles, Faugus, Heroic or Steam.",
         ),
         rows: &[
             row(Source::BattleNet, "Battle.net", "Wine prefixes", Extra::None),
@@ -492,30 +493,30 @@ fn library_row(
     let expanded = expandable && d.expanded.contains(&r.source);
     let trouble: Vec<Option<String>> = apps.iter().map(|l| st.store_trouble(l).map(str::to_string)).collect();
     let failed = trouble.iter().flatten().count();
-    let absent = format!("{}. Not on this PC", store_apps::known_for(r.source));
-    let accounts = store_apps::accounts_line(&apps, failed);
+    let absent = format!("{}. Not on this PC", known_for(r.source));
+    let several = store_apps::several_line(&apps, failed);
+    let enabled = st.config.source_enabled(r.source);
     let look = RowLook {
-        enabled: st.config.source_enabled(r.source),
+        enabled,
         status: &status,
         expandable,
         expanded,
         via: match (&apps[..], group.apps) {
             (_, false) => r.via,
-            ([one], _) => store_apps::place_line(one, trouble[0].as_deref()),
+            ([one], _) => store_apps::place_line(one, trouble[0].as_deref(), enabled),
             ([], _) if known => &absent,
-            ([], _) => store_apps::known_for(r.source),
-            _ => &accounts,
+            ([], _) => known_for(r.source),
+            _ => &several,
         },
         apps: group.apps,
-        app: if let [one] = &apps[..] { Some(one) } else { None },
+        // (Unfolded, each of several has a button of its own.)
+        here: if expanded && apps.len() > 1 { &[] } else { &apps },
         open: apps.iter().any(|l| l.open),
         failed: failed > 0,
         there: !known || !apps.is_empty(),
     };
-    let out = source_row(ui, r, &look, pal);
-    if out.open
-        && let Some(l) = apps.first()
-    {
+    let out = source_row(ui, st, r, &look, pal);
+    if let Some(l) = out.open.and_then(|i| apps.get(i)) {
         st.open_store_app(l);
     }
     if let Some(on) = out.toggled {
@@ -534,9 +535,9 @@ fn library_row(
         }
     }
     if expanded && apps.len() > 1 {
-        for (l, trouble) in apps.iter().zip(&trouble) {
+        for l in &apps {
             row_separator(ui, pal);
-            if store_apps::app_row(ui, l, trouble.as_deref(), 14.0 + SWITCH_H * 1.8 + 14.0, pal) {
+            if store_apps::app_row(ui, st, l, 14.0 + SWITCH_H * 1.8 + 14.0, pal) {
                 st.open_store_app(l);
             }
         }
@@ -728,9 +729,9 @@ struct RowLook<'a> {
     expanded: bool,
     /// The line under its name.
     via: &'a str,
-    /// A Windows store app's row: with room for a button, `app` the one it opens.
+    /// A Windows store app's row: with room for a button, which opens one of `here`.
     apps: bool,
-    app: Option<&'a Listed>,
+    here: &'a [Listed],
     /// A store app of it runs.
     open: bool,
     /// One didn't come up when it was last opened: the line says why.
@@ -742,15 +743,15 @@ struct RowLook<'a> {
 struct RowOut {
     toggled: Option<bool>,
     expand_clicked: bool,
-    /// The store app's button was clicked.
-    open: bool,
+    /// This one of the row's store apps is to be opened.
+    open: Option<usize>,
 }
 
 /// One integration: chevron (when it has settings) · name + where it reads from · status ·
 /// switch. Clicking the row (outside the switch) expands it.
-fn source_row(ui: &mut Ui, r: &Row, look: &RowLook, pal: &Pal) -> RowOut {
+fn source_row(ui: &mut Ui, st: &AppState, r: &Row, look: &RowLook, pal: &Pal) -> RowOut {
     let &RowLook { enabled, status, expandable, expanded, .. } = look;
-    let mut out = RowOut { toggled: None, expand_clicked: false, open: false };
+    let mut out = RowOut { toggled: None, expand_clicked: false, open: None };
     let h = 46.0;
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
@@ -794,10 +795,12 @@ fn source_row(ui: &mut Ui, r: &Row, look: &RowLook, pal: &Pal) -> RowOut {
     let mut status_right = sw_rect.left() - 14.0;
     if look.apps {
         let at = pos2(status_right - store_apps::BUTTON_W, rect.center().y - 14.0);
-        if let Some(l) = look.app {
-            let place = egui::Rect::from_min_size(at, vec2(store_apps::BUTTON_W, 28.0));
-            out.open = store_apps::open_button(&mut ui.new_child(egui::UiBuilder::new().max_rect(place)), l);
-        }
+        let place = egui::Rect::from_min_size(at, vec2(store_apps::BUTTON_W, 28.0));
+        out.open = match look.here {
+            [] => None,
+            [one] => store_apps::open_button(ui, place, st, one).then_some(0),
+            several => store_apps::open_one_of(ui, place, st, several),
+        };
         status_right = at.x - 14.0;
     }
     let p = ui.painter();

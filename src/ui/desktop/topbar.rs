@@ -297,8 +297,8 @@ impl DesktopUi {
             {
                 self.push(Action::GamerCard);
             }
-            if st.store_apps().is_some_and(|a| !a.is_empty()) {
-                ui.menu_button("Stores", |ui| self.stores_menu(ui, st))
+            if st.any_store_app() {
+                ui.menu_button("Store apps", |ui| self.stores_menu(ui, st))
                     .response
                     .on_hover_text(super::store_apps::MENU_TIP);
             }
@@ -391,10 +391,10 @@ impl DesktopUi {
         {
             self.push(Action::AddCloud);
         }
-        if st.store_apps().is_some_and(|a| !a.is_empty()) {
-            ui.menu_button("From a store", |ui| self.stores_menu(ui, st)).response.on_hover_text(
-                "Open the store's own app and install the game there: it appears in Lodestar by itself (experimental)",
-            );
+        if st.any_store_app() {
+            ui.menu_button("From a store", |ui| self.stores_menu(ui, st))
+                .response
+                .on_hover_text("Open the store's own app and install the game there (experimental)");
         }
     }
 
@@ -1211,8 +1211,8 @@ mod tests {
         assert_eq!([form(120.0), form(99.0), form(49.0)], [Some(ChipForm::Full), Some(ChipForm::Short), None]);
     }
 
-    /// The Stores menu isn't missed while it's off the bar: no ••• appears for it, on the standard
-    /// bar or one arranged before there was a Stores menu.
+    /// The store apps' menu isn't missed while it's off the bar: no ••• appears for it, on the standard
+    /// bar or one arranged before there was one.
     #[test]
     fn the_stores_menu_brings_no_more_button() {
         let mut arranged = TopBarChoice::default();
