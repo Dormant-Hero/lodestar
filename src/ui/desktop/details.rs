@@ -67,6 +67,12 @@ pub(crate) fn pause_button(st: &AppState, g: &Game, state: PlayState) -> Option<
     (state == PlayState::Running && (paused || crate::ui::launching::pause_offered(st, g.id))).then_some(paused)
 }
 
+/// The big button's width for a label that names another PC: as much room behind the label as before the icon, but the
+/// icons after the button stay in its row (`room` is what they leave) for as long as they can.
+fn pc_width(bw: f32, label_w: f32, room: f32) -> f32 {
+    bw.max(label_w + 72.0).min(room.max(label_w + 40.0))
+}
+
 /// The Play / Stop button's width in a row `avail` wide: as wide as it fits beside the three icon
 /// buttons (`s` each, `gap` apart), from its label (`label_w`, ▾ included) plus room for its icon
 /// up to 210. With Pause game's button beside it (`pause_w`), Stop gives up exactly that room, so
@@ -761,10 +767,7 @@ impl DesktopUi {
         let gap = ui.spacing().item_spacing.x;
         let mut bw = play_width(ui.available_width(), gal.size().x + arrow_w, s, gap, pause_w);
         if matches!(state, PlayState::FromPc(_)) {
-            // As much room behind the label as before the icon, and the icons after it stay in its row for as long as they
-            // can.
-            let room = ui.available_width() - 3.0 * (s + gap);
-            bw = bw.max(gal.size().x + 72.0).min(room.max(gal.size().x + 48.0));
+            bw = pc_width(bw, gal.size().x, ui.available_width() - 3.0 * (s + gap));
         }
         // Short of room beside the Pause button: the icon and label move closer together.
         let compact = bw < gal.size().x + arrow_w + 60.0;
@@ -1821,6 +1824,15 @@ mod tests {
         assert_eq!(format_size(1536), "1.5 KB");
         assert_eq!(format_size(50 * 1024 * 1024 * 1024), "50.0 GB");
         assert_eq!(format_size(150 * 1024 * 1024 * 1024), "150 GB");
+    }
+
+    #[test]
+    fn a_label_with_a_pc_in_it_leaves_the_icons_in_their_row() {
+        // (The room is what three icons leave in the side panel.)
+        assert_eq!(pc_width(191.0, 131.0, 213.0), 203.0, "Copy from Desktop: even on both sides");
+        assert_eq!(pc_width(228.0, 168.0, 213.0), 213.0, "Desktop isn't connected: not one pixel over");
+        assert_eq!(pc_width(260.0, 200.0, 213.0), 240.0, "a longer name: the label stays whole");
+        assert_eq!(pc_width(210.0, 131.0, 700.0), 210.0, "as wide as Play where there is room");
     }
 
     const NAME: &str = "Hollow Pines";
