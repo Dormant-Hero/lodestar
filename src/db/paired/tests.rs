@@ -163,6 +163,23 @@ fn a_game_that_gets_here_takes_over_what_its_entry_had() {
     assert_eq!(user::load(&db)[0].games, [id]);
 }
 
+/// Its PC was switched off, and the game got here meanwhile: what was set aside is the game's, and seen at once.
+#[test]
+fn what_was_set_aside_goes_to_the_game_that_is_here_by_then() {
+    let (mut db, pcs) = library();
+    let mut maze = game(7, "Paper Maze");
+    maze.told.source = "lutris".into();
+    let games = [maze];
+    let lists: [(&PairedPc, &[Shown]); 1] = [(&pcs[0], &games)];
+    merge(&mut db, &lists);
+    db.set_favorite(entries(&db)[0].id, true).unwrap();
+    assert!(merge(&mut db, &[]));
+    let maze = here(&mut db, "Paper Maze", true);
+    assert!(merge(&mut db, &lists), "the library has to be read again");
+    assert!(db.get(maze).unwrap().unwrap().favorite && entries(&db).is_empty());
+    assert!(!merge(&mut db, &lists), "only once");
+}
+
 #[test]
 fn the_players_word_makes_it_a_game_of_its_own() {
     let (mut db, pcs) = library();

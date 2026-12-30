@@ -92,6 +92,7 @@ impl Db {
             };
             to.extend(id.map(|id| (entry(*of), id)));
         }
+        let mut handed_over = false;
         for e in listed(&tx)?.into_iter().filter(|e| !seen.contains(&e.source_id)) {
             // (Another PC has it too, and this one was switched off.)
             let its_twin = || new.get(&(sort_key(&e.name), e.platform.clone()));
@@ -100,11 +101,15 @@ impl Db {
                 None => its_twin().map(|sid| id_of(&tx, sid)).transpose()?.flatten(),
             };
             match into {
-                Some(id) => fold_entry(&tx, e.id, id)?,
+                Some(id) => {
+                    fold_entry(&tx, e.id, id)?;
+                    handed_over = true;
+                }
                 None => set_aside(&tx, &e)?,
             }
         }
-        let changed = listed(&tx)? != before;
+        // (Of one that was set aside until now no entry is seen, before or after.)
+        let changed = handed_over || listed(&tx)? != before;
         tx.commit()?;
         Ok(changed)
     }
