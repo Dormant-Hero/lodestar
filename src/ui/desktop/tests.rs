@@ -4270,6 +4270,39 @@ fn sharing_between_pcs_is_off_and_marked_experimental() {
     assert!(drawn_at(&shown, "Show a code").is_none());
 }
 
+/// Saves are switched on for a PC and save backups are off: right under the choice it asks about those, once.
+#[test]
+fn turning_saves_on_asks_under_it_about_save_backups() {
+    use crate::db::sharing::SavesWith;
+    use crate::sharing_app::by_itself::{BACKUPS_TOO, EITHER_WAY};
+    use crate::sharing_app::saves::tests::Two;
+    for answer in ["Turn on backups", "No thanks"] {
+        let mut t = Two::new(&[], &[]);
+        let st = &mut t.desk;
+        let pc = st.sharing.pcs[0].id;
+        st.share_saves(pc, SavesWith::Off);
+        st.config.save_backups.enabled = false;
+        let mut ui = DesktopUi::new();
+        ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
+        let pick = |ui: &mut DesktopUi, st: &mut AppState, from: &str, to: &str| {
+            frame_with(ui, st, vec![]);
+            let page = frame_with(ui, st, vec![]);
+            let list = click_at(ui, st, drawn_at(&page, from).expect("the choice"));
+            click_at(ui, st, drawn_last_at(&list, to).expect("in its list"))
+        };
+        let page = pick(&mut ui, st, "Off", "When I ask");
+        assert_eq!(st.sharing.pcs[0].saves, SavesWith::Ask, "on, whatever is answered");
+        assert!(drawn_at(&page, EITHER_WAY).is_some());
+        let page = click_at(&mut ui, st, drawn_at(&page, answer).expect("the answer"));
+        assert!(drawn_at(&page, BACKUPS_TOO).is_none());
+        assert_eq!(st.config.save_backups.enabled, answer == "Turn on backups");
+        st.config.save_backups.enabled = false;
+        pick(&mut ui, st, "When I ask", "Off");
+        let page = pick(&mut ui, st, "Off", "When I ask");
+        assert!(drawn_at(&page, BACKUPS_TOO).is_none(), "asked once");
+    }
+}
+
 /// Settings → Share between PCs and the game's page: get saves, the question, its answer.
 #[test]
 fn saves_are_got_from_another_pc_with_a_few_clicks() {

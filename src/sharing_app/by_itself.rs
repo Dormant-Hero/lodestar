@@ -196,13 +196,28 @@ fn answer<A, T, E>(slot: &mut Option<(A, Receiver<Result<T, E>>)>, gone: E) -> O
 }
 
 impl AppState {
-    /// Whether saves go to and from the PC `pc` without a click: the player's switch.
-    pub(crate) fn share_saves(&mut self, pc: i64, how: SavesWith) {
+    /// Whether saves go to and from the PC `pc`, and how: the player's choice. True: they are on now and save
+    /// backups aren't, so the player is asked about those too ([`BACKUPS_TOO`]), once for all PCs.
+    pub(crate) fn share_saves(&mut self, pc: i64, how: SavesWith) -> bool {
+        let was = self.sharing.pcs.iter().find(|p| p.id == pc).map(|p| p.saves);
         if let Err(e) = self.db.share_saves(pc, how) {
             log::warn!("sharing: {e:#}");
         }
         self.sharing.by_itself.with.remove(&pc);
         self.reload_sharing();
+        let on = was == Some(SavesWith::Off) && how != SavesWith::Off;
+        let asks = on && !self.config.save_backups.enabled && !self.config.sharing.backups_asked;
+        if asks {
+            self.config.sharing.backups_asked = true;
+            self.save_config();
+        }
+        asks
+    }
+
+    /// "Turn on backups": what the switch in Settings does.
+    pub(crate) fn turn_on_save_backups(&mut self) {
+        self.config.save_backups.enabled = true;
+        self.saves_switched();
     }
 
     /// The PCs that saves go to and come from without a click.
@@ -848,6 +863,11 @@ pub const KEEP: &str = "Keep Lodestar running";
 // (One line each: the page cuts what is longer.)
 const KEEP_NOTE: &str = "It starts in the tray when you log in, and closing its window keeps it there.";
 const NO_TRAY: &str = "There is no system tray now. Without one its window opens when you log in.";
+
+/// Asked under that choice, while save backups are off: "Turn on backups" or "No thanks".
+pub const BACKUPS_TOO: &str = "Back up your saves on this PC too?";
+/// … whatever the answer.
+pub const EITHER_WAY: &str = "A sync keeps a copy of what it replaces either way.";
 
 /// What the one in use does.
 pub fn saves_note(pc: &PairedPc) -> String {

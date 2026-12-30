@@ -34,6 +34,7 @@
   replaces it. The copies are in your backup folder, and Settings → Save backups lists them. To find your games' saves,
   Lodestar downloads its list of save locations, as it does for save backups. PCs whose saves waited because save backups
   were off are set to "When I ask".
+  When you turn saves on for a PC and save backups are off, Lodestar asks once whether you want those too.
 
 ### Save backups
 - **One "Saves" button on the game's page** has everything for its saves: back up now, restore the latest, all backups, and

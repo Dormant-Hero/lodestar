@@ -202,8 +202,12 @@ fn a_pc_that_is_off_and_has_newer_saves_is_named() {
 #[test]
 fn a_pc_that_doesnt_share_by_itself_any_more_isnt_called_away() {
     type Off = fn(&mut AppState);
-    let by_hand: Off = |st| st.share_saves(pc(st).id, SavesWith::Ask);
-    let not_at_all: Off = |st| st.share_saves(pc(st).id, SavesWith::Off);
+    let by_hand: Off = |st| {
+        st.share_saves(pc(st).id, SavesWith::Ask);
+    };
+    let not_at_all: Off = |st| {
+        st.share_saves(pc(st).id, SavesWith::Off);
+    };
     let by_hand_said = "Saves don't go \"By themselves\" on Desktop. You can still get them on the game's page.";
     let not_at_all_said = "Desktop doesn't share saves now. Look there in Settings, Share between PCs.";
     for (off, said) in [(by_hand, by_hand_said), (not_at_all, not_at_all_said)] {

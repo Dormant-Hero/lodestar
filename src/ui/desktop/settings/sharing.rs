@@ -6,7 +6,7 @@ use super::*;
 use crate::db::sharing::{PairedPc, SavesWith};
 use crate::sharing::pair::{Side, clean_name};
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
-use crate::sharing_app::by_itself::{CHOICES, KEEP, asks_first, saves_note, takes_note};
+use crate::sharing_app::by_itself::{BACKUPS_TOO, CHOICES, EITHER_WAY, KEEP, asks_first, saves_note, takes_note};
 use crate::sharing_app::games_page::{FORGET, GIVES, GIVES_PC, GIVES_PC_NOTE, gives_note, unread_line};
 use crate::sharing_app::saves::{Answered, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
@@ -32,6 +32,8 @@ pub(crate) struct SharingPage {
     wrong: Option<String>,
     /// Remove was clicked for this PC once: it asks.
     removing: Option<i64>,
+    /// Saves were just switched on for this PC, and save backups are off: it asks about those.
+    backups_too: Option<i64>,
     /// The games of a PC, when that page is open.
     pub games: Option<GamesPage>,
     /// This PC's name while it is typed.
@@ -58,6 +60,8 @@ enum Do {
     StopGetting(i64),
     /// Whether saves go to and from this PC.
     Saves(i64, SavesWith),
+    /// To "Back up your saves on this PC too?".
+    BackupsToo(bool),
     /// It may copy games from here, or not.
     Gives(i64, bool),
     /// … PC games too.
@@ -116,7 +120,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     card(ui, pal, |ui| {
         for pc in &st.sharing.pcs {
             act = pc_row(ui, p, pc, &status, pal).or(act.take());
-            act = saves_with(ui, st, pc, &status, pal).or(act.take());
+            act = saves_with(ui, st, p, pc, &status, pal).or(act.take());
             act = games_with(ui, st, pc, pal).or(act.take());
             row_separator(ui, pal);
         }
@@ -225,7 +229,7 @@ fn pc_row(ui: &mut Ui, p: &mut SharingPage, pc: &PairedPc, status: &Status, pal:
 
 /// Whether saves go between the two; once they do, getting and sending them: the buttons, how it goes, and what is
 /// asked.
-fn saves_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, status: &Status, pal: &Pal) -> Option<Do> {
+fn saves_with(ui: &mut Ui, st: &AppState, p: &SharingPage, pc: &PairedPc, status: &Status, pal: &Pal) -> Option<Do> {
     let mut act = None;
     row(ui, pal, "Saves", &[(saves_note(pc), pal.dim)], |ui| {
         let shown = CHOICES.iter().find(|c| c.0 == pc.saves).map_or("", |c| c.1);
@@ -239,6 +243,17 @@ fn saves_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, status: &Status, pal: &
     });
     if pc.saves == SavesWith::Off {
         return act;
+    }
+    if p.backups_too == Some(pc.id) && !st.config.save_backups.enabled {
+        row(ui, pal, BACKUPS_TOO, &[(EITHER_WAY.to_string(), pal.dim)], |ui| {
+            // (Laid out from the right.)
+            if ui.button("No thanks").clicked() {
+                act = Some(Do::BackupsToo(false));
+            }
+            if ui.button("Turn on backups").clicked() {
+                act = Some(Do::BackupsToo(true));
+            }
+        });
     }
     let ex = &st.sharing.exchanges;
     let ready = status.pcs.get(&pc.key).is_some_and(|p| p.connected) && !ex.busy(pc.id);
@@ -557,7 +572,17 @@ fn do_it(st: &mut AppState, p: &mut SharingPage, act: Option<Do>) -> bool {
         Some(Do::AskFirst(pc)) => st.ask_before_taking(pc),
         Some(Do::AlwaysGet(pc)) => st.take_from(pc, true),
         Some(Do::StopGetting(pc)) => st.stop_getting_saves(pc),
-        Some(Do::Saves(pc, how)) => st.share_saves(pc, how),
+        Some(Do::Saves(pc, how)) => {
+            if st.share_saves(pc, how) {
+                p.backups_too = Some(pc);
+            }
+        }
+        Some(Do::BackupsToo(yes)) => {
+            p.backups_too = None;
+            if yes {
+                st.turn_on_save_backups();
+            }
+        }
         Some(Do::NewSaves(pc, get, always)) => st.answer_new_saves(&pc, get, always),
         Some(Do::Gives(pc, on)) => st.give_games_to(pc, on),
         Some(Do::GivesPc(pc, on)) => st.give_pc_games_to(pc, on),

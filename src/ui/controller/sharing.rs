@@ -7,7 +7,7 @@ use super::*;
 use crate::db::sharing::{PairedPc, SavesWith};
 use crate::sharing::pair::Side;
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
-use crate::sharing_app::by_itself::{CHOICES, KEEP, asks_first, saves_note, takes_note};
+use crate::sharing_app::by_itself::{BACKUPS_TOO, CHOICES, EITHER_WAY, KEEP, asks_first, saves_note, takes_note};
 use crate::sharing_app::saves::{Answered, Open, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
     BLOCKED, COPY, EXPERIMENTAL_NOTE, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
@@ -44,6 +44,8 @@ pub enum SharingAct {
     /// Whether saves go to and from this PC: the choices, and one of them.
     PickSaves(i64),
     Saves(i64, SavesWith),
+    /// To "Back up your saves on this PC too?".
+    TurnOnBackups,
     /// To its new saves: get them, and always.
     NewSaves(i64, bool, bool),
     KeepRunning,
@@ -150,7 +152,19 @@ impl ControllerUi {
             }
             SharingAct::Saves(pc, how) => {
                 self.menus.pop();
-                st.share_saves(pc, how);
+                if st.share_saves(pc, how) {
+                    let items = vec![
+                        Item::action("Turn on backups", act(SharingAct::TurnOnBackups)),
+                        Item::action("No thanks", Act::CloseMenu),
+                    ];
+                    let m = Menu::new(MenuKind::Confirm, BACKUPS_TOO, items, now);
+                    self.menus.push(m.with_subtitle(EITHER_WAY).centred().wide());
+                }
+            }
+            SharingAct::TurnOnBackups => {
+                self.menus.pop();
+                st.turn_on_save_backups();
+                self.refresh_settings(st);
             }
             SharingAct::NewSaves(id, get, always) => {
                 if let Some(pc) = st.sharing.pcs.iter().find(|p| p.id == id).cloned() {
@@ -446,6 +460,42 @@ mod tests {
             game_items(&t.desk, quest, &mut its);
             let on = how != SavesWith::Off;
             assert_eq!((labels(&page).contains(&"Get saves from Laptop"), its.is_empty()), (on, !on), "{name}");
+        }
+    }
+
+    /// Saves are switched on and save backups are off: whether those too is asked, once, and the saves go either way.
+    #[test]
+    fn turning_saves_on_asks_once_about_save_backups() {
+        use crate::sharing_app::saves::tests::Two;
+        for yes in [true, false] {
+            let mut t = Two::new(&[], &[]);
+            let pc = t.desk.sharing.pcs[0].id;
+            let mut ui = ControllerUi::new();
+            let mut pick = |st: &mut AppState, how| {
+                ui.menu_act(st, act(SharingAct::Page), 0.0);
+                ui.menu_act(st, act(SharingAct::PickSaves(pc)), 0.0);
+                ui.menu_act(st, act(SharingAct::Saves(pc, how)), 0.0);
+                let m = ui.menus.last().unwrap();
+                let asked = m.title == BACKUPS_TOO;
+                if asked {
+                    assert_eq!(labels(&m.items), ["Turn on backups", "No thanks"]);
+                    let a = if yes { act(SharingAct::TurnOnBackups) } else { Act::CloseMenu };
+                    ui.menu_act(st, a, 0.0);
+                    assert_eq!(ui.menus.last().unwrap().kind, MenuKind::Sharing);
+                }
+                asked
+            };
+            t.desk.share_saves(pc, SavesWith::Off);
+            assert!(!pick(&mut t.desk, SavesWith::Ask), "backups are on");
+            t.desk.config.save_backups.enabled = false;
+            assert!(!pick(&mut t.desk, SavesWith::Themselves), "they were on before");
+            assert!(!pick(&mut t.desk, SavesWith::Off));
+            assert!(pick(&mut t.desk, SavesWith::Themselves));
+            assert_eq!((t.desk.config.save_backups.enabled, t.desk.saves_used()), (yes, true));
+            t.desk.config.save_backups.enabled = false;
+            pick(&mut t.desk, SavesWith::Off);
+            assert!(!pick(&mut t.desk, SavesWith::Ask), "once");
+            assert!(t.desk.saves_used());
         }
     }
 

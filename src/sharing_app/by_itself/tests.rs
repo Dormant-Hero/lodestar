@@ -350,8 +350,12 @@ fn what_waits_isnt_got_once_it_is_switched_off() {
     let pairs = [QUEST, "Racer"].map(|g| (id(&t.lap, g), id(&t.desk, g)));
     let offs: [fn(&mut AppState, i64); 3] = [
         |st, pc| st.ask_before_taking(pc),
-        |st, pc| st.share_saves(pc, SavesWith::Ask),
-        |st, pc| st.share_saves(pc, SavesWith::Off),
+        |st, pc| {
+            st.share_saves(pc, SavesWith::Ask);
+        },
+        |st, pc| {
+            st.share_saves(pc, SavesWith::Off);
+        },
     ];
     for off in offs {
         t.lap.share_saves(from, SavesWith::Themselves);
