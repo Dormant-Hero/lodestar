@@ -4263,6 +4263,35 @@ fn the_other_pcs_games_lead_to_those_that_are_missing() {
     assert!(drawn_at(&page, "Games on Desktop").is_some());
 }
 
+/// While a game is copied, the bottom bar says so wherever one is in the library, and leads to all copies.
+#[test]
+fn the_bottom_bar_says_how_far_a_copy_is() {
+    let (mut t, mut ui) = theirs_in_the_library();
+    let says = |page: &[(egui::Rect, std::sync::Arc<egui::Galley>)]| {
+        page.iter().find(|(_, g)| g.text().starts_with("Copying ")).map(|(r, g)| (*r, g.text().to_string()))
+    };
+    assert!(says(&frame_with(&mut ui, &mut t.lap, vec![])).is_none(), "nothing is copied");
+    let theirs = t.lap.library.games.iter().find(|g| g.source == Source::Paired).unwrap().id;
+    let count = |page: &[(egui::Rect, std::sync::Arc<egui::Galley>)]| {
+        page.iter()
+            .find(|(_, g)| g.text().starts_with(" · ") && g.text().ends_with(" installed"))
+            .map(|(r, _)| r.center().y)
+    };
+    let before = count(&frame_with(&mut ui, &mut t.lap, vec![])).expect("how many games there are");
+    crate::sharing_app::in_library::pretend(&mut t.lap, "-coming", theirs);
+    frame_with(&mut ui, &mut t.lap, vec![]);
+    let page = frame_with(&mut ui, &mut t.lap, vec![]);
+    let (at, _) = says(&page).expect("the copy");
+    assert_eq!(count(&page), Some(before), "the bar stays as high as it was");
+    assert!((at.center().y - before).abs() < 1.0, "{} beside {before}", at.center().y);
+    ui.filter.search = "no such game".into();
+    frame_with(&mut ui, &mut t.lap, vec![]);
+    let (at, text) = says(&frame_with(&mut ui, &mut t.lap, vec![])).expect("the copy");
+    assert!(text.ends_with(" %"), "{text}");
+    let page = click_at(&mut ui, &mut t.lap, at);
+    assert!(drawn_at(&page, "Games on Desktop").is_some());
+}
+
 /// Settings → Share between PCs → Games on <PC>: pick, read what would come, and only then copy.
 #[test]
 fn a_game_is_copied_from_another_pc_with_a_few_clicks() {
