@@ -764,6 +764,7 @@ fn deliver_any_sync(
 fn battlenet(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
     let logs = LogSet::new(&a.prefix, LogKind::BattleNet);
     let mut mark = logs.mark();
+    let_it_start(a, ops, false);
     if running(a, ops).is_empty() {
         // Started bare: on a cold start Battle.net only selects the game named in --exec.
         let mut c = start_cold(a, ops, &[])?;
@@ -826,6 +827,7 @@ fn ea(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
     let id_for = |n: usize| ids[(n / 2) % ids.len()].clone();
     let mut sent = 0usize; // requests sent so far (the cold start's pending link counts)
     let mut mark = logs.mark();
+    let_it_start(a, ops, false);
     if running(a, ops).is_empty() {
         let mut c = start_cold(a, ops, &[ea_link(&id_for(0))])?;
         sent = 1;
@@ -889,6 +891,7 @@ fn ea(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
 }
 
 fn generic(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
+    let_it_start(a, ops, false);
     if running(a, ops).is_empty() {
         start_cold(a, ops, &a.args)?;
         return Ok(format!("started {}", a.label()));
@@ -902,23 +905,58 @@ const OPEN_WAIT: Duration = Duration::from_secs(300);
 /// It failed when neither it nor what starts it has run for this long.
 const OPEN_GONE: Duration = Duration::from_secs(10);
 
+/// Another helper that starts the same store app and began before this one: one that opens it, or
+/// with `any` one that starts a game as well.
+fn starts_already(a: &Args, ops: &dyn Ops, any: bool) -> bool {
+    let procs = ops.procs();
+    let me = std::process::id() as i32;
+    let since = procs.iter().find(|p| p.pid == me).map_or(u64::MAX, |p| p.start);
+    procs.iter().filter(|p| p.pid != me && (p.start, p.pid) < (since, me)).any(|p| {
+        let Some(i) = p.cmdline.iter().position(|x| x == "--client-launch") else { return false };
+        let [_, kind, rest @ ..] = &p.cmdline[i..] else { return false };
+        let Some(kind) = Kind::parse(kind).filter(|k| any || *k == Kind::Open) else { return false };
+        parse_kind_args(kind, &mut rest.iter().cloned())
+            .is_ok_and(|o| procs::same_prefix(&o.prefix, &a.prefix) && o.record_name() == a.record_name())
+    })
+}
+
+/// While another helper starts the same store app, wait until it is up or that helper gave up: a
+/// second start would wait for the first app to be closed (umu's `waitforexitandrun`) and then
+/// open it again.
+fn let_it_start(a: &Args, ops: &mut dyn Ops, any: bool) {
+    if running(a, ops).is_empty() && starts_already(a, ops, any) {
+        eprintln!("{} is being started already: waiting for it", a.label());
+        wait_for(ops, OPEN_WAIT, POLL, &mut |o| !running(a, o).is_empty() || !starts_already(a, o, any));
+    }
+}
+
 /// The player opens the store app: it is theirs, so no record stays that would let Lodestar close
 /// it after a game.
 fn open(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
     record::forget(&ops.records_dir(), &a.prefix, a.record_name());
+    let_it_start(a, ops, true);
     if running(a, ops).is_empty() {
         let tag = format!("{}-{}-opened", winprefix::prefix_hash(&a.prefix), a.record_name());
         let pid = ops.cold_start(a, &a.args, Some(&tag))?;
-        // What starts it may end before the app itself is there; both gone for a while: it failed.
+        // What starts it may end before the app itself is there, and an update runs under another
+        // name. Nothing left of the start for a while (Wine's own processes don't count): it failed.
         let mut gone = None;
-        wait_for(ops, OPEN_WAIT, POLL, &mut |o| {
-            if !running(a, o).is_empty() || o.procs().iter().any(|p| p.pid == pid) {
+        let settled = wait_for(ops, OPEN_WAIT, POLL, &mut |o| {
+            let procs = o.procs();
+            if !procs::main_procs(&procs, &a.prefix, &a.mains()).is_empty() {
+                return true;
+            }
+            let of_start = |p: &Proc| {
+                p.env(TAG_VAR) == Some(&tag)
+                    && p.image_name().is_some_and(|n| !crate::launch::hygiene::is_wine_system(&n))
+            };
+            if procs.iter().any(|p| p.pid == pid || of_start(p)) {
                 gone = None;
-                return !running(a, o).is_empty();
+                return false;
             }
             o.now().saturating_sub(*gone.get_or_insert(o.now())) >= OPEN_GONE
         });
-        if gone.is_some() {
+        if settled && running(a, ops).is_empty() {
             return Err(EndedEarly.into());
         }
         return Ok(format!("opened {}", a.label()));

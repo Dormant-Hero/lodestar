@@ -583,6 +583,59 @@ fn a_store_app_that_ends_at_once_is_told() {
     ));
     launch(&a, &mut fake).unwrap();
     assert!(fake.t >= Duration::from_secs(65));
+
+    // It updates itself first: another program of the same start, for longer than it may be gone.
+    let mut fake = new();
+    fake.cold_proc = Some(wine_proc(7, &pfx, "C:\\ProgramData\\Battle.net\\Setup\\Updater.exe", &[]));
+    let p = pfx.clone();
+    let up = move |f: &mut Fake| f.procs = vec![wine_proc(9, &p, "C:\\Battle.net\\Battle.net.exe", &[])];
+    fake.at = Some((Duration::from_secs(90), Box::new(up)));
+    launch(&a, &mut fake).unwrap();
+    assert!(fake.t >= Duration::from_secs(90));
+
+    // Only Wine itself is left of it.
+    let mut fake = new();
+    fake.cold_proc = Some(wine_proc(7, &pfx, "C:\\windows\\system32\\services.exe", &[]));
+    assert!(launch(&a, &mut fake).unwrap_err().is::<EndedEarly>());
+}
+
+/// A second click while the app starts, or Play on one of its games, waits for that start: a start
+/// of its own would open the app again once the player closes it.
+#[test]
+fn a_store_app_is_started_once_however_often_it_is_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let pfx = dir.path().join("ubi");
+    let mut a = Args::new(Kind::Open, &pfx, &pfx.join("drive_c/UbisoftConnect.exe"), &Runner::Unknown);
+    a.client = "ubisoft".into();
+    let mut game = Args { kind: Kind::Generic, args: sv(&["uplay://launch/635/0"]), ..a.clone() };
+    game.client = "ubisoft".into();
+    let helper = |a: &Args| {
+        let cmdline = std::iter::once("/x/lodestar".to_string()).chain(a.to_cli()).collect();
+        Proc { pid: 1, start: 1, cmdline, env: vec![] }
+    };
+    for asked in [&a, &game] {
+        let mut fake = Fake::new(dir.path().join("log"), dir.path().join("clients"));
+        fake.procs.push(helper(&a));
+        let p = pfx.clone();
+        let up = move |f: &mut Fake| f.procs = vec![wine_proc(9, &p, "C:\\Ubisoft\\upc.exe", &[])];
+        fake.at = Some((Duration::from_secs(60), Box::new(up)));
+        launch(asked, &mut fake).unwrap();
+        assert!(fake.colds.is_empty(), "{:?}", asked.kind);
+        assert_eq!(fake.deliveries.len(), 1, "it gets the request, or comes up");
+        assert!(record::read_records(&fake.records).is_empty(), "the player's");
+    }
+    // The first start came to nothing, or is another folder's: this one starts it.
+    let mut other = a.clone();
+    other.prefix = dir.path().join("two");
+    for first in [&a, &other] {
+        let mut fake = Fake::new(dir.path().join("log"), dir.path().join("clients"));
+        fake.procs.push(helper(first));
+        fake.at = Some((Duration::from_secs(20), Box::new(|f: &mut Fake| f.procs.retain(|p| p.pid != 1))));
+        fake.cold_proc = Some(wine_proc(9, &pfx, "C:\\Ubisoft\\upc.exe", &[]));
+        launch(&a, &mut fake).unwrap();
+        assert_eq!(fake.colds.len(), 1);
+        assert_eq!(fake.t >= Duration::from_secs(20), first.prefix == pfx);
+    }
 }
 
 #[test]
