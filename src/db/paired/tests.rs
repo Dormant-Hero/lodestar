@@ -236,6 +236,44 @@ fn it_is_one_game_whether_or_not_its_store_lists_it() {
     assert_eq!(all(&db), [(Source::Lutris, true)]);
 }
 
+/// The same file, but each PC has its own name for it.
+#[test]
+fn a_favourite_stays_when_the_other_pc_has_another_name_for_it() {
+    let (mut db, pcs) = library();
+    let of = |id, name| {
+        let mut g = rom(id, name);
+        g.told.rom.as_mut().unwrap().crc = Some("ABCD1234".into());
+        [g]
+    };
+    let (desk, tower) = (of(1, "Quest (USA)"), of(4, "Quest - Gold"));
+    let both: [(&PairedPc, &[Shown]); 2] = [(&pcs[0], &desk), (&pcs[1], &tower)];
+    merge(&mut db, &both);
+    let id = entries(&db)[0].id;
+    db.set_favorite(id, true).unwrap();
+    user::save(&db, &[UserCollection { id: 1, name: "Mine".into(), games: vec![id], rule: None }]);
+    for (lists, name) in [(&both[1..], "Quest - Gold"), (&both, "Quest (USA)"), (&both[..1], "Quest (USA)")] {
+        merge(&mut db, lists);
+        let e = entries(&db);
+        assert_eq!((e.len(), &*e[0].name, e[0].favorite), (1, name, true));
+        assert_eq!(user::load(&db)[0].games, [e[0].id]);
+    }
+}
+
+/// The PC it was seen on is off, or gone for good, before another one has it.
+#[test]
+fn what_was_set_aside_is_for_the_next_pc_that_has_the_game() {
+    let (mut db, pcs) = library();
+    let (desk, tower) = ([game(1, "Paper Maze")], [game(4, "Paper Maze"), game(5, "Long Road")]);
+    merge(&mut db, &[(&pcs[0], &desk)]);
+    db.set_favorite(entries(&db)[0].id, true).unwrap();
+    merge(&mut db, &[]);
+    let has = |db: &Db| entries(db).into_iter().map(|g| (g.name, g.favorite)).collect::<Vec<_>>();
+    merge(&mut db, &[(&pcs[1], &tower)]);
+    assert_eq!(has(&db), [("Long Road".into(), false), ("Paper Maze".into(), true)]);
+    merge(&mut db, &[(&pcs[0], &desk), (&pcs[1], &tower)]);
+    assert_eq!(has(&db), [("Long Road".into(), false), ("Paper Maze".into(), true)]);
+}
+
 /// Whoever lists it: the other PC that has it, or a store of this one. Once it is installed here it is in view.
 #[test]
 fn a_hidden_game_stays_hidden() {

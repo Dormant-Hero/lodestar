@@ -107,6 +107,14 @@ impl Db {
                 }
             }
         }
+        if !new.is_empty() {
+            // (What was given to the entry of a PC that is off is for this one now.)
+            for (sid, named) in names_aside(&tx)? {
+                if new.contains_key(&named) && !seen.contains(&sid) {
+                    put_back(&tx, &sid)?;
+                }
+            }
+        }
         // (Where the entries go that aren't of their own any more.)
         let mut to: HashMap<String, GameId> = HashMap::new();
         for (of, place) in &places {
@@ -117,13 +125,21 @@ impl Db {
             };
             to.extend(id.map(|id| (entry(*of), id)));
         }
+        let mut had_by: HashMap<GameId, Vec<&Offer>> = HashMap::new();
+        for o in offered.iter().filter(|o| !o.maybe) {
+            had_by.entry(o.game).or_default().push(o);
+        }
         let mut handed_over = false;
         for e in listed(&tx)?.into_iter().filter(|e| !seen.contains(&e.source_id)) {
-            // (Another PC has it too, and this one was switched off.)
-            let its_twin = || new.get(&(sort_key(&e.name), e.platform.clone()));
-            let into = match to.get(&e.source_id) {
-                Some(id) => Some(*id),
-                None => its_twin().map(|sid| id_of(&tx, sid)).transpose()?.flatten(),
+            // (Another PC has it too, maybe under another name, and this one was switched off.)
+            let there = |o: &&Offer| pcs.iter().position(|p| p.0.id == o.pc).map(|n| entry((n, o.theirs)));
+            let mut others = had_by.get(&e.id).into_iter().flatten().filter_map(there);
+            let twin = others.find(|sid| seen.contains(sid) || to.contains_key(sid));
+            let twin = twin.or_else(|| new.get(&(sort_key(&e.name), e.platform.clone())).cloned());
+            let into = match (to.get(&e.source_id), twin) {
+                (Some(id), _) => Some(*id),
+                (None, Some(sid)) => to.get(&sid).copied().map_or_else(|| id_of(&tx, &sid), |id| Ok(Some(id)))?,
+                (None, None) => None,
             };
             match into {
                 Some(id) => {
@@ -363,6 +379,19 @@ fn put_back(conn: &Connection, source_id: &str) -> Result<()> {
         }
     }
     keep_collections(conn, &colls)
+}
+
+/// What a game is called, and for what it is.
+type Named = (String, Option<String>);
+
+/// … for each entry that is set aside.
+fn names_aside(conn: &Connection) -> Result<Vec<(String, Named)>> {
+    let mut st = conn.prepare(
+        "SELECT source_id, row ->> 'name', row ->> 'platform' FROM sharing_aside
+         WHERE json_valid(row) AND row ->> 'name' IS NOT NULL",
+    )?;
+    let all = st.query_map([], |r| Ok((r.get(0)?, (sort_key(&r.get::<_, String>(1)?), r.get(2)?))))?;
+    Ok(all.collect::<rusqlite::Result<_>>()?)
 }
 
 /// A game's id, when it was added, and its three columns of pictures.
