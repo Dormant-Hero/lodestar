@@ -220,6 +220,7 @@ mod tests {
                 main: "q".into(),
                 rom: true,
                 proton: None,
+                saves: false,
             };
             Copy::start(&t.path().join("data"), about, self.files.borrow().iter().map(|f| f.0.clone()).collect())
                 .unwrap()

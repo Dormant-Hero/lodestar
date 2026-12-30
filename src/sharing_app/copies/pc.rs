@@ -213,7 +213,7 @@ impl AppState {
         let Ok(main) = program.strip_prefix(&c.done[at].into) else { return };
         let Some(main) = main.to_str().map(str::to_string) else { return };
         let d = c.done.remove(at);
-        let about = About { pc, game, name: d.name, into: d.into, main, rom: false, proton: d.proton };
+        let about = About { pc, game, name: d.name, into: d.into, main, rom: false, proton: d.proton, saves: d.saves };
         self.add_copied(d.copy, about, false);
     }
 
@@ -233,7 +233,7 @@ impl AppState {
     }
 
     fn copied_was_added(&mut self, copy: String, about: About, new: bool, found: Starts) {
-        let About { pc, game, name, into, main, proton, .. } = about;
+        let About { pc, game, name, into, main, proton, saves, .. } = about;
         let its_pc = self.sharing.pcs.iter().find(|p| p.id == pc).map(|p| p.name.clone());
         let paired = its_pc.is_some();
         let start = match found {
@@ -279,7 +279,7 @@ impl AppState {
         };
         let c = &mut self.sharing.copies;
         c.listings.remove(&pc);
-        let d = Done { pc, game, name, main: into.join(main), into, copy, proton, saves: false, start };
+        let d = Done { pc, game, name, main: into.join(main), into, copy, proton, saves, start };
         let line = match (&its_pc, &d.start) {
             // (Without its PC there is no page to ask on.)
             (None, _) => return self.give_up_asking(&d),
@@ -287,7 +287,11 @@ impl AppState {
             (Some(pc), Start::NoProton) => format!("{} is copied, but needs Proton: page Games on {pc}.", d.name),
             _ => String::new(),
         };
+        let its_saves = saves && !d.start.is_open();
         c.done.push(d);
+        if its_saves {
+            self.saves_of_copied(pc, game);
+        }
         if new && !line.is_empty() {
             self.notify_long(line);
         }

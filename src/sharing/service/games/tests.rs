@@ -107,7 +107,16 @@ impl Two {
     fn copy(&self) -> Copy {
         let l = self.files(QUEST).unwrap();
         let into = self.here.path().join("roms");
-        let about = About { pc: 1, game: QUEST, name: "Quest".into(), into, main: l.main, rom: true, proton: None };
+        let about = About {
+            pc: 1,
+            game: QUEST,
+            name: "Quest".into(),
+            into,
+            main: l.main,
+            rom: true,
+            proton: None,
+            saves: false,
+        };
         Copy::start(&self.data(), about, l.entries).unwrap()
     }
 

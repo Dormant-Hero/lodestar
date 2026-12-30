@@ -310,7 +310,7 @@ fn before(ui: &mut Ui, st: &AppState, p: &GamesPage, pc: &PairedPc, pal: &Pal, g
                                     }
                                 });
                             }
-                            files(ui, f, pal);
+                            files(ui, f, None, pal);
                         }
                         Err(end) => say(ui, &format!("Not copied: {}", end_line(end, &pc.name)), warn),
                     }
@@ -363,9 +363,12 @@ fn before(ui: &mut Ui, st: &AppState, p: &GamesPage, pc: &PairedPc, pal: &Pal, g
     act
 }
 
-fn files(ui: &mut Ui, f: &Found, pal: &Pal) {
+pub(super) fn files(ui: &mut Ui, f: &Found, programs: Option<&str>, pal: &Pal) {
     let title = RichText::new("Show the files").size(12.5).color(pal.dim);
     egui::CollapsingHeader::new(title).id_salt("ls_copy_files").show(ui, |ui| {
+        if let Some(line) = programs {
+            say(ui, line, pal.text);
+        }
         for (path, size) in f.files().take(FILES) {
             let line = format!("{}  ({})", fit_to_show(path), crate::saves::size_label(size));
             say(ui, &line, pal.dim);

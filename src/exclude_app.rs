@@ -42,6 +42,7 @@ impl ExclState {
 impl AppState {
     /// Put freshly loaded games into the library; excluded ones go to `excl.games`.
     pub(crate) fn set_games(&mut self, games: Vec<Game>) {
+        self.read_offers();
         self.refresh_matcher();
         self.note_renamed(&games);
         let (shown, out) = exclude::split(games, &self.excl.matcher);

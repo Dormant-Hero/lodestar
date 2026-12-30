@@ -18,6 +18,7 @@ mod before_play_ui;
 mod card_choices;
 mod card_page;
 mod cleanup;
+mod copy_ask;
 mod credits;
 mod debug_input;
 mod details;
@@ -123,6 +124,8 @@ pub(crate) struct StoreCaps {
     pub not_in_steam_library: bool,
     /// Install opens Epic's own launcher: only it had the game (`installs_in_epic_launcher`).
     pub in_epic_launcher: bool,
+    /// A paired PC has it, and it isn't here: what its button does.
+    pub from_pc: Option<crate::sharing_app::in_library::FromPc>,
     pub can_uninstall: bool,
     pub store_page: Option<String>,
     /// Its install size is being added up ("Calculate install size" waits).
@@ -144,6 +147,7 @@ impl StoreCaps {
             can_install: st.can_install(id),
             not_in_steam_library: st.library.get(id).is_some_and(|g| st.library.not_in_steam_library(g)),
             in_epic_launcher: st.library.get(id).is_some_and(crate::store_app::installs_in_epic_launcher),
+            from_pc: st.pc_button(id),
             can_uninstall: st.can_uninstall(id),
             store_page: st.store_page(id),
             sizing: st.size_calculating(id),
@@ -169,6 +173,8 @@ pub struct DesktopUi {
     sizes: frame::ResolvedFrame,
     /// The side panels last drawn at a width kept in the settings, by `SidePanel` (widths.rs).
     kept_widths: [bool; 3],
+    /// The games that are being copied from another PC, and how far each is.
+    coming: std::collections::HashMap<GameId, f32>,
     cache: ViewCache,
     /// Library filter (search, sort, installed …). Its `sources` stays empty: the Sources entries
     /// are `src_sel` (they tell cloud services apart, which `Source` can't).
@@ -322,6 +328,7 @@ impl Default for DesktopUi {
             fonts: style::Fonts::default(),
             sizes: frame::ResolvedFrame::default(),
             kept_widths: [false; 3],
+            coming: Default::default(),
             cache: ViewCache::default(),
             filter: Filter::default(),
             src_sel: vec![],
@@ -480,6 +487,7 @@ impl DesktopUi {
         self.sync_filter(st);
         self.refresh_view_for(&st.library);
         self.refresh_caps(st);
+        self.coming = st.games_coming();
         let screen = (ctx.content_rect().size(), ctx.zoom_factor());
         // Also during the first frames, while egui settles the side panels' sizes.
         if self.last_screen != Some(screen) || self.frame < 3 {
@@ -505,6 +513,9 @@ impl DesktopUi {
         self.dialogs(&ctx, st);
         emulation_ui::allow_prompt(&ctx, st, &self.pal);
         romm_ui::folder_prompt(&ctx, st, &self.pal);
+        if let Some(pc) = copy_ask::question(&ctx, st, &self.pal, &self.fonts.bold) {
+            self.push(Action::GamesOn(pc));
+        }
         self.collection_dialog(&ctx, st);
         self.arrange_tick(&ctx, st);
         self.undo_toast(&ctx, st);

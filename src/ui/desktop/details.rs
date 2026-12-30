@@ -8,6 +8,7 @@ use crate::model::{
     BackgroundPlacement, ControllerSupport, DeckRating, Game, LogoPlacement, Source, format_last_played,
     format_playtime,
 };
+use crate::sharing_app::in_library::FromPc;
 use crate::ui::desktop::edit;
 use crate::ui::widgets::{
     Icon, gamepad_solid, icon_button, mix, name_tint, paint_contain, paint_icon, play_triangle, vgradient, with_alpha,
@@ -35,6 +36,8 @@ pub(crate) enum PlayState {
     OpenInSteam,
     /// Only Epic's own launcher had it: opens that launcher to install it there.
     OpenEpicLauncher,
+    /// A paired PC has it (sharing_app/in_library.rs).
+    FromPc(FromPc),
     NotInstalled,
 }
 
@@ -43,6 +46,8 @@ pub(crate) fn play_state(g: &Game, running: Option<crate::model::GameId>, caps: 
         PlayState::Running
     } else if g.installed {
         PlayState::Play
+    } else if let Some(from) = caps.and_then(|c| c.from_pc) {
+        PlayState::FromPc(from)
     } else if caps.is_some_and(|c| c.can_install && c.not_in_steam_library) {
         PlayState::OpenInSteam
     } else if caps.is_some_and(|c| c.can_install && c.in_epic_launcher) {
@@ -208,6 +213,9 @@ impl DesktopUi {
                 self.push(Action::ShowClient(g.id));
             }
             super::romm_ui::progress_line(ui, st, g.id, &pal);
+            if let Some(copy) = super::copy_ask::progress_line(ui, st, g.id, &pal) {
+                self.push(Action::DropCopy(copy));
+            }
             super::missing_ui::page_hint(ui, g, &pal);
             super::missing_ui::steam_library_hint(ui, Some(&caps), &pal);
             super::missing_ui::epic_launcher_hint(ui, Some(&caps), &pal);
@@ -522,6 +530,9 @@ impl DesktopUi {
             self.push(Action::ShowClient(g.id));
         }
         super::romm_ui::progress_line(ui, st, g.id, &pal);
+        if let Some(copy) = super::copy_ask::progress_line(ui, st, g.id, &pal) {
+            self.push(Action::DropCopy(copy));
+        }
         super::missing_ui::page_hint(ui, g, &pal);
         super::missing_ui::steam_library_hint(ui, Some(&caps), &pal);
         super::missing_ui::epic_launcher_hint(ui, Some(&caps), &pal);
@@ -728,17 +739,27 @@ impl DesktopUi {
             PlayState::Install => ("Install", pal.accent, pal.accent_text, true),
             PlayState::OpenInSteam => ("Open in Steam", pal.accent, pal.accent_text, true),
             PlayState::OpenEpicLauncher => ("Open in Epic", pal.accent, pal.accent_text, true),
+            PlayState::FromPc(from @ FromPc::Copy(_)) => (from.label(), pal.accent, pal.accent_text, true),
+            PlayState::FromPc(from) if from.works() => (from.label(), pal.surface_alt, pal.text, true),
+            PlayState::FromPc(from) => (from.label(), pal.surface_alt, pal.dim, false),
             PlayState::NotInstalled => ("Not installed", pal.surface_alt, pal.dim, false),
         };
         let plays = g.edits.actions.iter().filter(|a| a.play).count();
         let extra =
             state == PlayState::Play && (g.edits.actions.iter().any(|a| !a.play) || g.emu.is_some() || plays > 1);
         let arrow_w = if extra { 32.0 } else { 0.0 };
-        let font = FontId::new(17.0, self.fonts.bold.clone());
+        // (A PC's name makes for a long label.)
+        let size = if matches!(state, PlayState::FromPc(from) if !from.works()) { 14.0 } else { 17.0 };
+        let font = FontId::new(size, self.fonts.bold.clone());
         let gal = ui.painter().layout_no_wrap(label.to_owned(), font, fg);
         let s = h - 6.0;
         let pause_w = pause_beside.then_some(s);
-        let bw = play_width(ui.available_width(), gal.size().x + arrow_w, s, ui.spacing().item_spacing.x, pause_w);
+        let gap = ui.spacing().item_spacing.x;
+        let mut bw = play_width(ui.available_width(), gal.size().x + arrow_w, s, gap, pause_w);
+        if matches!(state, PlayState::FromPc(_)) {
+            // The icons after it stay in its row for as long as they can.
+            bw = bw.min((ui.available_width() - 3.0 * (s + gap)).max(gal.size().x + 44.0));
+        }
         // Short of room beside the Pause button: the icon and label move closer together.
         let compact = bw < gal.size().x + arrow_w + 60.0;
         let (rect, _) = ui.allocate_exact_size(vec2(bw, h), Sense::hover());
@@ -790,7 +811,9 @@ impl DesktopUi {
             PlayState::Play => play_triangle(p, ir, fg),
             PlayState::Running => paint_icon(p, ir, Icon::Stop, fg),
             PlayState::Starting => paint_icon(p, ir, Icon::Close, fg),
-            PlayState::Install => paint_icon(p, ir, Icon::Download, fg),
+            PlayState::FromPc(FromPc::Coming(_)) => paint_icon(p, ir, Icon::Pause, fg),
+            PlayState::FromPc(FromPc::Paused(_)) => play_triangle(p, ir, fg),
+            PlayState::Install | PlayState::FromPc(_) => paint_icon(p, ir, Icon::Download, fg),
             PlayState::OpenInSteam | PlayState::OpenEpicLauncher => paint_icon(p, ir, Icon::Link, fg),
             PlayState::NotInstalled => paint_icon(p, ir, Icon::Close, fg),
         }
@@ -801,6 +824,7 @@ impl DesktopUi {
         if resp.clicked() {
             self.push(match state {
                 PlayState::Running | PlayState::Starting => Action::Stop(g.id),
+                PlayState::FromPc(_) => Action::FromPc(g.id),
                 // Open in Steam / the Epic launcher is Install too: `install_game` opens it.
                 PlayState::Install | PlayState::OpenInSteam | PlayState::OpenEpicLauncher => Action::Install(g.id),
                 _ => Action::Play(g.id),
@@ -955,6 +979,7 @@ fn play_tooltip(g: &Game, state: PlayState) -> Option<String> {
             Source::Emulator => "ROM not found — is the drive connected? (Settings → Emulation)".to_string(),
             s => format!("Install it from {} first.", s.display()),
         },
+        PlayState::FromPc(from) => from.tip(),
         PlayState::Play => return None,
     })
 }

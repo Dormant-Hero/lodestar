@@ -67,6 +67,7 @@ impl Place {
             main: self.main.into(),
             rom: self.rom,
             proton: None,
+            saves: false,
         }
     }
 

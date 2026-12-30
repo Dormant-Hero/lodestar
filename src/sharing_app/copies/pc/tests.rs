@@ -254,6 +254,7 @@ fn arrived(t: &Two, main: &str) -> About {
         main: main.into(),
         rom: false,
         proton: None,
+        saves: false,
     };
     t.lap.db.add_copy("c1", &about).unwrap();
     about

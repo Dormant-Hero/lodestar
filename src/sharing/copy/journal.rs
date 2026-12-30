@@ -37,6 +37,9 @@ pub struct About {
     /// The Proton here that the player picked for a Windows game. None: the newest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proton: Option<PathBuf>,
+    /// The player wants its saves too, once it is here.
+    #[serde(default)]
+    pub saves: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -402,6 +405,7 @@ mod tests {
             main: "q.sfc".into(),
             rom: true,
             proton: None,
+            saves: false,
         }
     }
 

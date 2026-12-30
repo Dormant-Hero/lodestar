@@ -159,7 +159,6 @@ impl Db {
 
 impl Db {
     /// The games that can be copied from a paired PC, those of the first PC first.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the button comes next"))]
     pub fn offers(&self) -> Result<Vec<Offer>> {
         offers(&self.conn)
     }

@@ -13,6 +13,8 @@ use crate::sharing::games::Shown;
 use crate::sharing::identity::PublicKey;
 use crate::sharing::lists;
 use crate::sharing::service::{List, Not};
+pub(crate) use ask::pretend;
+pub use ask::{ELSEWHERE, FromPc, Offers, SAVES_TOO};
 use crossbeam_channel::Receiver;
 use std::collections::HashMap;
 use std::path::Path;
@@ -43,6 +45,8 @@ pub struct InLibrary {
     lists: Vec<Came>,
     /// They are written down, and the library goes by them. (Whether that changed it.)
     working: Option<Receiver<bool>>,
+    /// Which of them can be copied, and the question about one.
+    pub(super) offers: Offers,
 }
 
 /// What a PC is asked.
@@ -201,5 +205,6 @@ impl AppState {
     }
 }
 
+mod ask;
 #[cfg(test)]
 mod tests;
