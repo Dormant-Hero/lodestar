@@ -882,7 +882,7 @@ pub const EITHER_WAY: &str = "A sync keeps a copy of what it replaces either way
 pub fn saves_note(pc: &PairedPc) -> String {
     let name = &pc.name;
     match pc.saves {
-        SavesWith::Off => format!("Go on in a game where you left off on {name}: its saves can go between the two."),
+        SavesWith::Off => format!("Go on in a game where you left off on {name}."),
         SavesWith::Ask => format!("Continue where you left off on {name}. Only when you ask for it."),
         SavesWith::Themselves => {
             format!("After you play, {name} hears of the new saves. Lodestar has to be open on both PCs.")
