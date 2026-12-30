@@ -58,13 +58,27 @@ impl AppState {
         }
     }
 
+    /// The game `id` was copied. The player had said in Edit that it isn't installed: that was before.
+    pub(in crate::sharing_app) fn is_here_again(&mut self, id: GameId) {
+        let Some(mut edits) = self.library.get(id).map(|g| g.edits.clone()).filter(|e| e.installed == Some(false))
+        else {
+            return;
+        };
+        edits.installed = None;
+        match self.db.set_edits(id, &edits) {
+            Ok(()) => self.reload_library(),
+            Err(e) => log::warn!("sharing: a copied game stays as not installed: {e:#}"),
+        }
+    }
+
     /// The library was read: the emulated games that were copied may be in it by now.
     pub(crate) fn copied_are_found(&mut self) {
         let done = self.sharing.copies.done.iter_mut().filter(|d| d.start == Start::Rom && d.entry.is_some());
         let mut found = vec![];
         for d in done {
             let is_it = |g: &&crate::model::Game| {
-                g.installed && g.emu.as_ref().is_some_and(|e| e.rom == d.main || e.files.contains(&d.main))
+                (g.installed || g.edits.installed == Some(false))
+                    && g.emu.as_ref().is_some_and(|e| e.rom == d.main || e.files.contains(&d.main))
             };
             if let Some(id) = self.library.games.iter().find(is_it).map(|g| g.id) {
                 found.extend(d.entry.take().map(|entry| (entry, id, d.pc, d.game, d.name.clone())));
@@ -72,6 +86,7 @@ impl AppState {
         }
         for (entry, id, pc, game, name) in found {
             self.takes_the_place_of(entry, id);
+            self.is_here_again(id);
             // (Its name may differ here: nobody has to say which one it is.)
             self.pick_game(pc, id, Some((game, &name)));
         }

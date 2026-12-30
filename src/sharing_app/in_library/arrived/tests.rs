@@ -160,3 +160,25 @@ fn a_copy_goes_on_when_its_entry_is_switched_off() {
     let all = t.lap.library.games.iter().filter(|g| g.name == QUEST);
     assert_eq!(all.map(|g| g.source).collect::<Vec<_>>(), [Source::Emulator]);
 }
+
+/// It was here once: its files were deleted, and the player said in Edit that it isn't installed.
+#[test]
+fn a_game_that_is_copied_again_is_installed() {
+    let (mut t, ids) = with_pc_games(&["Paper Maze"]);
+    copy(&mut t, ids[0]);
+    assert!(t.until(|t| t.lap.now_called(ids[0]).is_some()));
+    let game = t.lap.now_called(ids[0]).unwrap();
+    std::fs::remove_dir_all(t.lap.paths.home.join("Games/Paper Maze")).unwrap();
+    let mut edits = t.lap.library.get(game).unwrap().edits.clone();
+    edits.installed = Some(false);
+    edits.notes = "mine".into();
+    t.lap.db.set_edits(game, &edits).unwrap();
+    crate::sharing_app::in_library::merge(&mut t.lap.db, &t.lap.paths.data_dir.clone()).unwrap();
+    t.lap.reload_library();
+    t.lap.sharing.copies.done.clear();
+    copy(&mut t, game);
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    let all: Vec<_> = t.lap.library.games.iter().filter(|g| g.name == "Paper Maze").collect();
+    assert_eq!(all.len(), 1);
+    assert!(all[0].installed && all[0].edits.notes == "mine" && t.lap.pc_button(all[0].id).is_none());
+}

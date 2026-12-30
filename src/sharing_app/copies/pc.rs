@@ -352,6 +352,7 @@ impl AppState {
                 if let Some(entry) = entry {
                     self.takes_the_place_of(entry, id);
                 }
+                self.is_here_again(id);
                 if paired {
                     // (So nobody has to say which game its saves are of.)
                     self.pick_game(pc, id, Some((game, &name)));
