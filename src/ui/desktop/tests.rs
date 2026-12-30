@@ -4254,3 +4254,70 @@ fn a_game_is_copied_from_another_pc_with_a_few_clicks() {
     click_at(&mut ui, &mut t.lap, drawn_at(&page, "OK").expect("the button"));
     assert!(t.lap.sharing.copies.done.is_empty());
 }
+
+/// The words that set a store app up: nowhere until Lodestar can do that.
+fn offers_a_set_up(shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)]) -> bool {
+    ["Set up…", "Set up another…", "From a store…"].iter().any(|t| drawn_at(shown, t).is_some())
+}
+
+/// Settings → Libraries → Windows store apps: where each is, how many games, Open or Show; a
+/// store that is here twice has a row for each; one that isn't here has no button.
+#[test]
+fn the_settings_list_the_windows_store_apps() {
+    use crate::stores_app::tests::windows;
+    let mut st = sort_lib();
+    st.no_launch = true;
+    st.set_store_apps(vec![
+        (windows(Source::BattleNet, "Faugus: b", "/h/bnet"), false),
+        (windows(Source::Ea, "Lutris: e", "/h/ea"), true),
+        (windows(Source::Ubisoft, "Lutris: u", "/h/one"), false),
+        (windows(Source::Ubisoft, "Bottles: u", "/h/two"), false),
+    ]);
+    let mut ui = DesktopUi::new();
+    ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Library));
+    // (Tall enough for the whole page.)
+    let tall = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 3000.0))),
+        ..Default::default()
+    };
+    let mut shown = vec![];
+    for _ in 0..4 {
+        shown = frame_of(&mut ui, &mut st, tall());
+    }
+    // Two apps of a store, and those that aren't here and can't be set up, are folded at first.
+    let count = |t: &str| shown.iter().filter(|(_, g)| g.text() == t).count();
+    assert_eq!((count("2 accounts"), count("Others"), count("Riot Client, HoYoPlay")), (1, 1, 1));
+    let absent = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)]| {
+        shown.iter().filter(|(_, g)| g.text().ends_with(". Not on this PC")).count()
+    };
+    assert_eq!((count("Open"), count("Show"), absent(&shown)), (1, 1, 1), "only Rockstar isn't here");
+    assert_eq!((count("Bottles: u"), count("HoYoPlay")), (0, 0));
+    assert!(!offers_a_set_up(&shown));
+    let dlg = ui.dlg.settings.as_mut().unwrap();
+    dlg.expanded.push(Source::Ubisoft);
+    dlg.other_stores = true;
+    // The page is longer than its window: the group goes to the top of it.
+    let up = drawn_at(&shown, "Windows store apps").unwrap().top() - drawn_at(&shown, "Libraries").unwrap().top();
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 40.0 - up),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: Default::default(),
+    };
+    let over = egui::Event::PointerMoved(egui::pos2(700.0, 1500.0));
+    frame_of(&mut ui, &mut st, egui::RawInput { events: vec![over, wheel], ..tall() });
+    for _ in 0..40 {
+        shown = frame_of(&mut ui, &mut st, tall());
+    }
+    let count = |t: &str| shown.iter().filter(|(_, g)| g.text() == t).count();
+    let texts: Vec<&str> = shown.iter().map(|(_, g)| g.text()).collect();
+    for t in ["Windows store apps", "Experimental", "From Faugus, in /h/bnet", "2 accounts", "Lutris", "Bottles"] {
+        assert!(count(t) >= 1, "{t}: {texts:#?}");
+    }
+    assert_eq!(count(crate::stores_app::EXPERIMENTAL_NOTE), 1, "said once, not on every row");
+    assert_eq!(count("Open. What you install there appears in Lodestar by itself."), 1);
+    assert_eq!((count("Open"), count("Show")), (3, 1), "Battle.net and both Ubisoft Connects; EA app runs");
+    assert_eq!(absent(&shown), 3, "Rockstar, Riot, HoYoPlay");
+    assert!(!offers_a_set_up(&shown));
+}

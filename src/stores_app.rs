@@ -1,22 +1,241 @@
-//! The AppState side of the store apps (`stores.rs`): after each scan the Windows store apps are
-//! watched, and a game installed or removed in one is picked up by a scan of the libraries on this
-//! computer. Never while a game runs: then once it ends.
+//! The AppState side of the store apps (`stores.rs`): the list the windows show, opening one of
+//! them, and noticing games: after each scan the Windows store apps are watched, and a game
+//! installed or removed in one is picked up by a scan of the libraries on this computer. Never
+//! while a game runs: then once it ends.
 
 use crate::app::AppState;
+use crate::client_launch::procs::ProcTable;
+use crate::library::Library;
+use crate::model::{LaunchSpec, Source};
+use crate::scan::winprefix::Runner;
+use crate::store_app::{Plan, StoreAction};
 use crate::stores::watch::Watch;
+use crate::stores::{self, Place, StoreApp};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::{Duration, Instant};
+
+/// While a window shows the store apps they are looked up again after this long: which are open.
+pub(crate) const LOOK_AGAIN: Duration = Duration::from_secs(5);
+
+/// The line where the store apps are listed, beside the word Experimental. Finding and starting
+/// these stores' games isn't new, so it names what is.
+pub(crate) const EXPERIMENTAL_NOTE: &str = "Opening them from Lodestar, and new games appearing by themselves, is new and \
+     not fully tested yet. Some store apps or games may not work cleanly.";
+
+/// A store app as the windows show it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Listed {
+    pub app: StoreApp,
+    /// What tells it from another one of its store ("Lutris").
+    pub which: Option<String>,
+    /// Where a Windows app is, and who made its folder.
+    pub place: Option<String>,
+    /// Runs right now (known of Windows apps only).
+    pub open: bool,
+    /// Its games in the library, installed (counted for Windows apps only).
+    pub games: usize,
+}
+
+impl Listed {
+    /// "Battle.net", or "Battle.net: Lutris" when that store is here more than once.
+    pub fn name(&self) -> String {
+        match &self.which {
+            Some(w) => format!("{}: {w}", self.app.name()),
+            None => self.app.name().to_string(),
+        }
+    }
+
+    fn folder(&self) -> Option<&Path> {
+        match &self.app.place {
+            Place::Windows { prefix, .. } => Some(&prefix.path),
+            Place::Linux { .. } => None,
+        }
+    }
+
+    /// Why it didn't come up, and what to do. `ended`: it had started.
+    fn why_not(&self, ended: bool) -> String {
+        let name = self.name();
+        let Place::Windows { prefix, .. } = &self.app.place else { return format!("Couldn't open {name}") };
+        let maker = stores::maker(&prefix.origin);
+        let runs_with = match &prefix.runner {
+            Runner::Proton { path } => Some(path),
+            Runner::Wine { path } => Some(path),
+            Runner::Unknown => None,
+        };
+        if let Some(gone) = runs_with.filter(|p| !p.exists()) {
+            let gone = match &prefix.runner {
+                Runner::Proton { path } => path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                _ => crate::scan::winprefix::tilde(gone, Path::new("")),
+            };
+            let next = maker.map(|m| format!(" Choose another one in {m}.")).unwrap_or_default();
+            return format!("{name} can't start: {gone}, which it runs with, isn't on this PC any more.{next}");
+        }
+        if !ended {
+            return format!("Couldn't open {name}. If it is open already, close it and try again.");
+        }
+        let next = match maker {
+            Some(m) => format!("Open it from {m} to see why."),
+            None => "Try again. If it happens every time, its Proton or Wine may not work with it.".to_string(),
+        };
+        format!("{name} closed again before its window came up. {next}")
+    }
+}
+
+/// What a look found: every store app, and whether it runs.
+type Looked = Vec<(StoreApp, bool)>;
 
 #[derive(Default)]
 pub struct StoresState {
     watch: Option<Watch>,
     /// A store app has other games than before.
     changed: Arc<AtomicBool>,
+    /// The scan under way is for games a store app got: a new one is named.
+    for_store: bool,
+    /// The store apps on this computer. None before the first look.
+    list: Option<Vec<Listed>>,
+    /// A look under way.
+    look: Option<Receiver<Looked>>,
+    /// When the last look began. None: look once nothing else reads the disk.
+    looked: Option<Instant>,
+    /// The Windows store apps that didn't come up when they were last opened (store, folder), and
+    /// why.
+    trouble: Vec<(Source, PathBuf, String)>,
+    /// A window shows the list.
+    shown: AtomicBool,
+}
+
+impl StoresState {
+    /// Is it time for a look?
+    fn look_due(&self, scanning: bool) -> bool {
+        let shown = self.shown.load(Ordering::Relaxed);
+        self.look.is_none()
+            && match self.looked {
+                None => shown || !scanning,
+                Some(t) => shown && t.elapsed() >= LOOK_AGAIN,
+            }
+    }
+}
+
+/// The list for the windows, from what a look found.
+fn listed(found: Looked, lib: &Library, home: &Path) -> Vec<Listed> {
+    let (apps, open): (Vec<StoreApp>, Vec<bool>) = found.into_iter().unzip();
+    let which = stores::told_apart(&apps, home);
+    let games = |a: &StoreApp| {
+        let Place::Windows { prefix, .. } = &a.place else { return 0 };
+        let there = |l: &LaunchSpec| match l {
+            LaunchSpec::Command { args, .. } => {
+                crate::client_launch::spec_prefix(args).is_some_and(|p| p == prefix.path)
+            }
+            _ => false,
+        };
+        lib.games.iter().filter(|g| g.installed && g.source == a.store && g.launch.as_ref().is_some_and(there)).count()
+    };
+    let games: Vec<usize> = apps.iter().map(games).collect();
+    let rest = open.into_iter().zip(which).zip(games);
+    apps.into_iter()
+        .zip(rest)
+        .map(|(app, ((open, which), games))| Listed { place: app.where_from(home), app, which, open, games })
+        .collect()
 }
 
 impl AppState {
-    /// A scan finished: watch the store apps that are here now.
+    /// The store apps on this computer, for a window that shows them now: it has them looked up
+    /// again every few seconds. None: not known yet.
+    pub(crate) fn store_apps(&self) -> Option<&[Listed]> {
+        if !self.stores.shown.swap(true, Ordering::Relaxed) {
+            self.ctx().request_repaint_after(LOOK_AGAIN);
+        }
+        self.stores.list.as_deref()
+    }
+
+    /// Those of one store.
+    pub(crate) fn apps_of(&self, store: Source) -> impl Iterator<Item = &Listed> {
+        self.store_apps().unwrap_or_default().iter().filter(move |l| l.app.store == store)
+    }
+
+    /// The player opens a store app, or has the one that runs come up.
+    pub(crate) fn open_store_app(&mut self, l: &Listed) {
+        let LaunchSpec::Command { program, args, cwd, env } = l.app.open_spec() else { return };
+        self.stores.trouble.retain(|(s, p, _)| !(*s == l.app.store && Some(p.as_path()) == l.folder()));
+        let message = if l.open { format!("Showing {}", l.name()) } else { format!("Opening {}…", l.name()) };
+        self.run_store_plan(Plan { action: StoreAction::Run { program, args, env, cwd }, message });
+    }
+
+    /// The store app that was opened with `args` didn't come up: told now, and its row says so
+    /// until it is opened again or runs.
+    pub(crate) fn store_app_not_opened(&mut self, args: &[String], ended: bool) {
+        let opened = crate::client_launch::opens(args);
+        let found = opened.and_then(|(folder, client)| {
+            let is = |l: &&Listed| {
+                l.folder() == Some(&*folder)
+                    && crate::client_launch::client_name(l.app.store).is_some_and(|c| c == client)
+            };
+            self.stores.list.iter().flatten().find(is).cloned()
+        });
+        let Some(l) = found else {
+            self.notify_error("Couldn't open the store app. If it is open already, close it and try again.");
+            return;
+        };
+        let why = l.why_not(ended);
+        if let Some(folder) = l.folder() {
+            self.stores.trouble.retain(|(s, p, _)| !(*s == l.app.store && p == folder));
+            self.stores.trouble.push((l.app.store, folder.to_path_buf(), why.clone()));
+        }
+        self.notify_error(why);
+    }
+
+    /// Why `l` didn't come up when it was last opened. None: it did, or it runs now.
+    pub(crate) fn store_trouble(&self, l: &Listed) -> Option<&str> {
+        let is = |(s, p, _): &&(Source, PathBuf, String)| *s == l.app.store && Some(p.as_path()) == l.folder();
+        self.stores.trouble.iter().find(is).filter(|_| !l.open).map(|(_, _, why)| why.as_str())
+    }
+
+    /// A list made up for a test.
+    #[cfg(test)]
+    pub(crate) fn set_store_apps(&mut self, found: Vec<(StoreApp, bool)>) {
+        let home = self.paths.home.clone();
+        self.stores.list = Some(listed(found, &self.library, &home));
+    }
+
+    /// Take in what a look found, and look again when it is time.
+    fn look_at_stores(&mut self) {
+        match self.stores.look.as_ref().map(Receiver::try_recv) {
+            Some(Ok(found)) => {
+                self.stores.look = None;
+                self.stores.list = Some(listed(found, &self.library, &self.paths.home));
+            }
+            Some(Err(TryRecvError::Disconnected)) => self.stores.look = None,
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+        // (A test makes up its own list: this computer's store apps are none of its business.)
+        if !cfg!(test) && self.stores.look_due(self.scan.running) {
+            self.stores.looked = Some(Instant::now());
+            let mut sctx = crate::scan::ScanContext::from_config(&self.config);
+            sctx.home = self.paths.home.clone();
+            let ctx = self.ctx().clone();
+            let (tx, rx) = channel();
+            let started = std::thread::Builder::new().name("store-apps".into()).spawn(move || {
+                let apps = stores::apps(&sctx);
+                let procs = ProcTable::real().list();
+                let open: Vec<bool> = apps.iter().map(|a| a.runs(&procs)).collect();
+                let _ = tx.send(apps.into_iter().zip(open).collect());
+                ctx.request_repaint();
+            });
+            match started {
+                Ok(_) => self.stores.look = Some(rx),
+                Err(e) => log::warn!("couldn't look for store apps: {e}"),
+            }
+        }
+        self.stores.shown.store(false, Ordering::Relaxed);
+    }
+
+    /// A scan finished: watch the store apps that are here now, and list them again.
     pub(crate) fn stores_after_scan(&mut self) {
+        self.stores.looked = None;
+        self.stores.for_store = false;
         if self.no_launch {
             return;
         }
@@ -33,34 +252,31 @@ impl AppState {
         self.stores.watch = watch.inspect_err(|e| log::warn!("the store apps aren't watched: {e}")).ok();
     }
 
-    /// Call once per frame: a store app's games changed.
+    /// Call once per frame: a store app's games changed; the list for the windows.
     pub(crate) fn poll_stores(&mut self) {
         if self.stores_changed() {
             log::info!("scanning: the games of a store app changed");
+            self.stores.for_store = true;
             self.rescan_local_libraries();
         }
+        self.look_at_stores();
     }
 
     /// A store app's games changed and now is the time to scan (true once per change).
     fn stores_changed(&mut self) -> bool {
         !self.scan.running && self.running_game().is_none() && self.stores.changed.swap(false, Ordering::Relaxed)
     }
+
+    /// The notice after a scan that added the games `new`: one that came from a store app is
+    /// named.
+    pub(crate) fn new_games_notice(&self, new: &[&str]) -> String {
+        match (self.stores.for_store, new) {
+            (true, [name]) => format!("{name} is in your library now"),
+            (_, [_]) => "1 new game found".into(),
+            _ => format!("{} new games found", new.len()),
+        }
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_change_in_a_store_app_waits_for_the_scan_under_way() {
-        let t = tempfile::tempdir().unwrap();
-        let mut st = AppState::for_test(t.path());
-        assert!(!st.stores_changed());
-        st.stores.changed.store(true, Ordering::Relaxed);
-        st.scan.running = true;
-        assert!(!st.stores_changed());
-        st.scan.running = false;
-        assert!(st.stores_changed(), "kept for later");
-        assert!(!st.stores_changed(), "one scan for it");
-    }
-}
+pub(crate) mod tests;

@@ -560,6 +560,7 @@ fn a_store_app_that_ends_at_once_is_told() {
     let pfx = dir.path().join("bnet");
     let mut a = Args::new(Kind::Open, &pfx, &pfx.join("drive_c/Battle.net Launcher.exe"), &Runner::Unknown);
     a.client = "battlenet".into();
+    assert_eq!(opens(&a.to_cli()), Some((pfx.clone(), "battlenet".to_string())));
     let new = || Fake::new(dir.path().join("log"), dir.path().join("clients"));
 
     let mut fake = new();

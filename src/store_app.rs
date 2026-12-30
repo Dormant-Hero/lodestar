@@ -347,8 +347,17 @@ fn itch_urls(db: &Path) -> Vec<(String, String)> {
 // Add-on results
 
 enum StoreMsg {
-    AddonDone { name: String, verb: &'static str, result: Result<(), String> },
+    AddonDone {
+        name: String,
+        verb: &'static str,
+        result: Result<(), String>,
+    },
     Error(String),
+    /// A Windows store app, opened with these arguments, didn't come up; `ended`: it had started.
+    NotOpened {
+        args: Vec<String>,
+        ended: bool,
+    },
 }
 
 static MSGS: Mutex<Vec<StoreMsg>> = Mutex::new(Vec::new());
@@ -487,6 +496,7 @@ impl AppState {
                     self.notify_error(format!("Couldn't {verb} {name}: {e}"));
                 }
                 StoreMsg::Error(e) => self.notify_error(e),
+                StoreMsg::NotOpened { args, ended } => self.store_app_not_opened(&args, ended),
             }
         }
         if rescan {
@@ -494,7 +504,7 @@ impl AppState {
         }
     }
 
-    fn run_store_plan(&mut self, plan: Plan) {
+    pub(crate) fn run_store_plan(&mut self, plan: Plan) {
         if self.no_launch {
             log::warn!("screenshot run: not running store action {:?}", plan.action);
             self.notify(format!("Skipped (screenshot run): {}", plan.message));
@@ -682,10 +692,12 @@ fn spawn_detached(program: String, args: Vec<String>, env: Vec<(String, String)>
         let name = Path::new(&program).file_name().map_or(program.clone(), |n| n.to_string_lossy().into_owned());
         match scope::spawn(cmd, &Scope::new(Kind::Store, &name)) {
             Ok(mut child) => {
-                if child.wait().is_ok_and(|s| !s.success()) && helper {
-                    MSGS.lock().push(StoreMsg::Error(
-                        "Couldn't open the store app. If it is open already, close it and try again.".into(),
-                    ));
+                if let Ok(s) = child.wait()
+                    && !s.success()
+                    && helper
+                {
+                    let ended = s.code() == Some(crate::client_launch::ENDED_EARLY);
+                    MSGS.lock().push(StoreMsg::NotOpened { args, ended });
                 }
             }
             Err(e) => log::warn!("store action {program}: {e}"),

@@ -44,6 +44,33 @@ fn a_folder_says_who_made_it() {
 }
 
 #[test]
+fn two_apps_of_one_store_are_told_apart() {
+    let app = |store, origin: &str, path: &str| StoreApp {
+        store,
+        place: Place::Windows {
+            prefix: Prefix { path: path.into(), runner: winprefix::Runner::Unknown, origin: origin.into() },
+            exe: "/x.exe".into(),
+        },
+    };
+    let steam = StoreApp { store: Source::Steam, place: Place::Linux { program: "steam".into(), args: vec![] } };
+    let apps = [
+        steam,
+        app(Source::Ea, "Lutris: ea", "/h/Games/ea"),
+        app(Source::BattleNet, "Lutris: bnet", "/h/Games/bnet"),
+        app(Source::BattleNet, "Faugus: bnet", "/h/Faugus/bnet"),
+        app(Source::Ubisoft, "Lutris: a", "/h/Games/one"),
+        app(Source::Ubisoft, "Lutris: b", "/h/Games/two"),
+        app(Source::Rockstar, "~/Games/r", "/h/Games/r"),
+        app(Source::Rockstar, "~/Other/r", "/h/Other/r"),
+    ];
+    let said: Vec<Option<String>> = told_apart(&apps, Path::new("/h"));
+    let said: Vec<Option<&str>> = said.iter().map(|s| s.as_deref()).collect();
+    let want =
+        [None, None, Some("Lutris"), Some("Faugus"), Some("one"), Some("two"), Some("~/Games/r"), Some("~/Other/r")];
+    assert_eq!(said, want);
+}
+
+#[test]
 fn a_game_that_still_loads_waits_and_an_installed_one_stays() {
     use crate::model::ScannedGame;
     use crate::scan::ScanReport;

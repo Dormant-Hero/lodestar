@@ -109,6 +109,8 @@ pub(crate) struct SettingsDlg {
     pub(super) pick: Option<(super::libraries::PathTarget, super::add::Pick)>,
     /// Libraries: expanded rows.
     pub(super) expanded: Vec<Source>,
+    /// Libraries: the store apps that aren't here and can't be set up are shown.
+    pub(super) other_stores: bool,
     /// Libraries: expanded add-on rows (add-on ids).
     pub(super) expanded_addons: Vec<String>,
     /// Libraries: where Epic's own launcher was found, looked up off the UI thread when its row
@@ -167,6 +169,7 @@ impl SettingsDlg {
             new_ignore: String::new(),
             pick: None,
             expanded: vec![],
+            other_stores: false,
             expanded_addons: vec![],
             epic_found: None,
             hidden_page: None,

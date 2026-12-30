@@ -59,6 +59,7 @@ mod shared_saves;
 mod sources_ui;
 mod stats;
 mod statusbar;
+mod store_apps;
 mod style;
 mod targets;
 mod theme_creator;

@@ -1180,7 +1180,10 @@ impl AppState {
         }
         self.scan.last = Some(summary);
         if added > 0 && self.scan_count > 0 {
-            self.notify(format!("{added} new game{} found", if added == 1 { "" } else { "s" }));
+            let new = self.library.games.iter().filter(|g| !known.contains(&g.id));
+            let new: Vec<&str> = new.map(|g| g.display_name()).collect();
+            let notice = self.new_games_notice(&new);
+            self.notify(notice);
         }
         self.scan_count += 1;
         // Emulators installed since the last scan count for Play right away. Started

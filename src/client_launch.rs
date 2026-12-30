@@ -298,7 +298,6 @@ pub fn battlenet_args(prefix: &Path, exe: &Path, code: &str, runner: &Runner) ->
 
 /// The prefix a `@lodestar --client-launch …` spec runs in (for matching a game to a
 /// [`StartedClient`]).
-#[cfg(test)]
 pub fn spec_prefix(args: &[String]) -> Option<PathBuf> {
     args.windows(2).find(|w| w[0] == "--prefix").map(|w| PathBuf::from(&w[1]))
 }
@@ -311,6 +310,14 @@ pub fn open_instead(args: &[String]) -> Option<LaunchSpec> {
     let mut open = Args::new(Kind::Open, &a.prefix, &a.exe, &a.runner);
     open.client = a.client;
     (!a.exe_is_game).then(|| open.spec())
+}
+
+/// Which store app `args` (`--client-launch open …`) open: its Windows folder and its name here
+/// ("battlenet").
+pub fn opens(args: &[String]) -> Option<(PathBuf, String)> {
+    let [_, kind, rest @ ..] = args else { return None };
+    let kind = Kind::parse(kind).filter(|k| *k == Kind::Open)?;
+    parse_kind_args(kind, &mut rest.iter().cloned()).ok().map(|a| (a.prefix, a.client))
 }
 
 /// Parse the options after `--client-launch <kind>`.

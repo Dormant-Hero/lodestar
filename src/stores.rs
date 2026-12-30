@@ -91,6 +91,8 @@ impl StoreApp {
     pub fn name(&self) -> &'static str {
         match self.store {
             Source::Epic => "Epic Games Launcher",
+            Source::Itch => "itch",
+            Source::Rockstar => "Rockstar Games Launcher",
             s => s.display(),
         }
     }
@@ -124,6 +126,39 @@ impl StoreApp {
     }
 }
 
+/// What tells the apps of one store apart when it is here more than once: who made each one's
+/// folder, or the folder's name where that says too little. None for a store that is here once.
+pub fn told_apart(apps: &[StoreApp], home: &Path) -> Vec<Option<String>> {
+    fn of(a: &StoreApp) -> Option<(Option<&str>, PathBuf)> {
+        match &a.place {
+            Place::Linux { .. } => None,
+            Place::Windows { prefix, .. } => Some((maker(&prefix.origin), winprefix::compat_root(&prefix.path))),
+        }
+    }
+    let folder = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    apps.iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let (by, at) = of(a)?;
+            let others: Vec<_> = apps
+                .iter()
+                .enumerate()
+                .filter(|(j, o)| *j != i && o.store == a.store)
+                .filter_map(|(_, o)| of(o))
+                .collect();
+            if others.is_empty() {
+                None
+            } else if let Some(by) = by.filter(|_| others.iter().all(|(o, _)| *o != by)) {
+                Some(by.to_string())
+            } else if others.iter().all(|(_, o)| folder(o) != folder(&at)) {
+                Some(folder(&at))
+            } else {
+                Some(winprefix::tilde(&at, home))
+            }
+        })
+        .collect()
+}
+
 /// The helper's arguments that open the store app `exe` in `prefix`.
 pub fn open_args(store: Source, prefix: &Prefix, exe: &Path) -> Args {
     // EA's own shortcut starts the launcher beside the app.
@@ -139,7 +174,7 @@ pub fn open_args(store: Source, prefix: &Prefix, exe: &Path) -> Args {
 
 /// The launcher that made a Windows folder, from its origin ("Lutris: battlenet"). None for a
 /// folder found by its place alone ("~/Games/x").
-fn maker(origin: &str) -> Option<&str> {
+pub fn maker(origin: &str) -> Option<&str> {
     if origin.starts_with("Steam shortcut") {
         return Some("Steam");
     }
