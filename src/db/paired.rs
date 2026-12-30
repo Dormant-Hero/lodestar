@@ -127,6 +127,7 @@ impl Db {
             };
             match into {
                 Some(id) => {
+                    stays_hidden(&tx, e.id, id)?;
                     fold_entry(&tx, e.id, id)?;
                     handed_over = true;
                 }
@@ -284,6 +285,22 @@ fn write(conn: &Connection, g: &ScannedGame) -> Result<()> {
 fn fold_entry(conn: &Connection, from: GameId, to: GameId) -> Result<()> {
     conn.execute("UPDATE games SET added = (SELECT added FROM games WHERE id = ?2) WHERE id = ?1", [from, to])?;
     fold::fold_into(conn, from, to)
+}
+
+/// The player doesn't want to see the entry `from`, or said that it is no game: that goes for `to` too, which is the same
+/// game, listed by another PC or a library of this one. (Not for one that is installed here by now.)
+fn stays_hidden(conn: &Connection, from: GameId, to: GameId) -> Result<()> {
+    conn.execute(
+        "UPDATE games SET hidden = 1 WHERE id = ?2 AND installed = 0 AND (SELECT hidden FROM games WHERE id = ?1)",
+        [from, to],
+    )?;
+    conn.execute(
+        "UPDATE OR IGNORE exclusions SET (source, source_id) = (SELECT source, source_id FROM games WHERE id = ?2)
+         WHERE (source, source_id) = (SELECT source, source_id FROM games WHERE id = ?1)
+            AND EXISTS (SELECT 1 FROM games WHERE id = ?2 AND installed = 0)",
+        [from, to],
+    )?;
+    Ok(())
 }
 
 /// The game of the entry isn't listed any more. What the player gave it is kept, if they did.

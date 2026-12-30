@@ -236,6 +236,38 @@ fn it_is_one_game_whether_or_not_its_store_lists_it() {
     assert_eq!(all(&db), [(Source::Lutris, true)]);
 }
 
+/// Whoever lists it: the other PC that has it, or a store of this one. Once it is installed here it is in view.
+#[test]
+fn a_hidden_game_stays_hidden() {
+    for (installed, marked) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (mut db, pcs) = library();
+        let (mut desk, tower) = ([game(1, "Paper Maze")], [game(4, "Paper Maze")]);
+        desk[0].told.source = "lutris".into();
+        merge(&mut db, &[(&pcs[0], &desk), (&pcs[1], &tower)]);
+        let hide = |db: &Db| {
+            let e = entries(db).remove(0);
+            match marked {
+                false => db.set_hidden(e.id, true).unwrap(),
+                true => db.set_exclusions(&[(e.source, e.source_id, e.name)], crate::exclude::Mark::NotGame).unwrap(),
+            }
+        };
+        let out_of_view = |db: &Db, g: &Game| match marked {
+            false => g.hidden,
+            true => db.exclusions().unwrap().iter().any(|m| (m.source, &m.source_id) == (g.source, &g.source_id)),
+        };
+        hide(&db);
+        for lists in [&[(&pcs[1], &tower[..])][..], &[(&pcs[0], &desk), (&pcs[1], &tower)]] {
+            merge(&mut db, lists);
+            let e = entries(&db);
+            assert!(e.len() == 1 && out_of_view(&db, &e[0]), "marked {marked}, {} lists", lists.len());
+        }
+        let id = here(&mut db, "Paper Maze", installed);
+        merge(&mut db, &[(&pcs[0], &desk)]);
+        assert!(entries(&db).is_empty());
+        assert_eq!(out_of_view(&db, &db.get(id).unwrap().unwrap()), !installed, "marked {marked}");
+    }
+}
+
 /// Also when a list was read before that.
 #[test]
 fn a_pc_that_was_switched_off_isnt_listed() {
