@@ -168,7 +168,7 @@ pub enum Open {
     /// Whose saves to use.
     Whose { pc: i64, game: GameId, there: GameId, came: Box<Came>, compared: Box<Compared> },
     /// Which of the other PC's games it is: their numbers and names. `look`: only a look was asked for.
-    Which { pc: i64, game: GameId, there: Vec<(GameId, String)>, look: bool },
+    Which { pc: i64, game: GameId, there: Vec<(GameId, String)>, look: bool, one: bool },
 }
 
 impl Open {
@@ -810,7 +810,7 @@ impl AppState {
                 self.put_off_news(pc, game);
                 Went::Not("Not decided yet. Nothing was changed.".into())
             }
-            (Open::Which { there, look, .. }, Answered::Is(id)) => {
+            (Open::Which { there, look, one, .. }, Answered::Is(id)) => {
                 if let Some((id, name)) = there.iter().find(|t| t.0 == *id) {
                     self.pick_game(pc, game, Some((*id, name)));
                     self.sharing.exchanges.reports.entry(pc).or_default().went.retain(|w| w.0 != game);
@@ -818,7 +818,8 @@ impl AppState {
                         pc,
                         here: game,
                         there: *id,
-                        one: true,
+                        // (One of a look at all games is summed up.)
+                        one: one || !look,
                         by: if look { By::Look } else { By::Click },
                         again: 0,
                     }));
@@ -835,6 +836,14 @@ impl AppState {
             self.got_before_play(pc, game, &went);
         }
         self.report(pc, game, went);
+        // (Of a look at all games, the sum says it.)
+        let ex = &mut self.sharing.exchanges;
+        if let (Some(sum), Answered::Ours | Answered::Later) = (ex.sums.get_mut(&pc), answer) {
+            *(if *answer == Answered::Ours { &mut sum.apart } else { &mut sum.later }) += 1;
+            if let Some(r) = ex.reports.get_mut(&pc) {
+                r.went.retain(|w| w.0 != game);
+            }
+        }
     }
 
     pub(crate) fn pick_game(&self, pc: i64, game: GameId, there: Option<(GameId, &str)>) {
@@ -1140,7 +1149,7 @@ impl AppState {
                 }
                 Some(Match::Ask(ids)) if ids.iter().any(|id| wanted(*id)) => {
                     let there = ids.iter().map(|id| (*id, name(*id))).collect();
-                    self.sharing.exchanges.open.push(Open::Which { pc, game: t.id, there, look });
+                    self.sharing.exchanges.open.push(Open::Which { pc, game: t.id, there, look, one });
                     self.report(pc, t.id, Went::Asked);
                 }
                 _ if one => self.report(pc, t.id, Went::Not(why_not(No::NotThere, Some(&pc_name)))),
@@ -1544,9 +1553,13 @@ pub fn copies_line(t: &crate::saves::worker::Totals) -> Option<String> {
 /// So many of them are named.
 const MISSES: usize = 8;
 
-/// The games of the last click that didn't get saves, with why; when there were several.
+/// The games of the last click that didn't get saves, or weren't compared, with why; when there were several.
 pub fn exchange_misses(st: &AppState, pc: i64) -> Vec<(String, String)> {
-    let Some(r) = st.sharing.exchanges.reports.get(&pc).filter(|r| r.went.len() > 1) else { return vec![] };
+    let Some(r) = st.sharing.exchanges.reports.get(&pc) else { return vec![] };
+    // (Of one alone its own line says it, but not of a look at all games.)
+    if r.went.len() < 2 && !st.sharing.exchanges.sums.contains_key(&pc) {
+        return vec![];
+    }
     let not = |w: &(GameId, String, Went)| match &w.2 {
         Went::Not(why) => Some((w.1.clone(), why.clone())),
         _ => None,

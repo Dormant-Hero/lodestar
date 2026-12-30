@@ -4499,8 +4499,7 @@ fn saves_are_got_from_another_pc_with_a_few_clicks() {
     click_at(&mut ui, &mut t.desk, drawn_at(&page, crate::sharing_app::by_itself::SYNC_ALL).expect("the button"));
     t.settle();
     let page = shown(&mut ui, &mut t.desk);
-    let line =
-        "1 newer on Laptop, 1 for you to look at. The one for you to choose is below. It stays as it is until then.";
+    let line = "1 newer on Laptop, 1 for you to look at. The one for you to choose is listed here. It stays as it is until then.";
     // (Drawn, and not cut off at the end.)
     let whole = |page: &[(egui::Rect, std::sync::Arc<egui::Galley>)], text: &str| {
         page.iter().any(|(_, g)| g.text() == text && !g.elided)

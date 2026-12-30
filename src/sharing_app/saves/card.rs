@@ -40,6 +40,8 @@ pub struct Sum {
     pub same: usize,
     /// The player keeps both PCs' as they are.
     pub apart: usize,
+    /// The player wants to choose another time.
+    pub later: usize,
 }
 
 impl Sum {
@@ -101,9 +103,11 @@ enum Ahead {
     Same,
     /// Both went on.
     Both,
-    /// Only the dates say so, or something speaks against it.
+    /// Only the dates say so.
     SeemsHere,
     SeemsThere,
+    /// There are others there, and something speaks against them: that is said, not whose are newer.
+    Others,
     Unknown,
 }
 
@@ -130,7 +134,7 @@ impl Card {
             Stand::NothingNewer(true) => Ahead::Here,
             Stand::Ask(d) if d.contains(&Doubt::BothChanged) => Ahead::Both,
             Stand::Ask(d) if d.contains(&Doubt::NeverInStep) => by_dates,
-            Stand::Ask(_) => Ahead::SeemsThere,
+            Stand::Ask(_) => Ahead::Others,
         }
     }
 }
@@ -319,6 +323,7 @@ impl AppState {
                     Ahead::Both => "Played on both since they were last the same".into(),
                     Ahead::SeemsHere => "This PC's saves seem newer".into(),
                     Ahead::SeemsThere => format!("{pc}'s saves seem newer"),
+                    Ahead::Others => format!("{pc} has other saves of it"),
                     Ahead::Unknown => "Both PCs have saves of it".into(),
                 };
                 let mut lines = vec![];
@@ -624,14 +629,11 @@ impl AppState {
                 self.keep_seen(&pair, &stand, &shown);
                 return self.went(&pair, Went::Asked);
             }
-            self.looked(&pair, |ex, p| {
-                let sum = ex.sums.entry(p.pc).or_default();
-                match c.stand {
-                    Stand::Newer => sum.there.push((p.here, p.there)),
-                    Stand::NothingNewer(true) if apart => sum.apart += 1,
-                    Stand::NothingNewer(true) => sum.here.push(p.here),
-                    _ => sum.same += 1,
-                }
+            self.sum_up(&pair, |sum, p| match c.stand {
+                Stand::Newer => sum.there.push((p.here, p.there)),
+                Stand::NothingNewer(true) if apart => sum.apart += 1,
+                Stand::NothingNewer(true) => sum.here.push(p.here),
+                _ => sum.same += 1,
             });
             self.keep_seen(&pair, &stand, &shown);
         }
@@ -641,17 +643,25 @@ impl AppState {
         remove(&came);
     }
 
+    /// One of a look at all games is over. The sum may be gone by now, when the player first had to say which game it is
+    /// there: with the same saves on both, only that is said then, of this game.
+    fn sum_up(&mut self, pair: &Pair, add: impl FnOnce(&mut Sum, &Pair)) {
+        let alone = !self.sharing.exchanges.sums.contains_key(&pair.pc);
+        self.looked(pair, |ex, p| add(ex.sums.entry(p.pc).or_default(), p));
+        if alone && self.sharing.exchanges.sums.get(&pair.pc).is_some_and(|s| s.same > 0) {
+            self.sharing.exchanges.sums.remove(&pair.pc);
+            self.tell(pair.pc, pair.here, Went::InStep);
+        }
+    }
+
     /// The other PC's saves of a game are those of the note: whether this PC's went on from it.
     pub(super) fn look_here(&mut self, pair: &Pair, state: &State) {
         let Some(note) = self.game_note(pair.pc, pair.here, pair.there) else { return };
         let as_noted = by_itself::digest_of(&note) == state.digest;
-        self.looked(pair, |ex, p| {
-            let sum = ex.sums.entry(p.pc).or_default();
-            match () {
-                _ if note.apart => sum.apart += 1,
-                _ if as_noted => sum.same += 1,
-                _ => sum.here.push(p.here),
-            }
+        self.sum_up(pair, |sum, p| match () {
+            _ if note.apart => sum.apart += 1,
+            _ if as_noted => sum.same += 1,
+            _ => sum.here.push(p.here),
         });
     }
 }
@@ -668,16 +678,23 @@ pub(super) fn sum_line(ex: &Exchanges, pc: &PairedPc) -> Option<String> {
         (both, "played on both".into()),
         (open.len() - both, "for you to look at".into()),
         (sum.apart, "kept apart".into()),
+        (sum.later, "not decided yet".into()),
         (not, "not compared".into()),
     ];
     let parts: Vec<String> = parts.into_iter().filter(|p| p.0 > 0).map(|(n, what)| format!("{n} {what}")).collect();
     if parts.is_empty() {
-        return Some("Both PCs have the same saves.".into());
+        let went = ex.reports.get(&pc.id).is_some_and(|r| !r.went.is_empty());
+        return match sum.same {
+            // (What was got since says how that went.)
+            0 if went => None,
+            0 => Some("There are no saves to compare yet.".into()),
+            _ => Some("Both PCs have the same saves.".into()),
+        };
     }
     let choose = match open.len() {
         0 => "",
-        1 => " The one for you to choose is below. It stays as it is until then.",
-        _ => " Those for you to choose are below. They stay as they are until then.",
+        1 => " The one for you to choose is listed here. It stays as it is until then.",
+        _ => " Those for you to choose are listed here. They stay as they are until then.",
     };
     Some(format!("{}.{choose}", parts.join(", ")))
 }

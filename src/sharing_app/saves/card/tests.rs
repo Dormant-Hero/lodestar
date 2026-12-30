@@ -300,8 +300,8 @@ fn all_games_are_summed_up_and_only_the_clear_ones_go() {
     let (line, s) = sum(&mut t);
     assert_eq!(
         line,
-        "1 newer on Laptop, 1 newer here, 1 played on both. The one for you to choose is below. It stays as it is until \
-         then."
+        "1 newer on Laptop, 1 newer here, 1 played on both. The one for you to choose is listed here. It stays as it is \
+         until then."
     );
     assert_eq!(s.does("Laptop"), "Get 1, send 1");
     let all = |st: &AppState| files.map(|f| read(st, f, "slot.sav").unwrap());
@@ -408,6 +408,41 @@ fn all_the_same() -> Two {
     t
 }
 
+/// Switched off while the one click for all games is under way: nothing comes any more and nothing is offered. On again,
+/// nothing of before is shown.
+#[test]
+fn switching_a_pc_off_ends_what_was_clicked_for() {
+    let mut t = all_the_same();
+    let (to, quest) = (pc(&t.desk).id, id(&t.desk, QUEST));
+    save(&t.lap, "quest", "slot.sav", "two");
+    save(&t.desk, "racer", "slot.sav", "two");
+    look_all(&mut t);
+    assert_eq!(t.desk.newer_lines(quest), ["Newer saves on Laptop"]);
+    t.desk.sync_the_clear(to);
+    t.desk.share_saves(to, SavesWith::Off);
+    t.settle();
+    t.for_a_while(Duration::from_millis(300));
+    t.settle();
+    assert_eq!(both(&t)[0].as_deref(), Some("one"));
+    assert!(t.lap.sharing.exchanges.offered.is_empty());
+    t.desk.share_saves(to, SavesWith::Ask);
+    assert!(t.desk.newer_lines(quest).is_empty() && t.desk.sharing.exchanges.sum(to).is_none());
+    assert_eq!(line(&t), "");
+}
+
+/// The other PC went back to saves both had before: its card doesn't call them newer.
+#[test]
+fn older_saves_there_arent_called_newer() {
+    let mut t = all_the_same();
+    save(&t.lap, "quest", "slot.sav", "two");
+    look(&mut t);
+    choose(&mut t, Choice::Get);
+    save(&t.lap, "quest", "slot.sav", "one");
+    let c = look(&mut t);
+    assert_eq!((c.title.as_str(), c.main.clone(), latest(&c)), ("Laptop has other saves of it", None, None));
+    assert_eq!(c.lines[0], "Laptop's saves are the same as at an earlier time.");
+}
+
 /// "Newer saves on Laptop" on the game's page goes once it isn't so: a backup was put back here, or a click for the
 /// newer ones found none.
 #[test]
@@ -481,55 +516,82 @@ fn a_look_counts_for_more_than_what_a_pc_told() {
     assert_eq!(t.desk.newer_lines(quest), ["Played on both PCs"]);
 }
 
-/// With save backups off, the backups the player has stay, whatever the rule for old ones says: a sync only makes its
-/// own copy.
+/// What the line about all games says once the unclear one is answered, with no saves anywhere, and which game couldn't
+/// be compared.
 #[test]
-fn a_sync_leaves_old_backups_while_backups_are_off() {
-    use crate::saves::archive::{self, Kind, Plan, RootIn};
+fn the_line_about_all_games_stays_true() {
+    for (answer, says) in [(Answered::Ours, "1 kept apart."), (Answered::Later, "1 not decided yet.")] {
+        let mut t = all_the_same();
+        let (to, cards) = (pc(&t.desk).id, id(&t.desk, "Cards"));
+        save(&t.desk, "cards", "slot.sav", "this");
+        save(&t.lap, "cards", "slot.sav", "that");
+        look_all(&mut t);
+        t.desk.answer_saves(to, cards, &answer);
+        t.settle();
+        assert_eq!(line(&t), says);
+        assert!(exchange_misses(&t.desk, to).is_empty());
+    }
+    let mut t = Two::new(GAMES, GAMES);
+    assert_eq!(look_all(&mut t), "There are no saves to compare yet.");
     let mut t = all_the_same();
-    let quest = id(&t.desk, QUEST);
-    t.desk.config.save_backups.set_keep_rule(crate::saves::rules::Keep::Days(7));
-    t.desk.config.save_backups.enabled = false;
-    t.desk.saves_switched();
-    t.settle();
-    let game = t.desk.save_ref(quest).unwrap();
-    let dir = crate::saves::store::game_dir(&t.desk.saves_ctx().folder, &game);
-    std::fs::create_dir_all(&dir).unwrap();
-    let old = [20, 21, 22].map(|days| {
-        let created = now_unix() - days * 86400;
-        let path = t.desk.paths.home.join(".local/share/quest");
-        let roots = vec![RootIn { path, portable: "<home>/.local/share/quest".into(), files: vec!["slot.sav".into()] }];
-        let at = crate::saves::store::new_path(&dir, created);
-        archive::write(&at, &Plan { game: game.clone(), kind: Kind::Manual, created, roots, skipped: vec![] }).unwrap();
-        at
-    });
-    save(&t.lap, "quest", "slot.sav", "two");
-    look(&mut t);
-    choose(&mut t, Choice::Get);
-    assert_eq!(both(&t)[0].as_deref(), Some("two"));
-    assert!(old.iter().all(|p| p.exists()));
+    // (Written just now, there.)
+    std::fs::write(t.lap.paths.home.join(".local/share/cards/slot.sav"), "just now").unwrap();
+    assert_eq!(look_all(&mut t), "1 not compared.");
+    let misses = exchange_misses(&t.desk, pc(&t.desk).id);
+    assert_eq!(misses.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(), ["Cards"]);
 }
 
-/// Switched off while the one click for all games is under way: nothing comes any more and nothing is offered. On again,
-/// nothing of before is shown.
+/// Which game it is there is answered after a look at all: it is summed up with the others.
 #[test]
-fn switching_a_pc_off_ends_what_was_clicked_for() {
-    let mut t = all_the_same();
-    let (to, quest) = (pc(&t.desk).id, id(&t.desk, QUEST));
-    save(&t.lap, "quest", "slot.sav", "two");
-    save(&t.desk, "racer", "slot.sav", "two");
+fn a_game_named_after_a_look_at_all_is_summed_up() {
+    let mut t = Two::new(&GAMES[..1], &[]);
+    let g = crate::model::ScannedGame::new(crate::model::Source::Lutris, "12", QUEST);
+    t.lap.db.merge_scan(&[g], &[crate::model::Source::Lutris]).unwrap();
+    t.lap.reload_library();
+    save(&t.lap, "quest", "slot.sav", "there");
+    save(&t.desk, "quest", "slot.sav", "here");
     look_all(&mut t);
-    assert_eq!(t.desk.newer_lines(quest), ["Newer saves on Laptop"]);
-    t.desk.sync_the_clear(to);
-    t.desk.share_saves(to, SavesWith::Off);
+    let (to, quest, there) = (pc(&t.desk).id, id(&t.desk, QUEST), id(&t.lap, QUEST));
+    t.desk.answer_saves(to, quest, &Answered::Is(there));
     t.settle();
-    t.for_a_while(Duration::from_millis(300));
-    t.settle();
-    assert_eq!(both(&t)[0].as_deref(), Some("one"));
-    assert!(t.lap.sharing.exchanges.offered.is_empty());
-    t.desk.share_saves(to, SavesWith::Ask);
-    assert!(t.desk.newer_lines(quest).is_empty() && t.desk.sharing.exchanges.sum(to).is_none());
-    assert_eq!(line(&t), "");
+    let ex = &t.desk.sharing.exchanges;
+    assert!(ex.card.is_none() && ex.open.len() == 1, "{}", line(&t));
+    assert!(line(&t).starts_with("1 for you to look at."), "{}", line(&t));
+}
+
+/// … also once the one click for the others was used, or put off: the sum of that look is gone by then.
+#[test]
+fn a_game_named_after_the_one_click_leads_somewhere() {
+    for (click, there, says) in [
+        (true, "two", "1 newer on Laptop."),
+        (false, "two", "1 newer on Laptop."),
+        (true, "one", "Got the saves of 1 game. Nothing newer for 1 game."),
+    ] {
+        let mut t = Two::new(GAMES, &GAMES[1..]);
+        let g = crate::model::ScannedGame::new(crate::model::Source::Lutris, "12", QUEST);
+        t.lap.db.merge_scan(&[g], &[crate::model::Source::Lutris]).unwrap();
+        t.lap.reload_library();
+        save(&t.desk, "racer", "slot.sav", "one");
+        save(&t.lap, "racer", "slot.sav", "one");
+        look_all(&mut t);
+        save(&t.lap, "racer", "slot.sav", "two");
+        save(&t.lap, "quest", "slot.sav", there);
+        if there == "one" {
+            save(&t.desk, "quest", "slot.sav", "one");
+        }
+        look_all(&mut t);
+        let (to, quest, its) = (pc(&t.desk).id, id(&t.desk, QUEST), id(&t.lap, QUEST));
+        assert_eq!(t.desk.sharing.exchanges.sum(to).unwrap().does("Laptop"), "Get 1 from Laptop");
+        if click {
+            t.desk.sync_the_clear(to)
+        } else {
+            t.desk.leave_the_clear(to)
+        }
+        t.settle();
+        t.desk.answer_saves(to, quest, &Answered::Is(its));
+        t.settle();
+        assert_eq!((line(&t).as_str(), t.desk.sharing.exchanges.card.is_none()), (says, true));
+    }
 }
 
 /// What the one click sends still is when saves of a copied game are asked for right after.
@@ -557,4 +619,33 @@ fn a_busy_pc_says_that_it_wasnt_asked() {
     t.settle();
     let asked = !t.lap.sharing.exchanges.offered.is_empty();
     assert_eq!(line(&t).starts_with("Laptop was asked."), asked, "{}", line(&t));
+}
+
+/// With save backups off, the backups the player has stay, whatever the rule for old ones says: a sync only makes its
+/// own copy.
+#[test]
+fn a_sync_leaves_old_backups_while_backups_are_off() {
+    use crate::saves::archive::{self, Kind, Plan, RootIn};
+    let mut t = all_the_same();
+    let quest = id(&t.desk, QUEST);
+    t.desk.config.save_backups.set_keep_rule(crate::saves::rules::Keep::Days(7));
+    t.desk.config.save_backups.enabled = false;
+    t.desk.saves_switched();
+    t.settle();
+    let game = t.desk.save_ref(quest).unwrap();
+    let dir = crate::saves::store::game_dir(&t.desk.saves_ctx().folder, &game);
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = [20, 21, 22].map(|days| {
+        let created = now_unix() - days * 86400;
+        let path = t.desk.paths.home.join(".local/share/quest");
+        let roots = vec![RootIn { path, portable: "<home>/.local/share/quest".into(), files: vec!["slot.sav".into()] }];
+        let at = crate::saves::store::new_path(&dir, created);
+        archive::write(&at, &Plan { game: game.clone(), kind: Kind::Manual, created, roots, skipped: vec![] }).unwrap();
+        at
+    });
+    save(&t.lap, "quest", "slot.sav", "two");
+    look(&mut t);
+    choose(&mut t, Choice::Get);
+    assert_eq!(both(&t)[0].as_deref(), Some("two"));
+    assert!(old.iter().all(|p| p.exists()));
 }
