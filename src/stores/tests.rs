@@ -1,0 +1,44 @@
+//! The list of store apps, against a made-up home folder.
+
+use super::*;
+use crate::scan::winprefix::tests::{ctx, fixture_home};
+
+#[test]
+fn finds_the_windows_store_apps_and_says_where_from() {
+    let (_t, home) = fixture_home();
+    let ctx = ctx(&home);
+    let apps = windows_apps(&ctx);
+    let list: Vec<(Source, String)> = apps.iter().map(|a| (a.store, a.where_from(&home).unwrap())).collect();
+    let has = |s, w: &str| assert!(list.contains(&(s, w.to_string())), "{s:?} {w}: {list:#?}");
+    has(Source::BattleNet, "From Faugus, in ~/Faugus/battlenet");
+    has(Source::Ubisoft, "From Lutris, in ~/Games/ubisoft");
+    has(Source::Rockstar, "From Lutris, in ~/Games/ubisoft");
+    assert_eq!(apps, windows_apps(&ctx), "the same order every time");
+
+    // Opened through Lodestar's helper, with what runs that folder and no game named.
+    let bnet = apps.iter().find(|a| a.store == Source::BattleNet).unwrap();
+    let LaunchSpec::Command { program, args, .. } = bnet.open_spec() else { panic!() };
+    assert_eq!(program, crate::client_launch::SELF_PROGRAM);
+    assert_eq!(args[..2], ["--client-launch", "open"]);
+    assert!(args.windows(2).any(|w| w == ["--client", "battlenet"]), "{args:?}");
+    assert!(!args.iter().any(|a| a == "--code" || a == "--arg"), "{args:?}");
+    assert!(args.iter().any(|a| a.starts_with("proton:")), "{args:?}");
+
+    // Open or not goes by the app's own program in its own folder.
+    let Place::Windows { prefix, .. } = &bnet.place else { panic!() };
+    let proc = |at: &Path| Proc {
+        cmdline: vec!["C:\\Program Files (x86)\\Battle.net\\Battle.net.exe".into()],
+        env: vec![("WINEPREFIX".into(), at.display().to_string())],
+        ..Default::default()
+    };
+    assert!(bnet.runs(&[proc(&prefix.path)]));
+    assert!(!bnet.runs(&[proc(Path::new("/elsewhere"))]) && !bnet.runs(&[]));
+}
+
+#[test]
+fn a_folder_says_who_made_it() {
+    assert_eq!(maker("Lutris: battlenet"), Some("Lutris"));
+    assert_eq!(maker("Steam shortcut: Battle.net"), Some("Steam"));
+    assert_eq!(maker("Steam shortcut 3221225472"), Some("Steam"));
+    assert_eq!(maker("~/Games/battlenet"), None);
+}

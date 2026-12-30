@@ -9,7 +9,8 @@ use crate::app::{LaunchOptions, Mode};
 use crate::config::{Config, Paths};
 use crate::input::Nav;
 use crate::{
-    client_launch, db, emulation, game_options, game_options_app, icon, launch, launchtest, media, model, scan, theme,
+    client_launch, db, emulation, game_options, game_options_app, icon, launch, launchtest, media, model, scan, stores,
+    theme,
 };
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -178,6 +179,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Cli {
             "--dry-run" => lt.dry_run = true,
             "--minimise-pid" => minimise_pid(args.next().and_then(|v| v.parse().ok()).unwrap_or(0)),
             "--running" => print_running(),
+            "--store-apps" => print_store_apps(),
             "--game-options-report" => print_game_options_report(),
             "--emulation-report" => print_emulation_report(),
             "--list-windows" => print_windows(),
@@ -283,6 +285,14 @@ fn print_running() -> ! {
         .collect();
     print!("{}", launch::track::running_report(&found, &procs, root, me, &dirs, &games));
     print_controllers();
+    std::process::exit(0);
+}
+
+/// `--store-apps`: the stores' own apps on this computer, and what opens each. Starts nothing.
+fn print_store_apps() -> ! {
+    let cfg = Config::load(&Paths::detect());
+    let ctx = scan::ScanContext::from_config(&cfg);
+    print!("{}", stores::report(&ctx, &client_launch::procs::ProcTable::real().list()));
     std::process::exit(0);
 }
 
