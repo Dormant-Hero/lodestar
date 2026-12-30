@@ -245,7 +245,11 @@ impl ControllerUi {
         {
             let value = match status.short(crate::model::now_unix()) {
                 _ if status.backed_up() && st.folder_doubt(id).is_some() => super::draw::CHECK_FOLDER.into(),
-                v if v.is_empty() => super::saves::menu_value(st, g),
+                v if v.is_empty() => {
+                    let synced = status == crate::saves_app::SaveStatus::Synced;
+                    let mark = st.sync_mark(id).filter(|_| synced).map(|m| m.label);
+                    mark.unwrap_or_else(|| super::saves::menu_value(st, g))
+                }
                 v => v,
             };
             items.push(Item::value("Saves", value, Act::SaveBackupsMenu(id)));

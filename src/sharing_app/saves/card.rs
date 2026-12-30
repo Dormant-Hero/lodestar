@@ -98,6 +98,23 @@ impl Card {
     }
 }
 
+/// How a game's saves stand with the player's other PCs, for the mark on its page while save backups are off.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncMark {
+    pub label: String,
+    pub says: String,
+    pub how: Marked,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Marked {
+    /// The player has something to do.
+    Wants,
+    /// Neither: nothing tells whether they are the same now.
+    Plain,
+    InStep,
+}
+
 /// What the player can do on the card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
@@ -302,6 +319,31 @@ impl AppState {
     pub(crate) fn newer_on(&self, game: GameId) -> Option<i64> {
         let newer = |pc: &&PairedPc| self.by_itself_line(pc, game).is_some_and(|l| l.1);
         self.sharing.pcs.iter().find(newer).map(|p| p.id)
+    }
+
+    /// None: nothing is known of it yet. Of several PCs, the one that wants the player most. (From what the PCs have told
+    /// each other: with "When I ask" that is only when both were last the same.)
+    pub(crate) fn sync_mark(&self, game: GameId) -> Option<SyncMark> {
+        let its = self.save_ref(game)?;
+        let of = |pc: &PairedPc| {
+            let name = &pc.name;
+            let note = self.db.shared_game(pc.id, &its).ok().and_then(|s| s.note).filter(|n| !n.apart);
+            let (label, how, says) = match (self.by_itself_line(pc, game), note) {
+                (Some((says, true)), _) => (format!("Newer saves on {name}"), Marked::Wants, says),
+                (Some((says, false)), Some(n)) if self.told_all(pc, game, &n) => {
+                    (format!("In step with {name}"), Marked::InStep, says)
+                }
+                (Some((says, false)), _) => (format!("Not on {name} yet"), Marked::Plain, says),
+                (None, Some(n)) => {
+                    let says = format!("Both PCs had the same saves on {}.", when_in_text(n.at));
+                    (format!("Synced with {name}"), Marked::Plain, says)
+                }
+                (None, None) => return None,
+            };
+            Some(SyncMark { label, says, how })
+        };
+        let pcs = self.sharing.pcs.iter().filter(|p| p.saves != SavesWith::Off);
+        pcs.filter_map(of).min_by_key(|m| m.how)
     }
 
     /// The card is closed, however: a look that isn't over ends, and what is being got goes on.

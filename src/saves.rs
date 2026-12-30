@@ -359,7 +359,7 @@ impl SavesConfig {
         self.enabled && self.show_mark && self.mark_list
     }
 
-    /// A game's page has the mark, and says when its saves changed since.
+    /// A game's page says when its saves changed since its newest backup.
     pub fn marks_page(&self) -> bool {
         self.enabled && self.show_mark && self.mark_page
     }

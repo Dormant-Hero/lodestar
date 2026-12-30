@@ -2380,6 +2380,72 @@ fn a_folder_not_known_to_hold_saves_is_said_on_the_page() {
     assert_eq!(st.config.save_backups.fine, [own]);
 }
 
+/// Whatever the mark on the game's page says, a click opens the menu of its saves, and so does the keyboard. Where there
+/// is no mark, the Saves part of the page has the button.
+#[test]
+fn every_save_mark_opens_the_menu() {
+    use crate::saves::worker::{Folder, View};
+    let (_dir, mut st, _) = page_of_backups(1);
+    let backup = |settings| crate::saves::store::Backup { settings, ..st.backups_of(1)[0].clone() };
+    let (saves, copy) = (vec![backup(false)], vec![backup(true)]);
+    let here = || vec![Folder { path: "/p".into(), files: 1, bytes: 1 }];
+    let view = |folders: Vec<Folder>, backups: &[_], changed| View {
+        folders,
+        backups: backups.to_vec(),
+        changed,
+        known: true,
+        ..View::default()
+    };
+    let states = [
+        ("Backed up", view(here(), &saves, Some(false))),
+        ("Has backups", View { untold: true, ..view(here(), &saves, None) }),
+        ("Saves changed since backup", view(here(), &saves, Some(true))),
+        ("Saves in your backups", view(vec![], &saves, None)),
+        ("Only settings in your backups", view(vec![], &copy, None)),
+        ("Not backed up yet", view(here(), &[], None)),
+        ("Backup folder isn't there", View { away: true, ..view(here(), &[], None) }),
+    ];
+    st.config.save_backups.set_when(crate::saves::rules::When::ByHand);
+    // (The first frame takes the selection of the last run, and the page looks once when it opens. What is made up here
+    // comes after that.)
+    let page = |st: &mut AppState| {
+        let mut ui = DesktopUi::new();
+        frame_with(&mut ui, st, vec![]);
+        ui.selected = Some(1);
+        frame_with(&mut ui, st, vec![]);
+        saves_settle(st);
+        ui
+    };
+    let menu = "Save folders and choices…";
+    for (label, view) in states {
+        for by_key in [false, true] {
+            let mut ui = page(&mut st);
+            st.saves.page_view = Some((1, Some(view.clone())));
+            frame_with(&mut ui, &mut st, vec![]);
+            let shown = frame_with(&mut ui, &mut st, vec![]);
+            // (The page's line about it can have the same words: the mark is above.)
+            let at = drawn_at(&shown, label).unwrap_or_else(|| panic!("no mark: {label}"));
+            assert!(drawn_at(&shown, menu).is_none());
+            let shown = if by_key {
+                assert!(tab_to(&mut ui, &mut st, at), "{label}");
+                press_key(&mut ui, &mut st, egui::Key::Enter)
+            } else {
+                click_at(&mut ui, &mut st, at)
+            };
+            assert!(drawn_at(&shown, menu).is_some(), "{label}, by key: {by_key}");
+        }
+    }
+    // None of them: the button.
+    for view in [View::default(), View { known: true, ..View::default() }] {
+        let mut ui = page(&mut st);
+        st.saves.page_view = Some((1, Some(view)));
+        frame_with(&mut ui, &mut st, vec![]);
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let button = drawn_at(&shown, "Saves      ").expect("the button");
+        assert!(drawn_at(&click_at(&mut ui, &mut st, button), menu).is_some());
+    }
+}
+
 /// On the game's page, "Saves changed since backup" offers to back up now: two clicks. The switches under
 /// "Mark games that are backed up" show with it, and the one for the page takes the chip away.
 #[test]

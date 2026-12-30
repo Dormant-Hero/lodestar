@@ -196,3 +196,27 @@ fn newer_ones_there_make_it_the_button_beside() {
     t.settle();
     assert_eq!(t.desk.saves_menu(quest).wanted.map(|w| w.label).as_deref(), Some("Sync with Laptop…"));
 }
+
+/// Save backups are off: the mark on the game's page says how its saves stand with the other PC.
+#[test]
+fn without_save_backups_the_mark_is_of_the_sync() {
+    let mut t = Two::new(GAMES, GAMES);
+    let (to, quest) = (pc(&t.desk).id, id(&t.desk, QUEST));
+    t.desk.config.save_backups.enabled = false;
+    let mark = |t: &Two| t.desk.sync_mark(quest).map(|m| (m.label, m.how));
+    assert!(t.desk.marks_page() && mark(&t).is_none(), "nothing is known yet");
+    for st in [&t.desk, &t.lap] {
+        save(st, "quest", "slot.sav", "one");
+    }
+    look(&mut t);
+    assert_eq!(mark(&t), Some(("Synced with Laptop".into(), Marked::Plain)));
+    t.by_itself();
+    assert_eq!(mark(&t), Some(("In step with Laptop".into(), Marked::InStep)));
+    save(&t.lap, "quest", "slot.sav", "two");
+    let there = id(&t.lap, QUEST);
+    t.lap.saves_after_play(there);
+    assert!(t.until(|t| t.desk.newer_on(quest).is_some()));
+    assert_eq!(mark(&t), Some(("Newer saves on Laptop".into(), Marked::Wants)));
+    t.desk.share_saves(to, SavesWith::Off);
+    assert!(!t.desk.marks_page() && mark(&t).is_none());
+}

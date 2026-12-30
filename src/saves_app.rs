@@ -1787,7 +1787,7 @@ impl AppState {
         }
         let status = self.status_of(id, g)?;
         // (Nothing is backed up then, so nothing is said of what is and isn't.)
-        let of_backups = matches!(status, BackedUp { .. } | Last { .. } | Changed { .. } | NotYet | Cloud(_));
+        let of_backups = matches!(status, BackedUp { .. } | Last { .. } | Changed { .. } | NotYet);
         Some(if of_backups && !self.config.save_backups.enabled { Synced } else { status })
     }
 
@@ -1867,6 +1867,12 @@ impl AppState {
             (false, None) if g.source == Source::Minecraft && !own => SaveStatus::NoWorlds,
             (false, None) => SaveStatus::NoSaves { shipped: false },
         })
+    }
+
+    /// A game's page has the mark: of its backups, or with those off of its sync with another PC.
+    pub fn marks_page(&self) -> bool {
+        let c = &self.config.save_backups;
+        self.saves_used() && c.show_mark && c.mark_page
     }
 
     /// The game's page reminds the player to back it up: its saves changed since its newest backup, or,

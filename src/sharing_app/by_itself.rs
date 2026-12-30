@@ -780,14 +780,23 @@ impl AppState {
         }
         let own = self.game_info(self.library.get(game)?).game;
         let note = self.db.shared_game(pc.id, &own).ok().and_then(|s| s.note);
-        let told = w.tells.get(&own.key()).filter(|t| t.name == own.name);
-        let in_step = note.as_ref().map_or(0, |n| n.at);
-        if told.is_some_and(|t| t.due || t.told > in_step) {
+        if !Self::has_heard(w, &own, note.as_ref()) {
             return Some((format!("{} doesn't have this PC's newest saves yet.", pc.name), false));
         }
         let note = note.filter(|n| !n.apart)?;
         let when = crate::model::format_last_played(Some(note.at)).to_lowercase();
         Some((format!("In step with {} ({when}).", pc.name), false))
+    }
+
+    /// The other PC has these saves: nothing was told it since both had the same.
+    fn has_heard(w: &With, own: &GameRef, note: Option<&Note>) -> bool {
+        let told = w.tells.get(&own.key()).filter(|t| t.name == own.name);
+        !told.is_some_and(|t| t.due || t.told > note.map_or(0, |n| n.at))
+    }
+
+    pub(super) fn told_all(&self, pc: &PairedPc, game: GameId, note: &Note) -> bool {
+        let w = self.sharing.by_itself.with.get(&pc.id);
+        w.zip(self.save_ref(game)).is_some_and(|(w, own)| Self::has_heard(w, &own, Some(note)))
     }
 
     /// The new saves on the PC `pc` that wait for the player's word: the games' numbers there, and in words.
