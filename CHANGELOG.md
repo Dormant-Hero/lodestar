@@ -26,6 +26,20 @@
   - This has only been tried with made-up games so far, so it still needs testing.
 - Games from other stores and Java games can't be copied yet.
 
+### The stores' own apps (experimental)
+- **Open Battle.net, EA app, Ubisoft Connect and Rockstar's launcher from Lodestar**, if Lutris, Bottles, Faugus, Heroic or
+  Steam set them up on your PC. They are in ☰ → Stores, in Settings → Libraries → Windows store apps, in a store's
+  right-click menu in the sidebar, under Add game → From a store, and in controller mode under Menu → Library → Stores. Steam, Heroic, Epic's launcher and
+  itch are in the desktop menu too.
+- A **Stores button for the top bar**, if you want one: Settings → Appearance → Top bar. It isn't on the bar until you put
+  it there.
+- **Games you install or remove in one of the Windows store apps appear in Lodestar by themselves**, usually within a minute.
+  A Ubisoft game that is still downloading waits until it is there.
+- Install and Uninstall bring up a Windows store app that is open already.
+- When a Windows store app doesn't start, Lodestar says why, and what you can do.
+- None of this has been tried with the real store apps yet, so it still needs testing. Finding and starting the games of
+  these stores works as before.
+
 ### Save backups
 - **Remove a backup you don't need any more**, on the game's page, on the Save backups page, in Settings and in controller
   mode: open what it holds, then choose Remove this backup. Lodestar asks first, and says when it is the only backup left,
