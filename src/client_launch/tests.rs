@@ -522,6 +522,36 @@ fn battle_net_delivery_without_a_trace_tries_other_sync_methods() {
 }
 
 #[test]
+fn a_store_app_the_player_opens_is_never_lodestars_to_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let pfx = dir.path().join("ubi");
+    let exe = pfx.join("drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe");
+    let mut a = Args::new(Kind::Open, &pfx, &exe, &Runner::Unknown);
+    a.client = "ubisoft".into();
+    assert_eq!(parse_kind_args(Kind::Open, &mut a.to_cli().into_iter().skip(2)).unwrap(), a);
+
+    // Not running: started bare, detached from any game's launch, and without a record.
+    let mut fake = Fake::new(dir.path().join("log"), dir.path().join("clients"));
+    launch(&a, &mut fake).unwrap();
+    assert_eq!(fake.colds.len(), 1);
+    assert!(fake.colds[0].0.is_empty() && fake.colds[0].1.is_some(), "{:?}", fake.colds);
+    assert!(record::read_records(&fake.records).is_empty());
+
+    // Running, started by Lodestar for a game: asked to show itself, and the player's from now on.
+    let mut fake = Fake::new(dir.path().join("log"), dir.path().join("clients"));
+    fake.procs.push(wine_proc(500, &pfx, "C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\upc.exe", &[]));
+    let started = |client: &str| StartedClient { client: client.into(), prefix: pfx.clone(), ..Default::default() };
+    record::write_record(&fake.records, &started("ubisoft")).unwrap();
+    record::write_record(&fake.records, &started("ea")).unwrap();
+    launch(&a, &mut fake).unwrap();
+    assert!(fake.colds.is_empty());
+    assert_eq!(fake.deliveries.len(), 1);
+    assert!(fake.deliveries[0].0.is_empty(), "no game is asked for");
+    let left: Vec<String> = record::read_records(&fake.records).into_iter().map(|r| r.client).collect();
+    assert_eq!(left, ["ea"], "another client's record stays");
+}
+
+#[test]
 fn generic_cold_start_or_delivery() {
     let dir = tempfile::tempdir().unwrap();
     let pfx = dir.path().join("ubi");

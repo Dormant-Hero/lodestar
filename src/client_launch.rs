@@ -21,6 +21,10 @@
 //!   client's known names, else the exe's file name) runs in the prefix, the request goes through
 //!   its own wineserver; otherwise E starts with the args via the prefix's runner (umu-run /
 //!   proton / wine), which works from a cold start (Ubisoft verified).
+//! * `open --client NAME` — the client itself, no game: the player opens the store app. Running:
+//!   started once more through its own wineserver, which brings its window up. Not running:
+//!   started bare. Either way it is the player's from then on: it gets no record, and one it had
+//!   from a game goes, so Lodestar never closes it.
 //!
 //! Common options: `--prefix` the prefix (the folder with `drive_c`), `--exe` the Windows
 //! program (Unix path), `--runner` `proton:<dir>` / `wine:<binary>` / `unknown`, `--arg` one
@@ -88,6 +92,8 @@ pub enum Kind {
     BattleNet,
     Ea,
     Generic,
+    /// The store app itself, no game.
+    Open,
 }
 
 impl Kind {
@@ -96,6 +102,7 @@ impl Kind {
             Kind::BattleNet => "battlenet",
             Kind::Ea => "ea",
             Kind::Generic => "generic",
+            Kind::Open => "open",
         }
     }
     pub fn parse(s: &str) -> Option<Kind> {
@@ -103,6 +110,7 @@ impl Kind {
             "battlenet" => Kind::BattleNet,
             "ea" => Kind::Ea,
             "generic" => Kind::Generic,
+            "open" => Kind::Open,
             _ => return None,
         })
     }
@@ -143,7 +151,7 @@ impl Args {
             client: match kind {
                 Kind::BattleNet => "battlenet".into(),
                 Kind::Ea => "ea".into(),
-                Kind::Generic => String::new(),
+                Kind::Generic | Kind::Open => String::new(),
             },
             main: vec![],
             exe_is_game: false,
@@ -169,7 +177,7 @@ impl Args {
         for i in &self.ids {
             opt("--id", i.clone());
         }
-        if self.kind == Kind::Generic && !self.client.is_empty() {
+        if matches!(self.kind, Kind::Generic | Kind::Open) && !self.client.is_empty() {
             opt("--client", self.client.clone());
         }
         for m in &self.main {
@@ -308,7 +316,7 @@ pub fn parse_kind_args(kind: Kind, it: &mut dyn Iterator<Item = String>) -> anyh
             "--arg" => a.args.push(val()?),
             "--code" if kind == Kind::BattleNet => a.code = val()?,
             "--id" if kind == Kind::Ea => a.ids.push(val()?),
-            "--client" if kind == Kind::Generic => a.client = val()?,
+            "--client" if matches!(kind, Kind::Generic | Kind::Open) => a.client = val()?,
             "--main" => a.main.push(val()?),
             "--exe-is-game" if kind == Kind::Generic => a.exe_is_game = true,
             other => anyhow::bail!("unknown argument {other} for {}", kind.as_str()),
@@ -334,7 +342,7 @@ pub fn parse_args(it: &mut dyn Iterator<Item = String>) -> anyhow::Result<Args> 
 /// `lodestar --client-launch <kind> …`: returns the process exit code.
 pub fn cli(kind: &str, it: &mut dyn Iterator<Item = String>) -> i32 {
     let Some(k) = Kind::parse(kind) else {
-        eprintln!("--client-launch: unknown client {kind:?} (battlenet, ea, generic)");
+        eprintln!("--client-launch: unknown client {kind:?} (battlenet, ea, generic, open)");
         return 2;
     };
     match parse_kind_args(k, it) {
@@ -572,6 +580,7 @@ pub(crate) fn launch(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
         Kind::BattleNet => battlenet(a, ops),
         Kind::Ea => ea(a, ops),
         Kind::Generic => generic(a, ops),
+        Kind::Open => open(a, ops),
     }
 }
 
@@ -652,7 +661,8 @@ fn refresh_record(a: &Args, ops: &dyn Ops, c: &mut Option<StartedClient>) {
             c.pids.push(record::RecordedPid { pid: p.pid, start: p.start });
         }
     }
-    if !c.record.as_os_str().is_empty()
+    // Gone meanwhile: the player opened the client, it is theirs now ([`open`]).
+    if c.record.is_file()
         && let Err(e) = record::write_record(&ops.records_dir(), c)
     {
         eprintln!("couldn't update the started client's record: {e:#}");
@@ -852,6 +862,19 @@ fn generic(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
     }
     let d = deliver_any_sync(a, ops, &a.args, true, None)?;
     Ok(format!("handed the request to {} (running) ({d:?})", a.label()))
+}
+
+/// The player opens the store app: it is theirs, so no record stays that would let Lodestar close
+/// it after a game.
+fn open(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
+    record::forget(&ops.records_dir(), &a.prefix, a.record_name());
+    if running(a, ops).is_empty() {
+        let tag = format!("{}-{}-opened", winprefix::prefix_hash(&a.prefix), a.record_name());
+        ops.cold_start(a, &a.args, Some(&tag))?;
+        return Ok(format!("opened {}", a.label()));
+    }
+    let d = deliver_any_sync(a, ops, &a.args, true, None)?;
+    Ok(format!("{} runs already: asked it to show itself ({d:?})", a.label()))
 }
 
 // ---------------------------------------------------------------------------------------------

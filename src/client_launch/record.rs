@@ -107,6 +107,11 @@ pub fn is_closing(dir: &Path, prefix: &Path, client: &str) -> bool {
     c.and_then(|c| c.closing).is_some_and(|at| crate::launch::steam::now_unix().abs_diff(at) < CLOSING_FOR)
 }
 
+/// The player opened `client` in `prefix` themselves: it isn't Lodestar's to close any more.
+pub fn forget(dir: &Path, prefix: &Path, client: &str) {
+    let _ = std::fs::remove_file(record_path(dir, prefix, client));
+}
+
 pub fn read_records(dir: &Path) -> Vec<StartedClient> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return vec![];
