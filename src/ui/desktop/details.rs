@@ -749,7 +749,11 @@ impl DesktopUi {
             state == PlayState::Play && (g.edits.actions.iter().any(|a| !a.play) || g.emu.is_some() || plays > 1);
         let arrow_w = if extra { 32.0 } else { 0.0 };
         // (A PC's name makes for a long label.)
-        let size = if matches!(state, PlayState::FromPc(from) if !from.works()) { 14.0 } else { 17.0 };
+        let size = match state {
+            PlayState::FromPc(FromPc::Copy(_)) => 15.0,
+            PlayState::FromPc(from) if !from.works() => 14.0,
+            _ => 17.0,
+        };
         let font = FontId::new(size, self.fonts.bold.clone());
         let gal = ui.painter().layout_no_wrap(label.to_owned(), font, fg);
         let s = h - 6.0;
@@ -757,8 +761,10 @@ impl DesktopUi {
         let gap = ui.spacing().item_spacing.x;
         let mut bw = play_width(ui.available_width(), gal.size().x + arrow_w, s, gap, pause_w);
         if matches!(state, PlayState::FromPc(_)) {
-            // The icons after it stay in its row for as long as they can.
-            bw = bw.min((ui.available_width() - 3.0 * (s + gap)).max(gal.size().x + 44.0));
+            // As much room behind the label as before the icon, and the icons after it stay in its row for as long as they
+            // can.
+            let room = ui.available_width() - 3.0 * (s + gap);
+            bw = bw.max(gal.size().x + 72.0).min(room.max(gal.size().x + 48.0));
         }
         // Short of room beside the Pause button: the icon and label move closer together.
         let compact = bw < gal.size().x + arrow_w + 60.0;
@@ -806,6 +812,9 @@ impl DesktopUi {
             paint_icon(p, Rect::from_center_size(arrow_rect.center(), vec2(14.0, 14.0)), Icon::ChevronDown, fg);
         }
         let (inset, gap) = if compact { (12.0, 8.0) } else { (22.0, 12.0) };
+        // (A long label isn't pushed against the right edge.)
+        let even = (main_rect.width() - 16.0 - gap - gal.size().x) / 2.0;
+        let inset = even.clamp(8.0, inset);
         let ir = Rect::from_min_size(pos2(main_rect.left() + inset, main_rect.center().y - 8.0), vec2(16.0, 16.0));
         match state {
             PlayState::Play => play_triangle(p, ir, fg),
