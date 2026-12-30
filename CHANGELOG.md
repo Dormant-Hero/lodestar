@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Your other PC's games in your library (experimental)
+- **Games that only your other PC has are now in your library too**, with the games that aren't installed. Each says which
+  PC has it, such as "On Desktop", and has a button to copy it from there.
+  - On the PC that has the games, allow it first: Settings → Share between PCs → "Let it copy games". Only games that can be
+    copied are shown.
+  - They follow your Show filter like any other game. They are never in Recently added, Continue Playing or a random pick. A
+    game that both PCs have is listed once.
+  - One question comes before a copy, with what you chose last time already set. The game's page and its picture show how far
+    the copy is, and you can pause or cancel it there. Copies wait while you play.
+  - Once it is copied, the game keeps what you gave it before: favourite, collections, tags and pictures.
+  - Tick "Get its saves too" to get its saves with it. For a Windows game, Lodestar makes the game's Windows folder first,
+    and Proton may download its runtime for that.
+  - When the other PC is off, its games stay listed and the button says that it isn't connected.
+  - If you don't want them, turn off "Show its games in my library" for that PC. They go at once, and what you gave them is
+    there again when you turn it back on.
+  - This has only been tried with made-up games so far, so it still needs testing.
+
 ### Copying games between your PCs (experimental)
 - **Linux games can be copied from one of your PCs to the other too.** On the PC that has the games, turn on "Also PC
   games" for the other PC: Settings → Share between PCs. It is a switch of its own and off at first. It works for games you
