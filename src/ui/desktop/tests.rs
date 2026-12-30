@@ -4350,7 +4350,7 @@ fn open_pc(ui: &mut DesktopUi, st: &mut AppState, name: &str) -> Vec<(egui::Rect
 #[test]
 fn a_paired_pc_is_one_row_until_it_is_opened() {
     use crate::db::sharing::SavesWith;
-    use crate::sharing_app::by_itself::{SHARE_SAVES, TAKES};
+    use crate::sharing_app::by_itself::{SHARE_SAVES, SYNC_ALL, TAKES};
     use crate::sharing_app::games_page::{GIVES, GIVES_PC};
     use crate::sharing_app::saves::tests::{GAMES, Two, pc};
     let mut t = Two::new(GAMES, GAMES);
@@ -4365,7 +4365,7 @@ fn a_paired_pc_is_one_row_until_it_is_opened() {
         frame_with(ui, st, vec![])
     };
     let says = "Saves: by themselves · Games: on";
-    let inside = [SHARE_SAVES, "Sync saves…", "By themselves", TAKES, "Games", "Games on Laptop…", GIVES, GIVES_PC];
+    let inside = [SHARE_SAVES, SYNC_ALL, "By themselves", TAKES, "Games", "Games on Laptop…", GIVES, GIVES_PC];
     let has = |page: &[(egui::Rect, std::sync::Arc<egui::Galley>)], text: &str| {
         page.iter().any(|(_, g)| g.text() == text && !g.elided)
     };
@@ -4488,7 +4488,7 @@ fn saves_are_got_from_another_pc_with_a_few_clicks() {
     };
     ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
     let page = open_pc(&mut ui, &mut t.desk, "Laptop");
-    click_at(&mut ui, &mut t.desk, drawn_at(&page, "Sync saves…").expect("the button"));
+    click_at(&mut ui, &mut t.desk, drawn_at(&page, crate::sharing_app::by_itself::SYNC_ALL).expect("the button"));
     t.settle();
     let page = shown(&mut ui, &mut t.desk);
     let line = "1 newer on Laptop, 1 for you to look at.";

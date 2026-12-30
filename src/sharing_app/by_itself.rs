@@ -800,6 +800,11 @@ impl AppState {
         said(!Self::has_heard(w, &own, note.as_ref()), w.stuck.get(&game).cloned())
     }
 
+    /// What is known without a look, for the button that opens one.
+    pub(crate) fn known_there(&self, pc: &PairedPc, game: GameId) -> Option<Known> {
+        self.newer_there(pc, game).map(|n| if n.both { Known::Both } else { Known::Newer })
+    }
+
     /// How the saves of `game` stand with the PC `pc`, for the game's page; true: that PC has others.
     pub(crate) fn by_itself_line(&self, pc: &PairedPc, game: GameId) -> Option<(String, bool)> {
         if let Some(n) = self.newer_there(pc, game) {
@@ -891,6 +896,16 @@ impl AppState {
     }
 }
 
+/// What this PC knows of a game's saves on another one, without a look at them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Known {
+    Newer,
+    /// Played on both since they had the same.
+    Both,
+}
+
+/// Look at the saves of all games, both modes.
+pub const SYNC_ALL: &str = "Sync all games…";
 /// The choice whether saves go to and from a PC, the same in both modes.
 pub const SHARE_SAVES: &str = "Share saves";
 pub const BY_ITSELF: &str = "By themselves";
@@ -912,8 +927,8 @@ pub fn saves_note(pc: &PairedPc) -> String {
     match pc.saves {
         SavesWith::Off => format!("Go on in a game where you left off on {}.", pc.name),
         // (Short: a button and the choice are beside it.)
-        SavesWith::Ask => "Only when you ask for it.".into(),
-        SavesWith::Themselves => "After you play. Lodestar has to be open on both.".into(),
+        SavesWith::Ask => "Both ways, only when you ask for it.".into(),
+        SavesWith::Themselves => "Both ways, after you play, while both are open.".into(),
     }
 }
 

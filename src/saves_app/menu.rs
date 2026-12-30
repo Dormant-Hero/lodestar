@@ -6,6 +6,7 @@ use crate::app::AppState;
 use crate::model::GameId;
 use crate::saves::rules::When;
 use crate::saves::store::Backup;
+use crate::sharing_app::by_itself::Known;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Do {
@@ -136,16 +137,19 @@ impl AppState {
             }
             _ => None,
         };
-        // (Newer ones on another PC come before a backup of these.)
+        // (Newer ones on another PC come before a backup of these, in the menu too.)
         let newer = self.newer_on(id).and_then(|pc| sync.iter().find(|e| e.what == Do::Sync(pc)).cloned());
+        let sync_first = newer.is_some() && !matches!(status, SaveStatus::FolderAway(_));
         let wanted = match wanted {
             Some(Entry { what: Do::AddFolder, .. }) => wanted,
             _ => newer.or(wanted),
         };
-        SavesMenu { groups: [first, sync, last].into_iter().filter(|g| !g.is_empty()).collect(), wanted }
+        let groups = if sync_first { [sync, first, last] } else { [first, sync, last] };
+        SavesMenu { groups: groups.into_iter().filter(|g| !g.is_empty()).collect(), wanted }
     }
 
-    /// "Sync with …" for each paired PC its saves may go to.
+    /// "Sync with …" for each paired PC its saves may go to. Of one that is known to have newer ones it says what
+    /// for: all of them open the same card.
     fn sync_entries(&self, id: GameId, status: &SaveStatus) -> Vec<Entry> {
         use crate::db::sharing::SavesWith;
         let no = matches!(status, SaveStatus::OnCard(_) | SaveStatus::NoRom | SaveStatus::Streamed);
@@ -153,7 +157,11 @@ impl AppState {
         let Some(now) = self.sharing.status().filter(|_| there && !no) else { return vec![] };
         let entry = |pc: &crate::db::sharing::PairedPc| Entry {
             what: Do::Sync(pc.id),
-            label: format!("Sync with {}…", pc.name),
+            label: match self.known_there(pc, id) {
+                Some(Known::Newer) => format!("Get saves from {}…", pc.name),
+                Some(Known::Both) => format!("Compare with {}…", pc.name),
+                None => format!("Sync with {}…", pc.name),
+            },
             help: "See which PC has the latest saves, then get or send them",
             waits: match () {
                 _ if self.restore_waits(id) => Some(GAME_RUNS),

@@ -88,6 +88,7 @@ pub struct Clear {
     pub picked: bool,
 }
 
+const LOOK_FIRST: &str = "Not sure? Start the game on each PC and look. Nothing changes until you choose.";
 /// Said wherever saves may be replaced.
 pub const BACKED_UP_FIRST: &str = "Whatever is replaced gets backed up first.";
 
@@ -307,6 +308,7 @@ impl AppState {
                     if some_here {
                         lines.push(BACKED_UP_FIRST.into());
                         match ahead {
+                            Ahead::Both => lines.push(LOOK_FIRST.into()),
                             Ahead::Here => lines.push("Getting would replace this PC's newer saves.".into()),
                             Ahead::There => lines.push(format!("Sending would replace {pc}'s newer saves.")),
                             _ => {}
@@ -316,6 +318,13 @@ impl AppState {
                         Ahead::Here => Some(Choice::Send),
                         Ahead::There => Some(Choice::Get),
                         _ => None,
+                    };
+                    // (Neither is the newer one: the question is whose to go on with, not which way they go.)
+                    let (get, send) = match ahead {
+                        Ahead::Both => {
+                            ((format!("Use {pc}'s on both"), get.1), ("Use this PC's on both".into(), send.1))
+                        }
+                        _ => (get, send),
                     };
                     let choices = [Some(get), some_here.then_some(send), Some(not_now)];
                     (title, sides, lines, choices.into_iter().flatten().collect(), main)

@@ -1,5 +1,5 @@
 //! The Saves section of a game's page, beside Achievements: one plain line on its saves
-//! ("Backed up 2 hours ago · 4 backups", "Saves changed since the last backup", "No saves on this
+//! ("Backed up 2 hours ago · 4 backups", "Saves changed since the backup from 3 hours ago", "No saves on this
 //! computer. Saves from … are in your backups."), and one button, "Saves", with all that can be done
 //! (`saves_app/menu.rs`); beside it the one that is wanted from the player, if any. "All backups"
 //! lists them in place with what each holds and Restore… on each: the same list as the Save backups

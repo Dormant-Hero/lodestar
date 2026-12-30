@@ -389,7 +389,7 @@ impl SaveStatus {
                 format!("Last backup {} · {}", ago_label(*when, now), backups(*count))
             }
             SaveStatus::Changed { when, .. } => {
-                format!("Saves changed since the last backup ({})", ago_label(*when, now))
+                format!("Saves changed since the backup from {}", ago_label(*when, now))
             }
             SaveStatus::NotYet => "Not backed up yet".into(),
             SaveStatus::Synced => format!("Save backups are off. {SYNC_KEEPS}"),

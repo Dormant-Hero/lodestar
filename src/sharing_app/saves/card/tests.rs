@@ -66,8 +66,8 @@ fn the_card_says_who_has_the_latest_saves() {
     save(&t.lap, "quest", "slot.sav", "four");
     let c = look(&mut t);
     assert_eq!((c.title.as_str(), latest(&c)), ("Played on both since they were last the same", None));
-    assert_eq!((c.main, c.choices.len()), (None, 3));
-    assert_eq!(c.lines, [BACKED_UP_FIRST]);
+    assert_eq!((choices(&c), &c.main), (vec!["Use Laptop's on both", "Use this PC's on both", "Not now"], &None));
+    assert_eq!(c.lines, [BACKED_UP_FIRST, LOOK_FIRST]);
     assert_eq!(both(&t), [Some("three".into()), Some("four".into())]);
     // Closed: nothing is left of it.
     t.desk.close_card(to, quest);
@@ -275,11 +275,19 @@ fn newer_ones_there_make_it_the_button_beside() {
     t.by_itself();
     save(&t.lap, "quest", "slot.sav", "one");
     let (quest, there) = (id(&t.desk, QUEST), id(&t.lap, QUEST));
-    assert_ne!(t.desk.saves_menu(quest).wanted.map(|w| w.label).as_deref(), Some("Sync with Laptop…"));
+    assert!(!t.desk.saves_menu(quest).wanted.is_some_and(|w| w.what == Do::Sync(pc(&t.desk).id)));
     t.lap.saves_after_play(there);
     assert!(t.until(|t| t.desk.newer_on(quest).is_some()));
     t.settle();
-    assert_eq!(t.desk.saves_menu(quest).wanted.map(|w| w.label).as_deref(), Some("Sync with Laptop…"));
+    // It says what it is for, and is the first of the menu.
+    let menu = t.desk.saves_menu(quest);
+    assert_eq!(menu.wanted.as_ref().map(|w| &w.label[..]), Some("Get saves from Laptop…"));
+    assert_eq!(menu.groups[0].first(), menu.wanted.as_ref());
+    // Played here too since: neither is the one to get.
+    save(&t.desk, "quest", "slot.sav", "another");
+    t.desk.saves_after_play(quest);
+    let label = |t: &Two| t.desk.saves_menu(quest).wanted.map(|w| w.label);
+    assert!(t.until(|t| label(t).as_deref() == Some("Compare with Laptop…")), "{:?}", label(&t));
 }
 
 /// Save backups are off: the mark on the game's page says how its saves stand with the other PC.

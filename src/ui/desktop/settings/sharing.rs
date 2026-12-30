@@ -8,7 +8,7 @@ use crate::saves_app::menu::NOT_CONNECTED;
 use crate::sharing::pair::{Side, clean_name};
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
 use crate::sharing_app::by_itself::{
-    BACKUPS_TOO, CHOICES, EITHER_WAY, KEEP, SHARE_SAVES, TAKES, saves_note, takes_note,
+    BACKUPS_TOO, CHOICES, EITHER_WAY, KEEP, SHARE_SAVES, SYNC_ALL, TAKES, saves_note, takes_note,
 };
 use crate::sharing_app::games_page::{FORGET, GIVES, GIVES_PC, GIVES_PC_NOTE, gives_note, unread_line};
 use crate::sharing_app::saves::card::BACKED_UP_FIRST;
@@ -320,7 +320,8 @@ fn remove_row(ui: &mut Ui, p: &mut SharingPage, pc: &PairedPc, pal: &Pal) -> Opt
     let asking = p.removing == Some(pc.id);
     // (Never "this PC": that is the one the player sits at.)
     let title = format!("Remove {}{}", pc.name, if asking { "?" } else { "" });
-    let says = "To connect again, pair the two again.".to_string();
+    let again = "To connect again, pair the two again.";
+    let says = if asking { format!("Your saves and games here stay. {again}") } else { again.to_string() };
     row(ui, pal, &title, &[(says, if asking { pal.text } else { pal.dim })], |ui| {
         if !asking {
             if ui.button("Remove…").clicked() {
@@ -388,7 +389,7 @@ fn saves_with(ui: &mut Ui, st: &AppState, p: &SharingPage, pc: &PairedPc, status
             }
             return;
         }
-        let sync = ui.add_enabled(ready, egui::Button::new("Sync saves…"));
+        let sync = ui.add_enabled(ready, egui::Button::new(SYNC_ALL));
         let sync = sync.on_hover_text("See which PC has the latest saves of each game. Nothing is changed by that.");
         if sync.on_disabled_hover_text(NOT_CONNECTED).clicked() {
             act = Some(Do::LookAtSaves(pc.id));
@@ -416,16 +417,19 @@ fn saves_with(ui: &mut Ui, st: &AppState, p: &SharingPage, pc: &PairedPc, status
         None => {}
     }
     if let Some(sum) = ex.sum(pc.id).filter(|s| s.clear()) {
-        act = clear_list(ui, st, pc, pal).or(act.take());
+        // (The button first: under a long list it would be out of sight.)
         row(ui, pal, "Get and send the newer ones", &[(BACKED_UP_FIRST.to_string(), pal.dim)], |ui| {
             // (Laid out from the right.)
-            if ui.add_enabled(ready && !sum.none_picked(), egui::Button::new(sum.does(&pc.name))).clicked() {
+            let does = RichText::new(sum.does(&pc.name)).color(pal.accent_text);
+            let does = egui::Button::new(does).fill(pal.accent);
+            if ui.add_enabled(ready && !sum.none_picked(), does).clicked() {
                 act = Some(Do::SyncClear(pc.id));
             }
             if ui.button("Not now").clicked() {
                 act = Some(Do::LeaveClear(pc.id));
             }
         });
+        act = clear_list(ui, st, pc, pal).or(act.take());
     }
     for (game, why) in exchange_misses(st, pc.id) {
         rows::note(ui, pal, &format!("{game}: {why}"));
