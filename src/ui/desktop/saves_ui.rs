@@ -1,7 +1,7 @@
 //! A game's saves in a window ("Save folders and choices…" and "All backups…" in its Saves menu, which it is named
 //! after): where its saves are, this game's own choices, its backups newest first, Back up saves now, and Restore…, which always asks first and is refused while a game
-//! runs; Leave out on a folder Lodestar found; the player's own save folders and files for it, and
-//! the folders they left out, under Advanced (open by itself when no saves were found, so adding
+//! runs; Leave out on a folder Lodestar found; Leave out on one the player added too, and Add folder… below them; all the player's own save folders
+//! and files for it, and the folders they left out, under Advanced (open by itself when no saves were found, so adding
 //! one is never hidden).
 
 use super::add::{Pick, PickKind};
@@ -384,11 +384,30 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
                 // An emulated game's files are listed one by one.
                 || st.library.get(d.id).is_some_and(|g| g.emu.is_some())
                     && d.own.iter().any(|o| std::fs::canonicalize(o).is_ok_and(|o| f.path.starts_with(o)));
+            // (One that is part of a folder of theirs, or has more in it, is taken away under Advanced.)
+            let button = match own {
+                true if d.own.contains(&f.path) => RowButton::LeaveOutOwn,
+                true => RowButton::None,
+                false => RowButton::LeaveOut,
+            };
             if own {
-                sub.push_str(" · Yours (Advanced)");
+                sub.push_str(if button == RowButton::LeaveOutOwn {
+                    " · Added by you"
+                } else {
+                    " · Yours (Advanced)"
+                });
             }
-            let button = if own { RowButton::None } else { RowButton::LeaveOut };
             folder_row(ui, &f.path, (home, prefix), &[(sub, pal.dim)], button, pal, asked);
+        }
+        // (The same button is under Advanced. With only settings found it is in the row above.)
+        if !v.only_settings {
+            row_separator(ui, pal);
+            row(ui, pal, "Not the right folder, or one is missing?", &[], |ui| {
+                asked.add_folder = ui
+                    .add_enabled(d.pick.is_none(), egui::Button::new("Add folder…"))
+                    .on_hover_text("A folder with this game's saves that Lodestar should back up")
+                    .clicked();
+            });
         }
     });
     if let Some(doubt) = st.folder_doubt(d.id) {
@@ -572,6 +591,8 @@ enum RowButton {
     None,
     /// One of the player's own: Remove.
     Remove,
+    /// The same among all its folders: "Remove" would sound like deleting the saves.
+    LeaveOutOwn,
     /// Found by Lodestar: Leave out.
     LeaveOut,
     /// Left out: Back up again.
@@ -594,13 +615,19 @@ fn folder_row(
         let p = || Some(path.to_path_buf());
         match button {
             RowButton::None => {}
-            RowButton::Remove => {
-                if ui.small_button("Remove").on_hover_text("Stop backing this up").clicked() {
+            RowButton::Remove | RowButton::LeaveOutOwn => {
+                let label = if button == RowButton::Remove { "Remove" } else { "Leave out" };
+                let tip = "Stop backing this up. Nothing in it is deleted.";
+                if ui.small_button(label).on_hover_text(tip).clicked() {
                     asked.remove = p();
                 }
             }
             RowButton::LeaveOut => {
-                if ui.small_button("Leave out").on_hover_text("Don't back up this folder for this game").clicked() {
+                if ui
+                    .small_button("Leave out")
+                    .on_hover_text("Don't back up this folder for this game. Nothing in it is deleted.")
+                    .clicked()
+                {
                     asked.leave_out = p();
                 }
             }

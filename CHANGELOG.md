@@ -53,6 +53,8 @@
   from the right-click menu, and in controller mode under Options → Saves.
 - **The save mark on a game's page opens that menu whatever it says**, and a small arrow on it shows that. With save backups
   off and saves going between your PCs, it says how the game stands with the other PC, such as "Newer saves on Laptop".
+- **A wrong save folder is changed right where it is shown**: "Save folders and choices" now has "Add folder" below the
+  folders, and "Leave out" on one you added.
 - **The Save backups page is tidier.** "Restore latest" is in a game's right-click menu there, beside the big Restore saves
   you get when you pick the game, and "Open folder" is under More.
 - **Remove a backup you don't need any more**, on the game's page, on the Save backups page, in Settings and in controller

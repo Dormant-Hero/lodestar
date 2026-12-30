@@ -2247,6 +2247,14 @@ fn a_restore_asks_first_and_waits_for_a_running_game() {
     std::fs::write(saves.join("slot.sav"), b"second").unwrap();
 
     let mut ui = DesktopUi::new();
+    // A wrong folder: taken away and another one added right there, not only under Advanced.
+    ui.push(Action::SaveBackups(1));
+    frame_with(&mut ui, &mut st, vec![]);
+    saves_settle(&mut st);
+    (0..3).for_each(|_| drop(frame_with(&mut ui, &mut st, vec![])));
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    let advanced = drawn_at(&shown, "Advanced").unwrap().top();
+    assert!(["Leave out", "Add folder…"].iter().all(|b| drawn_at(&shown, b).is_some_and(|at| at.top() < advanced)));
     // Named after what was clicked, and that first.
     for (open, name, first) in [
         (Action::SaveBackups(1), "Save folders and choices", "THIS GAME'S CHOICES"),
