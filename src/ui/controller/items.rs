@@ -5,7 +5,7 @@ use super::*;
 
 impl ControllerUi {
     /// The quick menu (Start), Playnite Fullscreen's right menu, short enough not to scroll:
-    /// the running game, the theme, Library (library.rs's page), the gamer card once it is on,
+    /// the running game, the theme, Library (library.rs's page), the store apps if there are any, the gamer card once it is on,
     /// Lodestar's update, Settings (settings.rs; its Lodestar tab has going back and About),
     /// desktop mode, Power (the power options' page) and quit.
     pub(super) fn quick_items(&self, st: &AppState) -> Vec<Item> {
@@ -17,6 +17,7 @@ impl ControllerUi {
         }
         v.push(Item::value("Theme", st.controller_theme.file.theme.name.clone(), Act::ThemeMenu));
         v.push(Item::action("Library", Act::LibraryMenu));
+        v.extend(super::store_apps::line(st));
         if crate::ui::gamer_card::shown(&st.config.gamer_card, &st.config.achievements) {
             let level = crate::ui::gamer_card::card(st).map(|c| format!("Level {}", c.level.level)).unwrap_or_default();
             v.push(Item::value("Gamer card", level, Act::GamerCard));
@@ -79,7 +80,6 @@ impl ControllerUi {
                     .with_help("Every game's backups: what each holds, and restore any of them."),
             );
         }
-        v.extend(super::store_apps::line(st));
         let hidden = st.library.games.iter().filter(|g| g.hidden).count();
         if hidden > 0 || self.show_hidden {
             v.push(Item::value(format!("Show hidden games ({hidden})"), on(self.show_hidden), Act::ToggleShowHidden));

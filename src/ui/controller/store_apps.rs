@@ -1,14 +1,14 @@
-//! Menu → Library → Stores: the stores' own Windows apps on this computer, to open one of them.
+//! Menu → Store apps: the stores' own Windows apps on this computer, to open one of them.
 
 use super::*;
-use crate::stores_app::{EXPERIMENTAL_NOTE, Listed};
+use crate::stores_app::{EXPERIMENTAL_NOTE, Listed, known_for};
 
 /// The Windows store apps, as in the menu.
 fn windows(st: &AppState) -> impl Iterator<Item = &Listed> {
     st.store_apps().unwrap_or_default().iter().filter(|l| l.is_windows())
 }
 
-/// Menu → Library's "Stores" line; None while there is no store app to open.
+/// The menu's "Store apps" line; None while there is no store app to open.
 pub(super) fn line(st: &AppState) -> Option<Item> {
     let mut names: Vec<&str> = vec![];
     for l in windows(st) {
@@ -16,15 +16,15 @@ pub(super) fn line(st: &AppState) -> Option<Item> {
             names.push(l.app.name());
         }
     }
-    (!names.is_empty()).then(|| Item::value("Stores", names.join(", "), Act::StoresMenu))
+    (!names.is_empty()).then(|| Item::value("Store apps", names.join(", "), Act::StoresMenu))
 }
 
 fn items(st: &AppState) -> Vec<Item> {
     let mut v = vec![Item::info(
         "The stores' own apps",
         format!(
-            "Sign in and install games there: the games appear in Lodestar by themselves. The store's window needs a \
-             mouse or touchpad. {EXPERIMENTAL_NOTE}"
+            "Their windows need a mouse or touchpad. Sign in and install games there: the games appear in Lodestar by \
+             themselves. {EXPERIMENTAL_NOTE}"
         ),
     )];
     for l in windows(st) {
@@ -32,11 +32,15 @@ fn items(st: &AppState) -> Vec<Item> {
         let trouble = st.store_trouble(l);
         let says = match (l.open, trouble, l.games) {
             (true, ..) => "Open now".to_string(),
+            _ if st.store_opening(l) => "Opening…".to_string(),
             (_, Some(_), _) => "Didn't start · Open".to_string(),
             (_, _, 0) => "Open".to_string(),
             _ => format!("{games} · Open"),
         };
-        let help = trouble.map(str::to_string).or_else(|| l.place.clone()).unwrap_or_default();
+        let help = trouble.map(str::to_string).unwrap_or_else(|| {
+            let place = l.place.as_deref().unwrap_or_default();
+            format!("{}. {place}", known_for(l.app.store))
+        });
         v.push(Item::value(l.name(), says, Act::OpenStoreApp(Box::new(l.app.clone()))).with_help(help));
     }
     v
@@ -44,7 +48,7 @@ fn items(st: &AppState) -> Vec<Item> {
 
 impl ControllerUi {
     pub(super) fn open_stores(&mut self, st: &AppState, now: f64) {
-        let m = Menu::new(MenuKind::Stores, "Stores", items(st), now);
+        let m = Menu::new(MenuKind::Stores, "Store apps", items(st), now);
         self.menus.push(m.with_subtitle(crate::saves::EXPERIMENTAL).wide());
     }
 
