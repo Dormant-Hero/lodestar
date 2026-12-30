@@ -1,12 +1,12 @@
 //! The Saves section of a game's page, beside Achievements: one plain line on its saves
 //! ("Backed up 2 hours ago · 4 backups", "Saves changed since the last backup", "No saves on this
-//! computer. Saves from … are in your backups."), Back up now and Restore… right there, and
-//! "See all backups", which lists them in place with what each holds and Restore… on each. The
-//! same list as the Save backups page's (`backups::backup_list`).
+//! computer. Saves from … are in your backups."), and one button, "Saves", with all that can be done
+//! (`saves_app/menu.rs`); beside it the one that is wanted from the player, if any. "All backups"
+//! lists them in place with what each holds and Restore… on each: the same list as the Save backups
+//! page's (`backups::backup_list`).
 
 use super::super::backups::{BackupClick, Read, backup_list};
 use super::super::emulation_ui::{ChipTone, experimental_tag, tone};
-use super::super::settings::Tab;
 use super::super::settings::saves::pick_combo;
 use super::super::shared_saves::{self, WithPc};
 use super::super::{Action, Pal};
@@ -15,7 +15,8 @@ use crate::app::AppState;
 use crate::model::GameId;
 use crate::saves::rules::{Keep, When};
 use crate::saves::store::Backup;
-use crate::saves_app::{NUMBER_OTHER, NUMBER_SAME, SaveStatus, latest_of};
+use crate::saves_app::menu::{Do, Entry, SavesMenu};
+use crate::saves_app::{NUMBER_OTHER, NUMBER_SAME, SaveStatus};
 use crate::ui::widgets::{Icon, paint_icon};
 use egui::{RichText, Sense, Ui, vec2};
 use std::collections::HashSet;
@@ -33,10 +34,9 @@ pub(crate) struct Saves {
     /// What the open backups hold, as read so far.
     read: Read,
     home: PathBuf,
-    /// A backup or restore is running (of any game).
-    busy: bool,
-    /// A game runs: nothing is restored.
+    /// A game runs, or a backup or restore (of any game): nothing is restored.
     blocked: bool,
+    menu: SavesMenu,
     restoring: bool,
     restored: Option<Result<String, String>>,
     /// Its folders that aren't backed up, and why ([`crate::saves_app::page_note`]).
@@ -51,20 +51,17 @@ pub(crate) struct Saves {
     new_folders: Vec<String>,
     /// The picker for another folder in its place is open.
     choosing: bool,
-    /// The game's own choices, and what all games have.
-    own: (Option<When>, Option<Keep>),
-    all: (When, Keep),
     /// The player's other PCs, to get its saves from and send them to.
     pcs: Vec<WithPc>,
 }
 
-/// "See all backups" is open for this game.
+/// "All backups" is open for this game.
 pub(crate) fn all_id(id: GameId) -> egui::Id {
     egui::Id::NULL.with(("ls_saves_all", id))
 }
 
-/// "This game"'s choices are open for this game.
-pub(crate) fn own_id(id: GameId) -> egui::Id {
+/// A memory card's choices are open.
+fn own_id(id: GameId) -> egui::Id {
     egui::Id::NULL.with(("ls_saves_own", id))
 }
 
@@ -77,11 +74,8 @@ impl Saves {
     /// Looks for the game's saves once (`look_for_page`) and takes what the section shows.
     pub(crate) fn of(st: &mut AppState, ctx: &egui::Context, id: GameId) -> Option<Saves> {
         st.look_for_page(id);
-        let status = st.save_status(id)?;
-        let backups = match st.page_saves(id) {
-            Some(v) => v.backups.clone(),
-            None => st.backups_of(id),
-        };
+        let status = st.save_status(id).filter(|s| *s != SaveStatus::Off)?;
+        let backups = st.page_backups(id);
         let open: HashSet<PathBuf> = ctx.data(|d| d.get_temp(open_id(id))).unwrap_or_default();
         let all = ctx.data(|d| d.get_temp::<bool>(all_id(id))).unwrap_or(false);
         // What the open backups hold: asked for once, read from the backups' own lists.
@@ -94,11 +88,6 @@ impl Saves {
                 }
             }
         }
-        let busy = st.saves.progress.is_some()
-            || st.saves.restoring.is_some()
-            || st.saves.batch.as_ref().is_some_and(|b| !b.queue.is_empty());
-        let c = &st.config.save_backups;
-        let own = st.library.get(id).map(|g| st.game_rules(g)).unwrap_or_default();
         Some(Saves {
             id,
             status,
@@ -107,8 +96,8 @@ impl Saves {
             backups,
             read,
             home: st.paths.home.clone(),
-            busy,
-            blocked: st.restore_waits(id),
+            blocked: st.restore_waits(id) || st.saves_busy(),
+            menu: st.saves_menu(id),
             restoring: st.saves.restoring == Some(id),
             restored: st.saves.restored.as_ref().filter(|(r, _)| *r == id).map(|(_, r)| r.clone()),
             unread: (st.page_saves(id)).and_then(|v| crate::saves_app::page_note(v, &st.paths.home)),
@@ -117,8 +106,6 @@ impl Saves {
             unsure: st.unsure_line(id),
             doubt: st.folder_doubt(id).map(|d| (d.folder.clone(), d.line(&st.paths.home))),
             choosing: st.choosing_another_folder(),
-            own: (own.when(), own.keep()),
-            all: (c.when(), c.keep_rule()),
             pcs: shared_saves::of_game(st, id),
         })
     }
@@ -222,99 +209,27 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
         });
     }
     ui.add_space(6.0);
-    let latest = latest_of(&s.backups);
     let all = ui.data(|d| d.get_temp::<bool>(all_id(id))).unwrap_or(false);
-    let can_restore = !s.blocked && !s.busy;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.y = 8.0;
-        match &s.status {
-            SaveStatus::NoRom | SaveStatus::Streamed | SaveStatus::Registry => {}
-            SaveStatus::OnCard(on) => {
-                for c in on.cards() {
-                    let label =
-                        if on.cards().len() == 1 { "Show the card…".into() } else { format!("Show {}…", c.name) };
-                    if ui.button(label).on_hover_text("Its backups, on the Save backups page").clicked() {
-                        acts.push(Action::BackupsOf(c.key.clone()));
+    if !s.menu.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            if let Some(what) = saves_button(ui, &s.menu, pal) {
+                acts.extend(on_page(ui, id, &what));
+            }
+            // (Filled where it brings saves back: the one thing to do then.)
+            if let Some(e) = &s.menu.wanted {
+                let b = match e.what {
+                    Do::RestoreLatest => {
+                        egui::Button::new(RichText::new(&e.label).color(pal.accent_text).strong()).fill(pal.accent)
                     }
+                    _ => egui::Button::new(&e.label),
+                };
+                if entry(ui, e, b) {
+                    acts.extend(on_page(ui, id, &e.what));
                 }
             }
-            SaveStatus::FolderAway(_) => {
-                acts.extend(folder_away_buttons(ui));
-            }
-            SaveStatus::Off => {
-                if ui.button("Settings…").on_hover_text("Settings → Save backups").clicked() {
-                    acts.push(Action::Settings(Tab::SaveBackups));
-                }
-            }
-            SaveStatus::Unplaced(_) => {
-                let b =
-                    ui.button("Save backups…").on_hover_text("Its backups, and folders and files of your own for it");
-                if b.clicked() {
-                    acts.push(Action::SaveBackups(id));
-                }
-            }
-            SaveStatus::Unknown { .. } | SaveStatus::NotPlayed => {
-                if ui.button("Add folder…").on_hover_text("Choose the folder this game saves in").clicked() {
-                    acts.push(Action::SaveBackups(id));
-                }
-            }
-            SaveStatus::InBackups { settings, .. } => {
-                let what = if *settings { "settings" } else { "saves" };
-                let b = egui::Button::new(RichText::new(format!("Restore {what}")).color(pal.accent_text).strong())
-                    .fill(pal.accent);
-                if ui
-                    .add_enabled(can_restore, b)
-                    .on_hover_text(format!("Put the {what} from its newest backup back (asks first)"))
-                    .on_disabled_hover_text(wait_text(s))
-                    .clicked()
-                {
-                    acts.push(Action::RestoreSaves(id));
-                }
-            }
-            _ => {
-                if s.status == (SaveStatus::OnlySettings { registry: false })
-                    && ui.button("Add folder…").on_hover_text("Choose the folder this game saves in").clicked()
-                {
-                    acts.push(Action::SaveBackups(id));
-                }
-                if !matches!(s.status, SaveStatus::LeftOut { .. })
-                    && ui
-                        .add_enabled(!s.busy, egui::Button::new("Back up now"))
-                        .on_hover_text("Back up this game's saves now")
-                        .clicked()
-                {
-                    acts.push(Action::BackUpGame(id));
-                }
-                if latest.is_some()
-                    && ui
-                        .add_enabled(can_restore, egui::Button::new("Restore…"))
-                        .on_hover_text("Restore its newest backup (asks first), or pick one under See all backups")
-                        .on_disabled_hover_text(wait_text(s))
-                        .clicked()
-                {
-                    acts.push(Action::RestoreSaves(id));
-                }
-            }
-        }
-        if !s.backups.is_empty() {
-            let label = if all { "Hide backups".to_string() } else { format!("See all backups ({})", s.backups.len()) };
-            if ui.button(label).clicked() {
-                ui.data_mut(|d| d.insert_temp(all_id(id), !all));
-            }
-        }
-        if !matches!(s.status, SaveStatus::NoRom | SaveStatus::Streamed | SaveStatus::Off | SaveStatus::OnCard(_))
-            && ui
-                .add(
-                    egui::Label::new(RichText::new("Save folders…").size(look.text_pt - 1.0).color(pal.accent))
-                        .sense(Sense::click()),
-                )
-                .on_hover_text("Where its saves are: add or leave out folders")
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-        {
-            acts.push(Action::SaveBackups(id));
-        }
-    });
+        });
+    }
     // A restore of this game: running, or how it went.
     if s.restoring {
         ui.horizontal(|ui| {
@@ -333,13 +248,22 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
     }
     if !matches!(s.status, SaveStatus::NoRom | SaveStatus::Streamed | SaveStatus::Off | SaveStatus::OnCard(_)) {
         acts.extend(shared_saves::rows(ui, id, &s.pcs, look.text_pt, pal));
-        this_game(ui, s, pal, look, &mut acts);
     }
     if all && !s.backups.is_empty() {
         ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let title = format!("All backups ({})", s.backups.len());
+            ui.label(RichText::new(title).size(look.text_pt).strong().color(pal.text));
+            let hide = RichText::new("Hide").size(look.text_pt - 1.0).color(pal.accent);
+            let hide = ui.add(egui::Label::new(hide).sense(Sense::click()));
+            if hide.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                ui.data_mut(|d| d.insert_temp(all_id(id), false));
+            }
+        });
+        ui.add_space(4.0);
         let open: HashSet<PathBuf> = ui.data(|d| d.get_temp(open_id(id))).unwrap_or_default();
         let shown = |_: usize, b: &Backup| open.contains(&b.path);
-        match backup_list(ui, &s.read, &s.home, &s.backups, shown, true, !can_restore, pal) {
+        match backup_list(ui, &s.read, &s.home, &s.backups, shown, true, s.blocked, pal) {
             Some(BackupClick::Contents(p, show)) => {
                 let mut open = open.clone();
                 if show {
@@ -357,19 +281,67 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
     acts
 }
 
-/// "This game: the same as all games. Change…", and once changed or opened, when it is backed up
-/// and how long its backups are kept.
-fn this_game(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, acts: &mut Vec<Action>) {
-    let c = Choices { id: s.id, own: s.own, all: s.all, it: "This game" };
-    choices(ui, &c, pal, look.text_pt - 1.0, acts);
+/// "Saves" with a small arrow, and its menu: which was clicked.
+fn saves_button(ui: &mut Ui, menu: &SavesMenu, pal: &Pal) -> Option<Do> {
+    // (The arrow is drawn: the default fonts have none.)
+    let b = ui.button("Saves      ").on_hover_text("Back up, restore, and where its saves are");
+    let icon = egui::Rect::from_center_size(egui::pos2(b.rect.right() - 13.0, b.rect.center().y), vec2(11.0, 11.0));
+    paint_icon(ui.painter(), icon, Icon::ChevronDown, pal.dim);
+    egui::Popup::menu(&b).show(|ui| entries(ui, menu)).and_then(|r| r.inner)
+}
+
+/// All of the menu, a line between its groups: which was clicked. (The page's button, the chip and the right-click
+/// menu.)
+pub(crate) fn entries(ui: &mut Ui, menu: &SavesMenu) -> Option<Do> {
+    let mut clicked = None;
+    for (n, group) in menu.groups.iter().enumerate() {
+        if n > 0 {
+            ui.separator();
+        }
+        for e in group {
+            if entry(ui, e, egui::Button::new(&e.label)) {
+                clicked = Some(e.what.clone());
+            }
+        }
+    }
+    clicked
+}
+
+fn entry(ui: &mut Ui, e: &Entry, b: egui::Button) -> bool {
+    let r = ui.add_enabled(e.waits.is_none(), b).on_hover_text(e.help);
+    r.on_disabled_hover_text(e.waits.unwrap_or_default()).clicked()
+}
+
+/// What a click on the game's page does: its backups open there.
+pub(crate) fn on_page(ui: &Ui, id: GameId, what: &Do) -> Option<Action> {
+    if *what == Do::All {
+        let all = ui.data(|d| d.get_temp::<bool>(all_id(id))).unwrap_or(false);
+        ui.data_mut(|d| d.insert_temp(all_id(id), !all));
+        return None;
+    }
+    Some(action(id, what))
+}
+
+/// … and anywhere else.
+pub(crate) fn action(id: GameId, what: &Do) -> Action {
+    match what {
+        Do::BackUp => Action::BackUpGame(id),
+        Do::RestoreLatest => Action::RestoreSaves(id),
+        Do::All | Do::Choices | Do::AddFolder => Action::SaveBackups(id),
+        Do::Card(key) => Action::BackupsOf(key.clone()),
+        Do::AnotherBackupFolder => Action::ChooseBackupFolder,
+        Do::StartAgain => Action::StartBackupsAgain,
+    }
+}
+
+/// When a game is backed up and how long its backups are kept, in its Save backups dialog.
+pub(crate) fn game_choices(ui: &mut Ui, st: &AppState, id: GameId, pal: &Pal, acts: &mut Vec<Action>) {
+    pickers(ui, &Choices::of(st, id, "This game"), pal, 12.5, acts);
 }
 
 /// The same for a memory card, on the Save backups page.
 pub(crate) fn choices_of(ui: &mut Ui, st: &AppState, id: GameId, pal: &Pal, acts: &mut Vec<Action>) {
-    let own = st.saves_game(id).map(|g| st.game_rules(g)).unwrap_or_default();
-    let c = &st.config.save_backups;
-    let c = Choices { id, own: (own.when(), own.keep()), all: (c.when(), c.keep_rule()), it: "This card" };
-    choices(ui, &c, pal, 12.5, acts);
+    choices(ui, &Choices::of(st, id, "This card"), pal, 12.5, acts);
 }
 
 /// When a game or a memory card (`it`) is backed up and how long its backups are kept: its own, and what all have.
@@ -378,6 +350,14 @@ struct Choices {
     own: (Option<When>, Option<Keep>),
     all: (When, Keep),
     it: &'static str,
+}
+
+impl Choices {
+    fn of(st: &AppState, id: GameId, it: &'static str) -> Choices {
+        let own = st.saves_game(id).map(|g| st.game_rules(g)).unwrap_or_default();
+        let c = &st.config.save_backups;
+        Choices { id, own: (own.when(), own.keep()), all: (c.when(), c.keep_rule()), it }
+    }
 }
 
 fn choices(ui: &mut Ui, s: &Choices, pal: &Pal, small: f32, acts: &mut Vec<Action>) {
@@ -403,9 +383,13 @@ fn choices(ui: &mut Ui, s: &Choices, pal: &Pal, small: f32, acts: &mut Vec<Actio
             ui.data_mut(|d| d.insert_temp(own_id(id), !open));
         }
     });
-    if !open {
-        return;
+    if open {
+        pickers(ui, s, pal, small, acts);
     }
+}
+
+fn pickers(ui: &mut Ui, s: &Choices, pal: &Pal, small: f32, acts: &mut Vec<Action>) {
+    let id = s.id;
     let same = |all: String| format!("Same as all games ({})", lower(&all));
     let title = |ui: &mut Ui, t: &str| {
         ui.add_space(4.0);
@@ -432,12 +416,4 @@ fn choices(ui: &mut Ui, s: &Choices, pal: &Pal, small: f32, acts: &mut Vec<Actio
 fn lower(s: &str) -> String {
     let mut c = s.chars();
     c.next().map_or_else(String::new, |f| f.to_lowercase().chain(c).collect())
-}
-
-fn wait_text(s: &Saves) -> &'static str {
-    if s.blocked {
-        "Close the game first: saves are never restored while a game runs"
-    } else {
-        "Wait for the backup or restore running"
-    }
 }

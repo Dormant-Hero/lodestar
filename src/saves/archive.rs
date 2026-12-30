@@ -30,7 +30,7 @@ pub fn readme(name: &str) -> String {
          files/ holds the game's save files as they were when this backup was made, one numbered folder per save \
          folder.\n\
          lodestar-backup.json tells Lodestar where each file goes back, with its size and checksum.\n\n\
-         To put these saves back, use Lodestar: Menu → Save backups, or right-click the game → Save backups…, then \
+         To put these saves back, use Lodestar: Menu → Save backups, or right-click the game → Saves, then \
          Restore. Lodestar backs up the saves you have now first, and checks every file before it replaces one.\n"
     )
 }

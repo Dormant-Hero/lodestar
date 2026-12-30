@@ -129,12 +129,8 @@ pub(crate) struct StoreCaps {
     pub sizing: bool,
     /// Its add-on's own menu items (`addons::actions`).
     pub addon_actions: Vec<crate::addons::actions::MenuItem>,
-    /// Save backups are on and its saves can be backed up (right-click → Save backups…).
-    pub save_backups: bool,
-    /// It has a backup to restore (right-click → Restore saves…).
-    pub has_backup: bool,
-    /// … of its settings alone.
-    pub settings_backup: bool,
+    /// What can be done about its saves (right-click → Saves).
+    pub saves: crate::saves_app::menu::SavesMenu,
 }
 
 impl StoreCaps {
@@ -148,10 +144,7 @@ impl StoreCaps {
             store_page: st.store_page(id),
             sizing: st.size_calculating(id),
             addon_actions: st.addon_game_actions(id),
-            save_backups: st.config.save_backups.enabled
-                && st.library.get(id).is_some_and(crate::saves_app::can_back_up),
-            has_backup: st.latest_backup(id).is_some(),
-            settings_backup: st.latest_backup(id).is_some_and(|b| b.settings),
+            saves: st.saves_menu(id),
         }
     }
 }

@@ -256,16 +256,9 @@ pub(crate) fn game_menu(
         actions.push(Action::BulkArt(artwork::BulkScope::Game(g.id)));
     }
     ui.separator();
-    if caps.is_some_and(|c| c.save_backups) && ui.button("Save backups…").clicked() {
-        actions.push(Action::SaveBackups(g.id));
-    }
-    if caps.is_some_and(|c| c.save_backups && c.has_backup)
-        && ui
-            .button(if caps.is_some_and(|c| c.settings_backup) { "Restore settings…" } else { "Restore saves…" })
-            .on_hover_text("Put back its newest backup (it asks first)")
-            .clicked()
-    {
-        actions.push(Action::RestoreSaves(g.id));
+    if let Some(menu) = caps.map(|c| &c.saves).filter(|m| !m.is_empty()) {
+        let clicked = ui.menu_button("Saves", |ui| super::details::saves::entries(ui, menu)).inner.flatten();
+        actions.extend(clicked.map(|what| super::details::saves::action(g.id, &what)));
     }
     if crate::optiscaler_app::can_offer(g) && ui.button("OptiScaler…").on_hover_text(crate::optiscaler::WHAT).clicked()
     {

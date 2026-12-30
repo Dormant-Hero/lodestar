@@ -19,6 +19,7 @@ pub use given::{given_line, not_its};
 mod learn;
 mod numbers;
 pub use numbers::{NUMBER_OTHER, NUMBER_SAME, NumberAsk};
+pub mod menu;
 pub mod moving;
 pub mod remove;
 mod schedule;
@@ -2562,7 +2563,7 @@ impl AppState {
                         {
                             self.notify(format!(
                                 "{name}: nothing to back up yet, only the files the game came with. If you have saved in it, \
-                                 add its save folder (Save backups… in desktop mode)."
+                                 add its save folder (Saves, on its page in desktop mode)."
                             ))
                         }
                         Outcome::NoSaves { why: crate::saves::report::Why::Registry, .. }
@@ -2587,12 +2588,12 @@ impl AppState {
                         } else if self.library.get(*id).is_some_and(never_played) {
                             format!(
                                 "Lodestar hasn't seen {name} played yet. If you already have saves, add its save folder \
-                                 in desktop mode: right-click it → Save backups…"
+                                 in desktop mode: right-click it → Saves"
                             )
                         } else {
                             format!(
                                 "Lodestar doesn't know where {name} keeps its saves. Add its save folder in desktop \
-                                 mode: right-click it → Save backups…"
+                                 mode: right-click it → Saves"
                             )
                         }),
                         Outcome::Failed(why) => failed.push(format!("{name}: {why}")),
@@ -2838,13 +2839,13 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
     }
     if unknown > 0 {
         out.push(format!(
-            "{unknown} that Lodestar doesn't know where their saves are (add the folder in a game's Save backups…)"
+            "{unknown} that Lodestar doesn't know where their saves are (add the folder under Saves on a game's page)"
         ));
     }
     if shared > 0 {
         out.push(format!(
             "{shared} in a Wine prefix that may hold other games, whose saves Lodestar doesn't know (add the folder \
-             in a game's Save backups…)"
+             under Saves on a game's page)"
         ));
     }
     if registry > 0 {
@@ -2944,8 +2945,8 @@ mod tests {
             "Save backups: saves of 1 game backed up (1 KB): Game 0. 1 game had no changes since the last backup. 1 game \
              couldn't be backed up. Left out: 3 kept in their store's cloud (Steam 2, Heroic 1; Settings → Save \
              backups → Advanced can include them); 2 with no saves on this computer; 1 that Lodestar doesn't know \
-             where their saves are (add the folder in a game's Save backups…); 1 in a Wine prefix that may hold \
-             other games, whose saves Lodestar doesn't know (add the folder in a game's Save backups…); 1 that keep \
+             where their saves are (add the folder under Saves on a game's page); 1 in a Wine prefix that may hold \
+             other games, whose saves Lodestar doesn't know (add the folder under Saves on a game's page); 1 that keep \
              their progress in the Windows registry, not in files; 1 emulated whose saves Lodestar can't find yet."
         );
         let same = [Outcome::Same, Outcome::Same];

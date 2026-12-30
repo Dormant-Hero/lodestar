@@ -93,6 +93,8 @@ struct Asked {
     take_back: Option<String>,
     /// The answer to the line that one of the player's folders may be the wrong one.
     doubt: Option<Action>,
+    /// When it is backed up, and how long its backups are kept.
+    choices: Vec<Action>,
     close: bool,
 }
 
@@ -174,6 +176,9 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
                         number(ui, st, d.id, pal, &mut asked);
                         backups(ui, st, d.id, v, blocked, pal, &mut asked);
                         if !card {
+                            ui.add_space(8.0);
+                            group_title(ui, "THIS GAME'S CHOICES", pal);
+                            super::details::saves::game_choices(ui, st, d.id, pal, &mut asked.choices);
                             ui.add_space(8.0);
                             own_folders(ui, st, d, v, pal, &mut asked);
                         }
@@ -271,6 +276,13 @@ fn do_asked(st: &mut AppState, d: &mut SavesDlg, asked: Asked) -> bool {
         Some(Action::AnotherSaveFolder(id, old)) => st.choose_another_folder(id, old),
         Some(Action::SaveFolderRight(id, folder)) => st.folder_is_right(id, folder),
         _ => {}
+    }
+    for a in asked.choices {
+        match a {
+            Action::SavesWhen(id, w) => st.set_game_when(id, w),
+            Action::SavesKeep(id, k) => st.set_game_keep(id, k),
+            _ => {}
+        }
     }
     if let Some(key) = asked.take_back {
         st.take_back(&key);

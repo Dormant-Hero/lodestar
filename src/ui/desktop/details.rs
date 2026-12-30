@@ -1144,8 +1144,8 @@ struct SavesChip {
     ok: bool,
     /// A folder the player added may be the wrong one: no tick, and no alarm either.
     plain: bool,
-    /// Clicked, it offers to back this game up now (false: a backup or a restore is running).
-    back_up: Option<(crate::model::GameId, bool)>,
+    /// Clicked, it opens the same menu as the page's "Saves" button.
+    menu: (crate::model::GameId, crate::saves_app::menu::SavesMenu),
 }
 
 fn saves_chip(st: &AppState, id: crate::model::GameId) -> Option<SavesChip> {
@@ -1161,20 +1161,19 @@ fn saves_chip(st: &AppState, id: crate::model::GameId) -> Option<SavesChip> {
         SaveStatus::BackedUp { when, .. } => ("Backed up", tip(when), true),
         SaveStatus::Changed { when, .. } => (
             "Saves changed since backup",
-            format!("Newest backup: {}. Click to back up now.", crate::saves::store::when_in_text(when)),
+            format!("Newest backup: {}. Click for what you can do.", crate::saves::store::when_in_text(when)),
             false,
         ),
         SaveStatus::InBackups { when, settings: true } => ("Only settings in your backups", tip(when), false),
         SaveStatus::InBackups { when, .. } => ("Saves in your backups", tip(when), true),
         SaveStatus::FolderAway(line) => ("Backup folder isn't there", line, false),
         SaveStatus::NotYet if st.needs_backup(id) => {
-            ("Not backed up yet", "This game has saves and no backup. Click to back up now.".into(), false)
+            ("Not backed up yet", "This game has saves and no backup. Click for what you can do.".into(), false)
         }
         _ => return None,
     };
-    let free = st.saves.progress.is_none() && st.saves.restoring.is_none();
     let plain = ok && st.folders(id) != crate::saves_app::doubt::Folders::Right;
-    Some(SavesChip { label, tip, ok, plain, back_up: st.needs_backup(id).then_some((id, free)) })
+    Some(SavesChip { label, tip, ok, plain, menu: (id, st.saves_menu(id)) })
 }
 
 /// The row of small feature chips under the Play row: controller support and the Steam Deck
@@ -1205,17 +1204,11 @@ fn feature_chips(
                 (Icon::Save, super::emulation_ui::tone(super::emulation_ui::catalog::ChipTone::Warn, pal))
             };
             let r = chip(ui, ChipIcon::Icon(icon), s.label, tint);
-            if let Some((id, free)) = s.back_up {
-                let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
-                egui::Popup::menu(&r).show(|ui| {
-                    if ui.add_enabled(free, egui::Button::new("Back up now")).clicked() {
-                        acts.push(Action::BackUpGame(id));
-                    }
-                });
-                if !egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&r)) {
-                    r.on_hover_text(&s.tip);
-                }
-            } else {
+            let (id, menu) = &s.menu;
+            let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+            let clicked = egui::Popup::menu(&r).show(|ui| saves::entries(ui, menu)).and_then(|r| r.inner);
+            acts.extend(clicked.and_then(|what| saves::on_page(ui, *id, &what)));
+            if !egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&r)) {
                 r.on_hover_text(&s.tip);
             }
         }

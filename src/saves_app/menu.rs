@@ -1,0 +1,151 @@
+//! What can be done about a game's saves now: the one list behind the "Saves" button of its page, the chip there,
+//! its right-click menu and controller mode. A new entry goes in here, and is in all of them.
+
+use super::{SaveStatus, latest_of};
+use crate::app::AppState;
+use crate::model::GameId;
+use crate::saves::rules::When;
+use crate::saves::store::Backup;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Do {
+    BackUp,
+    /// Its newest backup, after a question.
+    RestoreLatest,
+    /// All its backups, each with what it holds.
+    All,
+    /// The backups of a memory card its saves are on (`BackedUp::key`).
+    Card(String),
+    /// Where its saves are, when they are backed up and how many backups are kept.
+    Choices,
+    /// The same, for adding its save folder.
+    AddFolder,
+    /// The backup folder isn't there: another one, or the same made again.
+    AnotherBackupFolder,
+    StartAgain,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub what: Do,
+    pub label: String,
+    pub help: &'static str,
+    /// Why it can't be done now.
+    pub waits: Option<&'static str>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SavesMenu {
+    /// In groups, for a line between them. None of them is empty.
+    pub groups: Vec<Vec<Entry>>,
+    /// The one the player is waited for: a button of its own beside the menu.
+    pub wanted: Option<Entry>,
+}
+
+impl SavesMenu {
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+    }
+}
+
+pub const GAME_RUNS: &str = "Close the game first: saves are never restored while a game runs";
+pub const BUSY: &str = "Wait for the backup or restore running";
+
+impl AppState {
+    /// A backup or a restore is running, of any game.
+    pub fn saves_busy(&self) -> bool {
+        self.saves.progress.is_some()
+            || self.saves.restoring.is_some()
+            || self.saves.batch.as_ref().is_some_and(|b| !b.queue.is_empty())
+    }
+
+    /// The backups its page, or its Saves menu in controller mode, shows, newest first.
+    pub fn page_backups(&self, id: GameId) -> Vec<Backup> {
+        let menu = self.saves.view.as_ref().filter(|(v, _)| *v == id).and_then(|(_, v)| v.as_ref());
+        self.page_saves(id).or(menu).map_or_else(|| self.backups_of(id), |v| v.backups.clone())
+    }
+
+    /// What can be done about the saves of `id` now: only what makes sense for it. Empty: nothing.
+    pub fn saves_menu(&self, id: GameId) -> SavesMenu {
+        let Some(status) = self.save_status(id).filter(|s| *s != SaveStatus::Off) else { return Default::default() };
+        let busy = self.saves_busy().then_some(BUSY);
+        let entry = |what, label: &str, help| Entry { what, label: label.into(), help, waits: None };
+        let back_up = Entry { waits: busy, ..entry(Do::BackUp, "Back up now", "Back up this game's saves now") };
+        let restore = |label: &str| Entry {
+            waits: self.restore_waits(id).then_some(GAME_RUNS).or(busy),
+            ..entry(Do::RestoreLatest, label, "Put its newest backup back. It asks first.")
+        };
+
+        let mut first = vec![];
+        match &status {
+            SaveStatus::FolderAway(_) => {
+                use crate::saves::away::{AGAIN, AGAIN_HELP, ANOTHER, ANOTHER_HELP};
+                first.push(entry(Do::AnotherBackupFolder, &format!("{ANOTHER}…"), ANOTHER_HELP));
+                first.push(entry(Do::StartAgain, AGAIN, AGAIN_HELP));
+            }
+            SaveStatus::OnCard(on) => {
+                let one = on.cards().len() == 1;
+                first.extend(on.cards().iter().map(|c| {
+                    let label = if one { "Show the card…".into() } else { format!("Show {}…", c.name) };
+                    entry(Do::Card(c.key.clone()), &label, "Its backups, on the Save backups page")
+                }));
+            }
+            _ => {}
+        }
+        if has_saves_to_back_up(&status) {
+            first.push(back_up.clone());
+        }
+        if !matches!(status, SaveStatus::FolderAway(_)) {
+            let backups = self.page_backups(id);
+            if !matches!(status, SaveStatus::NoRom | SaveStatus::Streamed) && latest_of(&backups).is_some() {
+                first.push(restore("Restore latest…"));
+            }
+            if !backups.is_empty() {
+                let label = format!("All backups ({})…", backups.len());
+                first.push(entry(Do::All, &label, "Its backups, and what each of them holds"));
+            }
+        }
+        let mut last = vec![];
+        if !matches!(status, SaveStatus::NoRom | SaveStatus::Streamed) {
+            let help = "Where its saves are, when they are backed up and how many backups are kept";
+            last.push(entry(Do::Choices, "Save folders and choices…", help));
+        }
+
+        let add = |label| entry(Do::AddFolder, label, "Choose where this game saves");
+        let wanted = match &status {
+            SaveStatus::Changed { .. } | SaveStatus::NotYet => self.only_by_hand(id).then_some(back_up),
+            SaveStatus::InBackups { settings: false, .. } => Some(restore("Restore saves")),
+            SaveStatus::InBackups { settings: true, .. } => Some(restore("Restore settings")),
+            SaveStatus::Unknown { .. } | SaveStatus::NotPlayed | SaveStatus::OnlySettings { registry: false } => {
+                Some(add("Add folder…"))
+            }
+            // (Where there is something they could add.)
+            SaveStatus::Unplaced(_) => {
+                let hint = self.page_saves(id).and_then(|v| v.hint.as_ref());
+                hint.map(|h| add(if h.file { "Add file…" } else { "Add folder…" }))
+            }
+            _ => None,
+        };
+        SavesMenu { groups: [first, last].into_iter().filter(|g| !g.is_empty()).collect(), wanted }
+    }
+
+    /// Nothing backs up the saves of `id` but the player.
+    fn only_by_hand(&self, id: GameId) -> bool {
+        self.saves_game(id).is_some_and(|g| self.game_when(g) == When::ByHand)
+    }
+}
+
+/// "Back up now" does something, or may: not where it is known that there is nothing to back up here.
+fn has_saves_to_back_up(status: &SaveStatus) -> bool {
+    use SaveStatus::*;
+    match status {
+        BackedUp { .. } | Last { .. } | Changed { .. } | NotYet | Cloud(_) | Online | OnlySettings { .. } => true,
+        // (They may be there since it was looked.)
+        Looking | Locked | NoSaves { .. } | NoWorlds => true,
+        Off | NoRom | Streamed | InBackups { .. } | Unknown { .. } | LeftOut { .. } | NotPlayed | Registry => false,
+        Unplaced(_) | OnCard(_) | FolderAway(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -2186,12 +2186,12 @@ fn save_backups_appear_only_when_switched_on() {
         texts(&out.shapes).into_iter().map(|(_, g)| g.text().to_string()).collect::<Vec<_>>()
     };
     let off = menu_texts(&st, 1, st.config.save_backups.enabled);
-    assert!(!off.iter().any(|t| t == "Save backups…" || t == "Back up saves of these games"), "{off:?}");
+    assert!(!off.iter().any(|t| t.starts_with("Saves") || t == "Back up saves of these games"), "{off:?}");
     st.config.save_backups.enabled = true;
     let on = menu_texts(&st, 1, true);
-    assert!(on.iter().any(|t| t == "Save backups…"), "{on:?}");
+    assert!(on.iter().any(|t| t.starts_with("Saves")), "{on:?}");
     assert!(on.iter().any(|t| t == "Back up saves of these games"), "{on:?}");
-    assert!(!StoreCaps::compute(&st, 2).save_backups, "emulated games come later");
+    assert!(StoreCaps::compute(&st, 2).saves.is_empty(), "one that isn't downloaded");
 }
 
 /// Settings → Save backups shows only its switch while off; switched on, the folder, the
@@ -2246,7 +2246,7 @@ fn a_restore_asks_first_and_waits_for_a_running_game() {
     ui.push(Action::SaveBackups(1));
     frame_with(&mut ui, &mut st, vec![]);
     saves_settle(&mut st);
-    for _ in 0..2 {
+    for _ in 0..4 {
         frame_with(&mut ui, &mut st, vec![]);
     }
     let shown = frame_with(&mut ui, &mut st, vec![]);
@@ -2280,6 +2280,49 @@ fn a_restore_asks_first_and_waits_for_a_running_game() {
     let restore = drawn_last_at(&shown, "Restore…").unwrap();
     let shown = click_at(&mut ui, &mut st, restore);
     assert!(drawn_at(&shown, "Restore saves?").is_none(), "no question while a game runs");
+}
+
+/// The game's page has one button for its saves, with all of it in a menu; "All backups" opens them on the page.
+#[test]
+fn one_button_has_all_of_a_games_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    crate::test_support::write_file(&saves.join("slot.sav"), b"first");
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    st.add_own_save_folder(1, saves);
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(1);
+    let frames = |ui: &mut DesktopUi, st: &mut AppState| {
+        for _ in 0..3 {
+            frame_with(ui, st, vec![]);
+            saves_settle(st);
+        }
+        frame_with(ui, st, vec![])
+    };
+    let menu = ["Back up now", "Restore latest…", "All backups (1)…", "Save folders and choices…"];
+    let button = "Saves      ";
+    let shown = frames(&mut ui, &mut st);
+    assert_eq!(menu.map(|t| drawn_at(&shown, t).is_some()), [false; 4], "only the one button");
+    let shown = click_at(&mut ui, &mut st, drawn_last_at(&shown, button).expect("the button"));
+    assert_eq!(menu.map(|t| drawn_at(&shown, t).is_some()), [true; 4]);
+    click_at(&mut ui, &mut st, drawn_at(&shown, menu[2]).unwrap());
+    let shown = frames(&mut ui, &mut st);
+    assert!(drawn_at(&shown, "All backups (1)").is_some() && drawn_at(&shown, menu[0]).is_none());
+    click_at(&mut ui, &mut st, drawn_at(&shown, "Hide").unwrap());
+    let shown = frames(&mut ui, &mut st);
+    assert!(drawn_at(&shown, "All backups (1)").is_none());
+    // When it is backed up is in the window behind the last entry.
+    let shown = click_at(&mut ui, &mut st, drawn_last_at(&shown, button).unwrap());
+    click_at(&mut ui, &mut st, drawn_at(&shown, menu[3]).unwrap());
+    assert!(drawn_at(&frames(&mut ui, &mut st), "When to back up").is_some());
+    // Switched off while the page is open: nothing of it stays.
+    st.config.save_backups.enabled = false;
+    let shown = frames(&mut ui, &mut st);
+    assert!(drawn_at(&shown, "Saves").is_none() && drawn_at(&shown, button).is_none());
 }
 
 /// A folder the player added isn't known to hold saves: the page says so beside the backup, and "It's right"
@@ -2409,6 +2452,9 @@ fn a_save_folder_that_may_be_wrong_is_said() {
             frame_with(ui, st, vec![]);
             saves_settle(st);
         }
+        for _ in 0..3 {
+            frame_with(ui, st, vec![]);
+        }
         frame_with(ui, st, vec![])
     };
     let line = "The folder ~/Games/Odd may not be where this game saves: it has only settings or logs.";
@@ -2462,14 +2508,16 @@ fn a_backup_folder_that_is_away_is_said() {
         let line = |t: &&str| t.starts_with("The backup folder isn't there: ") && t.contains("drive/backups");
         assert!(all.iter().any(line), "{page}: {all:?}");
         for t in [ANOTHER, AGAIN] {
-            assert!(all.contains(&t), "{page}: {t}: {all:?}");
+            assert!(all.iter().any(|a| a.trim_end_matches('…') == t), "{page}: {t}: {all:?}");
         }
         let wrong = ["Backed up", "Not backed up yet", "No backups yet", "Saves changed since backup"];
         assert!(!all.iter().any(|t| wrong.iter().any(|w| t.starts_with(w))), "{page}: {all:?}");
     };
     let mut ui = DesktopUi::new();
     ui.selected = Some(1);
-    says(&frames(&mut ui, &mut st), "the game's page");
+    let shown = frames(&mut ui, &mut st);
+    let saves = drawn_last_at(&shown, "Saves      ").expect("its menu");
+    says(&click_at(&mut ui, &mut st, saves), "the game's page");
     ui.push(Action::BackupsPage);
     says(&frames(&mut ui, &mut st), "the Save backups page");
     let mut ui = DesktopUi::new();
@@ -2551,6 +2599,9 @@ fn a_restore_with_no_backup_never_asks_later() {
         for _ in 0..3 {
             frame_with(ui, st, vec![]);
             saves_settle(st);
+        }
+        for _ in 0..3 {
+            frame_with(ui, st, vec![]);
         }
         frame_with(ui, st, vec![])
     };
