@@ -1140,7 +1140,7 @@ impl AppState {
         self.reload_library();
         self.refresh_steam_owned();
         // New rows that a "Not a game" rule keeps out don't count as new games.
-        let added = if added == 0 { 0 } else { self.library.games.iter().filter(|g| !known.contains(&g.id)).count() };
+        let added = if added == 0 { 0 } else { new_here(&self.library.games, &known) };
         let mut summary = ScanSummary {
             total: report.total(),
             added,
@@ -1701,6 +1701,11 @@ pub(crate) fn scan_into_library(
         report.elapsed += more.elapsed;
     }
     Ok((report, stats))
+}
+
+/// How many of `games` the library didn't have when the scan began. (What another PC has isn't found here.)
+fn new_here(games: &[Game], known: &std::collections::HashSet<GameId>) -> usize {
+    games.iter().filter(|g| g.source != Source::Paired && !known.contains(&g.id)).count()
 }
 
 #[cfg(test)]

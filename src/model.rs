@@ -1640,6 +1640,11 @@ impl Game {
         self.edits.actions.iter().find(|a| a.play)
     }
 
+    /// When it was added. None: never, as with what only another PC has.
+    pub fn added_here(&self) -> Option<i64> {
+        Some(self.added).filter(|t| *t > 0)
+    }
+
     /// Steam app id for store games (not shortcuts).
     pub fn steam_appid(&self) -> Option<u32> {
         if self.source != Source::Steam {
