@@ -9,6 +9,10 @@
 //!
 //! A store app isn't a game: it never goes in the library or the play history, and one the player
 //! opened is never closed by Lodestar (`client_launch`, kind `open`).
+//!
+//! [`watch`] notices games installed or removed in a Windows store app.
+
+pub mod watch;
 
 use crate::client_launch::procs::{Proc, main_procs};
 use crate::client_launch::{Args, Kind, client_name};
@@ -137,7 +141,7 @@ fn maker(origin: &str) -> Option<&str> {
 }
 
 /// A game its store app still loads isn't installed yet: it waits outside the library until it is
-/// there. One the library has as installed stays as it is.
+/// there ([`watch`] sees that). One the library has as installed stays as it is.
 pub fn hold_loading(db: &crate::db::Db, report: &mut crate::scan::ScanReport) {
     let mut held: Vec<Source> = vec![];
     report.games.retain(|g| {

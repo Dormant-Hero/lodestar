@@ -281,6 +281,8 @@ pub struct AppState {
     pub(crate) running: crate::running_app::RunningState,
     /// Steam name / owned-games lookups after scans (steam_names_app.rs).
     pub steam_names: crate::steam_names_app::SteamNamesState,
+    /// The stores' own apps, watched for new games (stores_app.rs).
+    pub(crate) stores: crate::stores_app::StoresState,
     /// Games kept out of the library as not games (exclude_app.rs).
     pub excl: crate::exclude_app::ExclState,
     /// The system tray, hiding the window, later starts of the GUI (tray_app.rs).
@@ -420,6 +422,7 @@ impl AppState {
             history_reload_at: None,
             edit_bg: Default::default(),
             steam_names: Default::default(),
+            stores: Default::default(),
             switch_prompt: None,
             desktop_open: None,
             own_music,
@@ -1050,6 +1053,7 @@ impl AppState {
             }
         }
         self.advance_switch();
+        self.poll_stores();
         for n in self.launcher.script_notices() {
             if n.should_report() {
                 let text = n.text();
@@ -1188,6 +1192,7 @@ impl AppState {
         self.queue_metadata();
         self.auto_art_after_scan();
         self.steam_names_after_scan(&report.steam_needs);
+        self.stores_after_scan();
         self.run_queued_rescan();
     }
 
