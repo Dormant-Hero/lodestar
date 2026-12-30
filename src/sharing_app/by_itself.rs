@@ -213,6 +213,10 @@ impl AppState {
             log::warn!("sharing: {e:#}");
         }
         self.sharing.by_itself.with.remove(&pc);
+        if how == SavesWith::Off {
+            // (What the player clicked for as well. Nothing found before is shown when it is on again.)
+            self.sharing.exchanges.stop(Some(pc));
+        }
         self.reload_sharing();
         let on = was == Some(SavesWith::Off) && how != SavesWith::Off;
         let asks = on && !self.config.save_backups.enabled && !self.config.sharing.backups_asked;

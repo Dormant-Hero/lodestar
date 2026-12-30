@@ -509,3 +509,25 @@ fn a_sync_leaves_old_backups_while_backups_are_off() {
     assert_eq!(both(&t)[0].as_deref(), Some("two"));
     assert!(old.iter().all(|p| p.exists()));
 }
+
+/// Switched off while the one click for all games is under way: nothing comes any more and nothing is offered. On again,
+/// nothing of before is shown.
+#[test]
+fn switching_a_pc_off_ends_what_was_clicked_for() {
+    let mut t = all_the_same();
+    let (to, quest) = (pc(&t.desk).id, id(&t.desk, QUEST));
+    save(&t.lap, "quest", "slot.sav", "two");
+    save(&t.desk, "racer", "slot.sav", "two");
+    look_all(&mut t);
+    assert_eq!(t.desk.newer_lines(quest), ["Newer saves on Laptop"]);
+    t.desk.sync_the_clear(to);
+    t.desk.share_saves(to, SavesWith::Off);
+    t.settle();
+    t.for_a_while(Duration::from_millis(300));
+    t.settle();
+    assert_eq!(both(&t)[0].as_deref(), Some("one"));
+    assert!(t.lap.sharing.exchanges.offered.is_empty());
+    t.desk.share_saves(to, SavesWith::Ask);
+    assert!(t.desk.newer_lines(quest).is_empty() && t.desk.sharing.exchanges.sum(to).is_none());
+    assert_eq!(line(&t), "");
+}
