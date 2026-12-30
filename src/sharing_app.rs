@@ -353,6 +353,7 @@ impl AppState {
         if let Err(e) = self.db.remove_paired_pc(&pc.key) {
             self.notify_error(format!("Couldn't remove {}: {e:#}", pc.name));
         }
+        self.note_those_being_added(pc.id);
         self.reload_sharing();
     }
 

@@ -447,3 +447,40 @@ fn a_game_whose_pc_is_gone_gets_into_the_library_too() {
     assert!(t.until(|t| copies(t).adding.is_empty()));
     assert!(here(&t, "Lost Quest").is_some() && copies(&t).done.is_empty());
 }
+
+fn windows_copy(t: &Two, game: GameId, folder: &str) -> About {
+    put(&t.lap, &format!("Games/{folder}/quest.exe"), b"MZ", 0o755);
+    About {
+        pc: pc(&t.lap).id,
+        game,
+        name: NAME.into(),
+        into: t.lap.paths.home.join("Games"),
+        main: format!("{folder}/quest.exe"),
+        saves: true,
+        rom: false,
+        proton: None,
+        prefix: None,
+    }
+}
+
+/// Its PC is removed while its Windows folder is made, and Lodestar ends before that is through.
+#[test]
+fn a_game_whose_pc_is_gone_is_still_noted() {
+    let (mut t, quest) = two("Games/Quest/quest.exe", b"MZ");
+    proton(&t.lap, "GE-Proton10-4", 1);
+    t.lap.sharing.copies.maker = Maker(makes);
+    // (It waits as long as a game runs.)
+    let racer = t.lap.library.games.iter().find(|g| g.name == "Racer").unwrap().id;
+    t.lap.launcher.pretend_running(racer);
+    let about = windows_copy(&t, quest, "Quest");
+    t.lap.db.add_copy("c1", &about).unwrap();
+    t.lap.add_copied("c1".into(), about, true);
+    let desk = pc(&t.lap);
+    assert!(t.until(|t| copies(t).adding.iter().any(|a| a.about.prefix.is_some())));
+    t.lap.remove_paired_pc(&desk);
+    assert_eq!(t.lap.db.copies().unwrap().len(), 1);
+    t.lap.launcher.pretend_ended(racer);
+    t.lap.sharing.copies = Default::default();
+    t.lap.sharing.copies.maker = Maker(makes);
+    assert!(t.until(|t| here(t, NAME).is_some() && t.lap.db.copies().unwrap().is_empty()));
+}

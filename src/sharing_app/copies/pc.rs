@@ -382,6 +382,16 @@ impl AppState {
         }
     }
 
+    /// The files of a PC that was removed just now are here, and their game isn't in the library yet: that stays noted, as
+    /// Lodestar may end before it is.
+    pub(crate) fn note_those_being_added(&self, pc: i64) {
+        for a in self.sharing.copies.adding.iter().filter(|a| a.about.pc == pc) {
+            if let Err(e) = self.db.add_copy(&a.copy, &a.about) {
+                log::warn!("sharing: {e:#}");
+            }
+        }
+    }
+
     /// Nobody will be asked any more what starts it: the player can still add it.
     pub(super) fn give_up_asking(&mut self, d: &Done) {
         if d.start.is_open() {
