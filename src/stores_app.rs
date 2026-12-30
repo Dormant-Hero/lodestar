@@ -88,8 +88,8 @@ impl Listed {
     }
 }
 
-/// What a look found: every store app, and whether it runs.
-type Looked = Vec<(StoreApp, bool)>;
+/// What a look found: every store app, its games not counted yet.
+type Looked = Vec<Listed>;
 
 #[derive(Default)]
 pub struct StoresState {
@@ -107,6 +107,8 @@ pub struct StoresState {
     /// The Windows store apps that didn't come up when they were last opened (store, folder), and
     /// why.
     trouble: Vec<(Source, PathBuf, String)>,
+    /// Those being opened: their helper waits for them to come up.
+    opening: Vec<(Source, PathBuf)>,
     /// A window shows the list.
     shown: AtomicBool,
 }
@@ -123,26 +125,29 @@ impl StoresState {
     }
 }
 
-/// The list for the windows, from what a look found.
-fn listed(found: Looked, lib: &Library, home: &Path) -> Vec<Listed> {
+/// The list for the windows, from the store apps found and whether each runs. Reads files: not on
+/// the UI thread.
+fn listed(found: Vec<(StoreApp, bool)>, home: &Path) -> Looked {
     let (apps, open): (Vec<StoreApp>, Vec<bool>) = found.into_iter().unzip();
     let which = stores::told_apart(&apps, home);
-    let games = |a: &StoreApp| {
-        let Place::Windows { prefix, .. } = &a.place else { return 0 };
-        let there = |l: &LaunchSpec| match l {
-            LaunchSpec::Command { args, .. } => {
-                crate::client_launch::spec_prefix(args).is_some_and(|p| p == prefix.path)
-            }
+    apps.into_iter()
+        .zip(open.into_iter().zip(which))
+        .map(|(app, (open, which))| Listed { place: app.where_from(home), app, which, open, games: 0 })
+        .collect()
+}
+
+/// How many games of `lib` each has.
+fn count_games(list: &mut [Listed], lib: &Library) {
+    for l in list {
+        let Some(folder) = l.folder() else { continue };
+        let there = |s: &LaunchSpec| match s {
+            LaunchSpec::Command { args, .. } => crate::client_launch::spec_prefix(args).is_some_and(|p| p == folder),
             _ => false,
         };
-        lib.games.iter().filter(|g| g.installed && g.source == a.store && g.launch.as_ref().is_some_and(there)).count()
-    };
-    let games: Vec<usize> = apps.iter().map(games).collect();
-    let rest = open.into_iter().zip(which).zip(games);
-    apps.into_iter()
-        .zip(rest)
-        .map(|(app, ((open, which), games))| Listed { place: app.where_from(home), app, which, open, games })
-        .collect()
+        let is =
+            |g: &&crate::model::Game| g.installed && g.source == l.app.store && g.launch.as_ref().is_some_and(there);
+        l.games = lib.games.iter().filter(is).count();
+    }
 }
 
 impl AppState {
@@ -162,24 +167,40 @@ impl AppState {
 
     /// The player opens a store app, or has the one that runs come up.
     pub(crate) fn open_store_app(&mut self, l: &Listed) {
+        if self.store_opening(l) {
+            self.notify(format!("{} is opening. A first start can take a few minutes.", l.name()));
+            return;
+        }
         let LaunchSpec::Command { program, args, cwd, env } = l.app.open_spec() else { return };
+        if let Some(folder) = l.folder().filter(|_| !l.open && !self.no_launch) {
+            self.stores.opening.push((l.app.store, folder.to_path_buf()));
+        }
         self.stores.trouble.retain(|(s, p, _)| !(*s == l.app.store && Some(p.as_path()) == l.folder()));
         let message = if l.open { format!("Showing {}", l.name()) } else { format!("Opening {}…", l.name()) };
         self.run_store_plan(Plan { action: StoreAction::Run { program, args, env, cwd }, message });
     }
 
-    /// The store app that was opened with `args` didn't come up: told now, and its row says so
-    /// until it is opened again or runs.
+    /// `l` was opened a moment ago and isn't up yet.
+    pub(crate) fn store_opening(&self, l: &Listed) -> bool {
+        !l.open && self.stores.opening.iter().any(|(s, p)| *s == l.app.store && Some(p.as_path()) == l.folder())
+    }
+
+    /// The store app that was opened with `args`, whose opening is over.
+    fn was_opening(&mut self, args: &[String]) -> Option<Listed> {
+        let (folder, client) = crate::client_launch::opens(args)?;
+        let is = |s: Source| crate::client_launch::client_name(s).is_some_and(|c| c == client);
+        self.stores.opening.retain(|(s, p)| !(is(*s) && *p == folder));
+        self.stores.list.iter().flatten().find(|l| l.folder() == Some(&*folder) && is(l.app.store)).cloned()
+    }
+
+    /// It is up.
+    pub(crate) fn store_app_opened(&mut self, args: &[String]) {
+        self.was_opening(args);
+    }
+
+    /// It didn't come up: told now, and its row says so until it is opened again or runs.
     pub(crate) fn store_app_not_opened(&mut self, args: &[String], ended: bool) {
-        let opened = crate::client_launch::opens(args);
-        let found = opened.and_then(|(folder, client)| {
-            let is = |l: &&Listed| {
-                l.folder() == Some(&*folder)
-                    && crate::client_launch::client_name(l.app.store).is_some_and(|c| c == client)
-            };
-            self.stores.list.iter().flatten().find(is).cloned()
-        });
-        let Some(l) = found else {
+        let Some(l) = self.was_opening(args) else {
             self.notify_error("Couldn't open the store app. If it is open already, close it and try again.");
             return;
         };
@@ -201,7 +222,15 @@ impl AppState {
     #[cfg(test)]
     pub(crate) fn set_store_apps(&mut self, found: Vec<(StoreApp, bool)>) {
         let home = self.paths.home.clone();
-        self.stores.list = Some(listed(found, &self.library, &home));
+        self.take_in(listed(found, &home));
+    }
+
+    fn take_in(&mut self, mut list: Looked) {
+        count_games(&mut list, &self.library);
+        // It ran since: what went wrong before is over.
+        let runs = |s: Source, p: &Path| list.iter().any(|l| l.open && l.app.store == s && l.folder() == Some(p));
+        self.stores.trouble.retain(|(s, p, _)| !runs(*s, p));
+        self.stores.list = Some(list);
     }
 
     /// Take in what a look found, and look again when it is time.
@@ -209,7 +238,7 @@ impl AppState {
         match self.stores.look.as_ref().map(Receiver::try_recv) {
             Some(Ok(found)) => {
                 self.stores.look = None;
-                self.stores.list = Some(listed(found, &self.library, &self.paths.home));
+                self.take_in(found);
             }
             Some(Err(TryRecvError::Disconnected)) => self.stores.look = None,
             Some(Err(TryRecvError::Empty)) | None => {}
@@ -225,7 +254,7 @@ impl AppState {
                 let apps = stores::apps(&sctx);
                 let procs = ProcTable::real().list();
                 let open: Vec<bool> = apps.iter().map(|a| a.runs(&procs)).collect();
-                let _ = tx.send(apps.into_iter().zip(open).collect());
+                let _ = tx.send(listed(apps.into_iter().zip(open).collect(), &sctx.home));
                 ctx.request_repaint();
             });
             match started {

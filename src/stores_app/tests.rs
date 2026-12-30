@@ -49,7 +49,8 @@ fn the_list_counts_each_apps_own_games() {
     st.set_store_apps(vec![(steam(), false), (one, true), (two, false)]);
     let said: Vec<(String, usize, bool)> =
         st.store_apps().unwrap().iter().map(|l| (l.name(), l.games, l.open)).collect();
-    let want = [("Steam", 0, false), ("Ubisoft Connect: Lutris", 2, true), ("Ubisoft Connect: Faugus", 1, false)];
+    let want =
+        [("Steam", 0, false), ("Ubisoft Connect: Lutris", 2, true), ("Ubisoft Connect: Faugus", 1, false)];
     assert_eq!(said, want.map(|(n, g, o)| (n.to_string(), g, o)));
     assert_eq!(st.apps_of(Source::Ubisoft).count(), 2);
 }
@@ -129,9 +130,34 @@ fn a_store_app_that_didnt_start_says_why_until_it_is_opened_again() {
     assert!(trouble(&st, 1).unwrap().starts_with("Couldn't open Ubisoft Connect."));
 
     // Running after all, or opened again: the line goes.
-    st.set_store_apps(vec![(faugus, true), (own, false)]);
+    st.set_store_apps(vec![(faugus.clone(), true), (own.clone(), false)]);
     assert_eq!(trouble(&st, 0), None);
+    st.set_store_apps(vec![(faugus, false), (own, false)]);
+    assert_eq!(trouble(&st, 0), None, "closed later: nothing went wrong then");
     let again = st.store_apps().unwrap()[1].clone();
     st.open_store_app(&again);
     assert_eq!(trouble(&st, 1), None);
+}
+
+/// While one opens, another click only says so; it is over once the app is up or gave up.
+#[test]
+fn a_store_app_is_opened_once() {
+    let t = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(t.path());
+    let app = windows(Source::BattleNet, "Lutris: b", "/h/b");
+    let LaunchSpec::Command { args, .. } = app.open_spec() else { unreachable!() };
+    st.set_store_apps(vec![(app.clone(), false), (windows(Source::Ea, "Lutris: e", "/h/b"), false)]);
+    let list = st.store_apps().unwrap().to_vec();
+    for up in [true, false] {
+        st.stores.opening.push((Source::BattleNet, "/h/b".into()));
+        assert!(st.store_opening(&list[0]) && !st.store_opening(&list[1]));
+        st.open_store_app(&list[0]);
+        assert!(st.toasts.last().unwrap().text.starts_with("Battle.net is opening."));
+        if up {
+            st.store_app_opened(&args);
+        } else {
+            st.store_app_not_opened(&args, true);
+        }
+        assert!(!st.store_opening(&list[0]));
+    }
 }
