@@ -531,7 +531,9 @@ fn a_store_app_the_player_opens_is_never_lodestars_to_close() {
     assert_eq!(parse_kind_args(Kind::Open, &mut a.to_cli().into_iter().skip(2)).unwrap(), a);
 
     // Not running: started bare, detached from any game's launch, and without a record.
+    let upc = "C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\upc.exe";
     let mut fake = Fake::new(dir.path().join("log"), dir.path().join("clients"));
+    fake.cold_proc = Some(wine_proc(500, &pfx, upc, &[]));
     launch(&a, &mut fake).unwrap();
     assert_eq!(fake.colds.len(), 1);
     assert!(fake.colds[0].0.is_empty() && fake.colds[0].1.is_some(), "{:?}", fake.colds);
@@ -549,6 +551,37 @@ fn a_store_app_the_player_opens_is_never_lodestars_to_close() {
     assert!(fake.deliveries[0].0.is_empty(), "no game is asked for");
     let left: Vec<String> = record::read_records(&fake.records).into_iter().map(|r| r.client).collect();
     assert_eq!(left, ["ea"], "another client's record stays");
+}
+
+/// A store app that ends before it is up is told; one that takes its time isn't.
+#[test]
+fn a_store_app_that_ends_at_once_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let pfx = dir.path().join("bnet");
+    let mut a = Args::new(Kind::Open, &pfx, &pfx.join("drive_c/Battle.net Launcher.exe"), &Runner::Unknown);
+    a.client = "battlenet".into();
+    let new = || Fake::new(dir.path().join("log"), dir.path().join("clients"));
+
+    let mut fake = new();
+    let e = launch(&a, &mut fake).unwrap_err();
+    assert!(e.is::<EndedEarly>(), "{e:#}");
+    assert!(fake.t < Duration::from_secs(20), "told soon: {:?}", fake.t);
+
+    // What starts it runs for a minute (a first start), ends, and a moment later the app is there.
+    let mut fake = new();
+    fake.cold_proc = Some(Proc { pid: 4242, ..Default::default() });
+    let p = pfx.clone();
+    fake.at = Some((
+        Duration::from_secs(60),
+        Box::new(move |f: &mut Fake| {
+            f.procs.clear();
+            let p = p.clone();
+            let up = move |f: &mut Fake| f.procs.push(wine_proc(9, &p, "C:\\Battle.net\\Battle.net.exe", &[]));
+            f.at = Some((f.t + Duration::from_secs(5), Box::new(up)));
+        }),
+    ));
+    launch(&a, &mut fake).unwrap();
+    assert!(fake.t >= Duration::from_secs(65));
 }
 
 #[test]

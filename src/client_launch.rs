@@ -364,6 +364,20 @@ pub fn cli(kind: &str, it: &mut dyn Iterator<Item = String>) -> i32 {
     }
 }
 
+/// The helper's exit code when the store app ended before it was up.
+pub const ENDED_EARLY: i32 = 3;
+
+#[derive(Debug)]
+struct EndedEarly;
+
+impl std::fmt::Display for EndedEarly {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("it ended before its window came up")
+    }
+}
+
+impl std::error::Error for EndedEarly {}
+
 /// Run a parsed request on this machine.
 pub fn run(a: &Args) -> i32 {
     let mut ops = RealOps::new();
@@ -374,7 +388,7 @@ pub fn run(a: &Args) -> i32 {
         }
         Err(e) => {
             eprintln!("{} launch: {e:#}", a.label());
-            1
+            if e.is::<EndedEarly>() { ENDED_EARLY } else { 1 }
         }
     }
 }
@@ -763,7 +777,7 @@ fn battlenet(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
         }
         eprintln!("Battle.net didn't launch {} yet (attempt {attempt})", a.code);
     }
-    anyhow::bail!("Battle.net didn't start {} — open Battle.net and press Play", a.code)
+    anyhow::bail!("Battle.net didn't start {}. Open Battle.net, sign in if it asks, and press Play again.", a.code)
 }
 
 /// The link the EA app takes for a game id.
@@ -843,7 +857,9 @@ fn ea(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
                     }
                 }
                 EaOutcome::Failed { error, .. } => {
-                    anyhow::bail!("the EA app couldn't start the game ({error}) — open the EA app and press Play")
+                    anyhow::bail!(
+                        "the EA app couldn't start the game ({error}). Open the EA app, sign in if it asks, and press Play again."
+                    )
                 }
                 EaOutcome::Nothing => {
                     last = "no answer in its log".into();
@@ -860,7 +876,7 @@ fn ea(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
         sent += 1;
     }
     anyhow::bail!(
-        "the EA app didn't start the game after {sent} requests for {} ({last}) — open the EA app and press Play",
+        "the EA app didn't start the game after {sent} requests for {} ({last}). Open the EA app, sign in if it asks, and press Play again.",
         ids.join(" / ")
     )
 }
@@ -874,13 +890,30 @@ fn generic(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
     Ok(format!("handed the request to {} (running) ({d:?})", a.label()))
 }
 
+/// How long a store app the player opens is waited for: a first start sets up a lot.
+const OPEN_WAIT: Duration = Duration::from_secs(300);
+/// It failed when neither it nor what starts it has run for this long.
+const OPEN_GONE: Duration = Duration::from_secs(10);
+
 /// The player opens the store app: it is theirs, so no record stays that would let Lodestar close
 /// it after a game.
 fn open(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
     record::forget(&ops.records_dir(), &a.prefix, a.record_name());
     if running(a, ops).is_empty() {
         let tag = format!("{}-{}-opened", winprefix::prefix_hash(&a.prefix), a.record_name());
-        ops.cold_start(a, &a.args, Some(&tag))?;
+        let pid = ops.cold_start(a, &a.args, Some(&tag))?;
+        // What starts it may end before the app itself is there; both gone for a while: it failed.
+        let mut gone = None;
+        wait_for(ops, OPEN_WAIT, POLL, &mut |o| {
+            if !running(a, o).is_empty() || o.procs().iter().any(|p| p.pid == pid) {
+                gone = None;
+                return !running(a, o).is_empty();
+            }
+            o.now().saturating_sub(*gone.get_or_insert(o.now())) >= OPEN_GONE
+        });
+        if gone.is_some() {
+            return Err(EndedEarly.into());
+        }
         return Ok(format!("opened {}", a.label()));
     }
     let d = deliver_any_sync(a, ops, &a.args, true, None)?;
