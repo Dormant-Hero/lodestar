@@ -24,7 +24,30 @@ pub(super) const CREATE: &str = "CREATE TABLE IF NOT EXISTS sharing_aside (
         source_id TEXT PRIMARY KEY,
         row TEXT NOT NULL,
         places TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sharing_offers (
+        game INTEGER NOT NULL,
+        pc INTEGER NOT NULL,
+        theirs INTEGER NOT NULL,
+        maybe INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (game, pc)
     );";
+
+/// A game of this library that isn't here can be copied from a paired PC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Offer {
+    pub game: GameId,
+    pub pc: i64,
+    /// Its number there.
+    pub theirs: GameId,
+    /// Whether it is the same game only the player knows.
+    pub maybe: bool,
+}
+
+/// Whether a copy can take the place of `g`, which isn't here (any more). What a launcher lists it installs itself.
+fn can_be_filled(g: &Game) -> bool {
+    !g.installed && matches!(g.source, Source::Manual | Source::Emulator)
+}
 
 /// So much of a PC's key tells it from the player's others.
 const SHORT: usize = 16;
@@ -57,11 +80,13 @@ impl Db {
         let on = shown_now(&tx)?;
         let pcs: Vec<_> = pcs.iter().filter(|(pc, _)| on.contains(&pc.id)).collect();
         let before = listed(&tx)?;
-        if pcs.iter().all(|(_, games)| games.is_empty()) && before.is_empty() {
+        let offered = offers(&tx)?;
+        if pcs.iter().all(|(_, games)| games.is_empty()) && before.is_empty() && offered.is_empty() {
             return Ok(false);
         }
         let theirs = pcs.iter().map(|(pc, games)| said_of(&tx, pc.id, games)).collect::<Result<Vec<_>>>()?;
-        let here: Vec<_> = not_paired(&tx)?.iter().filter_map(tell_of_library).collect();
+        let all_here = not_paired(&tx)?;
+        let here: Vec<_> = all_here.iter().filter_map(tell_of_library).collect();
         let places = places(&here, &theirs);
 
         let (mut seen, mut new) = (HashSet::new(), HashMap::new());
@@ -108,11 +133,52 @@ impl Db {
                 None => set_aside(&tx, &e)?,
             }
         }
+        let to_fill: HashSet<GameId> = all_here.iter().filter(|g| can_be_filled(g)).map(|g| g.id).collect();
+        let mut now = vec![];
+        for (of, place) in &places {
+            let (game, maybe) = match place {
+                Place::Own => (id_of(&tx, &entry(*of))?, false),
+                Place::As(other) => (id_of(&tx, &entry(*other))?, false),
+                Place::Here(id) => (to_fill.contains(id).then_some(*id), false),
+                Place::Maybe(ids) => (Some(ids[0]).filter(|id| ids.len() == 1 && to_fill.contains(id)), true),
+            };
+            now.extend(game.map(|game| Offer { game, pc: pcs[of.0].0.id, theirs: of.1, maybe }));
+        }
+        now.sort_unstable();
+        // (One of a PC for each game.)
+        now.dedup_by_key(|o| (o.game, o.pc));
+        if now != offered {
+            keep_offers(&tx, &now)?;
+        }
         // (Of one that was set aside until now no entry is seen, before or after.)
-        let changed = handed_over || listed(&tx)? != before;
+        let changed = handed_over || now != offered || listed(&tx)? != before;
         tx.commit()?;
         Ok(changed)
     }
+}
+
+impl Db {
+    /// The games that can be copied from a paired PC, those of the first PC first.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the button comes next"))]
+    pub fn offers(&self) -> Result<Vec<Offer>> {
+        offers(&self.conn)
+    }
+}
+
+fn offers(conn: &Connection) -> Result<Vec<Offer>> {
+    let mut st = conn.prepare("SELECT game, pc, theirs, maybe FROM sharing_offers ORDER BY game, pc")?;
+    let all =
+        st.query_map([], |r| Ok(Offer { game: r.get(0)?, pc: r.get(1)?, theirs: r.get(2)?, maybe: r.get(3)? }))?;
+    Ok(all.collect::<rusqlite::Result<_>>()?)
+}
+
+fn keep_offers(conn: &Connection, all: &[Offer]) -> Result<()> {
+    conn.execute("DELETE FROM sharing_offers", [])?;
+    let mut st = conn.prepare("INSERT INTO sharing_offers (game, pc, theirs, maybe) VALUES (?1, ?2, ?3, ?4)")?;
+    for o in all {
+        st.execute(params![o.game, o.pc, o.theirs, o.maybe])?;
+    }
+    Ok(())
 }
 
 /// Whether sharing is on, as far as the entries go (kv).

@@ -266,3 +266,40 @@ fn a_scan_doesnt_touch_them() {
     let after = entries(&db);
     assert_eq!((after.len(), after[0].id, after[0].missing), (1, before[0].id, None));
 }
+
+fn offered(db: &Db) -> Vec<(String, i64, GameId, bool)> {
+    let name = |id| db.get(id).unwrap().unwrap().name;
+    db.offers().unwrap().into_iter().map(|o| (name(o.game), o.pc, o.theirs, o.maybe)).collect()
+}
+
+fn by_hand(db: &mut Db, name: &str, installed: bool) -> GameId {
+    let mut g = ScannedGame::new(Source::Manual, name.to_lowercase(), name);
+    (g.installed, g.platform) = (installed, Some("windows".into()));
+    db.merge_scan(&[g], &[]).unwrap();
+    db.load_all().unwrap().iter().find(|g| g.name == name && g.source == Source::Manual).unwrap().id
+}
+
+/// Also a game that was here once, and one that another PC has as well.
+#[test]
+fn it_is_known_where_each_missing_game_can_be_copied_from() {
+    let (mut db, pcs) = library();
+    by_hand(&mut db, "Long Road", false);
+    by_hand(&mut db, "Quest", true);
+    let mut other = game(4, "Lantern Hill");
+    other.told.source = "lutris".into();
+    by_hand(&mut db, "Lantern Hill", false);
+    here(&mut db, "Star Garden", false);
+    let desk = [game(1, "Paper Maze"), game(2, "Long Road"), game(3, "Quest"), other, game(6, "Star Garden")];
+    let tower = [game(1, "Paper Maze")];
+    let lists: [(&PairedPc, &[Shown]); 2] = [(&pcs[0], &desk), (&pcs[1], &tower)];
+    assert!(merge(&mut db, &lists));
+    let mut all = offered(&db);
+    all.sort();
+    let of = |name: &str, pc: usize, theirs, maybe| (name.to_string(), pcs[pc].id, theirs, maybe);
+    let missing = [of("Lantern Hill", 0, 4, true), of("Long Road", 0, 2, false)];
+    assert_eq!(all, [&missing[..], &[of("Paper Maze", 0, 1, false), of("Paper Maze", 1, 1, false)]].concat());
+    assert_eq!(names(&db), ["Paper Maze"], "the others have an entry here");
+    assert!(!merge(&mut db, &lists), "nothing new");
+    assert!(merge(&mut db, &[]));
+    assert!(offered(&db).is_empty());
+}
