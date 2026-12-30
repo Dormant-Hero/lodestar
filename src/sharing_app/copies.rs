@@ -176,6 +176,8 @@ pub struct Done {
     copy: String,
     /// The Proton the player picked.
     proton: Option<PathBuf>,
+    /// What stands for it in the library, until the game itself is there.
+    pub(super) entry: Option<GameId>,
     /// The player asked for its saves.
     pub saves: bool,
     pub start: Start,
@@ -345,6 +347,16 @@ impl Copies {
         self.done.iter().any(|d| (d.pc, d.game) == (pc, game))
     }
 
+    /// Copied games are on their way into the library.
+    pub(super) fn are_added(&self) -> bool {
+        self.unseen || !self.adding.is_empty()
+    }
+
+    /// Another copy is under way, or begins as soon as it can (`on`: sharing runs).
+    pub(super) fn more_come(&self, on: bool) -> bool {
+        self.now.is_some() || (on && self.rows.iter().any(Row::goes_on))
+    }
+
     /// Games are here that no scan has found yet.
     pub(super) fn is_looked_for(&self) -> bool {
         self.unseen
@@ -401,6 +413,7 @@ pub(crate) fn pretend(st: &mut AppState, pc: i64) {
         into: into.into(),
         copy: format!("made-up-{n}"),
         proton: None,
+        entry: None,
         saves: false,
         start,
     };
@@ -893,17 +906,17 @@ impl AppState {
         }
         self.poll_added();
         self.look_for_copied();
+        self.tell_what_is_here();
     }
 
     /// Games that were copied get into the library: at once, but not anew for each of many small ones.
     fn look_for_copied(&mut self) {
         let c = &mut self.sharing.copies;
         let soon = || c.scanned.is_none_or(|t| t.elapsed() >= SCAN_AGAIN);
-        let more = c.now.is_some() || (self.sharing.service.is_some() && c.rows.iter().any(Row::goes_on));
         if !c.unseen {
             return;
         }
-        if more && !soon() {
+        if c.more_come(self.sharing.service.is_some()) && !soon() {
             return self.ctx().request_repaint_after(SCAN_AGAIN);
         }
         (c.unseen, c.scanned) = (false, Some(Instant::now()));
@@ -969,8 +982,16 @@ impl AppState {
             }
             end => Stands::Stuck(end),
         };
+        let stuck = match &r.stands {
+            Stands::Stuck(end) => Some((r.about.name.clone(), r.about.pc, end.clone())),
+            _ => None,
+        };
         let goes_on = r.goes_on() && self.sharing.service.is_some();
         c.open = copy.filter(|_| goes_on);
+        // (It needs the player, who may be anywhere by now.)
+        if let Some((name, pc, end)) = stuck {
+            self.notify_long(format!("{name} isn't copied yet: {}", end_line(&end, &self.pc_named(pc))));
+        }
     }
 
     /// All of an emulated game is in its place, also when its PC was removed or the player gave it up at the last moment.
@@ -983,7 +1004,10 @@ impl AppState {
             name = about.name.clone();
             let About { pc, game, name, into, saves, .. } = about;
             let copy = id.into();
-            c.done.push(Done { pc, game, name, main, into, copy, proton: None, saves, start: Start::Rom });
+            let entry = self.entry_of(pc, game);
+            let start = Start::Rom;
+            let done = Done { pc, game, name, main, into, copy, proton: None, entry, saves, start };
+            self.sharing.copies.done.push(done);
             if saves {
                 self.saves_of_copied(pc, game);
             }
@@ -992,7 +1016,7 @@ impl AppState {
         if let Some(dir) = add {
             self.romm_add_rom_folder(dir);
         }
-        self.notify_long(format!("{name} is copied. It appears in your library soon."));
+        self.tell_it_is_here(name);
     }
 
     /// Per frame while sharing runs: one copy at a time, and none while a game runs here.
@@ -1297,4 +1321,4 @@ fn stop_line(stop: &Stop) -> String {
 mod pc;
 pub use pc::own_folder;
 #[cfg(test)]
-mod tests;
+pub(in crate::sharing_app) mod tests;

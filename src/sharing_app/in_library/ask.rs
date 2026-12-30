@@ -119,6 +119,13 @@ pub struct Offers {
     pub(super) gone: bool,
 }
 
+impl Offers {
+    /// The entry here of the game `theirs` of the PC `pc`.
+    pub(super) fn game_for(&self, pc: i64, theirs: GameId) -> Option<GameId> {
+        self.by_theirs.get(&(pc, theirs)).copied()
+    }
+}
+
 /// The one question before a game is copied, as both modes show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Question {
@@ -378,4 +385,4 @@ pub(crate) fn pretend(st: &mut AppState, what: &str, selected: GameId) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::sharing_app) mod tests;

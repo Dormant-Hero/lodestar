@@ -303,3 +303,28 @@ fn it_is_known_where_each_missing_game_can_be_copied_from() {
     assert!(merge(&mut db, &[]));
     assert!(offered(&db).is_empty());
 }
+
+#[test]
+fn a_copied_game_has_all_that_its_entry_had() {
+    let (mut db, pcs) = library();
+    let old = by_hand(&mut db, "Long Road", false);
+    merge(&mut db, &[(&pcs[0], &[game(7, "Paper Maze"), game(8, "Long Road")])]);
+    let entry = entries(&db)[0].id;
+    for id in [entry, old] {
+        db.set_favorite(id, true).unwrap();
+    }
+    user::save(&db, &[UserCollection { id: 1, name: "Mine".into(), games: vec![entry, old], rule: None }]);
+    let games = ["Paper Maze", "Long Road"].map(|n| ScannedGame::new(Source::Lutris, n, n));
+    db.merge_scan(&games, &[]).unwrap();
+    let [maze, road] = ["Paper Maze", "Long Road"]
+        .map(|n| db.load_all().unwrap().iter().find(|g| g.name == n && g.source == Source::Lutris).unwrap().id);
+    db.was_copied(entry, maze).unwrap();
+    db.was_copied(old, road).unwrap();
+    // (Again, or one that is gone: nothing.)
+    db.was_copied(entry, road).unwrap();
+    let all = db.load_all().unwrap();
+    assert_eq!(all.len(), 2);
+    assert!(all.iter().all(|g| g.favorite && g.installed && g.added > 0));
+    assert_eq!(user::load(&db)[0].games, [maze, road]);
+    assert!(db.offers().unwrap().is_empty());
+}

@@ -5,7 +5,7 @@ use crate::edit_app::NewGame;
 use crate::model::Source;
 
 /// The desktop lets the laptop copy a game, which is in the laptop's library.
-fn two() -> (Two, GameId) {
+pub(in crate::sharing_app) fn two() -> (Two, GameId) {
     let mut t = Two::new(GAMES, GAMES);
     rom_here(&mut t.desk, QUEST, "sony_playstation", &["ps1/q.chd"]);
     rom_here(&mut t.lap, "Another", "sony_playstation", &["psx/another.chd"]);

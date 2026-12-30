@@ -833,8 +833,9 @@ impl AppState {
     pub(crate) fn reload_library(&mut self) {
         match self.db.load_all() {
             Ok(games) => self.set_games(games),
-            Err(e) => self.notify_error(format!("Couldn't read library: {e:#}")),
+            Err(e) => return self.notify_error(format!("Couldn't read library: {e:#}")),
         }
+        self.copied_are_found();
     }
 
     // ----- modes, themes, config -----

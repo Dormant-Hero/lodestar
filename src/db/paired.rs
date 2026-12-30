@@ -162,6 +162,21 @@ impl Db {
     pub fn offers(&self) -> Result<Vec<Offer>> {
         offers(&self.conn)
     }
+
+    /// The game of the entry `from` was copied, and is the game `to`: it has all that the player gave the entry.
+    pub fn was_copied(&mut self, from: GameId, to: GameId) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        let paired = tx
+            .query_row("SELECT source = ?2 FROM games WHERE id = ?1", params![from, Source::Paired.key()], |r| r.get(0))
+            .optional()?;
+        match paired {
+            None => return Ok(()),
+            Some(true) => fold_entry(&tx, from, to)?,
+            Some(false) => fold::fold_into(&tx, from, to)?,
+        }
+        tx.execute("DELETE FROM sharing_offers WHERE game = ?1", [from])?;
+        Ok(tx.commit()?)
+    }
 }
 
 fn offers(conn: &Connection) -> Result<Vec<Offer>> {

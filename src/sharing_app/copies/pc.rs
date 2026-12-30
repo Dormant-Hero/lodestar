@@ -236,6 +236,7 @@ impl AppState {
         let About { pc, game, name, into, main, proton, saves, .. } = about;
         let its_pc = self.sharing.pcs.iter().find(|p| p.id == pc).map(|p| p.name.clone());
         let paired = its_pc.is_some();
+        let entry = self.entry_of(pc, game);
         let start = match found {
             Starts::Which(programs) => Start::Which(programs),
             Starts::NoProton => Start::NoProton,
@@ -243,7 +244,8 @@ impl AppState {
                 let (info, launch, platform) = match found {
                     Starts::Proton(info, proton, umu) => {
                         let home = &self.paths.home;
-                        let prefix = new_prefix(home, &name, &self.library.games);
+                        let had = entry.and_then(|e| self.prefix_of_entry(e));
+                        let prefix = had.unwrap_or_else(|| new_prefix(home, &name, &self.library.games));
                         let launch = windows_launch_with(&info.exe, &proton, &prefix, umu, home);
                         (info, Some(launch), "windows")
                     }
@@ -268,18 +270,21 @@ impl AppState {
                 let had = self.library.games.iter().find(is_it).map(|g| g.id);
                 // (Why not is said there; it is tried again at the next start.)
                 let Some(id) = had.or_else(|| self.add_game(new)) else { return };
+                if let Some(entry) = entry {
+                    self.takes_the_place_of(entry, id);
+                }
                 if paired {
                     // (So nobody has to say which game its saves are of.)
                     self.pick_game(pc, id, Some((game, &name)));
                 }
                 self.copied_is_noted(&copy);
-                self.notify_long(format!("{name} is copied, and in your library."));
+                self.tell_it_is_here(name.clone());
                 Start::Here(id)
             }
         };
         let c = &mut self.sharing.copies;
         c.listings.remove(&pc);
-        let d = Done { pc, game, name, main: into.join(main), into, copy, proton, saves, start };
+        let d = Done { pc, game, name, main: into.join(main), into, copy, proton, entry: None, saves, start };
         let line = match (&its_pc, &d.start) {
             // (Without its PC there is no page to ask on.)
             (None, _) => return self.give_up_asking(&d),

@@ -485,6 +485,10 @@ impl DesktopUi {
         self.refresh_counts(st);
         st.fonts.request_coverage(&self.filter.search);
         self.sync_filter(st);
+        // (A game that was copied from another PC took its place.)
+        if let Some(now) = self.selected.and_then(|id| st.now_called(id)) {
+            self.selected = Some(now);
+        }
         self.refresh_view_for(&st.library);
         self.refresh_caps(st);
         self.coming = st.games_coming();

@@ -47,6 +47,8 @@ pub struct InLibrary {
     working: Option<Receiver<bool>>,
     /// Which of them can be copied, and the question about one.
     pub(super) offers: Offers,
+    /// Those that were copied.
+    arrived: arrived::Arrived,
 }
 
 /// What a PC is asked.
@@ -205,6 +207,7 @@ impl AppState {
     }
 }
 
+mod arrived;
 mod ask;
 #[cfg(test)]
 mod tests;
