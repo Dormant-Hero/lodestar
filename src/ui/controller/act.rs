@@ -543,7 +543,7 @@ impl ControllerUi {
     }
 
     /// A game menu's "Details": its details page (from a home-page cover, B goes back home).
-    fn show_details_of(&mut self, st: &mut AppState, id: GameId, now: f64) {
+    pub(super) fn show_details_of(&mut self, st: &mut AppState, id: GameId, now: f64) {
         self.close_menus(st);
         if self.screen == Screen::Home {
             self.open_home_game(st, id, now);
