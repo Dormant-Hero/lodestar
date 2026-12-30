@@ -45,6 +45,31 @@ fn a_scan_lists_the_games_that_can_be_copied() {
     assert!(names(&db).is_empty());
 }
 
+/// The player goes back to an older Lodestar while the other PC is switched off, and it tidies up.
+#[test]
+fn a_chosen_picture_outlives_an_older_lodestar() {
+    let home = tempfile::tempdir().unwrap();
+    let (mut db, data) = (Db::open_memory().unwrap(), home.path());
+    let key = Identity::read(&Identity::new_key().unwrap()).unwrap().public();
+    db.add_paired_pc(&key, "Desktop", "", 1).unwrap();
+    let pc = db.paired_pcs().unwrap().remove(0).id;
+    lists::keep(data, pc, &key, vec![game(1, "Paper Maze", true)]).unwrap();
+    merge(&mut db, data).unwrap();
+    let id = db.load_all().unwrap()[0].id;
+    let cover = crate::art::user_art_dir(&data.join("art"), id).join("cover.png");
+    std::fs::create_dir_all(cover.parent().unwrap()).unwrap();
+    std::fs::write(&cover, "chosen").unwrap();
+    db.set_user_art(id, &crate::model::Art { cover: Some(cover.clone()), ..Default::default() }).unwrap();
+    db.show_games_of(pc, false).unwrap();
+    merge(&mut db, data).unwrap();
+    crate::art::tidy::remove_orphans(&data.join("art"), &[]);
+    assert!(!cover.exists());
+    db.show_games_of(pc, true).unwrap();
+    merge(&mut db, data).unwrap();
+    assert_eq!(db.load_all().unwrap()[0].art.cover.as_ref(), Some(&cover));
+    assert!(cover.is_file());
+}
+
 /// The desktop has a game, and lets the laptop copy it. That is all it takes.
 fn two() -> Two {
     let mut t = Two::new(GAMES, GAMES);

@@ -68,7 +68,13 @@ pub fn merge(db: &mut Db, data: &Path) -> anyhow::Result<bool> {
     let all: Vec<Vec<Shown>> = pcs.iter().map(|p| lists::of(data, p.id, &p.key).unwrap_or_default()).collect();
     // (What can't be copied isn't offered.)
     let ready: Vec<Vec<&Shown>> = all.iter().map(|games| games.iter().filter(|g| g.ready).collect()).collect();
-    db.merge_paired(&pcs.iter().zip(ready).collect::<Vec<_>>())
+    let aside = db.paired_aside()?;
+    let changed = db.merge_paired(&pcs.iter().zip(ready).collect::<Vec<_>>())?;
+    let now = db.paired_aside()?;
+    if now != aside {
+        crate::art::aside::keep(&data.join("art"), &now);
+    }
+    Ok(changed)
 }
 
 /// These lists came. Whether the library changed with them.

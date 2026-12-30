@@ -190,6 +190,14 @@ impl Db {
         offers(&self.conn)
     }
 
+    /// The entries that are set aside.
+    pub fn paired_aside(&self) -> Result<HashSet<GameId>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT row ->> 'id' FROM sharing_aside WHERE json_valid(row) AND row ->> 'id' IS NOT NULL")?;
+        Ok(st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The game of the entry `from` was copied, and is the game `to`: it has all that the player gave the entry.
     pub fn was_copied(&mut self, from: GameId, to: GameId) -> Result<()> {
         let tx = self.conn.transaction()?;
