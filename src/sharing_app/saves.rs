@@ -494,7 +494,7 @@ fn why_not(no: No, pc: Option<&str>) -> String {
         No::Cloud => "Its store's cloud keeps its saves already.".into(),
         No::Empty => format!("There are no saves of it on {on}."),
         No::NotSure => format!(
-            "It isn't certain yet that its save folder on {on} is the right one. Look at the game's Save backups there."
+            "It isn't certain yet that its save folder on {on} is the right one. Look at the game's Save folders and choices there."
         ),
         No::Unread => format!("Not all of its save folders on {on} can be read."),
         No::WholeGame => "Its save is a copy of the whole game.".into(),
@@ -537,9 +537,11 @@ fn cant_line(cant: &Cant, game: &str, pc: &str) -> String {
         Cant::Here(no) => why_not(*no, None),
         Cant::Bad(why) => format!("The saves of {pc} can't be used: {why}."),
         Cant::StartFirst => format!("Start {game} once on this PC and close it, then get its saves."),
-        Cant::Where => "It isn't clear where its saves go on this PC. Add the folder in the game's Save backups, then \
+        Cant::Where => {
+            "It isn't clear where its saves go on this PC. Add the folder in the game's Save folders and choices, then \
                         try again."
-            .into(),
+                .into()
+        }
         Cant::Changed => "Its saves changed meanwhile. Try again.".into(),
         Cant::Failed(why) => why.clone(),
     }

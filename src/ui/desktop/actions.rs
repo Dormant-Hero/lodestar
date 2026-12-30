@@ -70,6 +70,8 @@ pub(crate) enum Action {
     CalcSize(GameId),
     /// Right-click → Save backups…: the game's save folders and backups.
     SaveBackups(GameId),
+    /// … on its backups.
+    AllBackups(GameId),
     /// Right-click → Restore saves…: its newest backup, after one question.
     RestoreSaves(GameId),
     /// A game's Saves section: Restore… on one of its backups (asked first).
@@ -351,15 +353,16 @@ impl DesktopUi {
             Action::CreateShortcut(id) => st.create_desktop_shortcut(id),
             Action::CalcSize(id) => st.calc_install_size(id),
             Action::SaveBackups(id) => self.dlg.saves = saves_ui::SavesDlg::open(st, id),
+            Action::AllBackups(id) => self.dlg.saves = saves_ui::SavesDlg::open_all(st, id),
             Action::RestoreSaves(id) => {
-                self.dlg.saves = saves_ui::SavesDlg::open(st, id);
+                self.dlg.saves = saves_ui::SavesDlg::open_all(st, id);
                 if let Some(d) = &mut self.dlg.saves {
                     d.ask_latest = true;
                 }
             }
             Action::RemoveBackup(path) => st.ask_remove(&path),
             Action::RestoreBackup(id, path) => {
-                self.dlg.saves = saves_ui::SavesDlg::open(st, id);
+                self.dlg.saves = saves_ui::SavesDlg::open_all(st, id);
                 if let Some(d) = &mut self.dlg.saves {
                     d.ask_backup = Some(path);
                 }

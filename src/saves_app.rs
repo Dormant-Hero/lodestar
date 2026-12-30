@@ -2603,7 +2603,7 @@ impl AppState {
                             self.notify(format!("{name}: no changes since the last backup.{but}"))
                         }
                         Outcome::Cloud(c, _) if one && kind == Kind::Manual => self.notify(format!(
-                            "{name}: left out, {} keeps its saves. Back it up from its Save backups to keep a copy \
+                            "{name}: left out, {} keeps its saves. Back it up from its Saves menu to keep a copy \
                              here too.",
                             crate::saves::cloud_name(c)
                         )),

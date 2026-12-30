@@ -87,7 +87,7 @@ impl ControllerUi {
     /// All backups, and Save folders and choices, over the game's Saves menu.
     pub(super) fn open_saves_list(&mut self, st: &AppState, id: GameId, kind: MenuKind, now: f64) {
         let (title, items) = match kind {
-            MenuKind::SavesAll(_) => ("Backups", Self::all_backups_items(st, id)),
+            MenuKind::SavesAll(_) => ("All backups", Self::all_backups_items(st, id)),
             _ => ("Save folders and choices", Self::saves_choices_items(st, id)),
         };
         self.menus.push(Menu::new(kind, title, items, now).with_subtitle(crate::ui::game_name(st, id)).wide());

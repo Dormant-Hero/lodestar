@@ -327,7 +327,8 @@ pub(crate) fn action(id: GameId, what: &Do) -> Action {
     match what {
         Do::BackUp => Action::BackUpGame(id),
         Do::RestoreLatest => Action::RestoreSaves(id),
-        Do::All | Do::Choices | Do::AddFolder => Action::SaveBackups(id),
+        Do::All => Action::AllBackups(id),
+        Do::Choices | Do::AddFolder => Action::SaveBackups(id),
         Do::Card(key) => Action::BackupsOf(key.clone()),
         Do::AnotherBackupFolder => Action::ChooseBackupFolder,
         Do::StartAgain => Action::StartBackupsAgain,

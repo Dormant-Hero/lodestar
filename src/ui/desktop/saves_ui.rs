@@ -1,5 +1,5 @@
-//! A game's Save backups dialog (right-click → Save backups…): where its saves are, its backups
-//! newest first, Back up saves now, and Restore…, which always asks first and is refused while a game
+//! A game's saves in a window ("Save folders and choices…" and "All backups…" in its Saves menu, which it is named
+//! after): where its saves are, this game's own choices, its backups newest first, Back up saves now, and Restore…, which always asks first and is refused while a game
 //! runs; Leave out on a folder Lodestar found; the player's own save folders and files for it, and
 //! the folders they left out, under Advanced (open by itself when no saves were found, so adding
 //! one is never hidden).
@@ -28,6 +28,8 @@ pub(super) const LOOKING: &str = AppState::LOOKING;
 pub(crate) struct SavesDlg {
     pub id: GameId,
     name: String,
+    /// Opened for its backups, which come first then; else for its folders and choices.
+    all: bool,
     /// The player's own save folders and files for this game (read when the dialog opens and
     /// after Add folder… / Add file… / Remove).
     own: Vec<PathBuf>,
@@ -49,13 +51,23 @@ pub(crate) struct SavesDlg {
 }
 
 impl SavesDlg {
-    /// Opens on a game and starts looking for its saves and backups.
+    /// Opens on a game's save folders and choices, and starts looking for its saves and backups.
     pub fn open(st: &mut AppState, id: GameId) -> Option<SavesDlg> {
+        Self::open_on(st, id, false)
+    }
+
+    /// … on its backups.
+    pub fn open_all(st: &mut AppState, id: GameId) -> Option<SavesDlg> {
+        Self::open_on(st, id, true)
+    }
+
+    fn open_on(st: &mut AppState, id: GameId, all: bool) -> Option<SavesDlg> {
         let name = st.saves_game(id)?.display_name().to_string();
         st.look_at_saves(id);
         Some(SavesDlg {
             id,
             name,
+            all: all || cards::is_card_id(id),
             own: st.own_save_folders(id),
             off: st.left_out_save_folders(id),
             confirm: None,
@@ -153,7 +165,8 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
     let blocked = st.restore_waits(d.id);
     let mut asked = Asked::default();
     let (_, close) = modal(ctx, "ls_save_backups", pal, 600.0, |ui| {
-        title(ui, "Save backups", Some(&d.name), pal, fam);
+        let head = if d.all { "All backups" } else { "Save folders and choices" };
+        title(ui, head, Some(&d.name), pal, fam);
         let body_h = body_height(ui, 520.0);
         egui::ScrollArea::vertical()
             .id_salt("ls_save_backups_scroll")
@@ -171,17 +184,22 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
                             let on = on.map_or_else(|| cards::NOTHING.to_string(), |on| cards::on_line(&on));
                             hint_text(ui, &format!("{on} {}", cards::ABOUT), pal);
                             ui.add_space(6.0);
-                        } else {
-                            folders(ui, st, d, v, pal, &mut asked);
                         }
                         number(ui, st, d.id, pal, &mut asked);
-                        backups(ui, st, d.id, v, blocked, pal, &mut asked);
+                        if d.all {
+                            backups(ui, st, d.id, v, blocked, pal, &mut asked);
+                            ui.add_space(8.0);
+                        }
                         if !card {
+                            folders(ui, st, d, v, pal, &mut asked);
+                            own_folders(ui, st, d, v, pal, &mut asked);
                             ui.add_space(8.0);
                             group_title(ui, "THIS GAME'S CHOICES", pal);
                             super::details::saves::game_choices(ui, st, d.id, pal, &mut asked.choices);
                             ui.add_space(8.0);
-                            own_folders(ui, st, d, v, pal, &mut asked);
+                        }
+                        if !d.all {
+                            backups(ui, st, d.id, v, blocked, pal, &mut asked);
                         }
                     }
                 }
@@ -442,7 +460,8 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
         );
         hint_text(ui, &text, pal);
     }
-    if let Some(c) = v.left_out(&st.config.save_backups.cloud_backed(), !d.own.is_empty()) {
+    let on = st.config.save_backups.enabled;
+    if let Some(c) = v.left_out(&st.config.save_backups.cloud_backed(), !d.own.is_empty()).filter(|_| on) {
         ui.add_space(4.0);
         let text = format!(
             "{} keeps this game's saves, so it is left out of \"Back up all\" and after playing. Back up saves now \
@@ -451,7 +470,8 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
         );
         hint_text(ui, &text, pal);
     }
-    if !v.known && !v.have_list && v.unplaced.is_none() {
+    // (With neither backups nor a sync on, that isn't there.)
+    if !v.known && !v.have_list && v.unplaced.is_none() && st.saves_used() {
         ui.add_space(4.0);
         hint_text(
             ui,

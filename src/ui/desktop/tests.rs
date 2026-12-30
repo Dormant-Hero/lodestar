@@ -2247,9 +2247,22 @@ fn a_restore_asks_first_and_waits_for_a_running_game() {
     std::fs::write(saves.join("slot.sav"), b"second").unwrap();
 
     let mut ui = DesktopUi::new();
-    ui.push(Action::SaveBackups(1));
-    frame_with(&mut ui, &mut st, vec![]);
-    saves_settle(&mut st);
+    // Named after what was clicked, and that first.
+    for (open, name, first) in [
+        (Action::SaveBackups(1), "Save folders and choices", "THIS GAME'S CHOICES"),
+        (Action::AllBackups(1), "All backups", "BACKUPS"),
+    ] {
+        ui.push(open);
+        frame_with(&mut ui, &mut st, vec![]);
+        saves_settle(&mut st);
+        for _ in 0..3 {
+            frame_with(&mut ui, &mut st, vec![]);
+        }
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let at = |text: &str| drawn_last_at(&shown, text).unwrap_or_else(|| panic!("{name}: {text}")).top();
+        let second = if first == "BACKUPS" { "THIS GAME'S CHOICES" } else { "BACKUPS" };
+        assert!(at(name) < at(first) && at(first) < at(second), "{name}");
+    }
     for _ in 0..4 {
         frame_with(&mut ui, &mut st, vec![]);
     }
@@ -2685,7 +2698,44 @@ fn a_double_click_on_the_backups_page_leaves_its_question_open() {
     assert!(drawn_at(&shown, "Restore saves?").is_some(), "still open");
 }
 
-/// "Restore latest" on the row of a game that isn't shown: it is shown then, with how it went.
+/// With the keyboard alone: Tab to a game of the list, Enter shows it, Tab to its Restore saves, which asks.
+#[test]
+fn a_restore_is_reached_from_the_list_with_the_keyboard() {
+    let (_dir, mut st, mut ui) = page_of_backups(3);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    let times = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], what: &str| {
+        shown.iter().filter(|(_, g)| g.text() == what).count()
+    };
+    let name = "Quest 002";
+    assert_eq!(times(&shown, name), 1, "only its row");
+    let row = drawn_at(&shown, name).unwrap();
+    assert!(tab_to(&mut ui, &mut st, row));
+    let shown = press_key(&mut ui, &mut st, egui::Key::Enter);
+    assert_eq!(times(&shown, name), 2, "it is shown");
+    let restore = drawn_last_at(&shown, "Restore saves").expect("its button");
+    assert!(tab_to(&mut ui, &mut st, restore));
+    let shown = press_key(&mut ui, &mut st, egui::Key::Enter);
+    assert!(drawn_at(&shown, "Restore saves?").is_some(), "it asks");
+}
+
+/// A key pressed, and what is drawn after it.
+fn press_key(ui: &mut DesktopUi, st: &mut AppState, key: egui::Key) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
+    let key = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+    frame_with(ui, st, vec![key]);
+    frame_with(ui, st, vec![]);
+    frame_with(ui, st, vec![])
+}
+
+/// Tab until what is drawn at `at` has the focus: whether it can be reached.
+fn tab_to(ui: &mut DesktopUi, st: &mut AppState, at: egui::Rect) -> bool {
+    (0..100).any(|_| {
+        press_key(ui, st, egui::Key::Tab);
+        let focus = st.ctx().memory(|m| m.focused()).and_then(|id| st.ctx().read_response(id));
+        focus.is_some_and(|r| r.rect.contains(at.center()))
+    })
+}
+
+/// "Restore latest" in the right-click menu of a game that isn't shown: it is shown then, with how it went.
 #[test]
 fn restore_latest_on_a_row_shows_how_it_went() {
     let dir = tempfile::tempdir().unwrap();
@@ -2710,10 +2760,19 @@ fn restore_latest_on_a_row_shows_how_it_went() {
     }
     for (_, name) in games {
         let shown = frame_with(&mut ui, &mut st, vec![]);
-        let row = drawn_at(&shown, name).expect("its row").center().y;
-        let rows = shown.iter().filter(|(_, g)| g.text() == "Restore latest").map(|(r, _)| *r);
-        let far = |r: &egui::Rect| (r.center().y - row).abs();
-        let button = rows.min_by(|a, b| far(a).total_cmp(&far(b))).unwrap();
+        let row = drawn_at(&shown, name).expect("its row").center();
+        assert!(drawn_at(&shown, "Restore latest").is_none(), "in its right-click menu");
+        let press = |pressed| egui::Event::PointerButton {
+            pos: row,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame_with(&mut ui, &mut st, vec![egui::Event::PointerMoved(row)]);
+        frame_with(&mut ui, &mut st, vec![press(true)]);
+        frame_with(&mut ui, &mut st, vec![press(false)]);
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let button = drawn_at(&shown, "Restore latest").expect("the menu");
         click_at(&mut ui, &mut st, button);
         saves_settle(&mut st);
         let shown = frame_with(&mut ui, &mut st, vec![]);
@@ -2988,7 +3047,7 @@ fn backups_under_another_games_number_are_asked_about_on_the_page() {
     click_at(&mut ui, &mut st, drawn_at(&shown, "Another game").expect("the other answer"));
     let shown = look(&mut ui, &mut st);
     assert_eq!(st.backed_up_games().iter().map(|e| e.id).collect::<Vec<_>>(), [Some(3)]);
-    assert!(drawn_at(&shown, "Restore latest").is_some() && !says(&shown, "in Lutris now"));
+    assert!(drawn_at(&shown, "Restore saves").is_some() && !says(&shown, "in Lutris now"));
 }
 
 /// With its save folders left out, the question before a restore doesn't say there are no saves here.
