@@ -4321,7 +4321,7 @@ fn a_game_is_copied_from_another_pc_with_a_few_clicks() {
     }
     // (Those that are here already are left out, and counted.)
     assert!(drawn_at(&page, "On this PC").is_none());
-    assert!(page.iter().any(|(_, g)| g.text().starts_with("Also those that are here (")));
+    assert!(page.iter().any(|(_, g)| g.text().starts_with("Show games I already have (")));
     let tick = drawn_at(&page, "Copy").expect("the box");
     let page = click_at(&mut ui, &mut t.lap, tick);
     assert_eq!(drawn_at(&page, "Copy"), Some(tick), "the list stays where it is");
