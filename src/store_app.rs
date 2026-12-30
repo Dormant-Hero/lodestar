@@ -263,6 +263,12 @@ fn prefix_launcher(g: &Game) -> Option<StoreAction> {
     let Some(LaunchSpec::Command { program, args, env, cwd }) = &g.launch else {
         return None;
     };
+    if program == crate::client_launch::SELF_PROGRAM {
+        let Some(LaunchSpec::Command { program, args, env, cwd }) = crate::client_launch::open_instead(args) else {
+            return None;
+        };
+        return Some(StoreAction::Run { program, args, env, cwd });
+    }
     if is_launcher_exe(program) {
         return Some(StoreAction::Run { program: program.clone(), args: vec![], env: env.clone(), cwd: cwd.clone() });
     }
@@ -647,11 +653,23 @@ fn terminal_args(flags: &[&str], argv: &[String]) -> Vec<String> {
     v
 }
 
-/// Start a program in its own process group with no stdio; reaped on a helper thread.
+/// Start a program in its own process group with no stdio; reaped on a helper thread. `@lodestar`
+/// is this Lodestar (the helper that opens a Windows store app): its failure is told.
 fn spawn_detached(program: String, args: Vec<String>, env: Vec<(String, String)>, cwd: Option<PathBuf>) {
     let spawned = std::thread::Builder::new().name("store-open".into()).spawn(move || {
         use std::os::unix::process::CommandExt as _;
+        let helper = program == crate::client_launch::SELF_PROGRAM;
+        let me = helper.then(std::env::current_exe).and_then(Result::ok);
+        let program = me.map_or(program, |p| p.to_string_lossy().into_owned());
         let mut cmd = std::process::Command::new(&program);
+        if helper {
+            // As for a game's helper (launch/spawn.rs): its records are where the app reads them.
+            for k in ["LODESTAR_HOME", "LODESTAR_NO_SCOPES"] {
+                if let Some(v) = std::env::var_os(k) {
+                    cmd.env(k, v);
+                }
+            }
+        }
         cmd.args(&args)
             .envs(env)
             .stdin(std::process::Stdio::null())
@@ -664,7 +682,11 @@ fn spawn_detached(program: String, args: Vec<String>, env: Vec<(String, String)>
         let name = Path::new(&program).file_name().map_or(program.clone(), |n| n.to_string_lossy().into_owned());
         match scope::spawn(cmd, &Scope::new(Kind::Store, &name)) {
             Ok(mut child) => {
-                let _ = child.wait();
+                if child.wait().is_ok_and(|s| !s.success()) && helper {
+                    MSGS.lock().push(StoreMsg::Error(
+                        "Couldn't open the store app. If it is open already, close it and try again.".into(),
+                    ));
+                }
             }
             Err(e) => log::warn!("store action {program}: {e}"),
         }
@@ -856,6 +878,19 @@ mod tests {
                 fallback: Some(Box::new(run))
             })
         );
+        // The games the scan finds start through Lodestar's helper: the same helper opens the app.
+        let words = ["--client-launch", "battlenet", "--prefix", "/p/bnet", "--exe", exe, "--runner", "unknown"];
+        let g = game(
+            Source::BattleNet,
+            "wow",
+            false,
+            Some(cmd("@lodestar", &[&words[..], &["--code", "WoW"]].concat(), &[])),
+        );
+        let Some(StoreAction::PrefixLauncher { fallback: Some(f), .. }) = action(install_plan(&g)) else { panic!() };
+        let StoreAction::Run { program, args, .. } = *f else { panic!() };
+        assert_eq!(program, "@lodestar");
+        assert_eq!(args[..2], ["--client-launch", "open"]);
+        assert!(args.iter().any(|a| a == exe) && !args.iter().any(|a| a == "WoW"), "{args:?}");
         let rockstar = "C:\\Program Files\\Rockstar Games\\Launcher\\Launcher.exe";
         let g = game(Source::Rockstar, "gta5", false, Some(cmd("wine", &[rockstar, "-launchTitleInFolder", "x"], &[])));
         assert!(matches!(action(install_plan(&g)), Some(StoreAction::PrefixLauncher { fallback: Some(f), .. })

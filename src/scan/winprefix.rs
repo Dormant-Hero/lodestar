@@ -614,12 +614,6 @@ pub fn run_in_prefix(prefix: &Prefix, exe: &Path, args: &[String]) -> LaunchSpec
     run_in_prefix_with(prefix, exe, args, find_umu(&home), which("wine"), &home)
 }
 
-/// [`run_in_prefix`] for the home of a scan context (umu-run / Steam root looked up there, so a
-/// fixture home gives the same command on every machine).
-pub fn run_in_prefix_ctx(ctx: &ScanContext, prefix: &Prefix, exe: &Path, args: &[String]) -> LaunchSpec {
-    run_in_prefix_with(prefix, exe, args, find_umu(&ctx.home), which("wine"), &ctx.home)
-}
-
 pub(crate) fn run_in_prefix_with(
     prefix: &Prefix,
     exe: &Path,

@@ -301,7 +301,8 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
 }
 
 /// The command that opens the store client holding `source_id` (for Install / Uninstall, which
-/// the client does). `None` when the game's prefix or client is gone. Builds a spec only.
+/// the client does), or brings up the one that runs. `None` when the game's prefix or client is
+/// gone. Builds a spec only.
 pub fn launcher_command(ctx: &ScanContext, source: Source, source_id: &str) -> Option<LaunchSpec> {
     let (id, hash) = match source_id.rsplit_once('@') {
         Some((id, h)) => (id, Some(h)),
@@ -313,7 +314,7 @@ pub fn launcher_command(ctx: &ScanContext, source: Source, source_id: &str) -> O
         prefixes.into_iter().find(|p| scan_prefix(&p.path).0.iter().any(|f| f.source == source && f.id == id))?;
     let exe = launchers_in(&hit.path).into_iter().find(|(s, _)| *s == source)?.1;
     winprefix::resolve_runners(ctx, std::slice::from_mut(&mut hit));
-    Some(winprefix::run_in_prefix_ctx(ctx, &hit, &exe, &[]))
+    Some(crate::stores::open_args(source, &hit, &exe).spec())
 }
 
 #[cfg(test)]

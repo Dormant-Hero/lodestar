@@ -303,6 +303,16 @@ pub fn spec_prefix(args: &[String]) -> Option<PathBuf> {
     args.windows(2).find(|w| w[0] == "--prefix").map(|w| PathBuf::from(&w[1]))
 }
 
+/// What opens the store app that `args` (a game's `--client-launch …`) start their game through.
+/// None when they start the game's own program.
+pub fn open_instead(args: &[String]) -> Option<LaunchSpec> {
+    let [_, kind, rest @ ..] = args else { return None };
+    let a = parse_kind_args(Kind::parse(kind)?, &mut rest.iter().cloned()).ok()?;
+    let mut open = Args::new(Kind::Open, &a.prefix, &a.exe, &a.runner);
+    open.client = a.client;
+    (!a.exe_is_game).then(|| open.spec())
+}
+
 /// Parse the options after `--client-launch <kind>`.
 pub fn parse_kind_args(kind: Kind, it: &mut dyn Iterator<Item = String>) -> anyhow::Result<Args> {
     let mut a = Args::new(kind, Path::new(""), Path::new(""), &Runner::Unknown);

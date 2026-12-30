@@ -318,14 +318,13 @@ fn launcher_for_install_uninstall() {
     let (_t, home) = fixture();
     let ctx = crate::scan::winprefix::tests::ctx(&home);
     let Some(LaunchSpec::Command { args, .. }) = launcher_command(&ctx, Source::Ubisoft, "635") else { panic!() };
+    let a = helper(&args);
+    assert_eq!((a.kind, a.client.as_str()), (crate::client_launch::Kind::Open, "ubisoft"));
     assert_eq!(
-        args,
-        vec![
-            home.join("Games/ubisoft/drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe")
-                .to_string_lossy()
-                .into_owned()
-        ]
+        a.exe,
+        home.join("Games/ubisoft/drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe")
     );
+    assert!(a.args.is_empty(), "no game is asked for");
     // The copy in the second prefix opens that prefix's client.
     let steam_pfx = home.join(".local/share/Steam/steamapps/compatdata/3000000001/pfx");
     let id = format!("Pro@{}", winprefix::prefix_hash(&steam_pfx));
