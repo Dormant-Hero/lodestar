@@ -1,5 +1,5 @@
 //! Pictures of the entries that are set aside (`db::paired`): a second name for each file, in a folder `<id>.aside`
-//! beside the game's own. A Lodestar before 0.19 doesn't know what is set aside and removes the folders of games that
+//! beside the game's own. A Lodestar before 0.18.31 doesn't know what is set aside and removes the folders of games that
 //! aren't in the library, but only those that are called by a number. (A picture the player chose can't be fetched again.)
 
 use super::tidy::PER_GAME;
