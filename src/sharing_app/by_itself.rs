@@ -239,6 +239,7 @@ impl AppState {
 
     /// A game was played, or its saves came from the PC `from`: the others are told, once its files are settled.
     pub(crate) fn saves_to_tell(&mut self, id: GameId, from: Option<i64>) {
+        self.changed_since_look(id);
         let pcs = self.pcs_by_itself();
         let Some(g) = self.library.get(id).filter(|g| !pcs.is_empty() && can_back_up(g) && !g.hidden) else { return };
         let game = self.game_info(g).game;
@@ -779,7 +780,8 @@ impl AppState {
         }
     }
 
-    /// The PC `pc` is known to have newer saves of `game`: from what it told, or a question that is open about them.
+    /// The PC `pc` is known to have newer saves of `game`: from what it told, a question that is open about them, or the
+    /// last look.
     pub(super) fn newer_there(&self, pc: &PairedPc, game: GameId) -> Option<Newer> {
         let said = |both: bool, why| {
             let label = if both { "Played on both PCs".into() } else { format!("Newer saves on {}", pc.name) };
@@ -792,8 +794,14 @@ impl AppState {
         if self.sharing.exchanges.open.iter().any(|o| asks(&o)) {
             return said(true, None);
         }
-        let w = self.sharing.by_itself.with.get(&pc.id).filter(|_| pc.saves == SavesWith::Themselves)?;
-        w.news.iter().find(|a| a.here == game)?;
+        // (A look read both. What that PC told says nothing of the saves here.)
+        if self.seen_there(pc.id, game) == Some(Known::Both) {
+            return said(true, None);
+        }
+        let w = self.sharing.by_itself.with.get(&pc.id).filter(|_| pc.saves == SavesWith::Themselves);
+        let Some(w) = w.filter(|w| w.news.iter().any(|a| a.here == game)) else {
+            return self.seen_there(pc.id, game).and_then(|k| said(k == Known::Both, None));
+        };
         // (This PC told of new ones too, since both had the same.)
         let own = self.save_ref(game)?;
         let note = self.db.shared_game(pc.id, &own).ok().and_then(|s| s.note);

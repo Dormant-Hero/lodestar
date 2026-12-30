@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::saves::store::when_in_text;
+use crate::sharing_app::by_itself::Known;
 
 /// What a look at one game found. It is gone once the player closes it.
 #[derive(Clone, Debug)]
@@ -133,6 +134,32 @@ impl Card {
         }
     }
 }
+
+/// What the last look at a game's saves found, for its page: also while the card is open, and after "Not now".
+#[derive(Clone, Debug)]
+pub(in crate::sharing_app) struct Seen {
+    pub known: Known,
+    /// What both had when they were last the same then. Once that is another, saves went between them.
+    since: Option<Note>,
+    /// This PC's saves then.
+    here: String,
+    after_play: Option<AfterPlay>,
+}
+
+/// The game was played here since: whether its saves changed is looked at once it is closed.
+#[derive(Clone, Debug)]
+enum AfterPlay {
+    /// When, and how often they couldn't be read.
+    At(Instant, u8),
+    Reads(u8, Receiver<Result<Option<(State, crate::saves::changes::Seen)>, No>>),
+}
+
+/// After a play, until the saves are looked at: the game may still be writing.
+const CLOSED: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 5_000 });
+/// Until they are looked at again, when they can't be now.
+const LATER: Duration = Duration::from_secs(60);
+/// So often. After that the next play has to come.
+const TRIES: u8 = 10;
 
 /// How a game's saves stand with the player's other PCs, for the mark on its page while save backups are off.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -494,15 +521,84 @@ impl AppState {
 
     /// One game of a look is over: `found` for the card or the sum.
     pub(super) fn looked(&mut self, pair: &Pair, found: impl FnOnce(&mut Exchanges, &Pair)) {
+        self.sharing.exchanges.seen.remove(&(pair.pc, pair.here));
         found(&mut self.sharing.exchanges, pair);
         let left = self.sharing.exchanges.todo.iter().filter(|t| t.pair().pc == pair.pc).count();
         self.sharing.exchanges.reports.entry(pair.pc).or_default().left = left;
+    }
+
+    /// Keep for the game's page that the other PC has newer saves, or that both went on, where that is sure.
+    pub(super) fn keep_seen(&mut self, pair: &Pair, stand: &Stand, here: &str) {
+        let known = match stand {
+            Stand::Newer => Known::Newer,
+            Stand::Ask(d) if d.contains(&Doubt::BothChanged) => Known::Both,
+            _ => return,
+        };
+        let since = self.note_with(pair.pc, pair.here);
+        let seen = Seen { known, since, here: here.into(), after_play: None };
+        self.sharing.exchanges.seen.insert((pair.pc, pair.here), seen);
+    }
+
+    fn note_with(&self, pc: i64, game: GameId) -> Option<Note> {
+        self.db.shared_game(pc, &self.save_ref(game)?).ok()?.note
+    }
+
+    /// What the last look found of `game`, while that still is so.
+    pub(in crate::sharing_app) fn seen_there(&self, pc: i64, game: GameId) -> Option<Known> {
+        let seen = self.sharing.exchanges.seen.get(&(pc, game))?;
+        (self.note_with(pc, game) == seen.since).then_some(seen.known)
+    }
+
+    /// The game was played here, or got other saves: where another PC's were newer, both went on if this PC's changed.
+    pub(crate) fn changed_since_look(&mut self, game: GameId) {
+        let ctx = self.ctx().clone();
+        let seen = &mut self.sharing.exchanges.seen;
+        for (_, s) in seen.iter_mut().filter(|((_, g), s)| *g == game && s.known == Known::Newer) {
+            s.after_play = Some(AfterPlay::At(Instant::now() + CLOSED, 0));
+            ctx.request_repaint_after(CLOSED);
+        }
+    }
+
+    pub(super) fn look_after_play(&mut self) {
+        let waits = |(k, s): (&(i64, GameId), &Seen)| s.after_play.is_some().then_some(*k);
+        let played: Vec<(i64, GameId)> = self.sharing.exchanges.seen.iter().filter_map(waits).collect();
+        for k in played {
+            let Some(after) = self.sharing.exchanges.seen.get_mut(&k).and_then(|s| s.after_play.take()) else {
+                continue;
+            };
+            let next = match after {
+                AfterPlay::At(t, n) if t > Instant::now() => Some(AfterPlay::At(t, n)),
+                AfterPlay::At(_, n) => {
+                    Some(AfterPlay::Reads(n, self.ask_worker(k.1, |reply| What::State { seen: None, reply })))
+                }
+                AfterPlay::Reads(n, rx) => match rx.try_recv() {
+                    Err(TryRecvError::Empty) => Some(AfterPlay::Reads(n, rx)),
+                    Ok(Ok(Some((now, _)))) => {
+                        if let Some(s) = self.sharing.exchanges.seen.get_mut(&k).filter(|s| s.here != now.digest) {
+                            s.known = Known::Both;
+                        }
+                        None
+                    }
+                    Ok(Err(no @ (No::JustChanged | No::Running | No::Busy | No::Failed | No::Unread))) => {
+                        let wait = if no == No::JustChanged { CLOSED } else { LATER };
+                        self.ctx().request_repaint_after(wait);
+                        (n < TRIES).then(|| AfterPlay::At(Instant::now() + wait, n + 1))
+                    }
+                    // Nothing that could be compared: what the look found stays.
+                    _ => None,
+                },
+            };
+            if let Some(s) = self.sharing.exchanges.seen.get_mut(&k) {
+                s.after_play = next;
+            }
+        }
     }
 
     /// The other PC's saves came for a look and are compared. That they are the same is noted on both, as after getting.
     pub(super) fn look_compared(&mut self, pair: Pair, came: Came, c: Compared) {
         let same = c.stand == Stand::Equal;
         let (there, shown) = (pair.there, c.shown.clone());
+        let stand = c.stand.clone();
         if pair.one {
             let found = match c.stand {
                 Stand::Equal | Stand::NothingNewer(false) => Found::Same { here: c.here, there: c.there },
@@ -511,6 +607,7 @@ impl AppState {
             let keeps = matches!(found, Found::Both { .. });
             let card = Card { pc: pair.pc, game: pair.here, found };
             self.looked(&pair, |ex, _| ex.show_card(card));
+            self.keep_seen(&pair, &stand, &shown);
             if keeps {
                 return;
             }
@@ -520,6 +617,8 @@ impl AppState {
                 let (pc, game) = (pair.pc, pair.here);
                 let open = Open::Whose { pc, game, there, came: Box::new(came), compared: Box::new(c) };
                 self.sharing.exchanges.open.push(open);
+                self.sharing.exchanges.seen.remove(&(pair.pc, pair.here));
+                self.keep_seen(&pair, &stand, &shown);
                 return self.went(&pair, Went::Asked);
             }
             self.looked(&pair, |ex, p| {
@@ -531,6 +630,7 @@ impl AppState {
                     _ => sum.same += 1,
                 }
             });
+            self.keep_seen(&pair, &stand, &shown);
         }
         if same {
             return self.take(pair, came, shown, false);
@@ -568,7 +668,15 @@ pub(super) fn sum_line(ex: &Exchanges, pc: &PairedPc) -> Option<String> {
         (not, "not compared".into()),
     ];
     let parts: Vec<String> = parts.into_iter().filter(|p| p.0 > 0).map(|(n, what)| format!("{n} {what}")).collect();
-    Some(if parts.is_empty() { "Both PCs have the same saves.".into() } else { format!("{}.", parts.join(", ")) })
+    if parts.is_empty() {
+        return Some("Both PCs have the same saves.".into());
+    }
+    let choose = match open.len() {
+        0 => "",
+        1 => " The one for you to choose is below. It stays as it is until then.",
+        _ => " Those for you to choose are below. They stay as they are until then.",
+    };
+    Some(format!("{}.{choose}", parts.join(", ")))
 }
 
 #[cfg(test)]

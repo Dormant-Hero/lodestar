@@ -1,6 +1,7 @@
-use super::super::tests::{GAMES, Two, id, pc, read, save};
+use super::super::tests::{GAMES, Two, id, pc, read, save, went};
 use super::*;
 use crate::saves_app::menu::Do;
+use crate::sharing_app::by_itself::tests::news;
 
 const QUEST: &str = "Made-up Quest";
 
@@ -179,6 +180,72 @@ fn the_page_and_the_mark_say_why_sync_is_there() {
     }
 }
 
+/// "When I ask": what a look found is on the game's page from then on, while the card is open and after "Not now". Until
+/// saves go between the two, or another look says otherwise.
+#[test]
+fn what_a_look_found_stays_on_the_page() {
+    let mut t = Two::new(GAMES, GAMES);
+    let (to, quest) = (pc(&t.desk).id, id(&t.desk, QUEST));
+    for st in [&t.desk, &t.lap] {
+        save(st, "quest", "slot.sav", "one");
+    }
+    let said = |t: &Two| t.desk.newer_lines(quest);
+    look(&mut t);
+    assert!(said(&t).is_empty(), "the same");
+    let newer = ["Newer saves on Laptop"];
+    save(&t.lap, "quest", "slot.sav", "two");
+    assert_eq!(look(&mut t).main, Some(Choice::Get));
+    assert_eq!(said(&t), newer, "while the card is open");
+    t.desk.close_card(to, quest);
+    assert_eq!(said(&t), newer);
+    assert_eq!(t.desk.saves_menu(quest).wanted.map(|w| w.label).as_deref(), Some("Get saves from Laptop…"));
+    look(&mut t);
+    choose(&mut t, Choice::Get);
+    assert!(said(&t).is_empty(), "got");
+    save(&t.lap, "quest", "slot.sav", "three");
+    look(&mut t);
+    t.desk.close_card(to, quest);
+    let button = |t: &Two| t.desk.saves_menu(quest).wanted.map(|w| w.label);
+    let play = |t: &mut Two| {
+        t.desk.saves_after_play(quest);
+        assert!(t.until(|t| t.desk.sharing.exchanges.seen.values().all(|s| s.after_play.is_none())));
+    };
+    // Started here, but its saves are as they were.
+    play(&mut t);
+    assert_eq!(said(&t), newer);
+    assert_eq!(button(&t).as_deref(), Some("Get saves from Laptop…"));
+    // They changed: now both went on, and the button looks before it offers anything.
+    save(&t.desk, "quest", "slot.sav", "four");
+    play(&mut t);
+    let both = ["Played on both PCs"];
+    assert_eq!(said(&t), both);
+    assert_eq!(button(&t).as_deref(), Some("Compare with Laptop…"));
+    assert_eq!(look(&mut t).main, None, "neither side is the one to use");
+    t.desk.close_card(to, quest);
+    // The look at all games finds the same.
+    t.desk.get_saves(to, Which::LookAll);
+    t.settle();
+    assert_eq!(said(&t), both);
+    look(&mut t);
+    assert!(t.desk.sharing.exchanges.open.is_empty());
+    assert_eq!(said(&t), both, "while the card is open");
+    choose(&mut t, Choice::Close);
+    t.desk.saves_after_play(quest);
+    assert_eq!(said(&t), both);
+    assert_eq!(t.desk.saves_menu(quest).wanted.map(|w| w.label).as_deref(), Some("Compare with Laptop…"));
+    look(&mut t);
+    choose(&mut t, Choice::Get);
+    assert!(said(&t).is_empty());
+    // Another look says that they are the same.
+    save(&t.lap, "quest", "slot.sav", "five");
+    look(&mut t);
+    t.desk.close_card(to, quest);
+    assert_eq!(said(&t), newer);
+    save(&t.desk, "quest", "slot.sav", "five");
+    look(&mut t);
+    assert!(said(&t).is_empty());
+}
+
 /// The older side is chosen: it is done, after a copy, and asked on the other PC.
 #[test]
 fn the_older_saves_can_be_chosen_on_either_side() {
@@ -231,7 +298,11 @@ fn all_games_are_summed_up_and_only_the_clear_ones_go() {
     save(&t.desk, "cards", "slot.sav", "this");
     save(&t.lap, "cards", "slot.sav", "that");
     let (line, s) = sum(&mut t);
-    assert_eq!(line, "1 newer on Laptop, 1 newer here, 1 played on both.");
+    assert_eq!(
+        line,
+        "1 newer on Laptop, 1 newer here, 1 played on both. The one for you to choose is below. It stays as it is until \
+         then."
+    );
     assert_eq!(s.does("Laptop"), "Get 1, send 1");
     let all = |st: &AppState| files.map(|f| read(st, f, "slot.sav").unwrap());
     assert_eq!(
@@ -312,4 +383,100 @@ fn without_save_backups_the_mark_is_of_the_sync() {
     assert_eq!(mark(&t), Some(("Newer saves on Laptop".into(), Marked::Wants)));
     t.desk.share_saves(to, SavesWith::Off);
     assert!(!t.desk.marks_page() && mark(&t).is_none());
+}
+
+/// Look at all games, and the line that says what was found.
+fn look_all(t: &mut Two) -> String {
+    let to = pc(&t.desk).id;
+    t.desk.get_saves(to, Which::LookAll);
+    t.settle();
+    line(t)
+}
+
+fn line(t: &Two) -> String {
+    exchange_line(&t.desk, &pc(&t.desk)).map(|l| l.0).unwrap_or_default()
+}
+
+/// Both PCs with the same saves of every game, which both know.
+fn all_the_same() -> Two {
+    let mut t = Two::new(GAMES, GAMES);
+    for f in ["quest", "racer", "cards"] {
+        save(&t.desk, f, "slot.sav", "one");
+        save(&t.lap, f, "slot.sav", "one");
+    }
+    assert_eq!(look_all(&mut t), "Both PCs have the same saves.");
+    t
+}
+
+/// "Newer saves on Laptop" on the game's page goes once it isn't so: a backup was put back here, or a click for the
+/// newer ones found none.
+#[test]
+fn what_a_look_found_is_dropped_when_it_is_over() {
+    let mut t = Two::new(GAMES, GAMES);
+    let (to, quest) = (pc(&t.desk).id, id(&t.desk, QUEST));
+    save(&t.desk, "quest", "slot.sav", "from long ago");
+    t.desk.back_up_saves(&[quest]);
+    t.settle();
+    for st in [&t.desk, &t.lap] {
+        save(st, "quest", "slot.sav", "one");
+    }
+    look(&mut t);
+    let newer = |t: &mut Two| {
+        save(&t.lap, "quest", "slot.sav", "two");
+        look(t);
+        t.desk.close_card(to, quest);
+        assert_eq!(t.desk.newer_lines(quest), ["Newer saves on Laptop"]);
+    };
+    newer(&mut t);
+    save(&t.lap, "quest", "slot.sav", "one");
+    let there = id(&t.lap, QUEST);
+    t.desk.get_saves(to, Which::Offered(vec![there]));
+    t.settle();
+    assert_eq!(went(&t.desk), [(QUEST.into(), Went::NothingNewer)]);
+    assert!(t.desk.newer_lines(quest).is_empty());
+
+    newer(&mut t);
+    let backup = t.desk.backups_of(quest).last().unwrap().path.clone();
+    t.desk.restore_saves(quest, backup);
+    t.settle();
+    assert_eq!(both(&t)[0].as_deref(), Some("from long ago"));
+    assert!(t.until(|t| t.desk.newer_lines(quest) == ["Played on both PCs"]), "{:?}", t.desk.newer_lines(quest));
+}
+
+/// The saves came from one PC: what a look found on another was about the saves of before.
+#[test]
+fn saves_from_one_pc_change_what_is_said_of_another() {
+    let mut t = all_the_same();
+    let (to, quest) = (pc(&t.desk).id, id(&t.desk, QUEST));
+    let other = crate::sharing::identity::Identity::new_key().unwrap();
+    let key = crate::sharing::identity::Identity::read(&other).unwrap().public();
+    t.desk.db.add_paired_pc(&key, "Attic", "192.168.1.31:28757", now_unix()).unwrap();
+    t.desk.reload_sharing();
+    let attic = t.desk.sharing.pcs.iter().find(|p| p.name == "Attic").unwrap().id;
+    t.desk.share_saves(attic, SavesWith::Ask);
+    save(&t.lap, "quest", "slot.sav", "two");
+    look(&mut t);
+    let here = t.desk.sharing.exchanges.seen[&(to, quest)].here.clone();
+    let seen = Seen { known: Known::Newer, since: None, here, after_play: None };
+    t.desk.sharing.exchanges.seen.insert((attic, quest), seen);
+    choose(&mut t, Choice::Get);
+    assert!(t.until(|t| t.desk.newer_lines(quest) == ["Played on both PCs"]), "{:?}", t.desk.newer_lines(quest));
+}
+
+/// With "By themselves" the other PC told of new saves, and this PC's changed without a play: the page says what the
+/// look found, not what was told before.
+#[test]
+fn a_look_counts_for_more_than_what_a_pc_told() {
+    let mut t = all_the_same();
+    let (to, quest) = (pc(&t.desk).id, id(&t.desk, QUEST));
+    t.by_itself();
+    t.for_a_while(Duration::from_millis(300));
+    save(&t.lap, "quest", "slot.sav", "two");
+    let there = id(&t.lap, QUEST);
+    t.lap.saves_after_play(there);
+    assert!(t.until(|t| !news(&t.desk).is_empty()));
+    save(&t.desk, "quest", "slot.sav", "three");
+    assert_eq!(look(&mut t).title, "Played on both since they were last the same");
+    t.desk.close_card(to, quest);
+    assert_eq!(t.desk.newer_lines(quest), ["Played on both PCs"]);
 }

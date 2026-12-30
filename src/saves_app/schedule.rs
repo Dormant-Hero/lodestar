@@ -255,6 +255,7 @@ impl AppState {
         if r.as_ref().is_ok_and(|r| !r.same && r.left_alone == 0) {
             self.not_missed(id);
         }
+        self.changed_since_look(id);
         if super::cards::is_card_id(id) {
             self.cards_changed();
         }

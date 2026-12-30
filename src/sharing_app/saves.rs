@@ -241,6 +241,8 @@ pub struct Exchanges {
     /// What "Sync with …" found: of one game, and of all games of a PC.
     card: Option<card::Card>,
     sums: HashMap<i64, card::Sum>,
+    /// What the last look found of a game.
+    seen: HashMap<(i64, GameId), card::Seen>,
     /// To be offered once what comes from that PC is here.
     then_send: Vec<(i64, Vec<GameId>)>,
     packing: Vec<Packing>,
@@ -472,6 +474,7 @@ impl Exchanges {
         self.reports.retain(|p, _| !it(*p));
         self.sent.retain(|(p, _), _| !it(*p));
         self.sums.retain(|p, _| !it(*p));
+        self.seen.retain(|(p, _), _| !it(*p));
         self.then_send.retain(|t| !it(t.0));
         self.drop_card(|c| it(c.pc));
         self.stop_now(|p| it(p.pc));
@@ -842,6 +845,10 @@ impl AppState {
     /// How it went with `pair`.
     fn went(&mut self, pair: &Pair, went: Went) {
         let Pair { pc, here, by, .. } = *pair;
+        if matches!(went, Went::InStep | Went::NothingNewer) {
+            // (What a look found before is over.)
+            self.sharing.exchanges.seen.remove(&(pc, here));
+        }
         // (A start that waits for them says it itself.)
         let waits = self.sharing.before_play.waits(pc, here);
         if by == By::Look {
@@ -929,6 +936,7 @@ impl AppState {
         self.drop_what_isnt_wanted();
         self.poll_by_itself();
         self.poll_before_play();
+        self.look_after_play();
         // (Many small steps may be done already.)
         for _ in 0..64 {
             if !self.step() {
@@ -1285,6 +1293,7 @@ impl AppState {
                 Stand::NothingNewer(ours) if !(ours && pair.one) => Went::NothingNewer,
                 // (Asked for by itself: perhaps the older ones are wanted.)
                 Stand::NothingNewer(_) | Stand::Ask(_) => {
+                    self.keep_seen(&pair, &c.stand, &c.shown);
                     let Pair { pc, here: game, there, .. } = pair.clone();
                     self.sharing.exchanges.open.push(Open::Whose {
                         pc,
