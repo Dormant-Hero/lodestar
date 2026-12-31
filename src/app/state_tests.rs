@@ -527,6 +527,40 @@ fn a_launch_that_never_started_is_no_play() {
     assert_eq!(st.plays_since_backup(id), 1);
 }
 
+/// A store's app that never starts the game, such as one that waits for a sign-in: once the wait
+/// gives up, the player is told what to do. Not when they stopped it themselves.
+#[test]
+fn a_game_its_store_never_started_says_what_to_do() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let game_dir = dir.path().join("prefix/drive_c/Games/Far Cry");
+    std::fs::create_dir_all(&game_dir).unwrap();
+    let mut g = ScannedGame::new(Source::Ubisoft, "46", "Far Cry");
+    g.launch = Some(LaunchSpec::Command { program: "sleep".into(), args: vec!["30".into()], cwd: None, env: vec![] });
+    g.install_dir = Some(game_dir);
+    g.installed = true;
+    scanned(&mut st, &[g], &[Source::Ubisoft]);
+    let id = id_of(&st, "Far Cry");
+    let says = "Far Cry didn't start. Open Ubisoft Connect, sign in if it asks, and press Play again.";
+    let told = |st: &AppState| st.toasts.iter().filter(|t| t.error && t.text == says).count();
+    // The player stops the wait.
+    st.launch(id);
+    assert!(crate::ui::launching::starting(&st, id));
+    st.launcher.stop_game(id);
+    assert!(st.poll_until(Duration::from_secs(15), |s| s.launcher.active_games().is_empty()), "stopped");
+    assert!(st.launcher.ended_unstarted(id));
+    assert_eq!(told(&st), 0);
+    // The wait gives up.
+    st.launch(id);
+    st.launcher.pretend_gave_up(id);
+    st.game_exited(id, 0);
+    assert_eq!(told(&st), 1);
+    assert_eq!(st.library.get(id).unwrap().play_count, 0);
+    st.launcher.stop_game(id);
+    assert!(st.poll_until(Duration::from_secs(15), |s| s.launcher.active_games().is_empty()));
+    assert_eq!(told(&st), 1, "said once");
+}
+
 /// A user theme "mine" with a "dark" colour scheme, saved as both modes' choice and drawn.
 fn mine_in_use(dir: &std::path::Path) -> AppState {
     let mut st = AppState::for_test(dir);
