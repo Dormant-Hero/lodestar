@@ -503,7 +503,7 @@ fn library_row(
         expanded,
         via: match (&apps[..], group.apps) {
             (_, false) => r.via,
-            ([one], _) => store_apps::place_line(one, trouble[0].as_deref(), enabled),
+            ([one], _) => store_apps::place_line(one, enabled),
             ([], _) if known => &absent,
             ([], _) => known_for(r.source),
             _ => &several,
@@ -512,10 +512,13 @@ fn library_row(
         // (Unfolded, each of several has a button of its own.)
         here: if expanded && apps.len() > 1 { &[] } else { &apps },
         open: apps.iter().any(|l| l.open),
-        failed: failed > 0,
+        failed: failed > 0 && apps.len() > 1,
         there: !known || !apps.is_empty(),
     };
     let out = source_row(ui, st, r, &look, pal);
+    if let ([_], [Some(why)]) = (&apps[..], &trouble[..]) {
+        store_apps::why_line(ui, why, 40, pal);
+    }
     if let Some(l) = out.open.and_then(|i| apps.get(i)) {
         st.open_store_app(l);
     }

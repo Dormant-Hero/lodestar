@@ -4440,4 +4440,17 @@ fn the_settings_list_the_windows_store_apps() {
     assert_eq!((count("Open"), count("Show")), (3, 1), "Battle.net and both Ubisoft Connects; EA app runs");
     assert_eq!(absent(&shown), 3, "Rockstar, Riot, HoYoPlay");
     assert!(!offers_a_set_up(&shown));
+    // One of each kind didn't start: the whole reason is under its row, where it can be read.
+    for name in ["Battle.net", "Ubisoft Connect (from Bottles)"] {
+        let l = st.store_apps().unwrap().iter().find(|l| l.name() == name).unwrap().clone();
+        let crate::model::LaunchSpec::Command { args, .. } = l.app.open_spec() else { panic!() };
+        st.store_app_not_opened(&args, true);
+    }
+    for _ in 0..4 {
+        shown = frame_of(&mut ui, &mut st, tall());
+    }
+    for why in ["Battle.net closed again", "Ubisoft Connect (from Bottles) closed again"] {
+        let (_, g) = shown.iter().find(|(r, g)| g.text().starts_with(why) && r.left() < 900.0).expect(why);
+        assert!(!g.elided && g.text().ends_with(" to see why."), "{}", g.text());
+    }
 }

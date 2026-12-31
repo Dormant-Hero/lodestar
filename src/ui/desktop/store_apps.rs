@@ -116,12 +116,15 @@ pub(super) fn open_one_of(ui: &mut Ui, at: egui::Rect, st: &AppState, apps: &[Li
     chosen
 }
 
-/// What a store app's row says under its name; `trouble`: why it didn't come up, `on`: Lodestar
-/// lists its games.
-pub(super) fn place_line<'a>(l: &'a Listed, trouble: Option<&'a str>, on: bool) -> &'a str {
-    if let Some(why) = trouble {
-        return why;
-    }
+/// Under a store app's row: why it didn't come up, and what to do. `left`: where the names begin.
+pub(super) fn why_line(ui: &mut Ui, why: &str, left: i8, pal: &Pal) {
+    egui::Frame::new().inner_margin(egui::Margin { left, right: 14, top: 0, bottom: 8 }).show(ui, |ui| {
+        ui.add(egui::Label::new(RichText::new(why).size(12.0).color(pal.danger)).wrap());
+    });
+}
+
+/// What a store app's row says under its name; `on`: Lodestar lists its games.
+pub(super) fn place_line(l: &Listed, on: bool) -> &str {
     if l.open && on {
         return "Open. What you install there appears in Lodestar by itself.";
     }
@@ -171,7 +174,7 @@ pub(super) fn open_dot(p: &egui::Painter, at: egui::Pos2, pal: &Pal) -> f32 {
 /// One of several apps of a store, under the store's row. True: open it.
 pub(super) fn app_row(ui: &mut Ui, st: &AppState, l: &Listed, right: f32, pal: &Pal) -> bool {
     let trouble = st.store_trouble(l);
-    let (rect, row) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
     let button =
         egui::Rect::from_min_size(pos2(rect.right() - right - BUTTON_W, rect.center().y - 14.0), vec2(BUTTON_W, 28.0));
     let clicked = open_button(ui, button, st, l);
@@ -188,20 +191,14 @@ pub(super) fn app_row(ui: &mut Ui, st: &AppState, l: &Listed, right: f32, pal: &
     }
     let room = (shown.left() - 16.0 - x).max(40.0);
     let name = truncated(p, &l.name(), egui::FontId::proportional(14.0), pal.text, room);
-    let color = if trouble.is_some() { pal.danger } else { pal.dim };
-    let place = truncated(
-        p,
-        place_line(l, trouble, st.config.source_enabled(l.app.store)),
-        egui::FontId::proportional(11.5),
-        color,
-        room,
-    );
+    let place = place_line(l, st.config.source_enabled(l.app.store));
+    let place = truncated(p, place, egui::FontId::proportional(11.5), pal.dim, room);
     let y = rect.center().y - (name.size().y + 1.0 + place.size().y) / 2.0;
     let below = y + name.size().y + 1.0;
     p.galley(pos2(x, y), name, pal.text);
-    p.galley(pos2(x, below), place, color);
+    p.galley(pos2(x, below), place, pal.dim);
     if let Some(why) = trouble {
-        row.on_hover_text(why);
+        why_line(ui, why, 62, pal);
     }
     clicked
 }
