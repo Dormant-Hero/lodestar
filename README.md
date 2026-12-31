@@ -247,6 +247,9 @@ what it does today.
 Thanks to **[Omar-Allaithy](https://github.com/Omar-Allaithy)** for putting save backups through their paces, finding
 many of their bugs and suggesting a lot of how they work today.
 
+Thanks to **[Faugus Launcher](https://github.com/Faugus/faugus-launcher)** (MIT), from which Lodestar learned how the
+installers of the stores' Windows apps are best started.
+
 ## How it was made
 
 Lodestar was written with the help of AI coding tools (Claude), directed, tested and reviewed by its author.
