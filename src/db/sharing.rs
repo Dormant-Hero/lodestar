@@ -104,7 +104,7 @@ pub(super) fn which(picked: Option<GameId>, note: Option<&Note>) -> Option<Optio
 }
 
 /// What is kept for a paired PC, and goes with it.
-const OF_A_PC: [&str; 4] = ["sharing_games", "sharing_tells", "sharing_news", "sharing_copies"];
+const OF_A_PC: [&str; 5] = ["sharing_games", "sharing_tells", "sharing_news", "sharing_copies", "sharing_undo"];
 
 /// Where the public half of this Lodestar's own key is (kv).
 const OWN_KEY: &str = "sharing_public_key";
@@ -346,8 +346,16 @@ impl super::Db {
     /// Whether favourites, collections and the like are kept the same as on the PC `pc`.
     #[allow(dead_code)] // (Until the app uses it.)
     pub fn keep_in_step(&self, pc: i64, on: bool) -> Result<()> {
-        self.conn.execute("UPDATE sharing_pcs SET in_step = ?2 WHERE id = ?1", params![pc, on])?;
-        Ok(())
+        let tx = self.conn.unchecked_transaction()?;
+        let set = "UPDATE sharing_pcs SET in_step = ?2 WHERE id = ?1 AND in_step != ?2";
+        if tx.execute(set, params![pc, on])? > 0 {
+            tx.execute("DELETE FROM sharing_undo WHERE pc = ?1", [pc])?;
+            if on {
+                // What comes first can be taken back.
+                tx.execute("INSERT INTO sharing_undo (pc) VALUES (?1)", [pc])?;
+            }
+        }
+        Ok(tx.commit()?)
     }
 
     /// Whether the games of the PC `pc` are in this library.
@@ -543,7 +551,7 @@ fn has_tables(conn: &rusqlite::Connection) -> bool {
             r.get(0)
         })
         .unwrap();
-    n == 11
+    n == 12
 }
 
 #[cfg(test)]

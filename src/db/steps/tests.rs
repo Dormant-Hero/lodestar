@@ -1,9 +1,9 @@
 use super::*;
 use crate::model::{Art, LaunchSpec};
 
-const GAMES: [&str; 3] = ["Quest", "Racer", "Puzzle"];
+pub(super) const GAMES: [&str; 3] = ["Quest", "Racer", "Puzzle"];
 
-fn library(names: &[&str]) -> (Db, Vec<GameId>) {
+pub(super) fn library(names: &[&str]) -> (Db, Vec<GameId>) {
     let mut db = Db::open_memory().unwrap();
     let ids = names
         .iter()
@@ -16,7 +16,7 @@ fn kept(db: &Db, game: GameId, field: Field) -> Option<Kept> {
     db.steps().unwrap().get(&game).and_then(|v| v.get(&field)).cloned()
 }
 
-fn collection(id: u64, name: &str, games: &[GameId]) -> UserCollection {
+pub(super) fn collection(id: u64, name: &str, games: &[GameId]) -> UserCollection {
     UserCollection { id, name: name.into(), games: games.to_vec(), rule: None }
 }
 
@@ -135,7 +135,7 @@ fn what_isnt_known_is_left_alone() {
 }
 
 /// All that `db` has, as another PC with the same games hears it.
-fn told(db: &Db, now: i64) -> Theirs {
+pub(super) fn told(db: &Db, now: i64) -> Theirs {
     db.settle_steps(now).unwrap();
     let colls: Vec<_> = db.shared_collections().unwrap().into_iter().filter(|c| !c.gone).collect();
     let place = |f| match f {
@@ -162,16 +162,16 @@ fn speak(a: &Db, b: &Db, now: i64) {
     }
 }
 
-fn game(db: &Db, id: GameId) -> crate::model::Game {
+pub(super) fn game(db: &Db, id: GameId) -> crate::model::Game {
     db.load_all().unwrap().into_iter().find(|g| g.id == id).unwrap()
 }
 
 /// (Name, games) of each collection.
-fn colls(db: &Db) -> Vec<(String, Vec<GameId>)> {
+pub(super) fn colls(db: &Db) -> Vec<(String, Vec<GameId>)> {
     user::load(db).into_iter().map(|c| (c.name, c.games)).collect()
 }
 
-fn had(name: &str, games: &[GameId]) -> (String, Vec<GameId>) {
+pub(super) fn had(name: &str, games: &[GameId]) -> (String, Vec<GameId>) {
     (name.into(), games.to_vec())
 }
 

@@ -73,7 +73,7 @@ const MOST_NAMES: usize = 20;
 /// With so many here, none is made for another PC.
 const MOST_COLLECTIONS: usize = 500;
 
-fn same_name(a: &str, b: &str) -> bool {
+pub(super) fn same_name(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
@@ -102,7 +102,7 @@ struct Collections {
 
 /// Which of these new titles the collections can have: they are looked at together, as two may change titles with each
 /// other. (No two have the same one afterwards.)
-fn can_have(all: &[UserCollection], mut new: BTreeMap<u64, String>) -> BTreeMap<u64, String> {
+pub(super) fn can_have(all: &[UserCollection], mut new: BTreeMap<u64, String>) -> BTreeMap<u64, String> {
     loop {
         let title = |c: &UserCollection| new.get(&c.id).unwrap_or(&c.name).trim().to_lowercase();
         let mut has: HashMap<String, usize> = HashMap::new();
@@ -238,7 +238,7 @@ impl Collections {
 }
 
 /// `game` is in the collection `id`, or isn't. Whether there is such a collection.
-fn put(all: &mut [UserCollection], id: u64, game: GameId, within: bool) -> bool {
+pub(super) fn put(all: &mut [UserCollection], id: u64, game: GameId, within: bool) -> bool {
     let Some(c) = all.iter_mut().find(|c| c.id == id && !c.is_smart()) else { return false };
     c.games.retain(|g| *g != game);
     if within {
@@ -248,7 +248,7 @@ fn put(all: &mut [UserCollection], id: u64, game: GameId, within: bool) -> bool 
 }
 
 /// `game` has this value from now on, where the library keeps it. (A place in a collection: [`put`].)
-fn give(conn: &Connection, game: GameId, value: &Value) -> Result<()> {
+pub(super) fn give(conn: &Connection, game: GameId, value: &Value) -> Result<()> {
     // (Nothing there is no entry, as when the player clears it.)
     let edit = |what: &str, v: Option<rusqlite::types::Value>| -> Result<()> {
         let e = "IIF(json_valid(edits_json), edits_json, '{}')";
@@ -294,7 +294,7 @@ impl Db {
     /// What changed.
     ///
     /// What the player changed here since the last time counts as changed `now`. `from`: only while that PC has it
-    /// switched on here. `may`: asked with all of it ready
+    /// switched on here, and what comes first can be taken back ([`Db::take_back`]). `may`: asked with all of it ready
     /// to be written, when there is anything to see of it. None: it may not be now, and nothing is different.
     pub fn take_steps_when(
         &self,
@@ -314,6 +314,8 @@ impl Db {
         let new = key.filter(|k| !has_met(&tx, k).unwrap_or(true));
         // (Known to one of the two: this library was put back from an old copy, or that one was.)
         let agree: fn(&Kept, &Kept) -> Kept = if new.is_some() && !theirs.met { agree_at_first } else { agree };
+        // What came first can be taken back. Until then no collection becomes part of another one.
+        let calm = from.map_or(Ok(true), |pc| undo::waits(&tx, pc).map(|w| !w))?;
         self.settle(&tx, now)?;
         let mut mine = known(&tx)?;
         let mut st = tx.prepare("SELECT id FROM games WHERE NOT hidden")?;
@@ -332,7 +334,7 @@ impl Db {
         let mut places: Vec<Option<u64>> = theirs.collections.iter().map(|c| colls.is(c, false)).collect();
         for (n, c) in theirs.collections.iter().enumerate() {
             let Some(id) = places[n] else { continue };
-            for other in colls.one_with(id, c, &places) {
+            for other in if calm { colls.one_with(id, c, &places) } else { vec![] } {
                 colls.merge(&tx, (other, id), &mut mine, &mut is)?;
                 places.iter_mut().filter(|p| **p == Some(other)).for_each(|p| *p = Some(id));
             }
@@ -407,6 +409,9 @@ impl Db {
         }
         if colls.changed {
             self.kv_set(user::KV, &serde_json::to_string(&colls.all)?)?;
+        }
+        if let Some(pc) = from {
+            undo::keep(&tx, pc, &is, &colls.all, now)?;
         }
         if let Some(key) = new {
             tx.execute("INSERT OR IGNORE INTO sharing_met (pc) VALUES (?1)", [key])?;

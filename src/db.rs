@@ -219,6 +219,7 @@ impl Db {
         conn.execute_batch(sharing::CREATE)?;
         conn.execute_batch(paired::CREATE)?;
         conn.execute_batch(steps::CREATE)?;
+        conn.execute_batch(steps::undo::CREATE)?;
         sharing::upgrade(&conn)?;
         Ok(Db { conn })
     }
