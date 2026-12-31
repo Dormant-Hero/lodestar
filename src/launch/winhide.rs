@@ -16,6 +16,7 @@
 //! to bring the largest normal window of `pids` (never one of a store client's classes, Steam's,
 //! unless `store_too`) to the front and focus it (`_NET_ACTIVE_WINDOW`, sent as
 //! a pager would, which focus-stealing prevention lets through) — un-minimising it too.
+//! `activate_store_app(display, pids)`: the same for a store app the player opens, never its tray icon.
 //! `show_windows_of(display, pids) -> anyhow::Result<usize>`: the same for every normal window of
 //! `pids`, the newest last (Steam's windows the player asked to see while a game starts).
 //! `keep_out_of_sight(display, pid, on) -> anyhow::Result<usize>`: Lodestar's own window, before
@@ -96,6 +97,12 @@ pub fn activate_window_of(display: Option<&str>, pids: &[u32], store_too: bool) 
     Ok(activate_windows_of(display, pids, if store_too { Pick::Largest } else { Pick::LargestOwn })? > 0)
 }
 
+/// The same for a store app the player opens: its largest window that is in the taskbar. The
+/// others are Wine's stand-ins for its tray icon, all there is while the app is in the tray.
+pub fn activate_store_app(display: Option<&str>, pids: &[u32]) -> anyhow::Result<bool> {
+    Ok(activate_windows_of(display, pids, Pick::LargestInTaskbar)? > 0)
+}
+
 /// Which windows of the pids [`activate_windows_of`] brings forward.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pick {
@@ -105,6 +112,8 @@ enum Pick {
     Largest,
     /// The largest that isn't a store client's ([`STORE_CLIENT_CLASSES`]).
     LargestOwn,
+    /// The largest that doesn't ask to be left out of the taskbar.
+    LargestInTaskbar,
 }
 
 /// Bring every normal window of `pids` to the front, in the window manager's order (the newest
@@ -154,6 +163,13 @@ fn activate_windows_of(display: Option<&str>, pids: &[u32], pick: Pick) -> anyho
         }
         if pick == Pick::LargestOwn && store_client_class(&conn, w)? {
             continue;
+        }
+        if pick == Pick::LargestInTaskbar {
+            let state = conn.get_property(false, w, atoms._NET_WM_STATE, AtomEnum::ATOM, 0, 64)?.reply().ok();
+            let mut state = state.iter().flat_map(|r| r.value32()).flatten();
+            if state.any(|s| s == atoms._NET_WM_STATE_SKIP_TASKBAR) {
+                continue;
+            }
         }
         let area = conn.get_geometry(w)?.reply().map_or(0, |g| u64::from(g.width) * u64::from(g.height));
         if best.is_none_or(|(a, _)| area > a) {
@@ -764,6 +780,47 @@ pub(super) mod tests {
         conn.get_input_focus().unwrap().reply().unwrap();
         assert!(!activate_window_of(Some(&x.display), &[4_000_013], false).unwrap());
         assert!(activate_window_of(Some(&x.display), &[4_000_013], true).unwrap());
+    }
+
+    #[test]
+    fn a_store_apps_tray_window_isnt_taken_for_the_app_under_xvfb() {
+        let Some(x) = xvfb() else {
+            eprintln!("Xvfb not available; skipping");
+            return;
+        };
+        let (conn, screen) = x11rb::connect(Some(&x.display)).unwrap();
+        let root = conn.setup().roots[screen].root;
+        let atoms = Atoms::new(&conn).unwrap().reply().unwrap();
+        let (obs, _) = x11rb::connect(Some(&x.display)).unwrap();
+        let notices = ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY);
+        obs.change_window_attributes(root, &notices).unwrap();
+        obs.flush().unwrap();
+        // Larger than the app's window here: its size isn't what tells it apart.
+        let tray = window_with_pid(&conn, root, 4_000_031, &atoms);
+        conn.configure_window(tray, &ConfigureWindowAux::new().width(640).height(360)).unwrap();
+        let skip = [atoms._NET_WM_STATE_SKIP_PAGER, atoms._NET_WM_STATE_SKIP_TASKBAR];
+        conn.change_property32(PropMode::REPLACE, tray, atoms._NET_WM_STATE, AtomEnum::ATOM, &skip).unwrap();
+        let managed = |all: &[Window]| {
+            conn.change_property32(PropMode::REPLACE, root, atoms._NET_CLIENT_LIST, AtomEnum::WINDOW, all).unwrap();
+            conn.get_input_focus().unwrap().reply().unwrap();
+        };
+        managed(&[tray]);
+        assert!(!activate_store_app(Some(&x.display), &[4_000_031]).unwrap(), "it is in the tray");
+        let app = window_with_pid(&conn, root, 4_000_031, &atoms);
+        managed(&[app, tray]);
+        assert!(activate_store_app(Some(&x.display), &[4_000_031]).unwrap());
+        let t = Instant::now();
+        let mut got = vec![];
+        while t.elapsed() < Duration::from_millis(400) {
+            match obs.poll_for_event().unwrap() {
+                Some(Event::ClientMessage(e)) if e.type_ == atoms._NET_ACTIVE_WINDOW => {
+                    got.push((e.window, e.data.as_data32()[0]))
+                }
+                Some(_) => {}
+                None => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+        assert_eq!(got, vec![(app, SOURCE_PAGER)]);
     }
 
     #[test]

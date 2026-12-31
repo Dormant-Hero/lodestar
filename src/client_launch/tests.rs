@@ -255,6 +255,9 @@ struct Fake {
     /// Happens at that time.
     at: Option<(Duration, LaterFn)>,
     records: PathBuf,
+    /// Since when the store app has a window; and when whose was put in front.
+    window: Option<Duration>,
+    raised: std::cell::RefCell<Vec<(Duration, Vec<i32>)>>,
 }
 
 /// One handed-over launch: (args, env, accepted).
@@ -274,6 +277,8 @@ impl Fake {
             on_deliver: Box::new(|_, _, _| (Delivery::Exited(Some(0)), vec![])),
             at: None,
             records,
+            window: Some(Duration::ZERO),
+            raised: Default::default(),
         }
     }
     fn schedule(&mut self, lines: Vec<(u64, String)>) {
@@ -319,6 +324,13 @@ impl Ops for Fake {
         let (d, lines) = (self.on_deliver)(self.deliveries.len(), args, sync);
         self.schedule(lines);
         Ok(d)
+    }
+    fn raise(&self, pids: &[i32], _last: bool) -> bool {
+        let up = self.window.is_some_and(|w| w <= self.t);
+        if up {
+            self.raised.borrow_mut().push((self.t, pids.to_vec()));
+        }
+        up
     }
     fn sleep(&mut self, d: Duration) {
         self.t += d;
@@ -593,6 +605,37 @@ fn a_store_app_the_player_opens_is_never_lodestars_to_close() {
     assert!(fake.deliveries[0].0.is_empty(), "no game is asked for");
     let left: Vec<String> = record::read_records(&fake.records).into_iter().map(|r| r.client).collect();
     assert_eq!(left, ["ea"], "another client's record stays");
+}
+
+#[test]
+fn a_store_app_that_runs_is_put_in_front_only_when_it_is_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let pfx = dir.path().join("ubi");
+    let exe = pfx.join("drive_c/UbisoftConnect.exe");
+    let run = |kind: Kind, window: Option<u64>| {
+        let mut a = Args::new(kind, &pfx, &exe, &Runner::Unknown);
+        a.client = "ubisoft".into();
+        if kind == Kind::Generic {
+            a.args = sv(&["uplay://launch/635/0"]);
+        }
+        let mut fake = Fake::new(dir.path().join("log"), dir.path().join("clients"));
+        fake.procs.push(wine_proc(500, &pfx, "C:\\Ubisoft\\upc.exe", &[]));
+        fake.procs.push(wine_proc(501, &pfx, "C:\\games\\game.exe", &[]));
+        fake.window = window.map(Duration::from_secs);
+        let said = launch(&a, &mut fake).unwrap();
+        assert_eq!(fake.deliveries.len(), 1);
+        (fake.raised.take(), fake.t, said)
+    };
+    // At once; or when it is out of the tray.
+    let (raised, t, _) = run(Kind::Open, Some(0));
+    assert_eq!((raised, t), (vec![(Duration::ZERO, vec![500])], Duration::ZERO));
+    let (raised, ..) = run(Kind::Open, Some(4));
+    assert_eq!(raised, [(Duration::from_secs(4), vec![500])]);
+    // It never shows one: said, and not waited for long.
+    let (raised, t, said) = run(Kind::Open, None);
+    assert!(raised.is_empty() && t < Duration::from_secs(30) && said.contains("no window"), "{t:?} {said}");
+    // A game's start leaves it where it is.
+    assert!(run(Kind::Generic, Some(0)).0.is_empty());
 }
 
 /// A store app that ends before it is up is told; one that takes its time isn't.
