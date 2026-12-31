@@ -736,7 +736,11 @@ impl AppState {
     /// shortcut (Steam's or a menu entry) into Faugus, Heroic or Lutris is only recognised as
     /// that game while that library is scanned too; without it the shortcut became a second copy.
     pub(crate) fn rescan_local_libraries(&mut self) {
-        let local = Source::ALL.iter().copied().filter(|s| !matches!(s, Source::Romm | Source::Addon)).collect();
+        let local = Source::ALL
+            .iter()
+            .copied()
+            .filter(|s| !matches!(s, Source::Romm | Source::Addon | Source::Paired))
+            .collect();
         self.rescan_only(Some(local));
     }
 
@@ -829,8 +833,9 @@ impl AppState {
     pub(crate) fn reload_library(&mut self) {
         match self.db.load_all() {
             Ok(games) => self.set_games(games),
-            Err(e) => self.notify_error(format!("Couldn't read library: {e:#}")),
+            Err(e) => return self.notify_error(format!("Couldn't read library: {e:#}")),
         }
+        self.copied_are_found();
     }
 
     // ----- modes, themes, config -----
@@ -1136,7 +1141,7 @@ impl AppState {
         self.reload_library();
         self.refresh_steam_owned();
         // New rows that a "Not a game" rule keeps out don't count as new games.
-        let added = if added == 0 { 0 } else { self.library.games.iter().filter(|g| !known.contains(&g.id)).count() };
+        let added = if added == 0 { 0 } else { new_here(&self.library.games, &known) };
         let mut summary = ScanSummary {
             total: report.total(),
             added,
@@ -1624,6 +1629,7 @@ pub(crate) fn scan_into_library(
             r.found += 1;
         }
     }
+    list_other_pcs(db, scan_ctx);
     if addons_on {
         built_in_done(&report);
         let mut addon_ctx = scan_ctx.clone();
@@ -1695,8 +1701,22 @@ pub(crate) fn scan_into_library(
         report.per_source.extend(more.per_source);
         report.duplicates_dropped += more.duplicates_dropped;
         report.elapsed += more.elapsed;
+        list_other_pcs(db, scan_ctx);
     }
     Ok((report, stats))
+}
+
+/// How many of `games` the library didn't have when the scan began. (What another PC has isn't found here.)
+fn new_here(games: &[Game], known: &std::collections::HashSet<GameId>) -> usize {
+    games.iter().filter(|g| g.source != Source::Paired && !known.contains(&g.id)).count()
+}
+
+/// The games of the paired PCs, but for those that are here since the last time. (No library of this PC's: not in the
+/// report.)
+fn list_other_pcs(db: &mut Db, scan_ctx: &ScanContext) {
+    if let Err(e) = crate::sharing_app::in_library::merge(db, &scan_ctx.data_dir) {
+        log::warn!("library: the other PCs' games: {e:#}");
+    }
 }
 
 #[cfg(test)]

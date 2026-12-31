@@ -159,6 +159,8 @@ pub(crate) fn play_entry(
         ("Running", false)
     } else if g.installed {
         ("Play", true)
+    } else if let Some(from) = caps.and_then(|c| c.from_pc) {
+        (from.label(), from.works())
     } else if can_install && g.source == crate::model::Source::Romm {
         ("Download", true)
     } else if can_install && lib.not_in_steam_library(g) {
@@ -195,6 +197,8 @@ pub(crate) fn game_menu(
             Action::Pause(g.id, false)
         } else if g.installed {
             Action::Play(g.id)
+        } else if caps.is_some_and(|c| c.from_pc.is_some()) {
+            Action::FromPc(g.id)
         } else {
             Action::Install(g.id)
         });

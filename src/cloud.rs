@@ -685,6 +685,12 @@ impl Game {
         {
             return l;
         }
+        // (Which PC has it.)
+        if self.source == Source::Paired
+            && let Some(l) = &self.source_label
+        {
+            return crate::addons::registry::intern(l);
+        }
         match Entry::of(self) {
             Some(e) => e.service.name(),
             None => self.source.display(),

@@ -74,6 +74,7 @@ fn list_in(dir: &Path, rel: &Path, depth: usize, out: &mut Listed) -> Result<()>
         let (name, at) = (e.file_name(), rel.join(e.file_name()));
         // (Right in the card: what PCSX2 doesn't look at.)
         let other = depth == 0 && name != SUPERBLOCK && name.to_string_lossy().starts_with(ITS_OWN);
+        let other = other || crate::saves::restore::is_stage(&name);
         if other || depth == 0 && name != SUPERBLOCK && !e.path().is_dir() {
             continue;
         }

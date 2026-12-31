@@ -249,8 +249,8 @@ impl Library {
             SortBy::PlayCount => {
                 sort_by_value(v, descending, |i| Some(g[i].play_count).filter(|&n| n > 0).map(Reverse))
             }
-            SortBy::Added => sort_by_value(v, descending, |i| Some(Reverse(g[i].added))),
-            SortBy::Modified => sort_by_value(v, descending, |i| Some(Reverse(g[i].modified.unwrap_or(g[i].added)))),
+            SortBy::Added => sort_by_value(v, descending, |i| g[i].added_here().map(Reverse)),
+            SortBy::Modified => sort_by_value(v, descending, |i| g[i].modified.or(g[i].added_here()).map(Reverse)),
             SortBy::ReleaseYear => sort_by_value(v, descending, |i| release_key(&g[i]).map(Reverse)),
             SortBy::InstallSize => sort_by_value(v, descending, |i| g[i].size_bytes.map(Reverse)),
             // The stars the filter and the themes show; among the same stars the 0–100 score.
@@ -951,6 +951,18 @@ mod tests {
         assert_eq!(order(&l, SortBy::ReleaseYear, true), ["Doom", "Mass Effect", "Scarlet", "Solasta", "Tales"]);
         // The same with every game equal (one scan: the same added time).
         assert_eq!(order(&l, SortBy::Added, true), order(&l, SortBy::Added, false));
+    }
+
+    /// Another PC's games weren't added here at any time: no "Recently added" begins or ends with them.
+    #[test]
+    fn games_of_another_pc_are_never_the_newest_nor_the_oldest() {
+        let game = |id, name: &str, added| Game { id, added, source_id: name.into(), ..Game::blank(name) };
+        let l = Library::new(vec![game(1, "Theirs", 0), game(2, "Old", 5), game(3, "New", 9)]);
+        for (by, desc) in [SortBy::Added, SortBy::Modified].into_iter().flat_map(|by| [(by, false), (by, true)]) {
+            let mut v = vec![0, 1, 2];
+            l.sort(&mut v, by, desc);
+            assert_eq!(v, if desc { [1, 2, 0] } else { [2, 1, 0] });
+        }
     }
 
     /// Sort by Source is A to Z by the names the sidebar shows, not the order sources were added

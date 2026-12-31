@@ -5,6 +5,7 @@ use super::look::{BlurredBackdrop, Look};
 use crate::achievements::State;
 use crate::images::{ImageCache, ImgSize};
 use crate::model::*;
+use crate::sharing_app::in_library::FromPc;
 use crate::theme::Ref;
 use crate::theme::render::draw::*;
 use crate::theme::{Fit, TextStyle};
@@ -64,6 +65,8 @@ pub enum Primary {
     OpenInSteam,
     /// Only Epic's own launcher had it: A opens that launcher to install it there.
     OpenEpicLauncher,
+    /// A paired PC has it: A copies it from there, or pauses that.
+    FromPc(FromPc),
 }
 
 impl Primary {
@@ -86,7 +89,13 @@ impl Primary {
             Primary::Install => "Install",
             Primary::OpenInSteam => "Open in Steam",
             Primary::OpenEpicLauncher => "Open in Epic",
+            Primary::FromPc(from) => from.label(),
         }
+    }
+
+    /// A copy under way, or nothing to press just now: not in the colour of what starts something.
+    fn is_quiet(self) -> bool {
+        matches!(self, Primary::FromPc(from) if from.percent().is_some() || !from.works())
     }
 
     /// Quits or cancels the game (drawn as a danger button).
@@ -188,7 +197,7 @@ pub fn draw(
     p.rect_filled(screen, 0.0, look.bg);
     paint_backdrop(&page, images, game);
     paint_title(&page, images, game);
-    paint_meta_line(&page, game);
+    paint_meta_line(&page, game, primary);
 
     let mut moving = false;
     if s.focus >= ACHIEVEMENTS && !achievements_focusable(achievements) {
@@ -318,9 +327,17 @@ fn paint_title(page: &Page, images: &mut ImageCache, game: &Game) {
 }
 
 /// Source · developer · year · genres, led by a "NOT INSTALLED" pill when it isn't.
-fn paint_meta_line(page: &Page, game: &Game) {
+fn paint_meta_line(page: &Page, game: &Game, primary: Primary) {
     let Page { p, look, sw, .. } = *page;
-    let mut meta: Vec<String> = vec![super::emu::source_label(game)];
+    // (Which other PC has it is in the pill.)
+    let paired = game.source == crate::model::Source::Paired;
+    let first = if paired {
+        game.platform.as_deref().map(crate::ui::desktop::platform_display).unwrap_or_default()
+    } else {
+        super::emu::source_label(game)
+    };
+    let mut meta: Vec<String> = vec![first];
+    meta.retain(|m| !m.is_empty());
     if let Some(d) = &game.meta.developer {
         meta.push(d.clone());
     }
@@ -334,7 +351,14 @@ fn paint_meta_line(page: &Page, game: &Game) {
     let meta_pos = page.at(0.06, 0.352);
     let mut meta_x = meta_pos;
     let pill = (!game.installed).then(|| {
-        let g = p.layout_no_wrap("NOT INSTALLED".into(), look.bold(0.0165), look.text);
+        let g = p.layout_no_wrap(
+            match primary {
+                Primary::FromPc(from) => from.stands().unwrap_or_else(|| game.source_name().into()).to_uppercase(),
+                _ => "NOT INSTALLED".into(),
+            },
+            look.bold(0.0165),
+            look.text,
+        );
         let pad = vec2(look.h(0.012), look.h(0.005));
         meta_x.x += g.size().x + pad.x * 2.0 + look.h(0.014);
         (g, pad)
@@ -361,7 +385,9 @@ fn paint_buttons(page: &Page, game: &Game, primary: Primary, s: &DetailsState) -
     let Page { p, look, .. } = *page;
     let by = 0.405;
     let bh = look.h(0.074);
-    let play_w = look.h(0.3);
+    // (A PC's name may need more room than Play does.)
+    let label = p.layout_no_wrap(primary.label().into(), look.bold(0.03), look.text).size().x;
+    let play_w = look.h(0.3).max(label + bh * 1.4);
     let gap = look.h(0.018);
     let mut rects = [Rect::NOTHING; BUTTONS];
     rects[0] = Rect::from_min_size(page.at(0.06, by), vec2(play_w, bh));
@@ -379,6 +405,7 @@ fn paint_buttons(page: &Page, game: &Game, primary: Primary, s: &DetailsState) -
         let focused = i == s.focus;
         let (fill, fg) = match i {
             0 if primary.stops() => (look.danger, Color32::WHITE),
+            0 if primary.is_quiet() => (fade(Color32::WHITE, 0.16), look.text),
             0 => (look.accent, look.accent_text),
             _ if focused => (fade(Color32::WHITE, 0.22), look.text),
             _ => (fade(Color32::WHITE, 0.1), look.text),
@@ -387,6 +414,13 @@ fn paint_buttons(page: &Page, game: &Game, primary: Primary, s: &DetailsState) -
             drop_shadow(p, *r, bh / 2.0, 0.6);
         }
         p.rect_filled(*r, cr(bh / 2.0), fill);
+        if let (0, Primary::FromPc(from)) = (i, primary)
+            && let Some(percent) = from.percent()
+        {
+            // The button fills up as the copy comes.
+            let here = Rect::from_min_size(r.min, vec2(r.width() * f32::from(percent) / 100.0, r.height()));
+            p.with_clip_rect(here).rect_filled(*r, cr(bh / 2.0), look.accent);
+        }
         match i {
             0 => paint_primary_label(page, *r, bh, game, primary, fg),
             1 => {
@@ -441,7 +475,12 @@ fn paint_primary_label(page: &Page, r: Rect, bh: f32, game: &Game, primary: Prim
     let c = pos2(x0 + icon_w / 2.0, r.center().y);
     if primary.stops() {
         p.rect_filled(Rect::from_center_size(c, vec2(icon_w * 0.85, icon_w * 0.85)), cr(2.0), fg);
-    } else if primary == Primary::Install {
+    } else if matches!(primary, Primary::FromPc(FromPc::Coming(_))) {
+        for x in [-0.28, 0.12] {
+            let bar = Rect::from_min_size(c + vec2(x * icon_w, -icon_w * 0.45), vec2(icon_w * 0.2, icon_w * 0.9));
+            p.rect_filled(bar, cr(1.0), fg);
+        }
+    } else if matches!(primary, Primary::Install | Primary::FromPc(FromPc::Copy(_) | FromPc::Away(_))) {
         download_glyph(p, c, icon_w, fg);
     } else if matches!(primary, Primary::OpenInSteam | Primary::OpenEpicLauncher) {
         open_glyph(p, c, icon_w, fg);

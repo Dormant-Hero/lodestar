@@ -531,6 +531,7 @@ mod tests {
     #[test]
     fn a_paired_pc_has_a_menu_of_its_own() {
         use crate::sharing_app::games_page::{GIVES, GIVES_PC};
+        use crate::sharing_app::in_library::SHOWS;
         use crate::sharing_app::saves::tests::{GAMES, Two};
         let mut t = Two::new(GAMES, GAMES);
         let st = &mut t.desk;
@@ -545,7 +546,7 @@ mod tests {
         assert_eq!(row.value.as_deref(), Some("Connected"));
         assert_eq!(row.help.as_deref(), Some("Saves: by themselves · Games: on"));
         ui.menu_act(st, act(SharingAct::Pc(pc)), 0.0);
-        let all = [SHARE_SAVES, SYNC_ALL, TAKES, "Games on Laptop", GIVES, GIVES_PC, "Remove Laptop…"];
+        let all = [SHARE_SAVES, SYNC_ALL, TAKES, "Games on Laptop", SHOWS, GIVES, GIVES_PC, "Remove Laptop…"];
         assert_eq!(labels(&ui.menus.last().unwrap().items), all);
         // It follows what is chosen.
         ui.menu_act(st, act(SharingAct::AlwaysGet(pc)), 0.0);

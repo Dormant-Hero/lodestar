@@ -37,8 +37,11 @@ pub(crate) fn sort_value(lib: &Library, g: &Game, by: SortBy) -> String {
         SortBy::LastPlayed => g.last_played.map_or_else(|| "never".into(), when),
         SortBy::Playtime => format!("{} ({} s)", format_playtime(g.playtime_secs), g.playtime_secs),
         SortBy::PlayCount => g.play_count.to_string(),
-        SortBy::Added => when(g.added),
-        SortBy::Modified => g.modified.map_or_else(|| format!("added {}", when(g.added)), when),
+        SortBy::Added => g.added_here().map_or_else(none, when),
+        SortBy::Modified => match g.modified {
+            Some(t) => when(t),
+            None => g.added_here().map_or_else(none, |t| format!("added {}", when(t))),
+        },
         SortBy::ReleaseYear => match crate::library::release_key(g) {
             Some((y, 0, _)) => y.to_string(),
             Some((y, m, d)) => format!("{y}-{m:02}-{d:02}"),

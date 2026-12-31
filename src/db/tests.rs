@@ -448,3 +448,11 @@ fn time_a_launcher_cant_know_of_comes_on_top_of_its_count() {
     db.set_play_stats(id, 20, 1, None).unwrap();
     assert_eq!(scan(&mut db, 430).1, 450);
 }
+
+#[test]
+fn games_of_one_name_can_be_added_together() {
+    let mut db = Db::open_memory().unwrap();
+    let launch = || LaunchSpec::Command { program: "/bin/true".into(), args: vec![], cwd: None, env: vec![] };
+    let ids: Vec<_> = (0..3).map(|_| db.add_manual("Quest", launch(), Art::default()).unwrap()).collect();
+    assert_eq!(db.load_all().unwrap().len(), 3, "{ids:?}");
+}

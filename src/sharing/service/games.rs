@@ -13,10 +13,14 @@ use super::super::link::Link;
 use super::super::pair::clean_text;
 use super::super::wire;
 use super::links::{Answer, HELLO, Request};
-use super::saves::{Answered, Answering, Asked, Asker, LIST, Not, PIECE, STALLED, WAIT_MOST};
+use super::saves::{Answered, Answering, Asked, Asker, Installed, LIST, Not, PIECE, STALLED, WAIT_MOST};
 use super::saves::{answer_of, refusal, send, some, whole};
 use crate::model::GameId;
 use crate::saves::received::No;
+use crate::saves_app::name_key;
+use sha2::{Digest, Sha256};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::atomic::Ordering;
 
@@ -63,25 +67,71 @@ fn fit_to_show(name: &str) -> String {
 
 fn to_show(mut s: Shown) -> Shown {
     s.told.name = fit_to_show(&s.told.name);
+    s.told.version = s.told.version.map(|v| fit_to_show(&v));
     if let Some(r) = &mut s.told.rom {
         r.console = fit_to_show(&r.console);
     }
     s
 }
 
+/// So many games of one name on one system are believed. (No library has more, and each is compared with all others.)
+const MOST_OF_ONE_NAME: usize = 100;
+
+fn not_too_many_alike(games: &mut Vec<Shown>) {
+    let mut of: HashMap<(String, Option<String>), usize> = HashMap::new();
+    let before = games.len();
+    games.retain(|g| {
+        let n = of.entry((name_key(&g.told.name), g.told.rom.as_ref().map(|r| r.console.clone()))).or_default();
+        *n += 1;
+        *n <= MOST_OF_ONE_NAME
+    });
+    if games.len() < before {
+        log::warn!("sharing: {} games with the name of many others are left out", before - games.len());
+    }
+}
+
+/// The games of the other PC that this one may copy.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct List {
+    /// None: those that are known.
+    pub games: Option<Vec<Shown>>,
+    /// Which list it is. (None: that Lodestar is older.)
+    pub tag: Option<String>,
+    /// More can be copied soon.
+    pub looking: bool,
+}
+
+fn list(link: &mut Link, known: Option<String>) -> Result<Result<List, Not>, wire::Error> {
+    let of = RefCell::new((None, false, false));
+    let games = whole(
+        link,
+        |from| Request::Installed { from, known: known.clone() },
+        |a| match a {
+            Answer::Installed { games, more, tag, same, looking } => {
+                // (The first message says which list it is.)
+                let mut of = of.borrow_mut();
+                *of = (tag.or(of.0.take()), same, of.2 || looking);
+                Ok((games.into_iter().map(to_show).collect(), more))
+            }
+            other => Err(Box::new(other)),
+        },
+    )?;
+    let (tag, same, looking) = of.into_inner();
+    Ok(games.map(|mut games| {
+        not_too_many_alike(&mut games);
+        List { games: (!same).then_some(games), tag, looking }
+    }))
+}
+
 impl Asker {
     /// The games installed there, if this PC may copy them.
     pub fn installed(&self) -> Answered<Vec<Shown>> {
-        self.ask(|link| {
-            whole(
-                link,
-                |from| Request::Installed { from },
-                |a| match a {
-                    Answer::Installed { games, more } => Ok((games.into_iter().map(to_show).collect(), more)),
-                    other => Err(Box::new(other)),
-                },
-            )
-        })
+        self.ask(|link| Ok(list(link, None)?.map(|l| l.games.unwrap_or_default())))
+    }
+
+    /// … unless they are the list `known` ([`List::tag`]).
+    pub fn installed_since(&self, known: Option<String>) -> Answered<List> {
+        self.ask(|link| list(link, known))
     }
 
     /// The files of `game` there, for the player to see.
@@ -167,6 +217,13 @@ fn bytes(link: &mut Link, size: usize) -> Result<Vec<u8>, wire::Error> {
     Ok(bytes)
 }
 
+/// Which list this is, told by all that is in it.
+fn tag_of(games: &[Shown]) -> String {
+    let mut all = Sha256::new();
+    games.iter().for_each(|g| all.update(serde_json::to_vec(g).unwrap_or_default()));
+    all.finalize().iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
 impl Answering<'_> {
     fn may_have_games(&self) -> bool {
         self.inner.gives.lock().contains(&self.from)
@@ -178,7 +235,7 @@ impl Answering<'_> {
     }
 
     /// The games that are installed, from the one at `from` on.
-    pub fn installed(&mut self, link: &mut Link, from: usize) -> Result<Answer, wire::Error> {
+    pub fn installed(&mut self, link: &mut Link, from: usize, known: Option<String>) -> Result<Answer, wire::Error> {
         if self.may_have_games() && from == 0 {
             match self.app(link, |reply| Asked::Installed { reply })?.unwrap_or(Err(No::Failed)) {
                 Ok(shown) => self.shown = shown,
@@ -186,11 +243,13 @@ impl Answering<'_> {
             }
         }
         if !self.may_have_games() {
-            self.shown.clear();
+            self.shown = Installed::default();
             return Ok(Answer::No(No::Off));
         }
-        let (games, more) = some(&self.shown, from);
-        Ok(Answer::Installed { games, more })
+        let tag = (from == 0).then(|| tag_of(&self.shown.games));
+        let (same, looking) = (tag.is_some() && tag == known, self.shown.looking);
+        let (games, more) = if same { (vec![], false) } else { some(&self.shown.games, from) };
+        Ok(Answer::Installed { games, more, tag, same, looking })
     }
 
     /// The files of `game`, as many as go in one message.

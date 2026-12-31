@@ -93,7 +93,7 @@ pub(crate) fn make_prefix(launch: &LaunchSpec) -> Result<(), String> {
 }
 
 /// Whether Wine has set up all of `prefix` (Proton's script alone keeps it in a folder below).
-fn complete(prefix: &Path) -> bool {
+pub(crate) fn complete(prefix: &Path) -> bool {
     let set_up =
         |p: &Path| p.join("drive_c/windows").is_dir() && ["system.reg", "user.reg"].iter().all(|f| p.join(f).is_file());
     set_up(prefix) || set_up(&prefix.join("pfx"))

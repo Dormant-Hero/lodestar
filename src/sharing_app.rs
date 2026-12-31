@@ -23,6 +23,7 @@ pub mod by_itself;
 pub mod copies;
 pub mod games;
 pub mod games_page;
+pub mod in_library;
 pub mod saves;
 
 /// A PC paired with the code that never connected since is forgotten after a day.
@@ -66,6 +67,10 @@ pub struct SharingState {
     pub by_itself: by_itself::ByItself,
     /// Games that are copied from the paired PCs.
     pub copies: copies::Copies,
+    /// Their games in this library.
+    pub in_library: in_library::InLibrary,
+    /// Which games of this PC can be copied.
+    pub ahead: games::ahead::Ahead,
     /// What each PC last asked for, to copy it.
     pub given: games::GivenTo,
     /// A game's start that waits for them.
@@ -114,6 +119,7 @@ impl AppState {
 
     /// Start it when it should run and can, and keep what it tells of.
     pub(crate) fn poll_sharing(&mut self) {
+        self.show_games_while_sharing();
         if !self.config.sharing.enabled {
             if self.sharing.service.is_some() {
                 self.stop_sharing();
@@ -137,8 +143,10 @@ impl AppState {
             self.reload_sharing();
         }
         self.poll_giving();
+        self.poll_ahead();
         self.poll_exchanges();
         self.poll_copies();
+        self.poll_lists();
         let Some(since) = self.sharing.here else { return };
         match self.sharing.status().map(|s| s.place) {
             // (Not one it comes to later, a café's: that is asked about.)
@@ -190,6 +198,7 @@ impl AppState {
         self.sharing.pcs = pcs.unwrap_or_default();
         if known {
             self.copies_of_gone_pcs();
+            self.show_games_of_those_paired();
         }
         self.sharing.networks = self.db.shared_networks().unwrap_or_default();
         self.say_who_may_have_games();
@@ -351,6 +360,7 @@ impl AppState {
         if let Err(e) = self.db.remove_paired_pc(&pc.key) {
             self.notify_error(format!("Couldn't remove {}: {e:#}", pc.name));
         }
+        self.note_those_being_added(pc.id);
         self.reload_sharing();
     }
 

@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Your other PC's games in your library (experimental)
+- **Games that only your other PC has are now in your library too**, with the games that aren't installed. Each says which
+  PC has it, such as "On Desktop", and has a button to copy it from there.
+  - On the PC that has the games, allow it first: Settings → Share between PCs → "Let it copy games". Only games that can be
+    copied are shown. "Is one missing?" beside the filter "Your other PCs" opens the list of all of them, with the reason.
+  - If one of your PCs already lets this one copy games, its games show up after this update. Settings → Share between PCs →
+    "Show its games in my library" turns that off.
+  - They follow your Show filter like any other game. They are never in Recently added, Continue Playing or a random pick. A
+    game that both PCs have is listed once.
+  - One question comes before a copy, with what you chose last time already set. The game's page and its picture show how far
+    the copy is, and you can pause or cancel it there. The bar at the bottom says it too, and a click on it shows all
+    copies. Copies wait while you play.
+  - Once it is copied, the game keeps what you gave it before: favourite, collections, tags and pictures.
+  - Tick "Get its saves too" to get its saves with it. For a Windows game, Lodestar makes the game's Windows folder first,
+    and Proton may download its runtime for that.
+  - When the other PC is off, its games stay listed and the button says that it isn't connected.
+  - If you don't want them, right-click "Your other PCs" in the sidebar → Hide these games, or turn off that switch. They go
+    at once, and what you gave them is there again when you turn it back on.
+  - This has only been tried with made-up games so far, so it still needs testing.
+
 ### Copying games between your PCs (experimental)
 - **Linux games can be copied from one of your PCs to the other too.** On the PC that has the games, turn on "Also PC
   games" for the other PC: Settings → Share between PCs. It is a switch of its own and off at first. It works for games you
@@ -64,6 +84,9 @@
 - **Move your backups to a new folder.** When you change the backup folder, Lodestar now asks whether the earlier backups
   should go there too. All of them are copied and checked first, and only then are the old ones removed. If it is
   interrupted, every backup is still in one of the two folders, and you can go on or leave the rest where it is.
+- **A restore that was cut off no longer holds up all others** when its save folder was moved since and a link left in its
+  place. Lodestar changes nothing then, names the folder, and says how to get your saves back from one backup.
+- What a restore that was cut off left behind in a save folder is no longer backed up as one of the game's saves.
 - **Memory cards**: however few backups you keep, the last backup with a game's saves on the card now stays. Before,
   the backups of a new or emptied card could push out the only ones that still had an older game's saves.
 - **Restore one game from a DuckStation or Dolphin memory card (experimental)**, as you can from a PCSX2 card. Pick a game

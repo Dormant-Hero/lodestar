@@ -45,6 +45,11 @@ const LOOK: Duration = Duration::from_millis(100);
 /// While more games are copied, those that are done are looked for this often.
 const SCAN_AGAIN: Duration = Duration::from_secs(60);
 
+/// The copied games whose saves the player still wants (kv).
+const SAVES_OF: &str = "sharing_copies_saves";
+/// The Proton the player picked last for Windows games that are copied (kv).
+const PROTON: &str = "sharing_copies_proton";
+
 /// A PC that wasn't there is asked again for its games no sooner than this.
 const ASK_AGAIN: Duration = Duration::from_secs(1);
 
@@ -173,6 +178,8 @@ pub struct Done {
     copy: String,
     /// The Proton the player picked.
     proton: Option<PathBuf>,
+    /// What stands for it in the library, until the game itself is there.
+    pub(super) entry: Option<GameId>,
     /// The player asked for its saves.
     pub saves: bool,
     pub start: Start,
@@ -291,9 +298,12 @@ pub struct Copies {
     pub failed: Vec<Failed>,
     /// PC games that are here, and get into the library.
     adding: Vec<pc::Adding>,
+    maker: pc::Maker,
     /// Copied games whose saves the player wants, and the PCs they were asked for: [`AppState::saves_line`].
     saves_of: Vec<(i64, GameId)>,
     saves_asked: HashSet<i64>,
+    /// … of which the player wasn't told yet what came of it.
+    saves_untold: HashSet<i64>,
     /// Games are here that the library doesn't have yet, and when they were looked for last.
     unseen: bool,
     scanned: Option<Instant>,
@@ -337,6 +347,31 @@ impl Copies {
         self.adding.iter().any(|a| (a.about.pc, a.about.game) == (pc, game))
     }
 
+    /// … and gets its Windows folder first.
+    pub(super) fn is_made_ready(&self, pc: i64, game: GameId) -> bool {
+        self.adding.iter().any(|a| (a.about.pc, a.about.game) == (pc, game) && a.about.prefix.is_some())
+    }
+
+    /// It is here, with or without an open question.
+    pub(super) fn is_done(&self, pc: i64, game: GameId) -> bool {
+        self.done.iter().any(|d| (d.pc, d.game) == (pc, game))
+    }
+
+    /// Copied games are on their way into the library.
+    pub(super) fn are_added(&self) -> bool {
+        self.unseen || !self.adding.is_empty()
+    }
+
+    /// Another copy is under way, or begins as soon as it can (`on`: sharing runs).
+    pub(super) fn more_come(&self, on: bool) -> bool {
+        self.now.is_some() || (on && self.rows.iter().any(Row::goes_on))
+    }
+
+    /// Games are here that no scan has found yet.
+    pub(super) fn is_looked_for(&self) -> bool {
+        self.unseen
+    }
+
     pub fn beginning(&self) -> bool {
         self.beginning.is_some()
     }
@@ -353,7 +388,17 @@ pub(crate) fn pretend(st: &mut AppState, pc: i64) {
     };
     let row = |n: usize, name: &str, size: u64, stands: Stands| {
         let game = there.iter().find(|g| g.told.name == name).map_or(-1 - n as GameId, |g| g.told.id);
-        let about = About { pc, game, name: name.into(), into: "/".into(), main: "x".into(), rom: true, proton: None };
+        let about = About {
+            pc,
+            game,
+            name: name.into(),
+            into: "/".into(),
+            main: "x".into(),
+            rom: true,
+            proton: None,
+            saves: false,
+            prefix: None,
+        };
         let id = format!("made-up-{n}");
         Row { stands, ..Row::new(id, about, size << 20, false) }
     };
@@ -379,6 +424,7 @@ pub(crate) fn pretend(st: &mut AppState, pc: i64) {
         into: into.into(),
         copy: format!("made-up-{n}"),
         proton: None,
+        entry: None,
         saves: false,
         start,
     };
@@ -397,8 +443,22 @@ pub(crate) fn pretend(st: &mut AppState, pc: i64) {
     ];
 }
 
+/// … only that `game` is under way, 43 % of it.
+pub(crate) fn pretend_one(st: &mut AppState, pc: i64, game: GameId, name: &str, size: u64) {
+    let c = &mut st.sharing.copies;
+    let (into, main) = ("/".into(), "x".into());
+    let about = About { pc, game, name: name.into(), into, main, rom: true, proton: None, saves: false, prefix: None };
+    c.rows = vec![Row::new("made-up-one".into(), about, size, false)];
+    let (keep, ended) = bounded(1);
+    // (Its thread never ends.)
+    std::mem::forget(keep);
+    let control = Control::default();
+    control.at((size / 100 * 43 + size / 200, size));
+    c.now = Some(Running { id: c.rows[0].id.clone(), control, ended });
+}
+
 /// Something that takes a while, on a thread of its own; `wake` when it is done.
-fn aside<T: Send + 'static>(ctx: &egui::Context, f: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
+pub(super) fn aside<T: Send + 'static>(ctx: &egui::Context, f: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
     let (tx, rx) = bounded(1);
     let ctx = ctx.clone();
     std::thread::spawn(move || {
@@ -410,7 +470,7 @@ fn aside<T: Send + 'static>(ctx: &egui::Context, f: impl FnOnce() -> T + Send + 
 }
 
 /// What came on a channel, or None: not yet. (Outer None: the thread ended without a word.)
-fn came<T>(rx: &Receiver<T>) -> Option<Option<T>> {
+pub(super) fn came<T>(rx: &Receiver<T>) -> Option<Option<T>> {
     match rx.try_recv() {
         Ok(t) => Some(Some(t)),
         Err(TryRecvError::Empty) => None,
@@ -459,7 +519,9 @@ impl AppState {
 
     /// The player picked `games` of the PC `pc`: find out what each consists of and where it goes.
     pub(crate) fn look_into(&mut self, pc: i64, games: Vec<Shown>) {
-        self.look_anew(pc, games, (None, None), None);
+        self.stop_asking_to_copy();
+        let proton = self.db.kv_get(PROTON).map(PathBuf::from);
+        self.look_anew(pc, games, (None, None), proton);
     }
 
     fn look_anew(
@@ -530,6 +592,11 @@ impl AppState {
     /// Yes: these are copied. Those that can't be are told of. False: not yet, the ones before are still being begun, or
     /// the notes on earlier copies are still being read.
     pub(crate) fn copy_games(&mut self) -> bool {
+        self.copy_games_and(false)
+    }
+
+    /// … and get their saves too, when they are here.
+    pub(super) fn copy_games_and(&mut self, saves: bool) -> bool {
         if self.sharing.copies.beginning() || !(self.sharing.copies.read || self.no_launch) {
             return false;
         }
@@ -545,6 +612,11 @@ impl AppState {
         {
             self.keep_pc_games_folder(dir);
         }
+        if let Some(p) = proton.as_ref().and_then(|p| p.to_str())
+            && let Err(e) = self.db.kv_set(PROTON, p)
+        {
+            log::warn!("sharing: which Proton couldn't be kept: {e:#}");
+        }
         let c = &mut self.sharing.copies;
         // (Picked twice before the page knew.)
         plans.retain(|p| !c.rows.iter().any(|r| (r.about.pc, r.about.game) == (pc, p.game.told.id)));
@@ -555,7 +627,17 @@ impl AppState {
                 let game = p.game.told.id;
                 let Found { listed, into, pc: is_pc, windows, .. } = found;
                 let proton = proton.clone().filter(|_| windows);
-                let about = About { pc, game, name: name.clone(), into, main: listed.main, rom: !is_pc, proton };
+                let about = About {
+                    pc,
+                    game,
+                    name: name.clone(),
+                    into,
+                    main: listed.main,
+                    rom: !is_pc,
+                    proton,
+                    saves,
+                    prefix: None,
+                };
                 let begun = Copy::start(&data, about, listed.entries);
                 Some((name, begun.map(|c| (c.id().to_string(), c.about().clone(), c.progress().1))))
             };
@@ -646,6 +728,7 @@ impl AppState {
         if !c.saves_of.contains(&(pc, game)) {
             c.saves_of.push((pc, game));
         }
+        self.keep_wanted_saves();
         self.ctx().request_repaint();
     }
 
@@ -681,7 +764,32 @@ impl AppState {
         let c = &mut self.sharing.copies;
         let games = c.saves_of.extract_if(.., |w| w.0 == pc).map(|w| w.1).collect();
         c.saves_asked.insert(pc);
+        c.saves_untold.insert(pc);
+        self.keep_wanted_saves();
         self.get_saves(pc, Which::Offered(games));
+    }
+
+    /// (The other PC may be off for a while, and Lodestar closed before it is back.)
+    fn keep_wanted_saves(&self) {
+        let all = &self.sharing.copies.saves_of;
+        let kept = match serde_json::to_string(all) {
+            Ok(all_of_them) if !all.is_empty() => self.db.kv_set(SAVES_OF, &all_of_them),
+            _ => self.db.kv_delete(SAVES_OF),
+        };
+        kept.unwrap_or_else(|e| log::warn!("sharing: which saves are wanted couldn't be kept: {e:#}"));
+    }
+
+    /// Saves that came are nothing to talk of; those that need the player are, once, wherever the player is.
+    fn tell_of_saves(&mut self) {
+        let over = |pc: &i64| self.saves_are_over(*pc);
+        let Some(pc) = self.sharing.copies.saves_untold.iter().copied().find(over) else { return };
+        if !self.launcher.active_games().is_empty() {
+            return;
+        }
+        self.sharing.copies.saves_untold.remove(&pc);
+        if let Some(line) = self.saves_need_the_player(pc) {
+            self.notify_long(line);
+        }
     }
 
     /// How it is with the saves of games that were copied from `pc`; true: something is in the way.
@@ -766,6 +874,8 @@ impl AppState {
             // (Nothing is known of them then, and nothing is changed: they are there again at the next start.)
             (Err(e), _) | (_, Err(e)) => return log::warn!("sharing: the copies can't be read: {e:#}"),
         };
+        let wanted = self.db.kv_get(SAVES_OF).and_then(|s| serde_json::from_str::<Vec<(i64, GameId)>>(&s).ok());
+        c.saves_of = wanted.unwrap_or_default().into_iter().filter(|w| pcs.iter().any(|p| p.id == w.0)).collect();
         let mut found: HashMap<String, (About, u64)> = found.into_iter().map(|(id, a, size)| (id, (a, size))).collect();
         let paired = |pc: i64| pcs.iter().any(|p| p.id == pc);
         let mut are_here = vec![];
@@ -812,6 +922,7 @@ impl AppState {
         if let Some((pc, begun)) = c.beginning.as_ref().and_then(|(pc, rx)| Some((*pc, came(rx)?))) {
             c.beginning = None;
             let paired = self.sharing.pcs.iter().any(|p| p.id == pc);
+            let mut not = vec![];
             for (name, begun) in begun.unwrap_or_default() {
                 match begun {
                     // (The PC was removed meanwhile.)
@@ -822,10 +933,15 @@ impl AppState {
                         }
                         c.rows.push(Row::new(id, about, size, false));
                     }
-                    Err(stop) => c.failed.push(Failed { pc, name, end: End::Here(stop) }),
+                    Err(stop) => {
+                        not.push((name.clone(), stop_line(&stop)));
+                        c.failed.push(Failed { pc, name, end: End::Here(stop) });
+                    }
                 }
             }
+            self.copy_couldnt_begin(pc, &not);
         }
+        let c = &mut self.sharing.copies;
         let over: Vec<_> = c.dropping.iter().filter_map(|(id, rx)| Some((id.clone(), came(rx)?))).collect();
         for (id, gone) in over {
             self.sharing.copies.dropping.retain(|d| d.0 != id);
@@ -839,17 +955,17 @@ impl AppState {
         }
         self.poll_added();
         self.look_for_copied();
+        self.tell_what_is_here();
     }
 
     /// Games that were copied get into the library: at once, but not anew for each of many small ones.
     fn look_for_copied(&mut self) {
         let c = &mut self.sharing.copies;
         let soon = || c.scanned.is_none_or(|t| t.elapsed() >= SCAN_AGAIN);
-        let more = c.now.is_some() || (self.sharing.service.is_some() && c.rows.iter().any(Row::goes_on));
         if !c.unseen {
             return;
         }
-        if more && !soon() {
+        if c.more_come(self.sharing.service.is_some()) && !soon() {
             return self.ctx().request_repaint_after(SCAN_AGAIN);
         }
         (c.unseen, c.scanned) = (false, Some(Instant::now()));
@@ -915,8 +1031,16 @@ impl AppState {
             }
             end => Stands::Stuck(end),
         };
+        let stuck = match &r.stands {
+            Stands::Stuck(end) => Some((r.about.name.clone(), r.about.pc, end.clone())),
+            _ => None,
+        };
         let goes_on = r.goes_on() && self.sharing.service.is_some();
         c.open = copy.filter(|_| goes_on);
+        // (It needs the player, who may be anywhere by now.)
+        if let Some((name, pc, end)) = stuck {
+            self.notify_long(format!("{name} isn't copied yet: {}", end_line(&end, &self.pc_named(pc))));
+        }
     }
 
     /// All of an emulated game is in its place, also when its PC was removed or the player gave it up at the last moment.
@@ -927,15 +1051,21 @@ impl AppState {
         let mut name = left.unwrap_or_else(|| "The game".into());
         if let Some(about) = c.row(id).map(|r| r.about.clone()) {
             name = about.name.clone();
-            let About { pc, game, name, into, .. } = about;
+            let About { pc, game, name, into, saves, .. } = about;
             let copy = id.into();
-            c.done.push(Done { pc, game, name, main, into, copy, proton: None, saves: false, start: Start::Rom });
+            let entry = self.entry_of(pc, game);
+            let start = Start::Rom;
+            let done = Done { pc, game, name, main, into, copy, proton: None, entry, saves, start };
+            self.sharing.copies.done.push(done);
+            if saves {
+                self.saves_of_copied(pc, game);
+            }
         }
         self.copy_is_gone(id);
         if let Some(dir) = add {
             self.romm_add_rom_folder(dir);
         }
-        self.notify_long(format!("{name} is copied. It appears in your library soon."));
+        self.tell_it_is_here(name, None);
     }
 
     /// Per frame while sharing runs: one copy at a time, and none while a game runs here.
@@ -944,6 +1074,7 @@ impl AppState {
         self.finish_copying();
         self.poll_page();
         self.get_wanted_saves();
+        self.tell_of_saves();
         let plays = !self.launcher.active_games().is_empty();
         if let Some(n) = &self.sharing.copies.now {
             if plays {
@@ -1044,13 +1175,20 @@ impl AppState {
         }
     }
 
+    /// The game that comes right now, how much of it is here in percent, and the PC it comes from.
+    pub(crate) fn copying_now(&self) -> Option<(&str, u64, i64)> {
+        let c = &self.sharing.copies;
+        let n = c.now.as_ref()?;
+        let about = &c.row(&n.id)?.about;
+        let (bytes, of) = n.control.now();
+        Some((&about.name, percent(bytes, of), about.pc))
+    }
+
     /// How the copies stand, in a few words (the tray). None: there are none.
     pub(crate) fn copying_line(&self) -> Option<String> {
         let c = &self.sharing.copies;
-        if let Some(n) = &c.now {
-            let (bytes, of) = n.control.now();
-            let name = &c.row(&n.id)?.about.name;
-            return Some(format!("copying {name}, {} %", percent(bytes, of)));
+        if c.now.is_some() {
+            return self.copying_now().map(|(name, part, _)| format!("copying {name}, {part} %"));
         }
         // (While sharing is off nothing is waited for.)
         let waits = self.sharing.service.is_some() && c.rows.iter().any(Row::goes_on);
@@ -1240,4 +1378,4 @@ fn stop_line(stop: &Stop) -> String {
 mod pc;
 pub use pc::own_folder;
 #[cfg(test)]
-mod tests;
+pub(in crate::sharing_app) mod tests;

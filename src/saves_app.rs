@@ -864,7 +864,8 @@ impl Batch {
 /// Games whose saves Lodestar can look for: not streamed or cloud games, nor a RomM game that isn't
 /// downloaded.
 pub fn can_back_up(g: &Game) -> bool {
-    !no_rom(g) && g.source != Source::Moonlight && !g.is_cloud()
+    // (Those of a game that only another PC has are there.)
+    !no_rom(g) && !matches!(g.source, Source::Moonlight | Source::Paired) && !g.is_cloud()
 }
 
 /// An emulated game without its game file here.
@@ -1781,7 +1782,8 @@ impl AppState {
     /// backup folder's list knows while it looks).
     pub fn save_status(&self, id: GameId) -> Option<SaveStatus> {
         use SaveStatus::*;
-        let g = self.saves_game(id)?;
+        // (Another PC's game: its saves are there, until it is here.)
+        let g = self.saves_game(id).filter(|g| g.source != Source::Paired)?;
         if !self.saves_used() {
             return Some(Off);
         }

@@ -61,7 +61,7 @@ impl Library {
                 continue;
             }
             let n = visible().filter(|g| g.source == s).count();
-            let default = n >= MIN_STORE_GAMES || matches!(s, Source::Emulator | Source::Romm);
+            let default = n >= MIN_STORE_GAMES || matches!(s, Source::Emulator | Source::Romm | Source::Paired);
             push(CollectionKind::Source(s), s.display().into(), default);
         }
         for p in consoles {

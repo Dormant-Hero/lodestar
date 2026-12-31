@@ -168,7 +168,7 @@ impl DesktopUi {
         let pal = self.pal;
         let mut clicked: Option<(SrcKey, bool)> = None;
         let saves = st.config.save_backups.enabled;
-        let mut asked = None;
+        let (mut asked, mut hide) = (None, false);
         for &(s, n) in &self.counts.sources {
             let selected = self.src_sel.contains(&s);
             let foc = self.side_nav.is(|e| *e == Entry::Source(s));
@@ -180,13 +180,24 @@ impl DesktopUi {
             if r.clicked() {
                 clicked = Some((s, multi_key(ui)));
             }
-            if let Some(k) = games_menu(&r, n, saves) {
+            // (Another PC's games have no saves here to back up.)
+            let theirs = s == SrcKey::source(crate::model::Source::Paired);
+            let picked = games_menu_with(&r, n, saves && !theirs, |ui| {
+                if theirs && ui.button("Hide these games").on_hover_text(crate::sharing_app::in_library::BACK).clicked()
+                {
+                    hide = true;
+                }
+            });
+            if let Some(k) = picked {
                 asked = Some((k, s));
             }
         }
         if let Some((k, s)) = asked {
             let ids = section_games(st, |g| !g.hidden && s.matches(g));
             self.for_section(k, s.label(), ids);
+        }
+        if hide {
+            self.push(Action::HideTheirGames);
         }
         if let Some((s, multi)) = clicked {
             self.pick_value(FilterValue::Source(s), multi);
@@ -410,7 +421,7 @@ impl DesktopUi {
 
     /// Removable chips for the active filters above the games (nothing when there are none),
     /// so a filter set from a game page is visible even with the explorer hidden.
-    pub(super) fn filter_chips(&mut self, ui: &mut Ui) {
+    pub(super) fn filter_chips(&mut self, ui: &mut Ui, st: &AppState) {
         let active = self.active_filters();
         if active.is_empty() {
             return;
@@ -435,6 +446,16 @@ impl DesktopUi {
                     .clicked()
                 {
                     self.clear_filters_on_top();
+                }
+                // (Only those that can be copied are in the library. That page has them all, and says why not.)
+                if self.src_sel == [SrcKey::source(crate::model::Source::Paired)] {
+                    for pc in st.pcs_with_games().into_iter().filter(|p| p.shows) {
+                        let text = format!("Is one missing? See all games on {}", pc.name);
+                        let text = egui::RichText::new(text).size(12.5).color(pal.selection);
+                        if ui.add(egui::Button::new(text).frame(false)).clicked() {
+                            self.push(Action::GamesOn(pc.id));
+                        }
+                    }
                 }
             });
         });

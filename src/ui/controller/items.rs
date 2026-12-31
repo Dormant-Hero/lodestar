@@ -1,6 +1,7 @@
 //! The controller menus' items: quick menu, launchers, sort, game options, completion,
 //! controller support, launch options and themes.
 
+use super::shared_games::GamesAct;
 use super::*;
 
 impl ControllerUi {
@@ -186,6 +187,18 @@ impl ControllerUi {
             // A RomM game downloading (the desktop shows a bar + Cancel under Download).
             let pct = p.fraction().map(|f| format!(" ({:.0} %)", f * 100.0)).unwrap_or_default();
             items.push(Item::action(format!("Cancel download{pct}"), Act::CancelDownload(id)).danger());
+        } else if let Some(from) = st.pc_button(id) {
+            // Another PC has it: the same button as on its page, and Cancel for a copy under way.
+            if from.works() {
+                let label = match from.stands() {
+                    Some(s) => format!("{} ({s})", from.label()),
+                    None => from.label().to_string(),
+                };
+                items.push(Item::action(label, Act::SharedGames(GamesAct::FromPc(id))));
+            }
+            if let Some(r) = st.copy_of(id) {
+                items.push(Item::action("Cancel the copy", Act::SharedGames(GamesAct::Drop(r.id.clone()))).danger());
+            }
         } else if install {
             // Not installed: Install leads (Play would only fail or open the store anyway).
             items.push(Item::action(st.install_label(g), Act::Install(id)));

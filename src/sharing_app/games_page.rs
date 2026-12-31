@@ -40,8 +40,11 @@ const WINDOWS_SAVES: &str = "To get the saves of a Windows game, start it once o
 /// What it does when the player adds a copied game by hand.
 pub const ADD_MYSELF: &str = "It stays where it was copied to. Add it with Add Game.";
 /// Of each Windows game.
-const WINDOWS: &str = "It may not start here: what its installer set up outside the game's folder, like the Windows registry, \
+pub const WINDOWS: &str = "It may not start here: what its installer set up outside the game's folder, like the Windows registry, \
                        doesn't come along. If it doesn't start, install it here.";
+/// … in the one question before a game of the library is copied.
+pub const WINDOWS_SHORT: &str =
+    "It may not start here, as what its installer set up outside its folder doesn't come along.";
 /// No Proton is here, and a Windows game is.
 const NO_PROTON: &str =
     "It needs Proton, and none was found here. Install one in Steam, or GE-Proton with ProtonUp-Qt, then look again.";
@@ -405,6 +408,18 @@ pub fn found_line(found: &Found, home: &std::path::Path) -> String {
     };
     let into = super::copies::fit_to_show(&into);
     format!("{files}, {}, into {into}", size_label(found.size()))
+}
+
+/// … in one line, with the room there is: "650 MB into ~/ROMs/psx, 401 GB free". True: it doesn't fit.
+pub fn short_line(found: &Found, home: &std::path::Path) -> Said {
+    let line = found_line(found, home);
+    let into = line.split_once(", into ").map_or(line.as_str(), |(_, into)| into);
+    let (room, full) = room_line(std::iter::once(found));
+    if full {
+        return (format!("{room}: it doesn't fit into {into}"), true);
+    }
+    let free = found.free.map(|n| format!(", {} free", size_label(n))).unwrap_or_default();
+    (format!("{} into {into}{free}", size_label(found.size())), false)
 }
 
 /// The first files of a game by name, and how many more there are.

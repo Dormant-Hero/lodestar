@@ -6,7 +6,7 @@
 use crate::app::AppState;
 use crate::db::sharing::PairedPc;
 use crate::emulation::platforms;
-use crate::model::{EmuRef, GameId};
+use crate::model::{EmuRef, Game, GameId};
 use crate::saves::received::No;
 use crate::saves::worker::give_way;
 use crate::scan::ScanContext;
@@ -15,6 +15,7 @@ use crate::sharing::copy::folder::Unfit;
 use crate::sharing::copy::give::{Cant, Given};
 use crate::sharing::copy::list::What;
 use crate::sharing::games::{PcSays, Shown, tell};
+use crate::sharing::service::Installed;
 use crossbeam_channel::Sender;
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -64,13 +65,30 @@ impl AppState {
     }
 
     /// `pc` wants to know which games it can have.
-    pub(super) fn games_to_show(&self, pc: &PairedPc) -> Result<Vec<Shown>, No> {
+    pub(super) fn games_to_show(&self, pc: &PairedPc) -> Result<Installed, No> {
         if !pc.gives {
             return Err(No::Off);
         }
         let games = self.library.games.iter().filter(|g| g.installed && !g.hidden);
-        let shown = |g| Some(Shown { told: tell(g)?, size: g.size_bytes, pc: pc::says(g, pc.gives_pc) });
-        Ok(games.filter_map(shown).collect())
+        let mut looking = false;
+        let shown = |g: &Game| {
+            let says = pc::says(g, pc.gives_pc);
+            let looked = match says {
+                // (Not one that is copied, by the library alone.)
+                Some(PcSays::Not(_)) => None,
+                None if g.emu.is_none() => None,
+                _ => {
+                    let looked = self.sharing.ahead.says(g.id);
+                    looking |= looked.is_none();
+                    looked
+                }
+            };
+            let says = says.map(|s| looked.and_then(Result::err).map_or(s, PcSays::Not));
+            Some(Shown { told: tell(g)?, size: g.size_bytes, pc: says, ready: looked == Some(Ok(())) })
+        };
+        let games = games.filter_map(shown).collect();
+        // (Nothing is looked at while a game runs: it needn't ask again soon.)
+        Ok(Installed { games, looking: looking && self.launcher.active_games().is_empty() })
     }
 
     /// `pc` wants to copy `game`: which files that are.
@@ -159,6 +177,7 @@ fn console_folder(e: &EmuRef, roots: &[Root]) -> PathBuf {
     way.filter(|a| named(a)).last().map_or_else(beside, |a| a.to_path_buf())
 }
 
+pub(super) mod ahead;
 pub(super) mod pc;
 #[cfg(test)]
 pub(crate) mod tests;

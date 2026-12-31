@@ -1004,6 +1004,15 @@ mod tests {
         assert_eq!(ui.list_ids.len(), 5, "picked from all games");
         nav(&mut ui, &mut st, &[Nav::Back]);
         assert_eq!(ui.screen, Screen::Home);
+        // Never one that only another PC has.
+        let mine = ui.list_ids[4];
+        for id in ui.list_ids[..4].iter().copied() {
+            st.library.update(id, |g| g.source = crate::model::Source::Paired);
+        }
+        for _ in 0..20 {
+            ui.random_game(&mut st, 4.0);
+            assert_eq!(ui.details.as_ref().map(|d| d.game), Some(mine));
+        }
     }
 
     #[test]
