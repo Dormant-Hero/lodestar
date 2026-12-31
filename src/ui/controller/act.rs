@@ -311,6 +311,7 @@ impl ControllerUi {
                 self.menus.push(Menu::new(MenuKind::Launchers, "Launchers", Self::launchers_items(st), now));
             }
             Act::StoresMenu => self.open_stores(st, now),
+            Act::SetUpStore(a) => self.set_up_act(st, a, now),
             Act::OpenStoreApp(app) => self.open_store_app(st, &app),
             Act::CategoriesMenu => {
                 let m = Menu::new(MenuKind::Categories, "Categories", Self::category_items(st), now)

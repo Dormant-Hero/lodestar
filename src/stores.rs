@@ -12,9 +12,7 @@
 //!
 //! [`watch`] notices games installed or removed in a Windows store app.
 
-#[allow(dead_code)]
 pub mod installer;
-#[allow(dead_code)]
 pub mod set_up;
 pub mod watch;
 

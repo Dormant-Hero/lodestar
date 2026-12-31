@@ -54,7 +54,6 @@ mod names;
 mod optiscaler;
 mod optiscaler_app;
 mod procfs;
-#[allow(dead_code)]
 mod progress;
 mod romm;
 mod romm_app;

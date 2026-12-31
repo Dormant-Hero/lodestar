@@ -17,7 +17,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
-#[allow(dead_code)]
 pub(crate) mod set_up;
 
 /// While a window shows the store apps they are looked up again after this long: which are open.
