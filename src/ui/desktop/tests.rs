@@ -4310,6 +4310,7 @@ fn a_store_app_opens_from_the_menus() {
     // A search that finds nothing leads there too.
     ui.filter.search = "overwatch".into();
     let shown = draw(&mut ui, &mut st);
+    assert!(drawn_at(&shown, "Clear filters").is_none(), "it isn't their doing");
     let line = drawn_at(&shown, "From a store").expect("under \"No games match\"");
     let shown = click_at(&mut ui, &mut st, line);
     assert!(drawn_at(&shown, "Blizzard").is_some() && !offers_a_set_up(&shown));

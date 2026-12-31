@@ -877,6 +877,8 @@ impl DesktopUi {
                     1 => "1 game fits the search, but the filters hide it.".to_string(),
                     n => format!("{n} games fit the search, but the filters hide them."),
                 };
+                // No game of the library fits the search: the filters have no part in it.
+                let filtered = filtered && !(search && found == 0);
                 let (title, hint) = match (search, filtered) {
                     _ if empty_place => {
                         ("No games here yet", "Pick another place in the sidebar, or show all games.")
