@@ -18,6 +18,14 @@ fn quest() -> Home {
     h
 }
 
+/// The program, once it is seen by its name.
+fn started(program: &mut std::process::Command) -> std::process::Child {
+    let name = Path::new(program.get_program()).file_name().unwrap().to_string_lossy().into_owned();
+    let child = program.spawn().unwrap();
+    super::tests::wait_for_name(&child, &name);
+    child
+}
+
 fn job(h: &Home, job: Job) -> Vec<Done> {
     let ctx = Ctx {
         folder: h.home.join("backups"),
@@ -268,7 +276,7 @@ fn everything_waits_while_the_emulator_is_open() {
     fs::create_dir_all(exe.parent().unwrap()).unwrap();
     fs::copy("/bin/sleep", &exe).unwrap();
     crate::test_support::chmod_exe(&exe);
-    let mut open = std::process::Command::new(&exe).arg("60").spawn().unwrap();
+    let mut open = started(std::process::Command::new(&exe).arg("60"));
     let refused = restore_now(&h, b.clone());
     let timed = job(&h, Job::Backup { games: vec![h.info()], kind: Kind::Timed, by_hand: false });
     // By hand it is copied as it is, and said that a newer save may still be in memory.
@@ -298,7 +306,7 @@ fn everything_waits_while_a_wrapped_retroarch_is_open() {
     fs::create_dir_all(exe.parent().unwrap()).unwrap();
     fs::copy("/bin/sleep", &exe).unwrap();
     crate::test_support::chmod_exe(&exe);
-    let mut open = std::process::Command::new(&exe).arg("60").env("HOME", &h.home).spawn().unwrap();
+    let mut open = started(std::process::Command::new(&exe).arg("60").env("HOME", &h.home));
     let refused = restore_now(&h, b);
     let timed = job(&h, Job::Backup { games: vec![h.info()], kind: Kind::Timed, by_hand: false });
     open.kill().unwrap();
@@ -339,7 +347,7 @@ fn an_interrupted_restore_waits_while_a_wrapped_retroarch_is_open() {
     fs::create_dir_all(exe.parent().unwrap()).unwrap();
     fs::copy("/bin/sleep", &exe).unwrap();
     crate::test_support::chmod_exe(&exe);
-    let mut open = std::process::Command::new(&exe).arg("60").env("HOME", &h.home).spawn().unwrap();
+    let mut open = started(std::process::Command::new(&exe).arg("60").env("HOME", &h.home));
     let recovered = || {
         let got = job(&h, Job::Look { game: h.info() });
         got.into_iter().find_map(|d| if let Done::Recovered(r) = d { Some(r) } else { None }).expect("a recovery")
@@ -418,7 +426,7 @@ fn a_restore_waits_while_ryujinx_is_open() {
         fs::create_dir_all(exe.parent().unwrap()).unwrap();
         fs::copy("/bin/sleep", &exe).unwrap();
         crate::test_support::chmod_exe(&exe);
-        let mut open = std::process::Command::new(&exe).arg("60").env("HOME", &h.home).spawn().unwrap();
+        let mut open = started(std::process::Command::new(&exe).arg("60").env("HOME", &h.home));
         let refused = restore_now(&h, b.clone());
         open.kill().unwrap();
         open.wait().unwrap();
@@ -668,7 +676,7 @@ fn an_emulator_started_during_the_swap_gets_the_old_card() {
         WHEN_LOOKED.set(Some(Box::new(move || {
             n += 1;
             if n == nth {
-                *started.borrow_mut() = Some(std::process::Command::new(&exe).arg("60").spawn().unwrap());
+                *started.borrow_mut() = Some(self::started(std::process::Command::new(&exe).arg("60")));
             }
         })));
         let got = job(&h, Job::Restore { game: card.clone(), backup: b.clone(), agreed: vec![] });
@@ -878,7 +886,7 @@ fn a_card_waits_for_whatever_may_write_to_it() {
     let mut other = std::process::Command::new("sleep");
     other.stdin(fs::File::open(&new).unwrap());
     for (mut c, what) in [(wrapped, "PCSX2"), (other, "a file of the card open")] {
-        let mut open = c.arg("60").spawn().unwrap();
+        let mut open = started(c.arg("60"));
         let got = restore_card(&h, &card, &b);
         open.kill().unwrap();
         open.wait().unwrap();

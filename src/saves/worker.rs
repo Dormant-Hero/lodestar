@@ -2464,9 +2464,11 @@ mod tests {
 
     /// Wait until `program` is the program called `name`: for a moment after `spawn` came back, `/proc` still shows the
     /// one that started it.
-    fn wait_for_name(program: &std::process::Child, name: &str) {
+    pub(super) fn wait_for_name(program: &std::process::Child, name: &str) {
         let start = std::time::Instant::now();
         let comm = format!("/proc/{}/comm", program.id());
+        // (Linux keeps 15 letters of it.)
+        let name = &name[..name.len().min(15)];
         while fs::read_to_string(&comm).unwrap().trim() != name {
             assert!(start.elapsed().as_secs() < 20, "{name} doesn't start");
             std::thread::sleep(std::time::Duration::from_millis(1));
