@@ -84,7 +84,8 @@
 - **Games you install or remove in one of the Windows store apps appear in Lodestar by themselves**, usually within a minute.
   A Ubisoft game that is still downloading waits until it is there.
 - Install and Uninstall bring up a Windows store app that is open already.
-- When a Windows store app doesn't start, Lodestar says why, and what you can do.
+- When a Windows store app doesn't start, Lodestar says why, and what you can do. When a store never starts the game you
+  play, such as while it waits for you to sign in, Lodestar says so too.
 - This still needs testing. Opening was tried with the real Battle.net, EA app and Ubisoft Connect, and a game installed and
   removed in Battle.net appeared and went by itself. Rockstar's launcher, and new games in the other stores, haven't been
   tried yet. Finding and starting the games of these stores works as before.
