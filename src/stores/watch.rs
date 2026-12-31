@@ -13,7 +13,8 @@
 
 use crate::client_launch::procs::ProcTable;
 use crate::model::Source;
-use crate::scan::{ScanContext, wine_launchers};
+use crate::scan::ScanContext;
+use crate::scan::wine_launchers::{self, Loading};
 use parking_lot::Mutex;
 use std::collections::BTreeSet;
 use std::io::Write as _;
@@ -248,8 +249,8 @@ fn games_in(prefix: &Path, off: &[String], had: &Games) -> Read {
     let is_off = |s: Source| off.iter().any(|o| o == s.key());
     found.retain(|f| !is_off(f.source));
     wine_launchers::settle(prefix, &mut found, || ProcTable::real().list());
-    let loading = found.iter().any(|f| f.loading);
-    let mut games: Games = found.into_iter().filter(|f| !f.loading).map(|f| (f.source, f.id)).collect();
+    let loading = found.iter().any(|f| f.loading != Loading::No);
+    let mut games: Games = found.into_iter().filter(|f| f.loading == Loading::No).map(|f| (f.source, f.id)).collect();
     let failed = !errors.is_empty() && !is_off(Source::BattleNet);
     if failed {
         games.extend(had.iter().filter(|(s, _)| *s == Source::BattleNet).cloned());

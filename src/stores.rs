@@ -19,8 +19,9 @@ pub mod watch;
 use crate::client_launch::procs::{Proc, main_procs};
 use crate::client_launch::{Args, Kind, client_name};
 use crate::model::{LaunchSpec, Source};
+use crate::scan::ScanContext;
+use crate::scan::wine_launchers::{self, Loading};
 use crate::scan::winprefix::{self, Prefix};
-use crate::scan::{ScanContext, wine_launchers};
 use std::path::{Path, PathBuf};
 
 /// One store app on this computer.
@@ -234,11 +235,16 @@ pub fn maker(origin: &str) -> Option<&str> {
 }
 
 /// A game its store app still loads isn't installed yet: it waits outside the library until it is
-/// there ([`watch`] sees that). One the library has as installed stays as it is.
+/// there ([`watch`] sees that). One the library has as installed stays as it is, unless the store
+/// itself says that it isn't.
 pub fn hold_loading(db: &crate::db::Db, report: &mut crate::scan::ScanReport) {
     let mut held: Vec<Source> = vec![];
     report.games.retain(|g| {
-        let hold = g.loading && !db.has_installed(g.source, &g.source_id);
+        let hold = match g.loading {
+            Loading::No => false,
+            Loading::Maybe => !db.has_installed(g.source, &g.source_id),
+            Loading::Yes => true,
+        };
         if hold {
             log::info!("{} is still loading in its store app", g.name);
             held.push(g.source);

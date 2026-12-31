@@ -12,7 +12,7 @@
 //!
 //! Games launch through the client: `Battle.net.exe --exec="launch <CODE>"`.
 
-use super::Found;
+use super::{Found, Loading};
 use crate::model::Source;
 use crate::scan::winprefix::win_to_unix;
 use std::path::{Path, PathBuf};
@@ -232,7 +232,7 @@ pub fn scan(prefix: &Path) -> anyhow::Result<Vec<Found>> {
             exe: client.clone(),
             args: vec![format!("--exec=launch {code}")],
             launch_ids: vec![],
-            loading: false,
+            loading: Loading::No,
         });
     }
     Ok(out)

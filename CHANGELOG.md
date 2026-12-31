@@ -10,6 +10,7 @@
   - One that you set up with Lutris or another launcher stays as it is, with its games. Lodestar's own comes beside it.
   - You choose the folder or drive, and the Proton. "Set up again" runs the installer once more.
   - This hasn't been tried with the real stores yet, so it may not work.
+- An EA game that the EA app is still downloading no longer shows as installed.
 
 ## 0.18.31 — 31 December 2026
 

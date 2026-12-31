@@ -41,23 +41,35 @@ pub struct Found {
     /// The ids the store client may know the game by, in the order a launch request tries them
     /// (EA app: content id, then offer id). Empty for the other stores.
     pub launch_ids: Vec<String>,
-    /// No sign yet that all of it is there: a Ubisoft game has its entry from the start of its
-    /// download, and one for uninstalling it after the last file. True only while it may still
-    /// load, see [`settle`].
-    pub loading: bool,
+    pub loading: Loading,
 }
 
-/// Settle which of the games `found` in `prefix` still load: only while their store app runs
-/// there. With the app closed a game counts as it is. `procs` is asked only when needed.
+/// Whether the store app still loads a game.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Loading {
+    #[default]
+    No,
+    /// No sign yet that all of it is there: a Ubisoft game has its entry from the start of its
+    /// download, and one for uninstalling it after the last file. Only while the app is open, see
+    /// [`settle`].
+    Maybe,
+    /// The store itself says that it isn't installed yet.
+    Yes,
+}
+
+/// Settle which of the games `found` in `prefix` may still load: only while their store app runs
+/// there. With the app closed such a game counts as it is. `procs` is asked only when needed.
 pub fn settle(prefix: &Path, found: &mut [Found], procs: impl FnOnce() -> Vec<Proc>) {
-    if !found.iter().any(|f| f.loading) {
+    if !found.iter().any(|f| f.loading == Loading::Maybe) {
         return;
     }
     let procs = procs();
-    for f in found.iter_mut().filter(|f| f.loading) {
+    for f in found.iter_mut().filter(|f| f.loading == Loading::Maybe) {
         let client = crate::client_launch::client_name(f.source).unwrap_or("");
         let mains: Vec<String> = crate::client_launch::default_main(client).iter().map(|m| m.to_string()).collect();
-        f.loading = !main_procs(&procs, prefix, &mains).is_empty();
+        if main_procs(&procs, prefix, &mains).is_empty() {
+            f.loading = Loading::No;
+        }
     }
 }
 

@@ -82,19 +82,30 @@ fn two_apps_of_one_store_are_told_apart() {
 fn a_game_that_still_loads_waits_and_an_installed_one_stays() {
     use crate::model::ScannedGame;
     use crate::scan::ScanReport;
+    use crate::scan::wine_launchers::Loading;
     let t = tempfile::tempdir().unwrap();
     let mut db = crate::db::Db::open(&t.path().join("library.db")).unwrap();
-    let game = |id: &str, loading: bool| ScannedGame { loading, ..ScannedGame::new(Source::Ubisoft, id, id) };
-    let mut gone = game("gone", false);
+    let game = |id: &str, loading: Loading| ScannedGame { loading, ..ScannedGame::new(Source::Ubisoft, id, id) };
+    let mut gone = game("gone", Loading::No);
     gone.installed = false;
-    db.merge_scan(&[game("had", false), gone], &[Source::Ubisoft]).unwrap();
+    db.merge_scan(&[game("had", Loading::No), game("wrong", Loading::No), gone], &[Source::Ubisoft]).unwrap();
     let mut report = ScanReport {
-        games: vec![game("had", true), game("gone", true), game("new", true), game("ready", false)],
+        games: vec![
+            game("had", Loading::Maybe),
+            game("wrong", Loading::Yes),
+            game("gone", Loading::Maybe),
+            game("new", Loading::Maybe),
+            game("ready", Loading::No),
+        ],
         ..Default::default()
     };
     hold_loading(&db, &mut report);
     let left: Vec<&str> = report.games.iter().map(|g| g.source_id.as_str()).collect();
-    assert_eq!(left, ["had", "ready"], "installed before: as it was. Not installed or new: waits");
+    assert_eq!(
+        left,
+        ["had", "ready"],
+        "installed before: as it was, unless the store says no. Not installed or new: waits"
+    );
 }
 
 #[test]

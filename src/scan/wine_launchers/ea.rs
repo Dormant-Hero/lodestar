@@ -32,9 +32,11 @@
 //! `source_id` is the content id (stable while the game is installed), else the offer id.
 //! Install folders inside a Steam library (`steamapps/common`) are Steam's copies: skipped.
 
-use super::{Found, PrefixData};
+use super::{Found, Loading, PrefixData};
 use crate::model::Source;
 use std::path::{Path, PathBuf};
+
+pub mod log;
 
 pub const EA_DIRS: &[&str] = &[
     "C:\\Program Files\\Electronic Arts\\EA Desktop",
@@ -291,12 +293,14 @@ struct Cand {
     /// Registry key name / display name when the game came from the registry.
     name: Option<String>,
     offer: Option<String>,
+    /// The registry names it: EA's installer writes that when the download is done.
+    registered: bool,
 }
 
 /// Every EA install folder of the prefix, first source first.
 fn candidates(p: &PrefixData) -> Vec<Cand> {
     let mut out: Vec<Cand> = vec![];
-    let add = |out: &mut Vec<Cand>, dir: PathBuf, name: Option<String>, offer: Option<String>| {
+    let add = |out: &mut Vec<Cand>, dir: PathBuf, name: Option<String>, offer: Option<String>, registered: bool| {
         if in_steam_library(&dir) {
             return;
         }
@@ -309,7 +313,7 @@ fn candidates(p: &PrefixData) -> Vec<Cand> {
                     c.name = name;
                 }
             }
-            None => out.push(Cand { dir, name, offer }),
+            None => out.push(Cand { dir, name, offer, registered }),
         }
     };
     // 1. `Software\<publisher>\<title>` keys with an install folder.
@@ -343,7 +347,7 @@ fn candidates(p: &PrefixData) -> Vec<Cand> {
         // `Origin Games\<content id>` keys are named by id.
         let key_is_id = title.bytes().all(|b| b.is_ascii_digit());
         let name = k.get_str("DisplayName").map(clean_title).or_else(|| (!key_is_id).then(|| clean_title(k.name())));
-        add(&mut out, dir, name, None);
+        add(&mut out, dir, name, None, true);
     }
     // 2. Uninstall entries of EA-installer games.
     for base in [
@@ -355,7 +359,7 @@ fn candidates(p: &PrefixData) -> Vec<Cand> {
                 continue;
             };
             if installer_xml(&dir).is_file() {
-                add(&mut out, dir, k.get_str("DisplayName").map(clean_title), None);
+                add(&mut out, dir, k.get_str("DisplayName").map(clean_title), None, true);
             }
         }
     }
@@ -379,12 +383,12 @@ fn candidates(p: &PrefixData) -> Vec<Cand> {
         for t in &titles {
             let dir = lib.join(t);
             if installer_xml(&dir).is_file() {
-                add(&mut out, dir, None, None);
+                add(&mut out, dir, None, None, false);
             }
         }
         for dir in super::dirs_in(lib) {
             if installer_xml(&dir).is_file() {
-                add(&mut out, dir, None, None);
+                add(&mut out, dir, None, None, false);
             }
         }
     }
@@ -399,7 +403,7 @@ fn candidates(p: &PrefixData) -> Vec<Cand> {
                     continue;
                 };
                 if let Some(dir) = path.and_then(|w| existing_dir(p, &w)) {
-                    add(&mut out, dir, None, Some(offer));
+                    add(&mut out, dir, None, Some(offer), false);
                 }
             }
         }
@@ -429,6 +433,15 @@ fn launcher_exe(p: &PrefixData, dir: &Path, file_path: &str) -> Option<PathBuf> 
     p.path_of(&win).filter(|f| f.is_file())
 }
 
+/// Whether the EA app still loads the game in `dir`, which the registry doesn't name.
+fn still_loads(p: &PrefixData, dir: &Path, statuses: &[log::Status]) -> Loading {
+    match statuses.iter().find(|s| p.path_of(&s.folder).is_some_and(|d| d == dir)) {
+        Some(s) if !s.installed => Loading::Yes,
+        Some(_) => Loading::No,
+        None => Loading::Maybe,
+    }
+}
+
 pub fn ea(p: &PrefixData) -> Vec<Found> {
     if !p.has_any(EA_DIRS) {
         return vec![];
@@ -444,7 +457,15 @@ pub fn ea(p: &PrefixData) -> Vec<Found> {
         .map(|k| k.name().to_string())
         .collect();
     let mut out: Vec<Found> = vec![];
-    for c in candidates(p) {
+    let candidates = candidates(p);
+    let unregistered = candidates.iter().any(|c| !c.registered);
+    let statuses = log::path(p)
+        .filter(|_| ea_app && unregistered)
+        .and_then(|f| crate::scan::util::read_text(f).ok())
+        .map(|t| log::statuses(&t))
+        .unwrap_or_default();
+    for c in candidates {
+        let loading = if c.registered || !ea_app { Loading::No } else { still_loads(p, &c.dir, &statuses) };
         let data =
             crate::scan::util::read_text(installer_xml(&c.dir)).map(|t| parse_installerdata(&t)).unwrap_or_default();
         let content_id =
@@ -474,7 +495,7 @@ pub fn ea(p: &PrefixData) -> Vec<Found> {
         if out.iter().any(|f| f.id == id) {
             continue;
         }
-        out.push(Found { source: Source::Ea, id, name, install_dir: c.dir, exe, args, launch_ids, loading: false });
+        out.push(Found { source: Source::Ea, id, name, install_dir: c.dir, exe, args, launch_ids, loading });
     }
     out
 }

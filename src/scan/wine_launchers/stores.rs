@@ -11,7 +11,7 @@
 //!   `…\Rockstar Games\Launcher` `InstallFolder\Launcher.exe`. Launch:
 //!   `Launcher.exe -launchTitleInFolder <install folder>`.
 
-use super::{Found, PrefixData};
+use super::{Found, Loading, PrefixData};
 use crate::model::Source;
 use crate::scan::winprefix::RegKey;
 use std::path::{Path, PathBuf};
@@ -77,7 +77,7 @@ pub fn ubisoft(p: &PrefixData) -> Vec<Found> {
             install_dir: dir,
             exe: client.clone(),
             launch_ids: vec![],
-            loading: uninstall.is_none(),
+            loading: if uninstall.is_none() { Loading::Maybe } else { Loading::No },
         });
     }
     out
@@ -156,7 +156,7 @@ pub fn rockstar(p: &PrefixData) -> Vec<Found> {
             exe: client.clone(),
             args: vec!["-launchTitleInFolder".into(), win.trim_end_matches(['\\', '/']).to_string()],
             launch_ids: vec![],
-            loading: false,
+            loading: Loading::No,
         });
     }
     out

@@ -175,7 +175,8 @@ fn ubisoft_ea_rockstar_games() {
 fn a_ubisoft_game_loads_until_its_uninstall_entry_is_there() {
     let (_t, home) = fixture();
     let pfx = home.join("Games/ubisoft");
-    let loading = |v: &[Found]| -> Vec<String> { v.iter().filter(|f| f.loading).map(|f| f.id.clone()).collect() };
+    let loading =
+        |v: &[Found]| -> Vec<String> { v.iter().filter(|f| f.loading != Loading::No).map(|f| f.id.clone()).collect() };
     // 635 has the entry, 5595 doesn't.
     let (mut found, _) = scan_prefix(&pfx);
     assert_eq!(loading(&found), ["5595"]);
@@ -518,6 +519,54 @@ fn ea_logs_and_installerdata() {
         ),
         vec![("OFB-EAST:1".to_string(), "C:\\G\\S".to_string())]
     );
+}
+
+/// EA's games folder has a game's files from the start of its download. While its log says that the
+/// game isn't installed, it isn't, whether the app is open or not.
+#[test]
+fn a_half_loaded_ea_game_is_not_installed() {
+    let t = tempfile::tempdir().unwrap();
+    let (pfx, c) = (t.path(), t.path().join("drive_c"));
+    let put = |at: &str, text: &str| {
+        let f = c.join(at);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, text).unwrap();
+    };
+    std::fs::write(pfx.join("system.reg"), "WINE REGISTRY Version 2\n").unwrap();
+    put("Program Files/Electronic Arts/EA Desktop/EA Desktop/EADesktop.exe", "");
+    let xml = "<DiPManifest><contentIDs><contentID>77</contentID></contentIDs></DiPManifest>";
+    put("Program Files/EA Games/Peggle/__Installer/installerdata.xml", xml);
+    let log = |states: &[(bool, bool, &str)]| {
+        let line = |&(installed, installing, status): &(bool, bool, &str)| {
+            format!(
+                "1\t[2026-11-21T22:24:38.675Z]\tVERBOSE\t(x)\tWe will emit onGameStatusUpdated signal to SPA: \
+                 [{{\"gameStatus\":{{\"installed\":{installed},\"installing\":{installing}}},\"installInfo\":\
+                 {{\"installStatusString\":\"{status}\"}},\"installPath\":\"C:\\\\Program Files\\\\EA Games\\\\Peggle\",\
+                 \"offerId\":\"OFB-EAST:77\"}}]\r\nsomething else\r\n"
+            )
+        };
+        put("ProgramData/EA Desktop/Logs/EADesktopVerbose.log", &states.iter().map(line).collect::<String>());
+    };
+    let app = |at: &Path| Proc {
+        cmdline: vec!["C:\\Program Files\\Electronic Arts\\EA Desktop\\EA Desktop\\EADesktop.exe".into()],
+        env: vec![("WINEPREFIX".into(), at.display().to_string())],
+        ..Default::default()
+    };
+    let loads = |open: bool| {
+        let (mut found, _) = scan_prefix(pfx);
+        settle(pfx, &mut found, || if open { vec![app(pfx)] } else { vec![] });
+        assert_eq!(found.len(), 1);
+        found[0].loading
+    };
+    assert_eq!((loads(true), loads(false)), (Loading::Maybe, Loading::No), "the log says nothing");
+    log(&[(false, false, "INVALID"), (false, true, "ACTIVE")]);
+    assert_eq!((loads(true), loads(false)), (Loading::Yes, Loading::Yes));
+    log(&[(false, true, "ACTIVE"), (false, true, "PAUSED")]);
+    assert_eq!(loads(false), Loading::Yes, "paused");
+    log(&[(false, true, "ACTIVE"), (false, false, "INVALID")]);
+    assert_eq!(loads(false), Loading::Yes, "not even loading, but not installed either");
+    log(&[(false, true, "ACTIVE"), (true, false, "INSTALLED")]);
+    assert_eq!((loads(true), loads(false)), (Loading::No, Loading::No), "done");
 }
 
 #[test]
