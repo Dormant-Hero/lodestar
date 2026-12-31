@@ -921,6 +921,29 @@ mod tests {
         assert!(elden.installed, "no Steam on this fixture home: leave as is");
     }
 
+    /// A store app installs a game: Wine puts it in the desktop's menu too, under the names
+    /// winemenubuilder gives (no Categories). It is the store's game, not a second one.
+    #[test]
+    fn what_wine_puts_in_the_menu_is_no_game_of_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = tmp.path().join(".local/share/applications/wine/Programs/StarCraft");
+        std::fs::create_dir_all(&at).unwrap();
+        let entry = r#"[Desktop Entry]
+Name=StarCraft
+Exec=env "WINEPREFIX=/home/u/Games/battlenet" wine C:\\\\ProgramData\\\\Microsoft\\\\Windows\\\\Start\\ Menu\\\\Programs\\\\StarCraft\\\\StarCraft.lnk
+Type=Application
+StartupNotify=true
+Path=/home/u/Games/battlenet/dosdevices/c:/Program Files (x86)/StarCraft
+Icon=A1B2_StarCraft.0
+StartupWMClass=starcraft launcher.exe
+"#;
+        std::fs::write(at.join("StarCraft.desktop"), entry).unwrap();
+        assert!(scan(&ctx(tmp.path())).unwrap().is_empty());
+        // Marked as a game by hand, it is one: the player wants it.
+        std::fs::write(at.join("StarCraft.desktop"), format!("{entry}Categories=Game;\n")).unwrap();
+        assert_eq!(scan(&ctx(tmp.path())).unwrap().len(), 1);
+    }
+
     #[test]
     fn stale_steam_shortcuts_marked_uninstalled() {
         let tmp = tempfile::tempdir().unwrap();
