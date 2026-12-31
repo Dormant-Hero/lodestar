@@ -1306,7 +1306,7 @@ impl AppState {
                 Stand::NothingNewer(ours) if !(ours && pair.one) => Went::NothingNewer,
                 // (Asked for by itself: perhaps the older ones are wanted.)
                 Stand::NothingNewer(_) | Stand::Ask(_) => {
-                    self.keep_seen(&pair, &c.stand, &c.shown);
+                    self.keep_seen(&pair, &c.stand, &c.shown, &c.theirs.digest);
                     let Pair { pc, here: game, there, .. } = pair.clone();
                     self.sharing.exchanges.open.push(Open::Whose {
                         pc,

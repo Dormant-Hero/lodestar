@@ -492,10 +492,33 @@ fn saves_from_one_pc_change_what_is_said_of_another() {
     save(&t.lap, "quest", "slot.sav", "two");
     look(&mut t);
     let here = t.desk.sharing.exchanges.seen[&(to, quest)].here.clone();
-    let seen = Seen { known: Known::Newer, since: None, here, after_play: None };
+    let seen = Seen { known: Known::Newer, since: None, here, there: "others".into(), after_play: None };
     t.desk.sharing.exchanges.seen.insert((attic, quest), seen);
     choose(&mut t, Choice::Get);
     assert!(t.until(|t| t.desk.newer_lines(quest) == ["Played on both PCs"]), "{:?}", t.desk.newer_lines(quest));
+}
+
+/// This PC got the very saves the other has, without a sync: nothing is newer there any more.
+#[test]
+fn the_same_saves_put_back_here_end_newer_there() {
+    let mut t = Two::new(GAMES, GAMES);
+    let (to, quest) = (pc(&t.desk).id, id(&t.desk, QUEST));
+    save(&t.desk, "quest", "slot.sav", "two");
+    t.desk.back_up_saves(&[quest]);
+    t.settle();
+    for st in [&t.desk, &t.lap] {
+        save(st, "quest", "slot.sav", "one");
+    }
+    look(&mut t);
+    save(&t.lap, "quest", "slot.sav", "two");
+    look(&mut t);
+    t.desk.close_card(to, quest);
+    assert_eq!(t.desk.newer_lines(quest), ["Newer saves on Laptop"]);
+    let backup = t.desk.backups_of(quest).last().unwrap().path.clone();
+    t.desk.restore_saves(quest, backup);
+    t.settle();
+    assert_eq!(both(&t), [Some("two".into()), Some("two".into())]);
+    assert!(t.until(|t| t.desk.newer_lines(quest).is_empty()), "{:?}", t.desk.newer_lines(quest));
 }
 
 /// With "By themselves" the other PC told of new saves, and this PC's changed without a play: the page says what the

@@ -147,6 +147,8 @@ pub(in crate::sharing_app) struct Seen {
     since: Option<Note>,
     /// This PC's saves then.
     here: String,
+    /// … and that PC's: with the same ones here nothing is newer there.
+    there: String,
     after_play: Option<AfterPlay>,
 }
 
@@ -536,14 +538,14 @@ impl AppState {
     }
 
     /// Keep for the game's page that the other PC has newer saves, or that both went on, where that is sure.
-    pub(super) fn keep_seen(&mut self, pair: &Pair, stand: &Stand, here: &str) {
+    pub(super) fn keep_seen(&mut self, pair: &Pair, stand: &Stand, here: &str, there: &str) {
         let known = match stand {
             Stand::Newer => Known::Newer,
             Stand::Ask(d) if d.contains(&Doubt::BothChanged) => Known::Both,
             _ => return,
         };
         let since = self.note_with(pair.pc, pair.here);
-        let seen = Seen { known, since, here: here.into(), after_play: None };
+        let seen = Seen { known, since, here: here.into(), there: there.into(), after_play: None };
         self.sharing.exchanges.seen.insert((pair.pc, pair.here), seen);
     }
 
@@ -561,7 +563,7 @@ impl AppState {
     pub(crate) fn changed_since_look(&mut self, game: GameId) {
         let ctx = self.ctx().clone();
         let seen = &mut self.sharing.exchanges.seen;
-        for (_, s) in seen.iter_mut().filter(|((_, g), s)| *g == game && s.known == Known::Newer) {
+        for (_, s) in seen.iter_mut().filter(|((_, g), _)| *g == game) {
             s.after_play = Some(AfterPlay::At(Instant::now() + CLOSED, 0));
             ctx.request_repaint_after(CLOSED);
         }
@@ -582,7 +584,9 @@ impl AppState {
                 AfterPlay::Reads(n, rx) => match rx.try_recv() {
                     Err(TryRecvError::Empty) => Some(AfterPlay::Reads(n, rx)),
                     Ok(Ok(Some((now, _)))) => {
-                        if let Some(s) = self.sharing.exchanges.seen.get_mut(&k).filter(|s| s.here != now.digest) {
+                        let seen = &mut self.sharing.exchanges.seen;
+                        seen.retain(|its, s| *its != k || s.there != now.digest);
+                        if let Some(s) = seen.get_mut(&k).filter(|s| s.here != now.digest) {
                             s.known = Known::Both;
                         }
                         None
@@ -605,7 +609,7 @@ impl AppState {
     /// The other PC's saves came for a look and are compared. That they are the same is noted on both, as after getting.
     pub(super) fn look_compared(&mut self, pair: Pair, came: Came, c: Compared) {
         let same = c.stand == Stand::Equal;
-        let (there, shown) = (pair.there, c.shown.clone());
+        let (there, shown, theirs) = (pair.there, c.shown.clone(), c.theirs.digest.clone());
         let stand = c.stand.clone();
         if pair.one {
             let found = match c.stand {
@@ -615,7 +619,7 @@ impl AppState {
             let keeps = matches!(found, Found::Both { .. });
             let card = Card { pc: pair.pc, game: pair.here, found };
             self.looked(&pair, |ex, _| ex.show_card(card));
-            self.keep_seen(&pair, &stand, &shown);
+            self.keep_seen(&pair, &stand, &shown, &theirs);
             if keeps {
                 return;
             }
@@ -626,7 +630,7 @@ impl AppState {
                 let open = Open::Whose { pc, game, there, came: Box::new(came), compared: Box::new(c) };
                 self.sharing.exchanges.open.push(open);
                 self.sharing.exchanges.seen.remove(&(pair.pc, pair.here));
-                self.keep_seen(&pair, &stand, &shown);
+                self.keep_seen(&pair, &stand, &shown, &theirs);
                 return self.went(&pair, Went::Asked);
             }
             self.sum_up(&pair, |sum, p| match c.stand {
@@ -635,7 +639,7 @@ impl AppState {
                 Stand::NothingNewer(true) => sum.here.push(p.here),
                 _ => sum.same += 1,
             });
-            self.keep_seen(&pair, &stand, &shown);
+            self.keep_seen(&pair, &stand, &shown, &theirs);
         }
         if same {
             return self.take(pair, came, shown, false);
