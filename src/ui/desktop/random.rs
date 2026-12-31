@@ -18,8 +18,8 @@ const TOAST_FOR: Duration = Duration::from_secs(10);
 /// `effective_sort`). The other presets are plain filter flags.
 pub(crate) fn preset_retain(p: QuickPreset, lib: &Library, v: &mut Vec<usize>) {
     match p {
-        QuickPreset::Recent => v.retain(|&i| lib.games[i].last_played.is_some()),
-        QuickPreset::MostPlayed => v.retain(|&i| lib.games[i].playtime_secs > 0),
+        QuickPreset::Recent => v.retain(|&i| lib.games[i].recently_played().is_some()),
+        QuickPreset::MostPlayed => v.retain(|&i| lib.games[i].total_secs() > 0),
         _ => {}
     }
 }

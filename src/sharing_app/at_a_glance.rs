@@ -15,12 +15,13 @@ pub struct Glance {
     pub asks: bool,
 }
 
-/// "Saves: when I ask · May copy games: no".
+/// "Saves: when I ask · Favourites: on · May copy games: no".
 pub fn set_up(pc: &PairedPc) -> String {
     let saves = CHOICES.iter().find(|c| c.0 == pc.saves).map_or("", |c| c.1);
     let mut rest = saves.chars();
     let saves: String = rest.next().into_iter().flat_map(char::to_lowercase).chain(rest).collect();
-    format!("Saves: {saves} · May copy games: {}", if pc.gives { "yes" } else { "no" })
+    let (steps, gives) = (if pc.in_step { "on" } else { "off" }, if pc.gives { "yes" } else { "no" });
+    format!("Saves: {saves} · Favourites: {steps} · May copy games: {gives}")
 }
 
 impl AppState {
@@ -57,15 +58,26 @@ impl AppState {
         same.then(|| format!("Another of your PCs has this name too. Change it on one of them{here}."))
     }
 
-    /// What removing `pc` ends, and what stays: before the player is asked, and with the question.
-    pub(crate) fn removing_says(&self, pc: &PairedPc, asking: bool) -> String {
-        let stay = "Your saves and games here stay.";
-        if !asking {
-            return format!("Saves and games no longer go between the two. {stay}");
-        }
+    /// What stays when a PC is removed: with the question.
+    pub(crate) const REMOVED_STAY: &str = "Your games, saves, favourites and collections here stay.";
+
+    /// … before the player is asked.
+    pub(crate) const REMOVING: &str = "Nothing more goes between the two. All you have here stays.";
+
+    /// … and what doesn't, with the question about `pc`.
+    pub(crate) fn removing_ends(&self, pc: &PairedPc) -> String {
+        let name = &pc.name;
         let listed = pc.shows && self.has_games_only_on(pc.id);
-        let goes = if listed { format!(" Games that only {} has go from your library.", pc.name) } else { "".into() };
-        format!("{stay}{goes} To connect again, pair the two again.")
+        let games =
+            if listed { format!("Games that only {name} has disappear from your library. ") } else { "".into() };
+        let used = pc.saves != SavesWith::Off;
+        let saves = if used { format!("Saves that are only on {name} stay there. ") } else { "".into() };
+        format!("{games}{saves}To connect again, pair the two again.")
+    }
+
+    /// The hours that were played there can stay, if there are any.
+    pub(crate) fn hours_label(pc: &PairedPc) -> String {
+        format!("Keep the hours played on {}", pc.name)
     }
 
     /// The row of the only PC opens by itself while something waits there.

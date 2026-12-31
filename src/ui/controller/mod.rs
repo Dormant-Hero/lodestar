@@ -893,7 +893,7 @@ impl ControllerUi {
     fn open_game_options(&mut self, st: &AppState, id: GameId, now: f64) {
         let Some(g) = st.library.get(id) else { return };
         let m = Menu::new(MenuKind::GameOptions(id), g.display_name().to_string(), self.game_option_items(st, id), now)
-            .with_subtitle(format!("{} · {}", emu::source_label(g), format_playtime(g.playtime_secs)))
+            .with_subtitle(format!("{} · {}", emu::source_label(g), format_playtime(g.total_secs())))
             .with_subtitle_icon(crate::ui::addon_icons::of_game(g));
         self.menus.push(m);
     }
@@ -1348,6 +1348,9 @@ impl ControllerUi {
         self.refresh_update(st, now);
         self.refresh_saves(st);
         self.refresh_sharing(st);
+        if let Some((_, text)) = st.came_in_step() {
+            st.notify_long(format!("{text} Undo is in Share between your PCs."));
+        }
         self.debug_games_on(st, now);
         self.debug_stores(st, now);
         self.refresh_shared_games(st);

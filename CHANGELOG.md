@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Favourites, collections and play time on both PCs (experimental)
+- **Two of your PCs can share favourites and collections**, with notes, tags, scores, completion status and play time.
+  Turn it on at both: Settings → Share between PCs → "Share favourites and collections with …". It is off at first.
+  - What each PC has is put together first, so nothing is lost. After that, the later change counts, on either PC.
+  - The first time, a message says what came, with Undo. For a week there is an Undo button beside the switch too.
+  - Play time adds up what you played on each PC, and the game's page shows both: "20h 0m here, 12h 10m on Desktop". For
+    Steam, Epic, GOG, Amazon and Lutris games and those of add-ons, the larger number counts, as these can share their play time online.
+  - The Statistics page still counts what you played on this PC.
+  - Games you hide are left out. Deleting a whole collection only deletes it on that PC.
+  - When you remove a PC, you can keep the hours you played there.
+  - This has only been tried with made-up games so far, so it still needs testing.
+
 ### The stores' own apps (experimental)
 - **Lodestar can set up Battle.net, EA app, Ubisoft Connect and Rockstar's launcher for you**: Settings → Libraries → More
   stores → "Set up…", also in controller mode. Lodestar gets the store's own installer from the store, checks that it is

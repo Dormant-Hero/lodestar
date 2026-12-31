@@ -495,12 +495,8 @@ fn paint_primary_label(page: &Page, r: Rect, bh: f32, game: &Game, primary: Prim
 /// The stats row, most important first: (label, value, drawn icon).
 fn stats(game: &Game) -> Vec<(&'static str, String, Option<StatIcon>)> {
     let mut stats: Vec<(&str, String, Option<StatIcon>)> = vec![
-        (
-            "Play time",
-            if game.playtime_secs > 0 { format_playtime(game.playtime_secs) } else { "None yet".into() },
-            None,
-        ),
-        ("Last played", format_last_played(game.last_played), None),
+        ("Play time", if game.total_secs() > 0 { format_playtime(game.total_secs()) } else { "None yet".into() }, None),
+        ("Last played", format_last_played(game.last_played_anywhere()), None),
     ];
     // How long the main story takes (IGDB's or an add-on's), when known. Next to the play time,
     // as on the desktop page: the row is cut where the screen ends, and a stat at its end is
@@ -536,8 +532,8 @@ fn stats(game: &Game) -> Vec<(&'static str, String, Option<StatIcon>)> {
     {
         stats.push(("ProtonDB", label.into(), Some(StatIcon::Chip(fill))));
     }
-    if game.play_count > 0 {
-        stats.push(("Launched", format!("{}×", game.play_count), None));
+    if game.total_count() > 0 {
+        stats.push(("Launched", format!("{}×", game.total_count()), None));
     }
     if let Some(b) = game.size_bytes.filter(|_| game.installed) {
         stats.push(("Size", crate::theme::render::bind::format_size(b), None));

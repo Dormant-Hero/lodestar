@@ -225,11 +225,12 @@ impl DesktopUi {
                     if self.coll_sel == Some(id) {
                         self.set_lib_sel(LibSel::All);
                     }
+                    let only_here = if st.shares_collections() { " on this PC only" } else { "" };
                     Self::commit_collections(st, colls);
                     self.show_undo(
                         ctx,
                         super::super::UndoWhat::Collections(before),
-                        format!("Deleted the collection “{name}”"),
+                        format!("Deleted the collection “{name}”{only_here}"),
                         self.selected,
                     );
                 }
@@ -362,7 +363,7 @@ impl DesktopUi {
                 }
             }
             DlgKind::New(ids) => {
-                let id = user::next_id(&colls);
+                let id = user::new_id(&st.db, &colls);
                 let name = user::unique_name(&colls, &d.name, None);
                 let n = ids.len();
                 colls.push(UserCollection { id, name: name.clone(), games: ids, rule: None });
@@ -373,7 +374,7 @@ impl DesktopUi {
                 }
             }
             DlgKind::Smart(rule) => {
-                let id = user::next_id(&colls);
+                let id = user::new_id(&st.db, &colls);
                 colls.push(UserCollection {
                     id,
                     name: user::unique_name(&colls, &d.name, None),
@@ -483,7 +484,8 @@ impl DesktopUi {
                         RowPick::Saves => Action::BackUpSaves(ids),
                     });
                 }
-                if ui.button("Delete collection").clicked() {
+                let only_here = if st.shares_collections() { " on this PC" } else { "" };
+                if ui.button(format!("Delete collection{only_here}")).clicked() {
                     acts.push(Action::DeleteCollection(id));
                 }
             });

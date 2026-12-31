@@ -454,6 +454,7 @@ impl DesktopUi {
     pub fn show(&mut self, ui: &mut egui::Ui, st: &mut AppState) {
         let t0 = Instant::now();
         self.show_inner(ui, st);
+        self.say_what_changes(st);
         self.menu_open = ui.ctx().any_popup_open();
         if let Some((sum, n, max)) = &mut self.timing {
             let el = t0.elapsed();
@@ -510,6 +511,7 @@ impl DesktopUi {
         self.videos_dropped(&ctx, st);
         self.opened_from_controller(st);
         self.video_batch_done(&ctx, st);
+        self.came_in_step(&ctx, st);
         self.covers_hovered = false;
         self.draw_panels(ui, st);
         self.write_homes(st);

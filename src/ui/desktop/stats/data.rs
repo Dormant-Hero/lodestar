@@ -29,6 +29,8 @@ pub(crate) struct Stats {
     /// Games with any play time.
     pub played: usize,
     pub total_secs: u64,
+    /// Another PC of the player counted hours too, which aren't in here.
+    pub elsewhere: bool,
     /// Install size of the installed games whose size is known.
     pub size_bytes: u64,
     /// Installed games without a known size.
@@ -74,6 +76,7 @@ impl Stats {
             s.favorites += g.favorite as usize;
             s.played += (secs > 0) as usize;
             s.total_secs += secs;
+            s.elsewhere |= !g.elsewhere.is_empty();
             if g.installed {
                 match g.size_bytes.filter(|&b| b > 0) {
                     Some(b) => s.size_bytes += b,

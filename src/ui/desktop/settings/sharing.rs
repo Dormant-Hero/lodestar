@@ -12,12 +12,15 @@ use crate::sharing_app::by_itself::{
 };
 use crate::sharing_app::games_page::{FORGET, GIVES_PC, GIVES_PC_NOTE, gives_label, gives_note, unread_line};
 use crate::sharing_app::in_library::{SHOWS_NOTE, shows_label};
+use crate::sharing_app::in_step::{STEPS_HELP, steps_label};
 use crate::sharing_app::saves::card::BACKED_UP_FIRST;
 use crate::sharing_app::saves::{Answered, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
     BLOCKED, COPY, EXPERIMENTAL_NOTE, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
 };
-use crate::ui::desktop::emulation_ui::{ChipTone, card, empty_row, experimental_tag, plural, row, row_separator, tone};
+use crate::ui::desktop::emulation_ui::{
+    ChipTone, card, empty_row, experimental_tag, plural, row, row_help, row_separator, tone,
+};
 use crate::ui::desktop::shared_games::{self, GamesPage};
 use crate::ui::desktop::shared_saves::question;
 use crate::ui::widgets::{Icon, paint_icon, truncated, with_alpha};
@@ -42,6 +45,8 @@ pub(crate) struct SharingPage {
     ways: bool,
     /// Remove was clicked for this PC once: it asks.
     removing: Option<i64>,
+    /// … and the hours that were played there go too.
+    drop_hours: bool,
     /// Saves were just switched on for this PC, and save backups are off: it asks about those.
     backups_too: Option<i64>,
     /// The games of a PC, when that page is open.
@@ -81,6 +86,9 @@ enum Do {
     /// … PC games too.
     GivesPc(i64, bool),
     Shows(i64, bool),
+    /// Favourites, collections and so on are the same on this PC.
+    InStep(i64, bool),
+    TakeBack(i64),
     Games(i64),
     /// A half copy of a PC that was removed goes.
     DropCopy(String),
@@ -325,11 +333,11 @@ fn remove_row(ui: &mut Ui, st: &AppState, p: &mut SharingPage, pc: &PairedPc, pa
     let asking = p.removing == Some(pc.id);
     // (Never "this PC": that is the one the player sits at.)
     let title = format!("Remove {}{}", pc.name, if asking { "?" } else { "" });
-    let says = st.removing_says(pc, asking);
+    let says = if asking { AppState::REMOVED_STAY.into() } else { AppState::REMOVING.into() };
     row(ui, pal, &title, &[(says, if asking { pal.text } else { pal.dim })], |ui| {
         if !asking {
             if ui.button("Remove…").clicked() {
-                p.removing = Some(pc.id);
+                (p.removing, p.drop_hours) = (Some(pc.id), false);
             }
             return;
         }
@@ -341,6 +349,17 @@ fn remove_row(ui: &mut Ui, st: &AppState, p: &mut SharingPage, pc: &PairedPc, pa
             act = Some(Do::Remove(pc.clone()));
         }
     });
+    if asking {
+        egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 14, top: 0, bottom: 8 }).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if st.has_hours_of(pc) {
+                let mut keep = !p.drop_hours;
+                ui.checkbox(&mut keep, AppState::hours_label(pc));
+                p.drop_hours = !keep;
+            }
+            ui.add(egui::Label::new(RichText::new(st.removing_ends(pc)).size(11.5).color(pal.dim)).wrap());
+        });
+    }
     act
 }
 
@@ -500,6 +519,7 @@ fn games_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, pal: &Pal) -> Option<Do
             act = Some(Do::Shows(pc.id, on));
         }
     });
+    act = steps_row(ui, st, pc, pal).or(act);
     let mut on = pc.gives;
     let notes = [(gives_note(pc).to_string(), pal.dim)];
     row(ui, pal, &gives_label(&pc.name), &notes, |ui| {
@@ -531,6 +551,26 @@ fn games_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, pal: &Pal) -> Option<Do
                 });
         });
     }
+    act
+}
+
+/// Favourites, collections and the like.
+fn steps_row(ui: &mut Ui, st: &AppState, pc: &PairedPc, pal: &Pal) -> Option<Do> {
+    let mut act = None;
+    let mut on = pc.in_step;
+    let (says, asks) = st.in_step_says(pc);
+    let notes = [(says, if asks { pal.text } else { pal.dim })];
+    row_help(ui, pal, &steps_label(&pc.name), Some(STEPS_HELP), &notes, |ui| {
+        if crate::ui::widgets::toggle_switch(ui, &mut on, 20.0, pal.accent).changed() {
+            act = Some(Do::InStep(pc.id, on));
+        }
+        if st.can_take_back(pc) {
+            let keeps = format!("{} keeps what it has, and what it got from here.", pc.name);
+            if ui.button("Undo").on_hover_text(keeps).clicked() {
+                act = Some(Do::TakeBack(pc.id));
+            }
+        }
+    });
     act
 }
 
@@ -716,7 +756,10 @@ fn do_it(st: &mut AppState, p: &mut SharingPage, act: Option<Do>) -> bool {
                 p.code.clear();
             }
         }
-        Some(Do::Remove(pc)) => st.remove_paired_pc(&pc),
+        Some(Do::Remove(pc)) => {
+            st.keep_hours_of(&pc, !p.drop_hours);
+            st.remove_paired_pc(&pc);
+        }
         Some(Do::NewKey) => st.replace_sharing_key(),
         Some(Do::ShareHere(n)) => st.share_on(&n),
         Some(Do::StopSharingOn(n)) => st.stop_sharing_on(&n),
@@ -744,6 +787,8 @@ fn do_it(st: &mut AppState, p: &mut SharingPage, act: Option<Do>) -> bool {
         Some(Do::Gives(pc, on)) => st.give_games_to(pc, on),
         Some(Do::GivesPc(pc, on)) => st.give_pc_games_to(pc, on),
         Some(Do::Shows(pc, on)) => st.show_games_of(pc, on),
+        Some(Do::InStep(pc, on)) => st.keep_in_step(pc, on),
+        Some(Do::TakeBack(pc)) => st.undo_in_step(pc),
         Some(Do::Games(pc)) => p.games = Some(GamesPage::new(pc)),
         Some(Do::DropCopy(id)) => st.drop_copy(&id),
         Some(Do::ForgetCopy(id)) => st.forget_copy(&id),

@@ -219,7 +219,7 @@ impl Library {
             (0..self.games.len()).filter(|&i| !self.games[i].hidden && self.in_collection(c, i)).collect();
         match c.kind {
             CollectionKind::Recent => {
-                v.sort_by_key(|&i| std::cmp::Reverse(self.games[i].last_played.unwrap_or(0)));
+                v.sort_by_key(|&i| std::cmp::Reverse(self.games[i].recently_played().unwrap_or(0)));
                 v.truncate(30);
             }
             _ => self.sort(&mut v, SortBy::Name, false),
@@ -242,12 +242,12 @@ impl Library {
             }
             // Newest, most, biggest or best first in the normal direction.
             // Never-played games have no value for these three: last both ways.
-            SortBy::LastPlayed => sort_by_value(v, descending, |i| g[i].last_played.map(Reverse)),
+            SortBy::LastPlayed => sort_by_value(v, descending, |i| g[i].last_played_anywhere().map(Reverse)),
             SortBy::Playtime => {
-                sort_by_value(v, descending, |i| Some(g[i].playtime_secs).filter(|&s| s > 0).map(Reverse))
+                sort_by_value(v, descending, |i| Some(g[i].total_secs()).filter(|&s| s > 0).map(Reverse))
             }
             SortBy::PlayCount => {
-                sort_by_value(v, descending, |i| Some(g[i].play_count).filter(|&n| n > 0).map(Reverse))
+                sort_by_value(v, descending, |i| Some(g[i].total_count()).filter(|&n| n > 0).map(Reverse))
             }
             SortBy::Added => sort_by_value(v, descending, |i| g[i].added_here().map(Reverse)),
             SortBy::Modified => sort_by_value(v, descending, |i| g[i].modified.or(g[i].added_here()).map(Reverse)),
@@ -489,7 +489,7 @@ impl Collection {
             CollectionKind::Favorites => g.favorite,
             // `last_played` is already None for games that don't count as played (see
             // `db::trusted_last_played`).
-            CollectionKind::Recent => g.last_played.is_some(),
+            CollectionKind::Recent => g.recently_played().is_some(),
             CollectionKind::Source(s) => g.source == *s,
             CollectionKind::Addon(id) => crate::addons::registry::addon_of(g) == Some(id.as_str()),
             CollectionKind::Tag(t) => has_tag(g, t),

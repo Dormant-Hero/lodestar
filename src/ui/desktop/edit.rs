@@ -196,6 +196,8 @@ struct Initial {
     last_played: String,
     playtime: String,
     play_count: String,
+    /// Other PCs counted some too. (The dialog shows and changes what this one did.)
+    elsewhere: bool,
     added: String,
     name: Field,
 }
@@ -343,6 +345,7 @@ impl EditDlg {
                 last_played,
                 playtime,
                 play_count,
+                elsewhere: !g.elsewhere.is_empty(),
                 added,
                 name,
             },

@@ -136,7 +136,8 @@ pub(super) fn advanced_tab(ui: &mut Ui, d: &mut EditDlg, pal: &Pal) {
         form_row(ui, "Play time", pal, |ui, _| {
             let bad = parse_duration(&d.playtime).is_none();
             ui.add(te(&mut d.playtime, "0h", 120.0).text_color_opt(bad.then_some(pal.danger)));
-            ui.label(RichText::new("e.g. 12h 30m").size(12.0).color(pal.dim));
+            let hint = if d.initial.elsewhere { "on this PC, e.g. 12h 30m" } else { "e.g. 12h 30m" };
+            ui.label(RichText::new(hint).size(12.0).color(pal.dim));
         });
         form_row(ui, "Play count", pal, |ui, _| {
             let r = ui.add(te(&mut d.play_count, "0", 120.0));

@@ -10,6 +10,7 @@ use super::super::games::{Shown, Told};
 use super::super::link::Link;
 use super::super::wire;
 use super::links::{Answer, HELLO, Request};
+use super::steps::Said;
 use super::{Inner, PublicKey};
 use crate::model::GameId;
 use crate::saves::received::No;
@@ -71,6 +72,8 @@ pub enum Asked {
     Newer { game: GameId, known: Option<String>, reply: Sender<Result<Option<State>, No>> },
     /// Which games are installed, to be copied there.
     Installed { reply: Sender<Result<Installed, No>> },
+    /// What of the library is to be the same there. (Also when that is off here, to know that it is wanted.)
+    InStep { reply: Sender<Result<Arc<Said>, No>> },
     /// The files of `game`, to be copied there.
     Files { game: GameId, reply: Sender<Result<Arc<Given>, No>> },
 }
@@ -365,6 +368,8 @@ pub(super) struct Answering<'a> {
     pub told: Vec<Told>,
     /// … those that may be copied, likewise.
     pub shown: Installed,
+    /// … what is to be the same on both PCs, likewise.
+    pub said: Option<Arc<Said>>,
     /// The last games it asked for the files of, to copy them, with the name of each list.
     pub lists: Vec<(String, Reader)>,
 }
@@ -432,6 +437,7 @@ impl Answering<'_> {
                 }
             }
             Request::Installed { from, known } => self.installed(link, from, known)?,
+            Request::Step { from, known } => self.step(link, from, known)?,
             Request::Files { game, now } => self.files(link, game, now)?,
             Request::More { list, from } => self.more(&list, from),
             Request::Piece { list, file, from, size } => return self.piece_of(link, &list, file, from, size),

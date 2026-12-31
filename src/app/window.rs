@@ -728,6 +728,7 @@ impl eframe::App for App {
                 self.main_win = Default::default();
                 self.save_window_state();
             }
+            self.st.leave_in_step();
             self.st.on_closing();
             self.st.screens_quit();
         }
@@ -797,7 +798,10 @@ impl App {
                 // The in-game menu / the menu button screens as a centred panel.
                 self.controller.desktop_overlay(&ctx, &mut self.st, &navs);
             }
-            Mode::Controller => self.controller.show(ui, &mut self.st, &navs),
+            Mode::Controller => {
+                self.desktop.say_what_changes(&mut self.st);
+                self.controller.show(ui, &mut self.st, &navs)
+            }
         }
         // After the UI, so the keys screenshot runs inject while it draws count too (nothing
         // else reacts to F11).

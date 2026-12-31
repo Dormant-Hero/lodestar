@@ -10,6 +10,7 @@ mod games;
 mod links;
 mod pairing;
 mod saves;
+mod steps;
 
 pub use super::identity::PublicKey;
 pub use games::{List, Listed, Piece};
@@ -18,6 +19,7 @@ pub use links::Trouble;
 pub use pairing::Other;
 pub use pairing::{Pairing, Step, typed_address};
 pub use saves::{Asked, Asker, Got, Installed, Not, Progress, Question};
+pub use steps::Said;
 
 use super::find::Finder;
 use super::home::{Network, NoNetwork};
@@ -143,6 +145,8 @@ struct Inner {
     gives: Mutex<BTreeSet<PublicKey>>,
     /// … PC games too.
     gives_pc: Mutex<BTreeSet<PublicKey>>,
+    /// The PCs this one's library is kept in step with.
+    in_step: Mutex<BTreeSet<PublicKey>>,
     /// A game runs here: copying one waits.
     playing: AtomicBool,
     commands: Sender<Command>,
@@ -197,6 +201,7 @@ impl Service {
             questions,
             gives: Mutex::default(),
             gives_pc: Mutex::default(),
+            in_step: Mutex::default(),
             playing: AtomicBool::new(false),
             commands,
             wake: s.wake,
@@ -258,6 +263,11 @@ impl Service {
     /// … and which of them PC games too: none before this is called.
     pub fn set_gives_pc(&self, to: BTreeSet<PublicKey>) {
         *self.inner.gives_pc.lock() = to;
+    }
+
+    /// Which paired PCs hear of favourites, collections and the like: none before this is called.
+    pub fn set_in_step(&self, with: BTreeSet<PublicKey>) {
+        *self.inner.in_step.lock() = with;
     }
 
     /// A game runs on this PC, or none does any more.
@@ -388,6 +398,7 @@ impl Inner {
         self.paired.write().remove(key);
         self.gives.lock().remove(key);
         self.gives_pc.lock().remove(key);
+        self.in_step.lock().remove(key);
         self.links.lock().end_of(key);
         self.calls.lock().remove(key);
         self.changed();

@@ -70,6 +70,7 @@ enum Hidden {
 fn fold_rows(conn: &Connection, from: i64, to: i64, count: Count, hidden: Hidden) -> Result<()> {
     move_user_data(conn, from, to, count, hidden)?;
     super::sessions::move_sessions(conn, from, to)?;
+    super::played::move_played(conn, from, to)?;
     replace_in_collections(conn, from, Some(to))?;
     conn.execute("DELETE FROM games WHERE id = ?1", [from])?;
     Ok(())

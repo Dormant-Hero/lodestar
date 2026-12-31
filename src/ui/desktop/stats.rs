@@ -200,6 +200,11 @@ impl DesktopUi {
                 }
 
                 tiles(ui, &s, page.hidden, &pal);
+                if s.elsewhere {
+                    ui.add_space(10.0);
+                    let here = "Play time on this page is what was played on this PC.";
+                    ui.label(RichText::new(here).size(12.5).color(pal.dim));
+                }
                 ui.add_space(16.0);
                 play_card(ui, &s.play, &mut page.weekly, w, &pal);
                 ui.add_space(16.0);
@@ -348,8 +353,8 @@ fn preset_keeps(p: QuickPreset, g: &Game, sel: LibSel) -> bool {
         QuickPreset::All => true,
         QuickPreset::Installed => g.installed || sel.not_installed(),
         QuickPreset::Favorites => g.favorite,
-        QuickPreset::Recent => g.last_played.is_some(),
-        QuickPreset::MostPlayed => g.playtime_secs > 0,
+        QuickPreset::Recent => g.recently_played().is_some(),
+        QuickPreset::MostPlayed => g.total_secs() > 0,
     }
 }
 
@@ -381,7 +386,11 @@ fn tiles(ui: &mut Ui, s: &Stats, with_hidden: bool, pal: &Pal) {
         (thousands(s.installed as u64), "Installed", pct(s.installed, s.games)),
         (thousands(s.favorites as u64), "Favourites", String::new()),
         (thousands(s.hidden as u64), "Hidden", hidden_sub.into()),
-        (hours(s.total_secs), "Play time", format!("{} played", games(s.played))),
+        (
+            hours(s.total_secs),
+            if s.elsewhere { "Played on this PC" } else { "Play time" },
+            format!("{} played", games(s.played)),
+        ),
         (hours(s.average_secs()), "Average play time", "per played game".into()),
         (if s.size_bytes > 0 { super::details::format_size(s.size_bytes) } else { "—".into() }, "Install size", size),
         (pct(s.played, s.games), "Played", "of these games".into()),

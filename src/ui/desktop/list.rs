@@ -177,7 +177,7 @@ fn value_text(lib: &crate::library::Library, g: &Game, sort: SortBy) -> String {
             Some((y, m, d)) => format!("{d} {} {y}", MONTHS[m as usize - 1]),
             None => none(),
         },
-        SortBy::PlayCount if g.play_count > 0 => g.play_count.to_string(),
+        SortBy::PlayCount if g.total_count() > 0 => g.total_count().to_string(),
         SortBy::InstallSize => g.size_bytes.map_or_else(none, super::details::format_size),
         SortBy::UserScore => match g.user_stars() {
             Some(1) => "1 star".into(),
@@ -640,8 +640,8 @@ fn paint_cell(
         _ => {
             let text = match c {
                 Col::Source => g.source_name().to_string(),
-                Col::Playtime => format_playtime(g.playtime_secs),
-                Col::LastPlayed => format_last_played(g.last_played),
+                Col::Playtime => format_playtime(g.total_secs()),
+                Col::LastPlayed => format_last_played(g.last_played_anywhere()),
                 Col::Value => value.to_string(),
                 _ => String::new(),
             };

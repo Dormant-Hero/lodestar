@@ -8,8 +8,10 @@
 //! * `home`: which network this PC is on, and whether it is the player's own.
 //! * `identity`: this Lodestar's own key, and how a key is written.
 //! * `link`: an encrypted connection to another Lodestar (TLS 1.3 with both keys checked).
+//! * `in_step`: what two PCs say of their libraries, to have the same favourites, collections and the like.
 //! * `lists`: the games each paired PC said it has.
 //! * `service`: what runs while sharing is on: listening, calling the paired PCs, pairing.
+//! * `values`: which of two PCs' changes stays.
 //! * `wire`: the messages on it, each with its length and a limit.
 //! * `pair`: making two PCs known to each other with a short code.
 //!
@@ -24,8 +26,10 @@ pub mod firewall;
 pub mod games;
 pub mod home;
 pub mod identity;
+pub mod in_step;
 pub mod link;
 pub mod lists;
 pub mod pair;
 pub mod service;
+pub mod values;
 pub mod wire;

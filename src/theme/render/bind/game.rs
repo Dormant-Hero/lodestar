@@ -88,21 +88,23 @@ pub(super) fn field(name: &str) -> Option<(Field, &str)> {
         "playtime" => |b, _, form, out| {
             if let Some(g) = b.game {
                 if form == Form::Raw {
-                    let _ = write!(out, "{}", g.playtime_secs);
+                    let _ = write!(out, "{}", g.total_secs());
                 } else {
-                    out.push_str(&format_playtime(g.playtime_secs));
+                    out.push_str(&format_playtime(g.total_secs()));
                 }
             }
         },
-        "played" => |b, _, _, out| flag(b.game.is_some_and(|g| g.playtime_secs > 0 || g.last_played.is_some()), out),
+        "played" => {
+            |b, _, _, out| flag(b.game.is_some_and(|g| g.total_secs() > 0 || g.last_played_anywhere().is_some()), out)
+        }
         "lastplayed" => |b, _, form, out| {
             if let Some(g) = b.game {
                 if form == Form::Raw {
-                    if let Some(t) = g.last_played {
+                    if let Some(t) = g.last_played_anywhere() {
                         let _ = write!(out, "{t}");
                     }
                 } else {
-                    out.push_str(&format_last_played(g.last_played));
+                    out.push_str(&format_last_played(g.last_played_anywhere()));
                 }
             }
         },
@@ -126,7 +128,7 @@ pub(super) fn field(name: &str) -> Option<(Field, &str)> {
         },
         "playcount" => |b, _, _, out| {
             if let Some(g) = b.game {
-                let _ = write!(out, "{}", g.play_count);
+                let _ = write!(out, "{}", g.total_count());
             }
         },
         "source" => |b, _, _, out| {
@@ -270,13 +272,13 @@ fn label_field(name: &str) -> Option<(Field, &str)> {
             }
         },
         "playtimelabel" => |b, _, _, out| {
-            if let Some(g) = b.game.filter(|g| g.playtime_secs > 0) {
-                out.push_str(&format_playtime(g.playtime_secs));
+            if let Some(g) = b.game.filter(|g| g.total_secs() > 0) {
+                out.push_str(&format_playtime(g.total_secs()));
                 out.push_str(" played");
             }
         },
         "lastplayedlabel" => |b, _, _, out| {
-            if let Some(t) = b.game.and_then(|g| g.last_played) {
+            if let Some(t) = b.game.and_then(Game::last_played_anywhere) {
                 out.push_str("Last played ");
                 let s = format_last_played(Some(t));
                 // "Last played Today" reads oddly capitalised.

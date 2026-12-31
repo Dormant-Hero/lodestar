@@ -22,6 +22,8 @@ pub(crate) enum UndoWhat {
     Removed(crate::missing_app::RemovedGames),
     /// Games given their first video (Add videos, a drop in Edit Game Details), and the files.
     Videos(Vec<(GameId, std::path::PathBuf)>),
+    /// What came first from this PC of the player's (its number).
+    InStep(i64),
 }
 
 /// "Hid X — Undo" toast.
@@ -44,6 +46,16 @@ pub(super) fn toast_frame(ui: &egui::Ui, pal: &Pal) -> egui::Frame {
 }
 
 impl DesktopUi {
+    /// The player is changing what may come from another PC too, or can still undo it: what is written then is what was
+    /// there when it began. (Also while the dialog waits behind controller mode.)
+    pub(crate) fn say_what_changes(&self, st: &mut AppState) {
+        let of_that =
+            |u: &&Undo| matches!(u.what, UndoWhat::Collections(_) | UndoWhat::Completion(_) | UndoWhat::Score(_));
+        let s = &mut st.sharing.in_step;
+        s.changing = self.dlg.edit.is_some() || self.dlg.tags.is_some() || self.coll_dlg.is_some();
+        s.undo_until = self.undo.as_ref().filter(of_that).map(|u| u.until);
+    }
+
     /// `gone` leave the view: keep the user's place (the next game that stays, else the one
     /// before) and drop them from the multi-selection.
     pub(super) fn step_off(&mut self, st: &AppState, gone: &[GameId]) {
@@ -73,6 +85,15 @@ impl DesktopUi {
             self.show_undo(ctx, UndoWhat::Videos(added), text, None);
         } else {
             st.notify(text);
+        }
+    }
+
+    /// Favourites and so on came from another PC for the first time: say so, with Undo. (Not over another Undo.)
+    pub(super) fn came_in_step(&mut self, ctx: &egui::Context, st: &mut AppState) {
+        if self.undo.is_none()
+            && let Some((pc, text)) = st.came_in_step()
+        {
+            self.show_undo(ctx, UndoWhat::InStep(pc), text, None);
         }
     }
 
@@ -216,6 +237,7 @@ impl DesktopUi {
                 UndoWhat::Collections(before) => self.restore_collections(st, before.clone()),
                 UndoWhat::Arrange(id, l) => details::save_layout(st, *id, *l),
                 UndoWhat::Removed(r) => st.restore_removed(r),
+                UndoWhat::InStep(pc) => st.undo_in_step(*pc),
                 UndoWhat::Videos(added) => {
                     // Only a video that is still the one added (not one chosen since).
                     for (id, path) in added {

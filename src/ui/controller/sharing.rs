@@ -38,7 +38,9 @@ pub enum SharingAct {
     StopPairing,
     /// A paired PC (its id): ask to remove it, and do it.
     AskRemove(i64),
-    Remove(i64),
+    /// … whether the hours that were played there stay.
+    KeepHours(i64, bool),
+    Remove(i64, bool),
     /// A game's saves here and on a PC: which are the latest, and the player's choice then.
     Sync(i64, GameId),
     OnCard(i64, GameId, Choice),
@@ -126,17 +128,20 @@ impl ControllerUi {
             SharingAct::StopPairing => self.pop_menu(st),
             SharingAct::AskRemove(id) => {
                 let Some(pc) = st.sharing.pcs.iter().find(|p| p.id == id) else { return };
-                let items = vec![
-                    Item::info(&pc.name, st.removing_says(pc, true)),
-                    Item::action("Remove", act(SharingAct::Remove(id))).danger(),
-                    Item::action("Cancel", Act::CloseMenu),
-                ];
+                let items = remove_items(st, pc, true);
                 let mut m = Menu::new(MenuKind::Confirm, format!("Remove {}?", pc.name), items, now).centred();
                 m.select_act(&Act::CloseMenu);
                 self.menus.push(m);
             }
-            SharingAct::Remove(id) => {
+            SharingAct::KeepHours(id, keep) => {
+                let pc = st.sharing.pcs.iter().find(|p| p.id == id);
+                if let (Some(pc), Some(m)) = (pc, self.menus.last_mut()) {
+                    m.replace_items(remove_items(st, pc, keep));
+                }
+            }
+            SharingAct::Remove(id, keep) => {
                 if let Some(pc) = st.sharing.pcs.iter().find(|p| p.id == id).cloned() {
+                    st.keep_hours_of(&pc, keep);
                     st.remove_paired_pc(&pc);
                 }
                 self.menus.pop();
@@ -278,6 +283,17 @@ impl ControllerUi {
     }
 }
 
+/// "Remove Laptop?". `keep`: the hours that were played there stay.
+fn remove_items(st: &AppState, pc: &PairedPc, keep: bool) -> Vec<Item> {
+    let says = format!("{} {}", AppState::REMOVED_STAY, st.removing_ends(pc));
+    let hours = Item::value(AppState::hours_label(pc), settings::on(keep), act(SharingAct::KeepHours(pc.id, !keep)));
+    let mut v = vec![Item::info(&pc.name, says)];
+    v.extend(st.has_hours_of(pc).then_some(hours));
+    v.push(Item::action("Remove", act(SharingAct::Remove(pc.id, keep))).danger());
+    v.push(Item::action("Cancel", Act::CloseMenu));
+    v
+}
+
 /// What the page and its switch are for.
 fn about() -> String {
     let tag = crate::saves::EXPERIMENTAL;
@@ -363,7 +379,7 @@ fn pc_items(st: &AppState, pc: &PairedPc, status: &Status) -> Vec<Item> {
     shared_games::of_pc(st, pc, &mut v);
     // (Never "This PC": that is the one the player sits at.)
     v.push(Item::heading("Pairing"));
-    let help = st.removing_says(pc, false);
+    let help = AppState::REMOVING;
     v.push(Item::action(format!("Remove {}…", pc.name), act(SharingAct::AskRemove(pc.id))).with_help(help));
     v
 }
@@ -566,11 +582,13 @@ mod tests {
         assert_eq!(labels(&page), ["Share with my other PCs", "Laptop", "Keep Lodestar running", "Pair a PC…"]);
         let row = page.iter().find(|i| i.label == "Laptop").unwrap();
         assert_eq!(row.value.as_deref(), Some("Connected"));
-        assert_eq!(row.help.as_deref(), Some("Saves: by themselves · May copy games: yes"));
+        assert_eq!(row.help.as_deref(), Some("Saves: by themselves · Favourites: off · May copy games: yes"));
         ui.menu_act(st, act(SharingAct::Pc(pc)), 0.0);
         let (takes, shows, gives) =
             (takes_label("Laptop"), crate::sharing_app::in_library::shows_label("Laptop"), gives_label("Laptop"));
-        let all = [SHARE_SAVES, SYNC_ALL, &takes, "Games on Laptop", &shows, &gives, GIVES_PC, "Remove Laptop…"];
+        let steps = crate::sharing_app::in_step::steps_label("Laptop");
+        let all =
+            [SHARE_SAVES, SYNC_ALL, &takes, "Games on Laptop", &shows, &steps, &gives, GIVES_PC, "Remove Laptop…"];
         let m = ui.menus.last().unwrap();
         assert_eq!(labels(&m.items), all);
         // (Said once, for all of it.)
@@ -582,7 +600,7 @@ mod tests {
         assert_eq!((switch.value.as_deref(), switch.act), (Some("On"), Some(act(SharingAct::AskFirst(pc)))));
         ui.menu_act(st, act(SharingAct::AskRemove(pc)), 0.0);
         assert_eq!(ui.menus.last().unwrap().selected_act(), Some(&Act::CloseMenu));
-        ui.menu_act(st, act(SharingAct::Remove(pc)), 0.0);
+        ui.menu_act(st, act(SharingAct::Remove(pc, true)), 0.0);
         assert_eq!(ui.menus.last().unwrap().kind, MenuKind::Sharing, "nothing is left of it");
         assert_eq!(labels(&sharing_items(st, None)), ["Share with my other PCs", "Show a code", "Type a code"]);
     }

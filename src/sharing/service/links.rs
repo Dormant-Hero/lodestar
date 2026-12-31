@@ -9,6 +9,7 @@ use super::super::copy::give::Kept;
 use super::super::copy::list::Entry;
 use super::super::games::{Shown, Told};
 use super::super::identity::PublicKey;
+use super::super::in_step::Part;
 use super::super::link::{self, HangUp, Link};
 use super::super::pair::clean_name;
 use super::super::wire;
@@ -106,6 +107,13 @@ pub(super) enum Request {
     },
     /// … the rest of that list, from the file at this place on.
     More { list: String, from: usize },
+    /// What of the library is to be the same on both PCs, from the entry at this place on?
+    /// `known`: the list that PC has of an earlier time ([`Answer::Step::tag`]).
+    Step {
+        from: usize,
+        #[serde(default)]
+        known: Option<String>,
+    },
     /// `size` bytes of a file of that list, from `from` on.
     Piece { list: String, file: usize, from: u64, size: usize },
 }
@@ -170,6 +178,16 @@ pub(super) enum Answer {
         #[serde(default)]
         options: bool,
         more: bool,
+    },
+    Step {
+        parts: Vec<Part>,
+        more: bool,
+        /// Which list it is, with its first message.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tag: Option<String>,
+        /// … the known one: nothing is told.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        same: bool,
     },
     /// The bytes come next, as many as were asked for.
     Piece,
@@ -421,7 +439,14 @@ fn run(slot: Slot, link: Link, key: PublicKey, kind: Kind) {
             Some(jobs) => ask(link, &jobs),
             None => answer(
                 link,
-                Answering { inner: &slot.inner, from: key, told: vec![], shown: Default::default(), lists: vec![] },
+                Answering {
+                    inner: &slot.inner,
+                    from: key,
+                    told: vec![],
+                    shown: Default::default(),
+                    said: None,
+                    lists: vec![],
+                },
             ),
         };
         if let Err(e) = end {

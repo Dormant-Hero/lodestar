@@ -55,7 +55,7 @@ impl SmartRule {
         if (self.installed && !g.installed)
             || (self.not_installed && g.installed)
             || (self.favorites && !g.favorite)
-            || (self.played && g.last_played.is_none())
+            || (self.played && g.last_played_anywhere().is_none())
         {
             return false;
         }
@@ -178,9 +178,18 @@ pub fn replace_game(db: &Db, old: GameId, new: Option<GameId>) {
     }
 }
 
-/// An id no collection uses.
-pub fn next_id(colls: &[UserCollection]) -> u64 {
-    colls.iter().map(|c| c.id).max().unwrap_or(0) + 1
+/// The highest number a collection ever had (kv).
+const HIGHEST: &str = "collections_high_id";
+
+/// An id no collection has or had: what is kept elsewhere of a deleted one isn't taken for the new one's.
+pub fn new_id(db: &Db, colls: &[UserCollection]) -> u64 {
+    let ever = db.kv_get(HIGHEST).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let known = db.shared_collections().unwrap_or_default().iter().map(|c| c.id).max().unwrap_or(0);
+    let id = colls.iter().map(|c| c.id).max().unwrap_or(0).max(ever).max(known) + 1;
+    if let Err(e) = db.kv_set(HIGHEST, &id.to_string()) {
+        log::warn!("saving collections: {e:#}");
+    }
+    id
 }
 
 /// `name` trimmed, made unique among `colls` ("Co-op" → "Co-op 2"), ignoring collection `skip`.
@@ -275,7 +284,9 @@ mod tests {
         assert!(move_by(&mut v, 2, -1));
         assert_eq!(v[0].id, 2);
         assert!(!move_by(&mut v, 2, -1));
-        assert_eq!(next_id(&v), 3);
+        let db = Db::open_memory().unwrap();
+        assert_eq!(new_id(&db, &v), 3);
+        assert_eq!(new_id(&db, &v[1..]), 4, "one that was deleted meanwhile had that number");
         assert_eq!(unique_name(&v, " a ", None), "a 2");
         assert_eq!(unique_name(&v, "A", Some(1)), "A");
         assert_eq!(unique_name(&v, "  ", None), "Collection");

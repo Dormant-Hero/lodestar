@@ -282,7 +282,7 @@ impl Facet {
                     f(&y.to_string())
                 }
             }
-            Facet::Playtime => f(playtime_bucket(g.playtime_secs)),
+            Facet::Playtime => f(playtime_bucket(g.total_secs())),
             Facet::Size => {
                 if let Some(b) = size_bucket(g.size_bytes) {
                     f(b)

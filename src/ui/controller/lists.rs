@@ -122,7 +122,7 @@ impl ControllerUi {
             };
             // Representative art: most recently played game with a hero not used yet.
             let mut by_recent: Vec<usize> = games.clone();
-            by_recent.sort_by_key(|&i| std::cmp::Reverse(lib.games[i].last_played.unwrap_or(0)));
+            by_recent.sort_by_key(|&i| std::cmp::Reverse(lib.games[i].recently_played().unwrap_or(0)));
             let pick = by_recent
                 .iter()
                 .find(|&&i| lib.games[i].art.hero.is_some() && !used.contains(&lib.games[i].id))

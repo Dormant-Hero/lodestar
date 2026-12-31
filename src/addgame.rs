@@ -465,6 +465,7 @@ pub(crate) fn merge_in_db(db: &Db, manual: &Game, into: &Game) -> anyhow::Result
         db.set_user_art(id, &art)?;
     }
     db.move_sessions(manual.id, id)?;
+    db.move_played(manual.id, id)?;
     crate::library::user::replace_game(db, manual.id, Some(id));
     db.delete(manual.id)?;
     Ok(())
