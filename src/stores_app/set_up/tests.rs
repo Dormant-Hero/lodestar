@@ -167,7 +167,11 @@ fn what_went_wrong_is_told_whole() {
     assert!(st.set_up_failed(Source::Ea).unwrap().page);
     ends(&mut st, Source::Ubisoft, ended(Stop::Closed, None));
     let f = st.set_up_failed(Source::Ubisoft).unwrap();
-    assert_eq!((f.why.as_str(), f.page), ("The installer was closed before it was done.", false));
+    assert_eq!(f.why, "The installer was closed before it was done. Nothing was left behind.");
+    assert!(!f.page);
+    ends(&mut st, Source::Rockstar, ended(Stop::Closed, Some("/x/Rockstar")));
+    let why = &st.set_up_failed(Source::Rockstar).unwrap().why;
+    assert_eq!(why, "The installer was closed before it was done. Something is left in /x/Rockstar.");
     // Try again asks again.
     st.try_set_up_again(Source::Ubisoft);
     assert_eq!(st.set_up_question().unwrap().title, "Set up Ubisoft Connect?");

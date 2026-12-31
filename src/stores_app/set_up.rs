@@ -649,6 +649,8 @@ impl AppState {
         let mut why = reason(e.why, store, &at, again);
         if let Some(l) = &e.left {
             why += &format!(" Something is left in {}.", tilde(l, &self.paths.home));
+        } else if !again && e.why == Stop::Closed {
+            why += " Nothing was left behind.";
         }
         let page = matches!(e.why, Stop::Installer(Trouble::Download | Trouble::Elsewhere | Trouble::NotTheirs));
         // (Dropped again while the row is there to say it: `set_up_rows_shown`.)
