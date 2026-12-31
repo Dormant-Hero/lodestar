@@ -165,7 +165,10 @@ fn a_question_goes_with_its_game() {
     let (mut t, id) = two();
     ask(&mut t, id);
     let desk = pc(&t.lap).id;
+    let goes = |t: &Two| t.lap.removing_says(&pc(&t.lap), true).contains("only Desktop has go from your library");
+    assert!(goes(&t), "said before that PC is removed");
     t.lap.show_games_of(desk, false);
+    assert!(!goes(&t));
     assert!(t.lap.copy_question().is_none() && t.lap.sharing.copies.look.is_none());
     t.lap.show_games_of(desk, true);
     assert!(t.until(|t| entry(&t.lap).is_some()));

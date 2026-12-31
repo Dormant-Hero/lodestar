@@ -348,6 +348,13 @@ impl AppState {
         true
     }
 
+    /// The library has games that no other PC has but `pc`.
+    pub(in crate::sharing_app) fn has_games_only_on(&self, pc: i64) -> bool {
+        let theirs = |id: &GameId| self.library.get(*id).is_some_and(|g| g.source == crate::model::Source::Paired);
+        let of = &self.sharing.in_library.offers.by_game;
+        of.iter().any(|(game, from)| theirs(game) && from.iter().all(|o| o.pc == pc))
+    }
+
     /// The page "Games on <PC>" has what is looked at now.
     pub(crate) fn stop_asking_to_copy(&mut self) {
         self.sharing.in_library.offers.asking = None;

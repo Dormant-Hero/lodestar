@@ -49,6 +49,17 @@ impl AppState {
         self.waits_with(pc).unwrap_or_else(|| Glance { says: set_up(pc), asks: false })
     }
 
+    /// What removing `pc` ends, and what stays: before the player is asked, and with the question.
+    pub(crate) fn removing_says(&self, pc: &PairedPc, asking: bool) -> String {
+        let stay = "Your saves and games here stay.";
+        if !asking {
+            return format!("Saves and games no longer go between the two. {stay}");
+        }
+        let listed = pc.shows && self.has_games_only_on(pc.id);
+        let goes = if listed { format!(" Games that only {} has go from your library.", pc.name) } else { "".into() };
+        format!("{stay}{goes} To connect again, pair the two again.")
+    }
+
     /// The row of the only PC opens by itself while something waits there.
     pub(crate) fn opens_itself(&self, pc: &PairedPc, status: &Status) -> bool {
         self.sharing.pcs.len() == 1 && (self.waits_with(pc).is_some() || pc_line(pc, Some(status)).1)

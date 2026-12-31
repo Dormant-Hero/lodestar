@@ -263,7 +263,7 @@ fn pc_row(
         row_separator(ui, pal);
         act = games_with(ui, st, pc, pal).or(act.take());
         row_separator(ui, pal);
-        act = remove_row(ui, p, pc, pal).or(act.take());
+        act = remove_row(ui, st, p, pc, pal).or(act.take());
     });
     act
 }
@@ -317,17 +317,12 @@ fn pc_head(ui: &mut Ui, st: &AppState, pc: &PairedPc, status: &Status, open: boo
     r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn remove_row(ui: &mut Ui, p: &mut SharingPage, pc: &PairedPc, pal: &Pal) -> Option<Do> {
+fn remove_row(ui: &mut Ui, st: &AppState, p: &mut SharingPage, pc: &PairedPc, pal: &Pal) -> Option<Do> {
     let mut act = None;
     let asking = p.removing == Some(pc.id);
     // (Never "this PC": that is the one the player sits at.)
     let title = format!("Remove {}{}", pc.name, if asking { "?" } else { "" });
-    let stay = "Your saves and games here stay.";
-    let goes = if pc.shows { format!(" {}'s own games go from your library.", pc.name) } else { String::new() };
-    let says = match asking {
-        true => format!("{stay}{goes} To connect again, pair the two again."),
-        false => format!("Saves and games no longer go between the two. {stay}"),
-    };
+    let says = st.removing_says(pc, asking);
     row(ui, pal, &title, &[(says, if asking { pal.text } else { pal.dim })], |ui| {
         if !asking {
             if ui.button("Remove…").clicked() {

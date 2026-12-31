@@ -126,7 +126,7 @@ impl ControllerUi {
             SharingAct::AskRemove(id) => {
                 let Some(pc) = st.sharing.pcs.iter().find(|p| p.id == id) else { return };
                 let items = vec![
-                    Item::info(&pc.name, "To connect again, pair the two again."),
+                    Item::info(&pc.name, st.removing_says(pc, true)),
                     Item::action("Remove", act(SharingAct::Remove(id))).danger(),
                     Item::action("Cancel", Act::CloseMenu),
                 ];
@@ -357,7 +357,7 @@ fn pc_items(st: &AppState, pc: &PairedPc, status: &Status) -> Vec<Item> {
     shared_games::of_pc(st, pc, &mut v);
     // (Never "This PC": that is the one the player sits at.)
     v.push(Item::heading("Pairing"));
-    let help = "It asks first. Your saves and games here stay.";
+    let help = st.removing_says(pc, false);
     v.push(Item::action(format!("Remove {}…", pc.name), act(SharingAct::AskRemove(pc.id))).with_help(help));
     v
 }
