@@ -49,6 +49,14 @@ impl AppState {
         self.waits_with(pc).unwrap_or_else(|| Glance { says: set_up(pc), asks: false })
     }
 
+    /// Nobody can tell `pc` from this PC, or from another paired one, by its name. `here`: where a name is changed.
+    pub(crate) fn same_name_says(&self, pc: &PairedPc, here: &str) -> Option<String> {
+        let name = pc.name.to_lowercase();
+        let mut others = self.sharing.pcs.iter().filter(|p| p.id != pc.id);
+        let same = others.any(|p| p.name.to_lowercase() == name) || self.sharing_name().to_lowercase() == name;
+        same.then(|| format!("Another of your PCs has this name too. Change it on one of them{here}."))
+    }
+
     /// What removing `pc` ends, and what stays: before the player is asked, and with the question.
     pub(crate) fn removing_says(&self, pc: &PairedPc, asking: bool) -> String {
         let stay = "Your saves and games here stay.";

@@ -115,6 +115,30 @@ fn two_lodestars_are_paired_and_one_is_removed() {
     }));
 }
 
+/// Compared without the case of letters, with this PC and with each other one.
+#[test]
+fn a_name_that_two_pcs_have_is_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = app(dir.path());
+    st.config.sharing.name = "Desktop".into();
+    let add = |st: &mut AppState, name: &str| {
+        let key = crate::sharing::identity::Identity::new_key().unwrap();
+        let key = crate::sharing::identity::Identity::read(&key).unwrap().public();
+        st.db.add_paired_pc(&key, name, "", 1).unwrap();
+        st.reload_sharing();
+    };
+    let same =
+        |st: &AppState| -> Vec<bool> { st.sharing.pcs.iter().map(|p| st.same_name_says(p, "").is_some()).collect() };
+    add(&mut st, "Fedora");
+    assert_eq!(same(&st), [false]);
+    add(&mut st, "fedora");
+    add(&mut st, "Deck");
+    let named: Vec<_> = st.sharing.pcs.iter().map(|p| p.name.eq_ignore_ascii_case("fedora")).collect();
+    assert_eq!((same(&st), named.iter().filter(|n| **n).count()), (named, 2));
+    st.config.sharing.name = "DECK".into();
+    assert_eq!(same(&st), [true; 3]);
+}
+
 /// The network meant by the switch is the one the PC is on then, not a café's an hour later.
 #[test]
 fn a_network_that_comes_later_is_asked_about() {

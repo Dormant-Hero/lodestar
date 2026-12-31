@@ -4393,10 +4393,24 @@ fn a_paired_pc_is_one_row_until_it_is_opened() {
     for text in folded.chain(&["Remove…", "Show a code", "Type a code"]) {
         assert!(!has(&page, text), "{text}");
     }
+    // (The game's page behind has the label too.)
+    let labels = |page: &[(egui::Rect, std::sync::Arc<egui::Galley>)]| {
+        page.iter().filter(|(_, g)| g.text() == "Experimental").count()
+    };
+    let before = labels(&page);
+    // Another PC of the same name can't be told from it: said under its row, until one has another name.
+    let same = "Another of your PCs has this name too. Change it on one of them: Advanced, This PC's name.";
+    st.config.sharing.name = "laptop".into();
+    assert!(has(&shown(&mut ui, st), same));
+    st.config.sharing.name = "Desktop".into();
+    assert!(!has(&shown(&mut ui, st), same));
     let page = open_pc(&mut ui, st, "Laptop");
     for text in inside.iter().chain(&["Remove…"]) {
         assert!(has(&page, text), "{text}");
     }
+    // The heading says it for the whole page, and the rows don't again.
+    assert_eq!(labels(&page), before);
+    assert!(has(&page, crate::sharing_app::games_page::GIVES_PC_NOTE));
     // (Each choice's line is drawn whole beside its buttons.)
     for how in [SavesWith::Off, SavesWith::Ask, SavesWith::Themselves] {
         st.share_saves(id, how);
