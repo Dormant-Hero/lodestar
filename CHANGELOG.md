@@ -12,6 +12,9 @@
   - Battle.net has been set up and signed in to this way, and it stays signed in. The other three haven't been tried that
     far yet, so they may not work.
 
+### Fixes
+- After a Battle.net game, Battle.net could come back right after Lodestar closed it, and then stay open. It stays closed now.
+
 ## 0.18.31 — 31 December 2026
 
 ### Your other PC's games in your library (experimental)
