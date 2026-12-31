@@ -1902,8 +1902,8 @@ fn save_backups_show_nothing_until_switched_on() {
     let line = ui.game_option_items(&st, 1).into_iter().find(|i| i.label == "Saves").unwrap();
     let want = format!("3 · {}", crate::saves::store::day_label(1_800_000_000));
     assert_eq!(line.value.as_deref(), Some(want.as_str()));
-    let emulated = ui.game_option_items(&st, 3).into_iter().find(|i| i.label == "Saves").expect("said");
-    assert_eq!(emulated.value.as_deref(), Some(""), "one that isn't downloaded has none here");
+    let emulated = ui.game_option_items(&st, 3).into_iter().any(|i| i.label == "Saves");
+    assert!(!emulated, "nothing can be done about one that isn't downloaded");
     let menu = ControllerUi::save_backup_items(&st, 3);
     assert_eq!(labels_of(&menu), ["Saves"], "nothing to do yet");
     assert_eq!(menu[0].value.as_deref(), Some("Not on this computer, so there are no saves here to back up."));
@@ -1959,10 +1959,10 @@ impl ControllerUi {
     }
 }
 
-/// A game whose saves changed since its backup has "Back up saves now" first in its Options, and
-/// the page's switch takes it away. No list has the mark here, so that switch isn't offered.
+/// One line in a game's Options has all of its saves, with how they stand; what is behind it is the list the desktop
+/// has. No list has the mark here, so that switch isn't offered.
 #[test]
-fn options_offer_a_backup_when_the_saves_changed() {
+fn one_line_in_options_has_all_of_a_games_saves() {
     use crate::saves::worker::{Folder, View};
     let (_d, mut st, mut ui) = saves_setup();
     st.config.save_backups.enabled = true;
@@ -1973,16 +1973,35 @@ fn options_offer_a_backup_when_the_saves_changed() {
         changed: Some(changed),
         ..Default::default()
     };
-    let offered = |ui: &ControllerUi, st: &AppState| {
-        labels_of(&ui.game_option_items(st, 1)).iter().position(|l| l == "Back up saves now")
+    let offered = |ui: &ControllerUi, st: &AppState| -> Vec<Option<String>> {
+        let saves = |i: &Item| ["save", "backup", "Back up"].iter().any(|w| i.label.to_lowercase().contains(w));
+        ui.game_option_items(st, 1).into_iter().filter(saves).map(|i| i.value).collect()
     };
-    st.saves.page_view = Some((1, Some(view(false))));
-    assert_eq!(offered(&ui, &st), None);
-    st.saves.page_view = Some((1, Some(view(true))));
-    assert_eq!(offered(&ui, &st), Some(0));
+    for changed in [false, true] {
+        st.saves.page_view = Some((1, Some(view(changed))));
+        let said = st.save_status(1).unwrap().short(crate::model::now_unix());
+        assert_eq!(offered(&ui, &st), [Some(said)]);
+    }
     ui.open_game_options(&st, 1, 0.0);
+    ui.menus.push(Menu::new(MenuKind::SaveBackups(1), "Saves", ControllerUi::save_backup_items(&st, 1), 0.0));
+    let shown: Vec<String> =
+        ui.menus.last().unwrap().items.iter().filter(|i| i.act.is_some()).map(|i| i.label.clone()).collect();
+    let list: Vec<String> = st.saves_menu(1).groups.into_iter().flatten().map(|e| e.label).collect();
+    assert_eq!(shown, list);
+    assert_eq!(list, ["Back up now", "Restore latest…", "All backups (1)…", "Save folders and choices…"]);
+    // Each of the two lists is over it, and B goes back to it.
+    for (act, kind) in [(Act::SavesAll(1), MenuKind::SavesAll(1)), (Act::SavesChoices(1), MenuKind::SavesChoices(1))] {
+        ui.menu_act(&mut st, act, 0.0);
+        assert_eq!(ui.menus.last().unwrap().kind, kind);
+        assert!(ui.menus.last().unwrap().items.iter().any(|i| i.act.is_some()));
+        ui.menu_nav(&mut st, Nav::Back, 0.0);
+        assert_eq!(ui.menus.last().unwrap().kind, MenuKind::SaveBackups(1));
+    }
     ui.menu_act(&mut st, Act::BackUpSaves(1), 0.0);
-    assert!(st.saves.busy && ui.menus.is_empty(), "backed up, back on the page");
+    assert!(st.saves.busy && ui.menus.last().unwrap().kind == MenuKind::SaveBackups(1), "it stays, and shows it");
+    st.config.save_backups.enabled = false;
+    assert!(offered(&ui, &st).is_empty(), "nothing of it while save backups are off");
+    st.config.save_backups.enabled = true;
     let marks = |st: &AppState| {
         let on = |i: Item| (i.label.clone(), i.value.clone().unwrap_or_default());
         let v: Vec<_> = ControllerUi::settings_items(st, 0).into_iter().map(on).collect();
@@ -1992,7 +2011,6 @@ fn options_offer_a_backup_when_the_saves_changed() {
     let on = Some("On".to_string());
     assert_eq!(marks(&st), [on.clone(), on.clone(), None]);
     settings::apply(&mut st.config, menu::Setting::SavesMarkPage);
-    assert_eq!(offered(&ui, &st), None);
     assert_eq!(marks(&st)[1].as_deref(), Some("Off"));
     settings::apply(&mut st.config, menu::Setting::SavesMark);
     assert_eq!(marks(&st), [Some("Off".into()), None, None]);
@@ -2063,7 +2081,7 @@ fn restoring_a_backup_asks_first() {
     st.saves.view = Some((1, None));
     ui.menus.push(Menu::new(MenuKind::SaveBackups(1), "Save backups", ControllerUi::save_backup_items(&st, 1), 0.0));
     let items = ControllerUi::save_backup_items(&st, 1);
-    assert_eq!(labels_of(&items), ["Saves", "Back up saves now", "Backups"]);
+    assert_eq!(labels_of(&items), ["Saves", "Back up now", "Backups", "Save folders and choices…"]);
     assert_eq!(items[2].value.as_deref(), Some("Looking…"));
     let view = View {
         backups: vec![a_backup("/b/new.zip", 1_800_000_000, false), a_backup("/b/newer-format.zip", 1, true)],
@@ -2073,6 +2091,9 @@ fn restoring_a_backup_asks_first() {
     };
     st.saves.view = Some((1, Some(view)));
     ui.refresh_saves(&mut st);
+    let latest = ui.menus.last().unwrap().items.iter().find(|i| i.label == "Restore latest…").unwrap().act.clone();
+    assert_eq!(latest, Some(Act::AskRestoreSaves(1, "/b/new.zip".into())));
+    ui.menu_act(&mut st, Act::SavesAll(1), 0.0);
     let m = ui.menus.last().unwrap();
     let when = crate::saves::store::when_label(1_800_000_000);
     let row = m.items.iter().find(|i| i.label == when).expect("the backup");
@@ -2080,6 +2101,9 @@ fn restoring_a_backup_asks_first() {
     assert_eq!(row.act, Some(Act::BackupContents("/b/new.zip".into())), "what it holds, and Restore this backup");
     let newer = m.items.iter().find(|i| i.value.as_deref() == Some("Made by a newer Lodestar")).unwrap();
     assert_eq!(newer.act, None, "shown, not restorable");
+    ui.menu_nav(&mut st, Nav::Back, 0.0);
+    ui.menu_act(&mut st, Act::SavesChoices(1), 0.0);
+    let m = ui.menus.last().unwrap();
     assert!(
         m.items.iter().any(|i| i.info && i.value.as_deref() == Some(crate::saves::cloud_note("steam", false).as_str()))
     );
@@ -2097,8 +2121,9 @@ fn restoring_a_backup_asks_first() {
         ui.menu_act(&mut st, Act::SavesWhenMenu(Some(1)), 0.0);
         assert_eq!(ui.menus.last().unwrap().items[0].label, "Same as all games (After every play)");
         ui.menu_act(&mut st, Act::SavesWhen(Some(1), pick), 0.0);
-        assert_eq!((ui.menus.last().unwrap().kind.clone(), value(&ui).as_str()), (MenuKind::SaveBackups(1), says));
+        assert_eq!((ui.menus.last().unwrap().kind.clone(), value(&ui).as_str()), (MenuKind::SavesChoices(1), says));
     }
+    ui.menu_nav(&mut st, Nav::Back, 0.0);
     assert_eq!(st.config.save_backups.when(), When::AfterPlay, "all games' choice stays");
     ui.menu_act(&mut st, Act::AskRestoreSaves(1, "/b/new.zip".into()), 0.0);
     let c = ui.menus.last().unwrap();
@@ -2153,7 +2178,7 @@ fn an_unknown_game_points_to_desktop_mode() {
     assert!(says("Saves").starts_with("Lodestar hasn't seen this game played yet."), "{}", says("Saves"));
     assert!(says("Add its save folder").starts_with("In desktop mode:"), "why is said once");
     assert!(items.iter().any(|i| i.act == Some(Act::SwitchDesktop)));
-    assert!(items.iter().any(|i| i.label == "Backups" && i.value.as_deref() == Some("None yet.")));
+    assert!(!items.iter().any(|i| i.label.starts_with("All backups")), "it has none");
 }
 
 /// Picking a theme in the theme menu ends the preview at once; the theme is saved once it is
@@ -2522,9 +2547,6 @@ fn the_save_backups_page_lists_games_and_restores_the_newest() {
     ui.open(&st.library);
     let line = ui.library_items(&st).into_iter().find(|i| i.label == "Save backups").expect("the Library line");
     assert_eq!((line.value.as_deref(), line.act), (Some("2 games"), Some(Act::BackupsPageMenu)));
-    // The game menu's quick way back: its newest backup, one question.
-    let quick = ui.game_option_items(&st, 1).into_iter().find(|i| i.label == "Restore saves").expect("the line");
-    assert_eq!(quick.act, Some(Act::AskRestoreSaves(1, "/b/a-new.zip".into())));
     ui.menu_act(&mut st, Act::BackupsPageMenu, 0.0);
     let m = ui.menus.last().unwrap();
     assert_eq!(m.kind, MenuKind::BackupsPage);

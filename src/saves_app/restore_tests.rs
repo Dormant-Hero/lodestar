@@ -433,7 +433,7 @@ fn an_own_folder_in_another_prefix_is_asked_about() {
     put(&known.join(ROAMING).join("MadeUpValley/slot.sav"), b"in its prefix");
     let before = files(&w.home);
     let why = w.restore(id, b).unwrap_err();
-    assert!(why.contains("take it out of its Save backups"), "{why}");
+    assert!(why.contains("take it out of its Save folders and choices"), "{why}");
     assert_eq!(files(&w.home), before);
 }
 
@@ -2295,7 +2295,7 @@ fn a_set_of_saves_never_goes_over_the_other_while_its_own_folder_is_there() {
                 assert_eq!(now(its), if said.is_ok() { &b"its own"[..] } else { b"played on" }, "{case}: {said:?}");
                 // (The other place may be the game's by now: it asks for the one it saves in.)
                 if let Err(why) = said {
-                    assert!(why.contains("the folder it saves in to its Save backups"), "{case}: {why}");
+                    assert!(why.contains("the folder it saves in to its Save folders and choices"), "{case}: {why}");
                     w.st.add_own_save_folder(id, game.join(its));
                     settle(&mut w.st);
                     w.restore(id, b).unwrap_or_else(|why| panic!("{case}: again {why}"));
@@ -2404,7 +2404,7 @@ fn a_left_over_save_folder_is_told_from_the_games_own() {
                     let at = |f: &PathBuf| now.get(f).is_some_and(|s| s == b"the save");
                     let good = match &said {
                         Err(why) => {
-                            let add = why.contains("the folder it saves in to its Save backups");
+                            let add = why.contains("the folder it saves in to its Save folders and choices");
                             // (Its program is right in it, so the folder they added is the one.)
                             let clear = own == new && (!place.is_empty() || exe != "Client/x.exe");
                             // (Or that folder's files, which the backup doesn't have, say that the game was moved.)

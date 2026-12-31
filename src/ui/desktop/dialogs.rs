@@ -62,6 +62,8 @@ pub(crate) struct Dialogs {
     pub creator: Option<super::theme_creator::CreatorDlg>,
     /// A game's Save backups (saves_ui.rs).
     pub saves: Option<super::saves_ui::SavesDlg>,
+    /// "Sync with …" (sync_ui.rs).
+    pub sync: Option<super::sync_ui::SyncDlg>,
     /// A game's OptiScaler (optiscaler_ui.rs).
     pub optiscaler: Option<super::optiscaler_ui::OptiDlg>,
 }
@@ -92,6 +94,7 @@ impl Dialogs {
             || self.bulk_opts.is_some()
             || self.viewer.is_some()
             || self.saves.is_some()
+            || self.sync.is_some()
             || self.optiscaler.is_some()
     }
 }
@@ -489,6 +492,7 @@ impl DesktopUi {
         self.cleanup_dialogs(ctx, st);
         self.missing_dialog(ctx, st);
         self.saves_dialog(ctx, st);
+        self.sync_dialog(ctx, st);
         self.optiscaler_dialog(ctx, st);
         if let Some(id) = self.dlg.remove
             && !remove_dialog(ctx, st, id, &pal, &fam)

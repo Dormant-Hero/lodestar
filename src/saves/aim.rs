@@ -131,7 +131,7 @@ pub fn not_its(at: &Path, never: bool) -> Error {
     let help = if never {
         "The backup is a zip file: you can put the files back by hand."
     } else {
-        "If the game does save there, add that folder in its Save backups (Advanced → Add folder…), then restore again. If \
+        "If the game does save there, add that folder in its Save folders and choices (Advanced → Add folder…), then restore again. If \
          not, put the files back by hand: the backup is a zip file."
     };
     Error::Unplaced(format!(
@@ -489,7 +489,7 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
             if !whole && !places.hold(&path) && places.numbered.unsure(&path) {
                 return Err(Error::Unplaced(format!(
                     "Your library has {} twice, so Lodestar can't tell which one the saves in {} are of. Add that folder \
-                     in this game's Save backups (Advanced → Add folder…), then restore again.",
+                     in this game's Save folders and choices (Advanced → Add folder…), then restore again.",
                     now.name,
                     path.display()
                 )));
@@ -693,7 +693,7 @@ impl Now<'_> {
             let path = Path::new(&r.path);
             Error::Unplaced(format!(
                 "This backup has two sets of {}'s saves, and Lodestar can't tell which goes where here. You can put them \
-                 back by hand: in desktop mode, Open folder in the game's Save backups shows the backup, a zip file. In \
+                 back by hand: in desktop mode, Open folder under All backups in the game's Saves menu shows the backup, a zip file. In \
                  it, files/{} is from {}, and files/{} from {}.",
                 self.name,
                 nr(path),
@@ -962,7 +962,7 @@ impl Now<'_> {
                     Err(Error::Unplaced(format!(
                         "Lodestar can't tell where {} saves now: it runs in the Wine prefix {} and has saves there, and \
                          the folder set for it ({}) is in another one. If it no longer saves in that folder, take it \
-                         out of its Save backups, then restore again.",
+                         out of its Save folders and choices, then restore again.",
                         self.name,
                         p.display(),
                         at.display()
@@ -1252,7 +1252,7 @@ impl Now<'_> {
         }
         Err(Error::Unplaced(format!(
             "These saves were in {}, and {} has more than one folder now that could be theirs. Add the one it saves in to \
-             its Save backups (Advanced → Add folder…), then restore again. If that doesn't help, put the files back by \
+             its Save folders and choices (Advanced → Add folder…), then restore again. If that doesn't help, put the files back by \
              hand: the backup is a zip file.",
             path.display(),
             self.name
@@ -1496,7 +1496,7 @@ impl Now<'_> {
         let then = if seen { "" } else { ", then restore again" };
         Error::Unplaced(format!(
             "These saves were in {}, and Lodestar can't tell where {} saves now: {}. {first} the folder it saves in to \
-             its Save backups (Advanced → Add folder…){then}.",
+             its Save folders and choices (Advanced → Add folder…){then}.",
             path.display(),
             self.name,
             folders.join(" or ")
@@ -1511,7 +1511,7 @@ impl Now<'_> {
         let folders: Vec<String> = folders.iter().map(|d| d.display().to_string()).collect();
         Error::Unplaced(format!(
             "These saves were in {}, and Lodestar can't tell where {} saves now: {}. You can put them back by hand: in \
-             desktop mode, Open folder in the game's Save backups shows the backup, a zip file.",
+             desktop mode, Open folder under All backups in the game's Saves menu shows the backup, a zip file.",
             path.display(),
             self.name,
             folders.join(" or ")
@@ -1813,7 +1813,7 @@ impl Now<'_> {
                 Err(Error::Unplaced(format!(
                     "These saves were in {}, and {}'s install folder is {} now. Lodestar can't tell where the game saves \
                      now. If it still saves there, or in its install folder, add the folder with the saves to its \
-                     Save backups (Advanced → Add folder…), then restore again. If not, put the files back by hand: \
+                     Save folders and choices (Advanced → Add folder…), then restore again. If not, put the files back by hand: \
                      the backup is a zip file.",
                     path.display(),
                     self.name,
@@ -1864,7 +1864,7 @@ impl Now<'_> {
                 }
                 return Err(Error::Unplaced(format!(
                     "These saves were in a Wine prefix ({}), and Lodestar doesn't know which one {} uses now. Add the \
-                     folder it saves in now, in that prefix and with the same name, to its Save backups \
+                     folder it saves in now, in that prefix and with the same name, to its Save folders and choices \
                      (Advanced → Add folder…), then restore again. If that doesn't help, put the files back by \
                      hand: the backup is a zip file.",
                     was.display(),
@@ -1962,7 +1962,7 @@ impl Now<'_> {
             ))),
             _ => Err(Error::Unplaced(format!(
                 "Lodestar can't tell which folder {} saves in now: its Wine prefix ({}) has more than one that could be \
-                 it ({}). Add the folder it saves in to its Save backups (Advanced → Add folder…), then restore again.",
+                 it ({}). Add the folder it saves in to its Save folders and choices (Advanced → Add folder…), then restore again.",
                 self.name,
                 p.display(),
                 users.iter().map(|u| format!("the Windows user {u}")).collect::<Vec<_>>().join(", ")
@@ -2049,7 +2049,7 @@ impl Now<'_> {
         }
         Err(Error::Unplaced(format!(
             "These saves were beside the game's program ({}), and Lodestar can't tell where that folder is now. Start {}, \
-             save once, close it, then restore again; or add the folder it saves in now to its Save backups (Advanced \
+             save once, close it, then restore again; or add the folder it saves in now to its Save folders and choices (Advanced \
              → Add folder…). If that doesn't help, put the files back by hand: the backup is a zip file.",
             path.display(),
             self.name

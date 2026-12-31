@@ -25,7 +25,7 @@ const FILES: usize = 200;
 
 /// The page's own state while it is open.
 pub(crate) struct GamesPage {
-    pc: i64,
+    pub pc: i64,
     ticked: BTreeSet<GameId>,
     search: String,
     /// Those that are here already are listed too.

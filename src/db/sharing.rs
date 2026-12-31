@@ -24,7 +24,8 @@ pub(super) const CREATE: &str = "CREATE TABLE IF NOT EXISTS sharing_pcs (
         by_itself INTEGER NOT NULL DEFAULT 0,
         gives INTEGER NOT NULL DEFAULT 0,
         gives_pc INTEGER NOT NULL DEFAULT 0,
-        shows INTEGER NOT NULL DEFAULT 1
+        shows INTEGER NOT NULL DEFAULT 1,
+        saves INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS sharing_games (
         pc INTEGER NOT NULL,
@@ -77,8 +78,19 @@ pub(super) fn upgrade(conn: &rusqlite::Connection) -> Result<()> {
     if !conn.prepare("SELECT 1 FROM pragma_table_info('sharing_copies') WHERE name = 'about'")?.exists([])? {
         conn.execute_batch("ALTER TABLE sharing_copies ADD COLUMN about TEXT;")?;
     }
+    // (Both or neither: a PC paired before isn't one the player switched off.)
+    if !conn.prepare("SELECT 1 FROM pragma_table_info('sharing_pcs') WHERE name = 'saves'")?.exists([])? {
+        conn.execute_batch(&format!(
+            "SAVEPOINT saves; ALTER TABLE sharing_pcs ADD COLUMN saves INTEGER NOT NULL DEFAULT 0;
+             UPDATE sharing_pcs SET saves = {FROM_BEFORE}; RELEASE saves;"
+        ))?;
+    }
     Ok(())
 }
+
+/// `sharing_pcs.saves`: 0 none, 1 they do. An earlier Lodestar had no such choice, only `by_itself`: its PCs have this
+/// until [`Db::settle_saves`].
+const FROM_BEFORE: i64 = 2;
 
 /// `sharing_games.theirs`: the game isn't there, by the player's word.
 const NONE: GameId = -1;
@@ -96,6 +108,18 @@ const OF_A_PC: [&str; 4] = ["sharing_games", "sharing_tells", "sharing_news", "s
 /// Where the public half of this Lodestar's own key is (kv).
 const OWN_KEY: &str = "sharing_public_key";
 
+/// Whether saves go between this PC and a paired one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SavesWith {
+    /// Not at all. Nothing is shown of it, and that PC gets none.
+    #[default]
+    Off,
+    /// When the player asks for it.
+    Ask,
+    /// Also without a click ([`crate::sharing_app::by_itself`]).
+    Themselves,
+}
+
 /// A PC the player paired.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PairedPc {
@@ -111,8 +135,7 @@ pub struct PairedPc {
     /// Saves it wants to send are taken without a question first (one about the saves themselves is
     /// still asked).
     pub takes: bool,
-    /// Saves go to it, and are looked for there, without a click ([`crate::sharing_app::by_itself`]).
-    pub by_itself: bool,
+    pub saves: SavesWith,
     /// It may copy games from this PC ([`crate::sharing_app::games`]).
     pub gives: bool,
     /// … also PC games, which are programs: a permission of its own. (Nothing without the first.)
@@ -214,27 +237,21 @@ impl super::Db {
 
     pub fn paired_pcs(&self) -> Result<Vec<PairedPc>> {
         let mut st = self.conn.prepare(
-            "SELECT id, key, name, address, paired, seen, takes, by_itself, gives, gives_pc, shows FROM sharing_pcs
+            "SELECT id, key, name, address, paired, seen, takes, by_itself, gives, gives_pc, saves, shows FROM sharing_pcs
              ORDER BY id",
         )?;
         let rows = st.query_map([], |r| {
             let key = PublicKey::parse(&r.get::<_, String>(1)?);
             let (id, name, address) = (r.get(0)?, r.get(2)?, r.get(3)?);
-            let (paired, seen, takes, by_itself) = (r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?);
-            let (gives, gives_pc, shows) = (r.get(8)?, r.get(9)?, r.get(10)?);
-            Ok(key.map(|key| PairedPc {
-                id,
-                key,
-                name,
-                address,
-                paired,
-                seen,
-                takes,
-                by_itself,
-                gives,
-                gives_pc,
-                shows,
-            }))
+            let (paired, seen, takes) = (r.get(4)?, r.get(5)?, r.get(6)?);
+            // (An earlier Lodestar switches only the first.)
+            let saves = match (r.get(7)?, r.get::<_, i64>(10)? != 0) {
+                (true, _) => SavesWith::Themselves,
+                (false, true) => SavesWith::Ask,
+                (false, false) => SavesWith::Off,
+            };
+            let (gives, gives_pc, shows) = (r.get(8)?, r.get(9)?, r.get(11)?);
+            Ok(key.map(|key| PairedPc { id, key, name, address, paired, seen, takes, saves, gives, gives_pc, shows }))
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().flatten().collect())
     }
@@ -277,9 +294,22 @@ impl super::Db {
         Ok(())
     }
 
-    /// Whether saves go to and from the PC `pc` without a click.
-    pub fn share_by_itself(&self, pc: i64, on: bool) -> Result<()> {
-        self.conn.execute("UPDATE sharing_pcs SET by_itself = ?2 WHERE id = ?1", params![pc, on])?;
+    /// Whether saves go to and from the PC `pc`.
+    pub fn share_saves(&self, pc: i64, how: SavesWith) -> Result<()> {
+        self.conn.execute(
+            "UPDATE sharing_pcs SET by_itself = ?2, saves = ?3 WHERE id = ?1",
+            params![pc, how == SavesWith::Themselves, how != SavesWith::Off],
+        )?;
+        Ok(())
+    }
+
+    /// The PCs of an earlier Lodestar, once: what the player could do with their saves stays. `went`: saves went to and
+    /// from them. Without, none did, whatever was switched on, and none begin to by the update.
+    pub fn settle_saves(&self, went: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE sharing_pcs SET by_itself = by_itself AND ?1, saves = 1 WHERE saves = ?2",
+            params![went, FROM_BEFORE],
+        )?;
         Ok(())
     }
 
@@ -533,6 +563,7 @@ pub(super) mod tests {
                 .execute_batch(
                     "ALTER TABLE sharing_pcs DROP COLUMN by_itself; ALTER TABLE sharing_pcs DROP COLUMN gives;
                      ALTER TABLE sharing_pcs DROP COLUMN gives_pc; ALTER TABLE sharing_pcs DROP COLUMN shows;
+                     ALTER TABLE sharing_pcs DROP COLUMN saves;
                      ALTER TABLE sharing_copies DROP COLUMN about;
                      INSERT INTO sharing_copies (copy, pc) VALUES ('old', 1);
                      DROP TABLE sharing_tells; DROP TABLE sharing_news;",
@@ -541,11 +572,11 @@ pub(super) mod tests {
         }
         let db = Db::open(&path).unwrap();
         let pc = db.paired_pcs().unwrap().remove(0);
-        assert_eq!((pc.key, pc.takes, pc.by_itself, pc.gives, pc.gives_pc), (laptop, true, false, false, false));
+        assert_eq!((pc.key, pc.takes, pc.saves, pc.gives, pc.gives_pc), (laptop, true, SavesWith::Ask, false, false));
         assert!(pc.shows, "that PC decides what it gives");
         let old = Copying { copy: "old".into(), pc: 1, paused: false, about: None };
         assert_eq!(db.copies().unwrap(), [old]);
-        db.share_by_itself(pc.id, true).unwrap();
+        db.share_saves(pc.id, SavesWith::Themselves).unwrap();
         db.give_games_to(pc.id, true).unwrap();
         assert!(!db.paired_pcs().unwrap()[0].gives_pc, "a permission of its own");
         db.show_games_of(pc.id, false).unwrap();
@@ -561,11 +592,54 @@ pub(super) mod tests {
             assert!(!db.paired_pcs().unwrap()[0].gives_pc, "gone with the first");
         }
         db.give_pc_games_to(pc.id, true).unwrap();
-        assert!(db.paired_pcs().unwrap()[0].by_itself && db.paired_pcs().unwrap()[0].gives);
+        assert!(db.paired_pcs().unwrap()[0].saves == SavesWith::Themselves && db.paired_pcs().unwrap()[0].gives);
         // As that Lodestar pairs one.
         let row = "INSERT INTO sharing_pcs (key, name, address, paired) VALUES (?1, 'Deck', '', 2)";
         db.conn.execute(row, [key().text()]).unwrap();
-        assert!(!db.paired_pcs().unwrap()[1].by_itself && !db.paired_pcs().unwrap()[1].gives);
+        assert!(db.paired_pcs().unwrap()[1].saves == SavesWith::Off && !db.paired_pcs().unwrap()[1].gives);
+    }
+
+    /// From a Lodestar where saves went by themselves or by hand: that stays, but for a PC whose saves went nowhere as
+    /// save backups were off. Once, and that Lodestar reads and switches its own afterwards.
+    #[test]
+    fn what_saves_did_with_a_pc_stays_after_the_update() {
+        for went in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("library.db");
+            {
+                let db = Db::open(&path).unwrap();
+                for name in ["Laptop", "Deck"] {
+                    db.add_paired_pc(&key(), name, "", 1).unwrap();
+                }
+                let before =
+                    "UPDATE sharing_pcs SET by_itself = 1 WHERE id = 1; ALTER TABLE sharing_pcs DROP COLUMN saves;";
+                db.conn.execute_batch(before).unwrap();
+            }
+            let all = |db: &Db| db.paired_pcs().unwrap().iter().map(|p| p.saves).collect::<Vec<_>>();
+            let db = Db::open(&path).unwrap();
+            db.settle_saves(went).unwrap();
+            let first = if went { SavesWith::Themselves } else { SavesWith::Ask };
+            assert_eq!(all(&db), [first, SavesWith::Ask]);
+            // Paired since: off, and never settled.
+            db.add_paired_pc(&key(), "New", "", 2).unwrap();
+            drop(db);
+            let db = Db::open(&path).unwrap();
+            db.settle_saves(!went).unwrap();
+            assert_eq!(all(&db), [first, SavesWith::Ask, SavesWith::Off]);
+            db.share_saves(2, SavesWith::Off).unwrap();
+            db.share_saves(3, SavesWith::Themselves).unwrap();
+            assert_eq!(all(&db), [first, SavesWith::Off, SavesWith::Themselves]);
+            // The earlier Lodestar: what it reads, and its switch.
+            let old = "SELECT id, key, name, address, paired, seen, takes, by_itself, gives, gives_pc FROM sharing_pcs";
+            let read = || {
+                let mut st = db.conn.prepare(old).unwrap();
+                let v = st.query_map([], |r| r.get::<_, bool>(7)).unwrap().collect::<rusqlite::Result<Vec<_>>>();
+                v.unwrap()
+            };
+            assert_eq!(read(), [went, false, true]);
+            db.conn.execute("UPDATE sharing_pcs SET by_itself = NOT by_itself", []).unwrap();
+            assert_eq!(all(&db)[1..], [SavesWith::Themselves, SavesWith::Ask], "off there: asked for here");
+        }
     }
 
     #[test]

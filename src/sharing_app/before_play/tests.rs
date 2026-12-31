@@ -3,6 +3,7 @@ use super::super::saves::Which;
 use super::super::saves::tests::{GAMES, Two, id, pc, read, save, went};
 use super::*;
 use crate::config::OneGameAtATime;
+use crate::db::sharing::SavesWith;
 
 /// Two PCs with the switch on, and games that end as soon as they start.
 fn two() -> Two {
@@ -197,15 +198,19 @@ fn a_pc_that_is_off_and_has_newer_saves_is_named() {
     assert_eq!(starts(&mut t.lap, QUEST), 2);
 }
 
-/// It told of newer saves, and the switch or its save backups are off there now: that is said, not that it is away.
+/// It told of newer saves, and they don't go by themselves there now, or not at all: that is said, not that it is away.
 #[test]
 fn a_pc_that_doesnt_share_by_itself_any_more_isnt_called_away() {
     type Off = fn(&mut AppState);
-    let by_hand: Off = |st| st.share_by_itself(pc(st).id, false);
-    let backups: Off = |st| st.config.save_backups.enabled = false;
-    let by_hand_said = "\"Share saves by itself\" is off on Desktop. You can still get them on the game's page.";
-    let backups_said = "Save backups are off on Desktop. Turn them on there to get them.";
-    for (off, said) in [(by_hand, by_hand_said), (backups, backups_said)] {
+    let by_hand: Off = |st| {
+        st.share_saves(pc(st).id, SavesWith::Ask);
+    };
+    let not_at_all: Off = |st| {
+        st.share_saves(pc(st).id, SavesWith::Off);
+    };
+    let by_hand_said = "Saves don't go \"By themselves\" on Desktop. You can still get them on the game's page.";
+    let not_at_all_said = "Desktop doesn't share saves now. Look there in Settings, Share between PCs.";
+    for (off, said) in [(by_hand, by_hand_said), (not_at_all, not_at_all_said)] {
         let mut t = two();
         let quest = id(&t.lap, QUEST);
         on_desk(&t, "one");
@@ -510,7 +515,7 @@ fn a_list_that_doesnt_come_ends_the_wait() {
     play(&mut t.lap, QUEST);
     wait_for_question(&mut t);
     // (It is still connected, as far as this one knows.)
-    t.lap.get_saves(from, Which::All);
+    t.lap.get_saves(from, Which::Offered(vec![]));
     t.desk.config.sharing.enabled = false;
     t.desk.sharing_switched();
     assert!(t.lap.before_play_question().is_some_and(|q| q.busy));

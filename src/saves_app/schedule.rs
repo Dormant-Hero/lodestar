@@ -177,7 +177,11 @@ impl AppState {
         self.cards_after_play(id);
         self.saves_to_tell(id, None);
         let c = &self.config.save_backups;
-        let Some(g) = self.saves_game(id).filter(|g| c.enabled && super::can_back_up(g)) else { return };
+        if !c.enabled {
+            // (Its page, while saves go to another PC.)
+            return self.look_again(id);
+        }
+        let Some(g) = self.saves_game(id).filter(|g| super::can_back_up(g)) else { return };
         let key = self.config.save_backups.key(g);
         let now = match self.game_when(g) {
             When::AfterPlay | When::OnChange => true,
@@ -251,6 +255,7 @@ impl AppState {
         if r.as_ref().is_ok_and(|r| !r.same && r.left_alone == 0) {
             self.not_missed(id);
         }
+        self.changed_since_look(id);
         if super::cards::is_card_id(id) {
             self.cards_changed();
         }

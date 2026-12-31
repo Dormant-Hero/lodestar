@@ -1,7 +1,7 @@
-//! A game's Save backups dialog (right-click → Save backups…): where its saves are, its backups
-//! newest first, Back up saves now, and Restore…, which always asks first and is refused while a game
-//! runs; Leave out on a folder Lodestar found; the player's own save folders and files for it, and
-//! the folders they left out, under Advanced (open by itself when no saves were found, so adding
+//! A game's saves in a window ("Save folders and choices…" and "All backups…" in its Saves menu, which it is named
+//! after): where its saves are, this game's own choices, its backups newest first, Back up saves now, and Restore…, which always asks first and is refused while a game
+//! runs; Leave out on a folder Lodestar found; Leave out on one the player added too, and Add folder… below them; all the player's own save folders
+//! and files for it, and the folders they left out, under Advanced (open by itself when no saves were found, so adding
 //! one is never hidden).
 
 use super::add::{Pick, PickKind};
@@ -28,6 +28,8 @@ pub(super) const LOOKING: &str = AppState::LOOKING;
 pub(crate) struct SavesDlg {
     pub id: GameId,
     name: String,
+    /// Opened for its backups, which come first then; else for its folders and choices.
+    all: bool,
     /// The player's own save folders and files for this game (read when the dialog opens and
     /// after Add folder… / Add file… / Remove).
     own: Vec<PathBuf>,
@@ -49,13 +51,23 @@ pub(crate) struct SavesDlg {
 }
 
 impl SavesDlg {
-    /// Opens on a game and starts looking for its saves and backups.
+    /// Opens on a game's save folders and choices, and starts looking for its saves and backups.
     pub fn open(st: &mut AppState, id: GameId) -> Option<SavesDlg> {
+        Self::open_on(st, id, false)
+    }
+
+    /// … on its backups.
+    pub fn open_all(st: &mut AppState, id: GameId) -> Option<SavesDlg> {
+        Self::open_on(st, id, true)
+    }
+
+    fn open_on(st: &mut AppState, id: GameId, all: bool) -> Option<SavesDlg> {
         let name = st.saves_game(id)?.display_name().to_string();
         st.look_at_saves(id);
         Some(SavesDlg {
             id,
             name,
+            all: all || cards::is_card_id(id),
             own: st.own_save_folders(id),
             off: st.left_out_save_folders(id),
             confirm: None,
@@ -93,6 +105,8 @@ struct Asked {
     take_back: Option<String>,
     /// The answer to the line that one of the player's folders may be the wrong one.
     doubt: Option<Action>,
+    /// When it is backed up, and how long its backups are kept.
+    choices: Vec<Action>,
     close: bool,
 }
 
@@ -100,7 +114,8 @@ impl DesktopUi {
     pub(super) fn saves_dialog(&mut self, ctx: &egui::Context, st: &mut AppState) {
         let Some(mut d) = self.dlg.saves.take() else { return };
         // Backups switched off, or the game gone, while it was open.
-        if !st.config.save_backups.enabled || st.saves_game(d.id).is_none() {
+        let left = st.saves_used() || !st.backups_of(d.id).is_empty();
+        if !left || st.saves_game(d.id).is_none() {
             st.close_saves_view();
             return;
         }
@@ -150,7 +165,8 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
     let blocked = st.restore_waits(d.id);
     let mut asked = Asked::default();
     let (_, close) = modal(ctx, "ls_save_backups", pal, 600.0, |ui| {
-        title(ui, "Save backups", Some(&d.name), pal, fam);
+        let head = if d.all { "All backups" } else { "Save folders and choices" };
+        title(ui, head, Some(&d.name), pal, fam);
         let body_h = body_height(ui, 520.0);
         egui::ScrollArea::vertical()
             .id_salt("ls_save_backups_scroll")
@@ -168,23 +184,35 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
                             let on = on.map_or_else(|| cards::NOTHING.to_string(), |on| cards::on_line(&on));
                             hint_text(ui, &format!("{on} {}", cards::ABOUT), pal);
                             ui.add_space(6.0);
-                        } else {
-                            folders(ui, st, d, v, pal, &mut asked);
                         }
                         number(ui, st, d.id, pal, &mut asked);
-                        backups(ui, st, d.id, v, blocked, pal, &mut asked);
-                        if !card {
+                        if d.all {
+                            backups(ui, st, d.id, v, blocked, pal, &mut asked);
                             ui.add_space(8.0);
+                        }
+                        if !card {
+                            folders(ui, st, d, v, pal, &mut asked);
                             own_folders(ui, st, d, v, pal, &mut asked);
+                            ui.add_space(8.0);
+                            group_title(ui, "THIS GAME'S CHOICES", pal);
+                            super::details::saves::game_choices(ui, st, d.id, pal, &mut asked.choices);
+                            ui.add_space(8.0);
+                        }
+                        if !d.all {
+                            backups(ui, st, d.id, v, blocked, pal, &mut asked);
                         }
                     }
                 }
             });
         let busy = st.saves.progress.is_some() || st.saves.restoring.is_some();
         let f = footer(ui, pal, Buttons::primary("Close", true), |ui| {
-            asked.back_up = ui
-                .add_enabled(!busy && !d.backing_up, egui::Button::new("Back up saves now").min_size(vec2(100.0, 30.0)))
-                .clicked();
+            asked.back_up = st.config.save_backups.enabled
+                && ui
+                    .add_enabled(
+                        !busy && !d.backing_up,
+                        egui::Button::new("Back up saves now").min_size(vec2(100.0, 30.0)),
+                    )
+                    .clicked();
             asked.open_folder = ui.add(egui::Button::new("Open folder").min_size(vec2(90.0, 30.0))).clicked();
         });
         asked.close = f.primary;
@@ -272,6 +300,13 @@ fn do_asked(st: &mut AppState, d: &mut SavesDlg, asked: Asked) -> bool {
         Some(Action::SaveFolderRight(id, folder)) => st.folder_is_right(id, folder),
         _ => {}
     }
+    for a in asked.choices {
+        match a {
+            Action::SavesWhen(id, w) => st.set_game_when(id, w),
+            Action::SavesKeep(id, k) => st.set_game_keep(id, k),
+            _ => {}
+        }
+    }
     if let Some(key) = asked.take_back {
         st.take_back(&key);
     }
@@ -349,11 +384,30 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
                 // An emulated game's files are listed one by one.
                 || st.library.get(d.id).is_some_and(|g| g.emu.is_some())
                     && d.own.iter().any(|o| std::fs::canonicalize(o).is_ok_and(|o| f.path.starts_with(o)));
+            // (One that is part of a folder of theirs, or has more in it, is taken away under Advanced.)
+            let button = match own {
+                true if d.own.contains(&f.path) => RowButton::LeaveOutOwn,
+                true => RowButton::None,
+                false => RowButton::LeaveOut,
+            };
             if own {
-                sub.push_str(" · Yours (Advanced)");
+                sub.push_str(if button == RowButton::LeaveOutOwn {
+                    " · Added by you"
+                } else {
+                    " · Yours (Advanced)"
+                });
             }
-            let button = if own { RowButton::None } else { RowButton::LeaveOut };
             folder_row(ui, &f.path, (home, prefix), &[(sub, pal.dim)], button, pal, asked);
+        }
+        // (The same button is under Advanced. With only settings found it is in the row above.)
+        if !v.only_settings {
+            row_separator(ui, pal);
+            row(ui, pal, "Not the right folder, or one is missing?", &[], |ui| {
+                asked.add_folder = ui
+                    .add_enabled(d.pick.is_none(), egui::Button::new("Add folder…"))
+                    .on_hover_text("A folder with this game's saves that Lodestar should back up")
+                    .clicked();
+            });
         }
     });
     if let Some(doubt) = st.folder_doubt(d.id) {
@@ -425,7 +479,8 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
         );
         hint_text(ui, &text, pal);
     }
-    if let Some(c) = v.left_out(&st.config.save_backups.cloud_backed(), !d.own.is_empty()) {
+    let on = st.config.save_backups.enabled;
+    if let Some(c) = v.left_out(&st.config.save_backups.cloud_backed(), !d.own.is_empty()).filter(|_| on) {
         ui.add_space(4.0);
         let text = format!(
             "{} keeps this game's saves, so it is left out of \"Back up all\" and after playing. Back up saves now \
@@ -434,7 +489,8 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
         );
         hint_text(ui, &text, pal);
     }
-    if !v.known && !v.have_list && v.unplaced.is_none() {
+    // (With neither backups nor a sync on, that isn't there.)
+    if !v.known && !v.have_list && v.unplaced.is_none() && st.saves_used() {
         ui.add_space(4.0);
         hint_text(
             ui,
@@ -535,6 +591,8 @@ enum RowButton {
     None,
     /// One of the player's own: Remove.
     Remove,
+    /// The same among all its folders: "Remove" would sound like deleting the saves.
+    LeaveOutOwn,
     /// Found by Lodestar: Leave out.
     LeaveOut,
     /// Left out: Back up again.
@@ -557,13 +615,19 @@ fn folder_row(
         let p = || Some(path.to_path_buf());
         match button {
             RowButton::None => {}
-            RowButton::Remove => {
-                if ui.small_button("Remove").on_hover_text("Stop backing this up").clicked() {
+            RowButton::Remove | RowButton::LeaveOutOwn => {
+                let label = if button == RowButton::Remove { "Remove" } else { "Leave out" };
+                let tip = "Stop backing this up. Nothing in it is deleted.";
+                if ui.small_button(label).on_hover_text(tip).clicked() {
                     asked.remove = p();
                 }
             }
             RowButton::LeaveOut => {
-                if ui.small_button("Leave out").on_hover_text("Don't back up this folder for this game").clicked() {
+                if ui
+                    .small_button("Leave out")
+                    .on_hover_text("Don't back up this folder for this game. Nothing in it is deleted.")
+                    .clicked()
+                {
                     asked.leave_out = p();
                 }
             }
@@ -645,6 +709,8 @@ fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool
                 line.as_str()
             } else if v.folders.is_empty() && v.registry == Some(InRegistry::All) {
                 "No backups."
+            } else if !st.config.save_backups.enabled {
+                "No backups yet. A sync keeps one of what it replaces."
             } else {
                 "No backups yet. Back up saves now makes the first one."
             };

@@ -1173,46 +1173,59 @@ fn deck_tint(r: DeckRating, pal: &Pal) -> Color32 {
     }
 }
 
-/// The game's save backups chip (`SavesConfig::marks_page`): its label, what its newest backup is (on
+/// The mark of a game's saves (`AppState::marks_page`): its label, what is known (on
 /// hover), and whether the saves are as in it (the floppy's tick).
 struct SavesChip {
-    label: &'static str,
-    tip: String,
+    label: String,
+    says: String,
     ok: bool,
     /// A folder the player added may be the wrong one: no tick, and no alarm either.
     plain: bool,
-    /// Clicked, it offers to back this game up now (false: a backup or a restore is running).
-    back_up: Option<(crate::model::GameId, bool)>,
+    /// Clicked, it opens the same menu as the page's "Saves" button.
+    menu: (crate::model::GameId, crate::saves_app::menu::SavesMenu),
 }
 
 fn saves_chip(st: &AppState, id: crate::model::GameId) -> Option<SavesChip> {
     use crate::saves_app::SaveStatus;
-    if !st.config.save_backups.marks_page() {
+    use crate::sharing_app::saves::card::Marked;
+    if !st.marks_page() {
         return None;
     }
-    let tip = |when: i64| {
-        format!("Newest backup: {}. Its Saves section has them all.", crate::saves::store::when_in_text(when))
-    };
-    let (label, tip, ok) = match st.save_status(id)? {
-        SaveStatus::Last { when, .. } => ("Has backups", tip(when), true),
-        SaveStatus::BackedUp { when, .. } => ("Backed up", tip(when), true),
-        SaveStatus::Changed { when, .. } => (
-            "Saves changed since backup",
-            format!("Newest backup: {}. Click to back up now.", crate::saves::store::when_in_text(when)),
-            false,
-        ),
-        SaveStatus::InBackups { when, settings: true } => ("Only settings in your backups", tip(when), false),
-        SaveStatus::InBackups { when, .. } => ("Saves in your backups", tip(when), true),
-        SaveStatus::FolderAway(line) => ("Backup folder isn't there", line, false),
+    // (Newer saves on another PC come before what the backups say.)
+    if let Some(m) = st.newer_mark(id) {
+        return Some(SavesChip {
+            label: m.label,
+            says: m.says,
+            ok: false,
+            plain: false,
+            menu: (id, st.saves_menu(id)),
+        });
+    }
+    let newest = |when: i64| format!("Newest backup: {}.", crate::saves::store::when_in_text(when));
+    let (label, says, ok) = match st.save_status(id)? {
+        SaveStatus::Last { when, .. } => ("Has backups".into(), newest(when), true),
+        SaveStatus::BackedUp { when, .. } => ("Backed up".into(), newest(when), true),
+        SaveStatus::Changed { when, .. } => ("Saves changed since backup".into(), newest(when), false),
+        SaveStatus::InBackups { when, settings: true } => ("Only settings in your backups".into(), newest(when), false),
+        SaveStatus::InBackups { when, .. } => ("Saves in your backups".into(), newest(when), true),
+        SaveStatus::FolderAway(line) => ("Backup folder isn't there".into(), format!("{line}."), false),
         SaveStatus::NotYet if st.needs_backup(id) => {
-            ("Not backed up yet", "This game has saves and no backup. Click to back up now.".into(), false)
+            ("Not backed up yet".to_string(), "This game has saves and no backup.".into(), false)
+        }
+        SaveStatus::Synced => {
+            let m = st.sync_mark(id)?;
+            let plain = m.how == Marked::Plain;
+            let ok = m.how != Marked::Wants;
+            return Some(SavesChip { label: m.label, says: m.says, ok, plain, menu: (id, st.saves_menu(id)) });
         }
         _ => return None,
     };
-    let free = st.saves.progress.is_none() && st.saves.restoring.is_none();
     let plain = ok && st.folders(id) != crate::saves_app::doubt::Folders::Right;
-    Some(SavesChip { label, tip, ok, plain, back_up: st.needs_backup(id).then_some((id, free)) })
+    Some(SavesChip { label, says, ok, plain, menu: (id, st.saves_menu(id)) })
 }
+
+/// Said on hover of every save mark, after what is known.
+const MARK_OPENS: &str = "Click for all you can do with this game's saves.";
 
 /// The row of small feature chips under the Play row: controller support and the Steam Deck
 /// rating. Draws nothing (returns false) when the game has neither. `base` is the (opaque)
@@ -1241,19 +1254,13 @@ fn feature_chips(
             } else {
                 (Icon::Save, super::emulation_ui::tone(super::emulation_ui::catalog::ChipTone::Warn, pal))
             };
-            let r = chip(ui, ChipIcon::Icon(icon), s.label, tint);
-            if let Some((id, free)) = s.back_up {
-                let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
-                egui::Popup::menu(&r).show(|ui| {
-                    if ui.add_enabled(free, egui::Button::new("Back up now")).clicked() {
-                        acts.push(Action::BackUpGame(id));
-                    }
-                });
-                if !egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&r)) {
-                    r.on_hover_text(&s.tip);
-                }
-            } else {
-                r.on_hover_text(&s.tip);
+            let r = chip_with(ui, ChipIcon::Icon(icon), &s.label, tint, true);
+            let (id, menu) = &s.menu;
+            let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+            let clicked = egui::Popup::menu(&r).show(|ui| saves::entries(ui, menu)).and_then(|r| r.inner);
+            acts.extend(clicked.and_then(|what| saves::on_page(ui, *id, &what)));
+            if !egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&r)) {
+                r.on_hover_text(format!("{} {MARK_OPENS}", s.says));
             }
         }
         if let Some(c) = ctl {
@@ -1341,16 +1348,28 @@ enum ChipIcon {
 
 /// One small, quiet chip: tinted outline + wash, icon and label in `tint`.
 fn chip(ui: &mut Ui, icon: ChipIcon, label: &str, tint: Color32) -> egui::Response {
+    chip_with(ui, icon, label, tint, false)
+}
+
+/// `opens`: it has a menu, which a small arrow at its end says.
+fn chip_with(ui: &mut Ui, icon: ChipIcon, label: &str, tint: Color32, opens: bool) -> egui::Response {
     let font = FontId::proportional(12.0);
     let gal = ui.painter().layout_no_wrap(label.to_owned(), font, tint);
     let h = 24.0;
     let icon_w = 15.0;
-    let size = vec2(9.0 + icon_w + 6.0 + gal.size().x + 11.0, h);
+    let arrow_w = if opens { 13.0 } else { 0.0 };
+    let size = vec2(9.0 + icon_w + 6.0 + gal.size().x + arrow_w + 11.0, h);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         p.rect_filled(rect, h / 2.0, with_alpha(tint, if resp.hovered() { 40 } else { 20 }));
-        p.rect_stroke(rect, h / 2.0, egui::Stroke::new(1.0, with_alpha(tint, 48)), egui::StrokeKind::Inside);
+        // (Reached with Tab, it is seen.)
+        let line = if resp.has_focus() { (1.5, 200) } else { (1.0, 48) };
+        p.rect_stroke(rect, h / 2.0, egui::Stroke::new(line.0, with_alpha(tint, line.1)), egui::StrokeKind::Inside);
+        if opens {
+            let at = Rect::from_center_size(pos2(rect.right() - 13.0, rect.center().y), vec2(9.0, 9.0));
+            paint_icon(p, at, Icon::ChevronDown, tint);
+        }
         let ir = Rect::from_center_size(pos2(rect.left() + 9.0 + icon_w / 2.0, rect.center().y), vec2(icon_w, icon_w));
         match icon {
             ChipIcon::Gamepad(crossed, base) => {

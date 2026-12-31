@@ -54,7 +54,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         if c.enabled {
             row_separator(ui, pal);
             let when = c.when();
-            choice_row(ui, pal, "When to back up", &when.says(), |ui| {
+            choice_row(ui, pal, "When to back up", &when.says(), None, |ui| {
                 if let Some(w) = pick_combo(ui, "ls_saves_when", when, &When::CHOICES, When::label) {
                     c.set_when(w);
                     ch = true;
@@ -89,17 +89,27 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         st.saves_switched();
         p.counted = st.config.save_backups.enabled;
     }
-    if !st.config.save_backups.enabled {
-        return ch;
-    }
+    let used = st.saves_used();
     if !p.counted {
         p.counted = true;
         st.count_saves();
-        st.count_cloud_games();
+        if used {
+            st.count_cloud_games();
+        }
+    }
+    if !st.config.save_backups.enabled {
+        if !used && !st.has_backups() {
+            return ch;
+        }
+        ui.add_space(8.0);
+        hint_text(ui, crate::saves_app::KEPT, pal);
     }
     ui.add_space(14.0);
     ch |= folder_and_totals(ui, st, p, pal);
     backups_list(ui, st, p, pal);
+    if !used {
+        return ch;
+    }
     ui.add_space(10.0);
     let mut fold = egui::CollapsingHeader::new(RichText::new("Advanced").strong().color(pal.text))
         .id_salt("ls_saves_advanced")
@@ -121,6 +131,7 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
     let picking = st.picking_backup_folder();
     let (uses, sub) = uses_line(st);
     let progress = st.saves.progress.clone();
+    let on = st.config.save_backups.enabled;
     let away = st.backup_folder_away(None);
     let mut act = None;
     card(ui, pal, |ui| {
@@ -144,7 +155,7 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
         });
         row_separator(ui, pal);
         let keep = st.config.save_backups.keep_rule();
-        choice_row(ui, pal, "How long to keep backups", &keep.says(), |ui| {
+        choice_row(ui, pal, "How long to keep backups", &keep.says(), keep.stay_too(), |ui| {
             if let Some(k) = pick_combo(ui, "ls_saves_keep", keep, &Keep::CHOICES, Keep::label) {
                 st.config.save_backups.set_keep_rule(k);
                 ch = true;
@@ -162,7 +173,9 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
         }
         row_separator(ui, pal);
         row(ui, pal, &uses, &[(sub, pal.dim)], |ui| {
-            all = ui.add_enabled(progress.is_none(), egui::Button::new("Back up all saves now")).clicked();
+            if on {
+                all = ui.add_enabled(progress.is_none(), egui::Button::new("Back up all saves now")).clicked();
+            }
             show = ui.button("Show backups").on_hover_text("Every game's backups: what each holds, restore").clicked();
         });
         if let Some((done, of, name)) = &progress {
@@ -348,7 +361,8 @@ fn uses_line(st: &AppState) -> (String, String) {
         return ("Your backups can't be read now".into(), "The backup folder isn't there".into());
     }
     if t.backups == 0 {
-        return ("No backups yet".into(), "Play a game, or back up all saves now".into());
+        let how = if st.config.save_backups.enabled { "Play a game, or back up all saves now" } else { "" };
+        return ("No backups yet".into(), how.into());
     }
     let mut sub = format!("{} of {}", plural(t.backups, "backup", "backups"), st.backed_up_count());
     if st.config.save_backups.total_limit_mb.is_some_and(|mb| t.bytes > mb.saturating_mul(1024 * 1024)) {
@@ -415,11 +429,15 @@ fn advanced(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
 
 /// A [`row`] with a drop-down, and under both what the choice in use does, in full (a row's own
 /// sub-line is cut to the room beside the drop-down).
-fn choice_row(ui: &mut Ui, pal: &Pal, title: &str, says: &str, right: impl FnOnce(&mut Ui)) {
+/// `more`: the exact rule, for who points at it.
+fn choice_row(ui: &mut Ui, pal: &Pal, title: &str, says: &str, more: Option<&str>, right: impl FnOnce(&mut Ui)) {
     row(ui, pal, title, &[], right);
     egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 14, top: 0, bottom: 8 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(says).size(11.5).color(pal.dim)).wrap());
+        let line = ui.add(egui::Label::new(RichText::new(says).size(11.5).color(pal.dim)).wrap());
+        if let Some(more) = more {
+            line.on_hover_text(more);
+        }
     });
 }
 

@@ -10,7 +10,7 @@ use super::saves::Which;
 use crate::addgame::ProtonVersion;
 use crate::app::AppState;
 use crate::config::RomFolder;
-use crate::db::sharing::{Copying, PairedPc};
+use crate::db::sharing::{Copying, PairedPc, SavesWith};
 use crate::emulation::platforms;
 use crate::model::{GameId, now_unix};
 use crate::romm::download::{Target, console_folder_name, covered, pick_target};
@@ -742,9 +742,9 @@ impl AppState {
 
     /// Why the saves the player wants of games from `pc` can't be asked for yet; true: the player has to do something.
     fn saves_wait(&self, pc: &PairedPc) -> Option<(String, bool)> {
-        if self.sharing_needs_backups() {
-            let how = "Turn on save backups to get the saves: they keep what is replaced.";
-            return Some((how.into(), true));
+        if pc.saves == SavesWith::Off {
+            let how = format!("To get the saves, choose \"When I ask\" for {}: Settings, Share between PCs.", pc.name);
+            return Some((how, true));
         }
         let why = match () {
             // (Before the library has the game, nothing here is like the one there.)
@@ -1298,7 +1298,7 @@ fn the_end_line(end: &End, pc: &str) -> String {
             Not::Older => format!("{pc} has another version of Lodestar. Update Lodestar on both PCs."),
             Not::No(No::Off) => {
                 format!(
-                    "{pc} doesn't give this PC such games. Turn that on there: Settings, Share between PCs, under this PC."
+                    "{pc} doesn't give this PC such games. Turn that on there: Settings, Share between PCs, under this PC's name."
                 )
             }
             Not::No(No::NotThere) => format!("The game isn't on {pc} any more."),

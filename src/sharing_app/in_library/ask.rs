@@ -143,7 +143,7 @@ pub struct Question {
     pub lines: Vec<Said>,
     /// What starts a Windows game, and what else could.
     pub proton: Option<(String, Vec<(String, PathBuf)>)>,
-    /// The tick for its saves. None: there is nothing to ask.
+    /// The tick for its saves. None: no saves go between the two PCs, so there is nothing to ask.
     pub saves: Option<bool>,
     /// It can be copied.
     pub can: bool,
@@ -320,9 +320,10 @@ impl AppState {
         self.sharing.copies.look.as_ref().map_or("the other PC".into(), |l| self.pc_named(l.pc))
     }
 
-    /// The tick for the saves of what is looked at. None: without backups of saves nothing is asked about them.
+    /// The tick for the saves of what is looked at. None: with none shared with that PC nothing is asked about them.
     pub(crate) fn saves_too(&self) -> Option<bool> {
-        self.config.save_backups.enabled.then_some(self.sharing.in_library.offers.saves)
+        let look = self.sharing.copies.look.as_ref()?;
+        (!self.saves_off_with(look.pc)).then_some(self.sharing.in_library.offers.saves)
     }
 
     pub(crate) fn copy_with_saves(&mut self, on: bool) {
@@ -351,6 +352,13 @@ impl AppState {
         self.stop_asking_to_copy();
         self.sharing.copies.look = None;
         true
+    }
+
+    /// The library has games that no other PC has but `pc`.
+    pub(in crate::sharing_app) fn has_games_only_on(&self, pc: i64) -> bool {
+        let theirs = |id: &GameId| self.library.get(*id).is_some_and(|g| g.source == crate::model::Source::Paired);
+        let of = &self.sharing.in_library.offers.by_game;
+        of.iter().any(|(game, from)| theirs(game) && from.iter().all(|o| o.pc == pc))
     }
 
     /// The page "Games on <PC>" has what is looked at now.

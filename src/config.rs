@@ -784,12 +784,15 @@ pub struct SharingConfig {
     /// The private half of this Lodestar's key. Lodestar makes it, and it never leaves this PC.
     #[serde(skip_serializing)]
     pub identity_key: Option<String>,
+    /// Saves were switched on for a PC while save backups were off, and Lodestar asked about those too: once.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub backups_asked: bool,
 }
 
 impl SharingConfig {
     /// Nothing of it to write to config.toml.
     fn is_default(&self) -> bool {
-        !self.enabled && self.name.is_empty()
+        !self.enabled && self.name.is_empty() && !self.backups_asked
     }
 }
 
@@ -799,6 +802,7 @@ impl std::fmt::Debug for SharingConfig {
             .field("enabled", &self.enabled)
             .field("name", &self.name)
             .field("identity_key", &set_or_none(&self.identity_key))
+            .field("backups_asked", &self.backups_asked)
             .finish()
     }
 }

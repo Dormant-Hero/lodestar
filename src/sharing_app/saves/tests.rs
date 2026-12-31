@@ -70,6 +70,9 @@ impl Two {
         two.lap.config.sharing.name = "Laptop".into();
         two.lap.sharing_switched();
         two.connect();
+        for st in [&mut two.desk, &mut two.lap] {
+            st.share_saves(pc(st).id, SavesWith::Ask);
+        }
         two
     }
 
@@ -186,13 +189,13 @@ fn a_games_saves_are_got_and_go_back_after_playing_there() {
     t.settle();
     assert_eq!(t.lap.sharing.exchanges.under_way, None);
     assert_eq!(went(&t.lap), quest(game, Went::InStep));
-    t.lap.get_saves(from, Which::All);
+    t.lap.get_saves(from, Which::Offered(vec![]));
     t.settle();
     assert_eq!(went(&t.lap)[0], (game.into(), Went::NothingNewer));
     // Played there. The desktop knows what it sent, so it takes them without a question, and keeps its own.
     save(&t.lap, "quest", "slot.sav", "two");
     let to = pc(&t.desk).id;
-    t.desk.get_saves(to, Which::All);
+    t.desk.get_saves(to, Which::Offered(vec![]));
     t.settle();
     assert_eq!(went(&t.desk)[0], (game.into(), Went::Got), "{:?}", went(&t.desk));
     assert_eq!(read(&t.desk, "quest", "slot.sav").as_deref(), Some("two"));
@@ -343,7 +346,7 @@ fn played_on_both_it_asks_and_does_what_is_answered() {
     ask(&mut t);
     // This PC's: from then on the laptop's old ones are no news.
     t.desk.answer_saves(to, g, &Answered::Ours);
-    t.desk.get_saves(to, Which::All);
+    t.desk.get_saves(to, Which::Offered(vec![]));
     t.settle();
     assert_eq!(went(&t.desk), quest(game, Went::NothingNewer));
     // Asked for this game alone, the player may have them all the same.
@@ -374,7 +377,7 @@ fn sending_asks_the_other_pc_first() {
     let (to, from) = (pc(&t.desk).id, pc(&t.lap).id);
     t.desk.send_saves(to, Some(id(&t.desk, "Racer")));
     t.settle();
-    assert_eq!(line(&t.desk), "Go on at Laptop: it asks there whether to get them.");
+    assert_eq!(line(&t.desk), "Laptop was asked. If it doesn't get them by itself, say yes there.");
     assert_eq!(t.lap.sharing.exchanges.offered.len(), 1);
     assert_eq!(read(&t.lap, "racer", "slot.sav"), None, "not before a yes");
     t.lap.answer_offer(from, false, false);
@@ -424,8 +427,8 @@ fn getting_all_on_both_at_once_brings_both_in_step() {
     }
     let since = Instant::now();
     let (to, from) = (pc(&t.desk).id, pc(&t.lap).id);
-    t.desk.get_saves(to, Which::All);
-    t.lap.get_saves(from, Which::All);
+    t.desk.get_saves(to, Which::Offered(vec![]));
+    t.lap.get_saves(from, Which::Offered(vec![]));
     t.settle();
     assert!(since.elapsed() < Duration::from_secs(15), "{:?}", since.elapsed());
     for st in [&t.desk, &t.lap] {
@@ -433,6 +436,69 @@ fn getting_all_on_both_at_once_brings_both_in_step() {
             assert_eq!(read(st, g, "slot.sav").as_deref(), Some(g), "{:?} {:?}", went(&t.desk), went(&t.lap));
         }
     }
+}
+
+/// A PC whose saves are switched off gets none and takes none, whoever asks.
+#[test]
+fn a_pc_with_saves_off_neither_gives_nor_takes() {
+    let mut t = Two::new(GAMES, GAMES);
+    save(&t.desk, "quest", "slot.sav", "desk");
+    save(&t.lap, "racer", "slot.sav", "lap");
+    let (to, from) = (pc(&t.desk).id, pc(&t.lap).id);
+    let said = |st: &AppState| line(st);
+    t.lap.share_saves(from, SavesWith::Off);
+    t.desk.get_saves(to, Which::Offered(vec![]));
+    t.settle();
+    assert_eq!(read(&t.desk, "racer", "slot.sav"), None);
+    t.desk.send_saves(to, None);
+    t.settle();
+    assert!(said(&t.desk).starts_with("Laptop doesn't share saves now."), "{}", said(&t.desk));
+    assert!(t.lap.sharing.exchanges.offered.is_empty() && read(&t.lap, "quest", "slot.sav").is_none());
+    let quest = id(&t.lap, "Made-up Quest");
+    assert!(crate::ui::desktop::shared_saves::of_game(&t.lap, quest).is_empty(), "nothing of it is shown");
+    t.lap.share_saves(from, SavesWith::Ask);
+    t.desk.get_saves(to, Which::Offered(vec![]));
+    t.settle();
+    assert_eq!(read(&t.desk, "racer", "slot.sav").as_deref(), Some("lap"));
+}
+
+/// Save backups are off on both: saves go all the same, and what they replace is in the backup folder first.
+#[test]
+fn saves_go_without_save_backups_and_a_copy_is_kept() {
+    let mut t = Two::new(GAMES, GAMES);
+    let (to, quest) = (pc(&t.desk).id, id(&t.desk, "Made-up Quest"));
+    for st in [&mut t.desk, &mut t.lap] {
+        st.config.save_backups.enabled = false;
+        st.saves_switched();
+        assert!(st.saves_used() && st.saves_ctx().online, "they are looked for, with the list");
+    }
+    save(&t.desk, "quest", "slot.sav", "first");
+    t.desk.get_saves(to, Which::Game(quest));
+    t.settle();
+    save(&t.lap, "quest", "slot.sav", "later there");
+    for round in ["second", "the third", "and the fourth"] {
+        let was = read(&t.desk, "quest", "slot.sav");
+        save(&t.lap, "quest", "slot.sav", round);
+        t.desk.get_saves(to, Which::Game(quest));
+        t.settle();
+        if let Some(o) = t.desk.sharing.exchanges.open.first().map(|o| (o.pc(), o.game())) {
+            t.desk.answer_saves(o.0, o.1, &Answered::Theirs);
+            t.settle();
+        }
+        assert_eq!(read(&t.desk, "quest", "slot.sav").as_deref(), Some(round), "{:?}", went(&t.desk));
+        // A copy of what was here. (Each is of another length: two of one second have no order.)
+        let backups = crate::saves::store::list_all(&t.desk.saves_ctx().folder, &Default::default());
+        let text = was.unwrap();
+        let mut copies = backups.iter().flatten().filter(|b| b.saves_bytes == text.len() as u64);
+        let copy = copies.next().unwrap_or_else(|| panic!("no copy of {text}"));
+        assert!(copy.other_pc && copy.kind == crate::saves::archive::Kind::BeforeRestore);
+    }
+    // Neither: nothing is looked for or fetched, nothing is shown, and the copies stay.
+    t.desk.share_saves(to, SavesWith::Off);
+    assert!(!t.desk.saves_used() && !t.desk.saves_ctx().online);
+    assert_eq!(t.desk.save_status(quest), Some(crate::saves_app::SaveStatus::Off));
+    assert!(t.desk.saves_menu(quest).is_empty());
+    assert!(!crate::saves::store::list_all(&t.desk.saves_ctx().folder, &Default::default()).is_empty());
 }
 
 #[test]
@@ -447,16 +513,18 @@ fn what_keeps_saves_from_coming_is_said() {
     };
     let quest = id(&t.desk, "Made-up Quest");
     assert_eq!(get(&mut t, quest), "Made-up Quest: It isn't on Laptop.");
-    t.lap.config.save_backups.enabled = false;
-    assert_eq!(get(&mut t, racer), "Racer: Save backups are off on Laptop. Turn them on there first.");
-    t.lap.config.save_backups.enabled = true;
+    let from = pc(&t.lap).id;
+    t.lap.share_saves(from, SavesWith::Off);
+    assert_eq!(get(&mut t, racer), "Racer: Laptop doesn't share saves now. Look there in Settings, Share between PCs.");
+    t.lap.share_saves(from, SavesWith::Ask);
     // Hidden there: it isn't told of.
     let there = id(&t.lap, "Racer");
     t.lap.library.games.iter_mut().find(|g| g.id == there).unwrap().hidden = true;
     assert_eq!(get(&mut t, racer), "Racer: It isn't on Laptop.");
-    t.desk.config.save_backups.enabled = false;
-    assert_eq!(get(&mut t, racer), "Save backups are off on this PC. Turn them on there first.");
-    t.desk.config.save_backups.enabled = true;
+    t.desk.share_saves(to, SavesWith::Off);
+    let off = "Saves with Laptop are off. Choose \"When I ask\" for it in Settings, Share between PCs.";
+    assert_eq!(get(&mut t, racer), off);
+    t.desk.share_saves(to, SavesWith::Ask);
     // Sharing off there.
     t.lap.config.sharing.enabled = false;
     t.lap.sharing_switched();
@@ -486,7 +554,7 @@ fn a_game_that_may_be_another_is_asked_about_once() {
     t.desk.answer_saves(to, game, &Answered::Is(there));
     t.settle();
     assert_eq!(read(&t.desk, "quest", "slot.sav").as_deref(), Some("one"), "{:?}", went(&t.desk));
-    t.desk.get_saves(to, Which::All);
+    t.desk.get_saves(to, Which::Offered(vec![]));
     t.settle();
     assert!(t.desk.sharing.exchanges.open.is_empty(), "it is kept");
 }
@@ -510,12 +578,12 @@ fn stopping_changes_nothing() {
     let mut t = Two::new(&GAMES[..1], &GAMES[..1]);
     save(&t.lap, "quest", "slot.sav", "one");
     let to = pc(&t.desk).id;
-    t.desk.get_saves(to, Which::All);
+    t.desk.get_saves(to, Which::Offered(vec![]));
     t.desk.sharing.exchanges.stop_getting(to);
     t.settle();
     assert_eq!(line(&t.desk), "Stopped. Nothing was changed.");
     // While the zip comes: it isn't kept, on either PC.
-    t.desk.get_saves(to, Which::All);
+    t.desk.get_saves(to, Which::Offered(vec![]));
     assert!(t.until(|t| matches!(t.desk.sharing.exchanges.now, Some((_, Stage::Fetch(..))))));
     t.desk.sharing.exchanges.stop_getting(to);
     t.settle();
@@ -530,7 +598,7 @@ fn stopping_changes_nothing() {
     // (The connection is made anew after a stop: until then there is nobody to ask.)
     for _ in 0..100 {
         if !t.desk.sharing.exchanges.busy(to) {
-            t.desk.get_saves(to, Which::All);
+            t.desk.get_saves(to, Which::Offered(vec![]));
         }
         let ex = |t: &Two| (t.desk.sharing.exchanges.taking(), t.desk.sharing.exchanges.busy(to));
         assert!(t.until(|t| ex(t).0 || !ex(t).1));
@@ -545,7 +613,7 @@ fn stopping_changes_nothing() {
     t.settle();
     assert_eq!(line(&t.desk), "Stopped. Nothing was changed.");
     assert_eq!(read(&t.desk, "quest", "slot.sav"), None);
-    t.desk.get_saves(to, Which::All);
+    t.desk.get_saves(to, Which::Offered(vec![]));
     assert!(t.until(|t| t.desk.sharing.exchanges.taking()));
     assert!(t.desk.sharing.exchanges.swap_begins());
     t.desk.sharing.exchanges.stop_getting(to);

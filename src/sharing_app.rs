@@ -17,6 +17,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+pub mod at_a_glance;
 pub mod before_play;
 pub mod by_itself;
 pub mod copies;
@@ -113,6 +114,7 @@ impl AppState {
             self.sharing.here = self.db.shared_networks().is_ok_and(|n| n.is_empty()).then(Instant::now);
             self.poll_sharing();
         }
+        self.saves_used_changed();
     }
 
     /// Start it when it should run and can, and keep what it tells of.
@@ -186,7 +188,11 @@ impl AppState {
         }
     }
 
-    fn reload_sharing(&mut self) {
+    pub(crate) fn reload_sharing(&mut self) {
+        // (Of an update: with save backups off no saves went anywhere.)
+        if let Err(e) = self.db.settle_saves(self.config.save_backups.enabled) {
+            log::warn!("sharing: {e:#}");
+        }
         let pcs = self.db.paired_pcs();
         let known = pcs.is_ok();
         self.sharing.pcs = pcs.unwrap_or_default();
@@ -196,6 +202,7 @@ impl AppState {
         }
         self.sharing.networks = self.db.shared_networks().unwrap_or_default();
         self.say_who_may_have_games();
+        self.saves_used_changed();
     }
 
     fn start_sharing(&mut self) {

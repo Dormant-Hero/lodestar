@@ -5,17 +5,17 @@
 ### Your other PC's games in your library (experimental)
 - **Games that only your other PC has are now in your library too**, with the games that aren't installed. Each says which
   PC has it, such as "On Desktop", and has a button to copy it from there.
-  - On the PC that has the games, allow it first: Settings → Share between PCs → "Let it copy games". Only games that can be
-    copied are shown. "Is one missing?" beside the filter "Your other PCs" opens the list of all of them, with the reason.
+  - On the PC that has the games, allow it first: Settings → Share between PCs → "Let … copy games from this PC".
+    Only games that can be copied are shown. "Is one missing?" beside the filter "Your other PCs" opens the list of all of them, with the reason.
   - If one of your PCs already lets this one copy games, its games show up after this update. Settings → Share between PCs →
-    "Show its games in my library" turns that off.
+    "Show …'s games in my library" turns that off.
   - They follow your Show filter like any other game. They are never in Recently added, Continue Playing or a random pick. A
     game that both PCs have is listed once.
   - One question comes before a copy, with what you chose last time already set. The game's page and its picture show how far
     the copy is, and you can pause or cancel it there. The bar at the bottom says it too, and a click on it shows all
     copies. Copies wait while you play.
   - Once it is copied, the game keeps what you gave it before: favourite, collections, tags and pictures.
-  - Tick "Get its saves too" to get its saves with it. For a Windows game, Lodestar makes the game's Windows folder first,
+  - Tick "Get its saves too" to get its saves with it, when saves go between the two PCs. For a Windows game, Lodestar makes the game's Windows folder first,
     and Proton may download its runtime for that.
   - When the other PC is off, its games stay listed and the button says that it isn't connected.
   - If you don't want them, right-click "Your other PCs" in the sidebar → Hide these games, or turn off that switch. They go
@@ -46,7 +46,37 @@
   - This has only been tried with made-up games so far, so it still needs testing.
 - Games from other stores and Java games can't be copied yet.
 
+### Saves between your PCs (experimental)
+- **Settings → Share between PCs is tidier.** Each paired PC is one row that says how it is set up and whether something
+  there needs you. Open it for its saves, its games, and to remove it. Pairing another PC is behind one button. In
+  controller mode each PC has a menu of its own with the same groups.
+- **You choose for each paired PC whether saves go between the two**: Off, When I ask, or By themselves. It is in Settings →
+  Share between PCs. With Off, nothing of it is shown and that PC gets no saves from here. PCs you paired before keep doing
+  what they did, and a newly paired one starts with Off.
+- **"Sync with" shows which PC has the latest saves** before anything is replaced. It is in a game's Saves menu, and takes
+  the place of the buttons for getting and sending saves. A card says when the saves last changed on each PC, and you get
+  them, send them, or leave everything as it is. For all games at once there is "Sync all games" in Settings → Share
+  between PCs: it counts what is newer where and names the games, and one click gets and sends the clear ones. The other PC
+  may ask before it takes them. Untick a game to leave it as it is. Games played on both PCs are left for you.
+- **The game's page says when another PC has newer saves**, on the save mark and in the Saves part, or that the game was
+  played on both PCs. A button beside it shows both and lets you choose.
+- **Saves go between your PCs with save backups off too.** Lodestar still keeps a copy of whatever a sync replaces, before it
+  replaces it. The copies are in your backup folder, and Settings → Save backups lists them. To find your games' saves,
+  Lodestar downloads its list of save locations, as it does for save backups. PCs whose saves waited because save backups
+  were off are set to "When I ask".
+  When you turn saves on for a PC and save backups are off, Lodestar asks once whether you want those too.
+
 ### Save backups
+- **One "Saves" button on the game's page** has everything for its saves: back up now, restore the latest, all backups, and
+  its save folders and choices. It shows only what makes sense for that game. A second button appears beside it only when
+  something needs you, such as saves that nothing backs up by itself. The same list opens from the save mark on the page,
+  from the right-click menu, and in controller mode under Options → Saves.
+- **The save mark on a game's page opens that menu whatever it says**, and a small arrow on it shows that. With save backups
+  off and saves going between your PCs, it says how the game stands with the other PC, such as "Newer saves on Laptop".
+- **A wrong save folder is changed right where it is shown**: "Save folders and choices" now has "Add folder" below the
+  folders, and "Leave out" on one you added.
+- **The Save backups page is tidier.** "Restore latest" is in a game's right-click menu there, beside the big Restore saves
+  you get when you pick the game, and "Open folder" is under More.
 - **Remove a backup you don't need any more**, on the game's page, on the Save backups page, in Settings and in controller
   mode: open what it holds, then choose Remove this backup. Lodestar asks first, and says when it is the only backup left,
   or when other games' saves are in it too. A backup that is being restored, or that an interrupted restore still needs,

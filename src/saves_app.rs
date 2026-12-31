@@ -19,6 +19,7 @@ pub use given::{given_line, not_its};
 mod learn;
 mod numbers;
 pub use numbers::{NUMBER_OTHER, NUMBER_SAME, NumberAsk};
+pub mod menu;
 pub mod moving;
 pub mod remove;
 mod schedule;
@@ -66,6 +67,8 @@ pub struct SavesState {
     told_over_game: std::collections::HashSet<String>,
     /// Backups once a day or week, or every few plays (schedule.rs).
     timer: schedule::Timer,
+    /// [`AppState::saves_used`], when it was last looked at.
+    used: bool,
     /// Learning where games save (learn.rs).
     learning: learn::Learning,
     /// How long backups are kept and their space, as the thread reads them when a job is done.
@@ -319,6 +322,8 @@ pub enum SaveStatus {
     Looking,
     /// Another Lodestar is busy with save backups.
     Locked,
+    /// Save backups are off, and saves go to another PC: it has some here.
+    Synced,
     /// Backed up (its newest backup, how many), and the saves are as then.
     BackedUp { when: i64, count: usize },
     /// Backed up, by the backup folder's list: whether the saves changed since isn't known yet.
@@ -357,6 +362,12 @@ pub enum SaveStatus {
     FolderAway(String),
 }
 
+/// Settings, while save backups are off and there are some.
+pub const KEPT: &str = "The backups you have stay here. A sync still keeps a copy of what it replaces.";
+
+/// What keeps the saves safe while only the sync between PCs is on.
+pub const SYNC_KEEPS: &str = "A sync keeps a copy of what it replaces.";
+
 impl SaveStatus {
     /// The line, in plain words.
     pub fn line(&self, now: i64) -> String {
@@ -378,9 +389,10 @@ impl SaveStatus {
                 format!("Last backup {} · {}", ago_label(*when, now), backups(*count))
             }
             SaveStatus::Changed { when, .. } => {
-                format!("Saves changed since the last backup ({})", ago_label(*when, now))
+                format!("Saves changed since the backup from {}", ago_label(*when, now))
             }
             SaveStatus::NotYet => "Not backed up yet".into(),
+            SaveStatus::Synced => format!("Save backups are off. {SYNC_KEEPS}"),
             SaveStatus::OnlySettings { registry } => {
                 format!("{} {}", crate::saves::ONLY_SETTINGS, crate::saves::only_settings_more(*registry))
             }
@@ -420,6 +432,7 @@ impl SaveStatus {
         use crate::saves::store::ago_label;
         match self {
             SaveStatus::Off => "Off".into(),
+            SaveStatus::Synced => String::new(),
             SaveStatus::NotYet => "Not backed up yet".into(),
             SaveStatus::NoRom | SaveStatus::Streamed | SaveStatus::Looking | SaveStatus::Locked => String::new(),
             SaveStatus::BackedUp { when, .. } => format!("Backed up {}", ago_label(*when, now)),
@@ -929,7 +942,7 @@ impl AppState {
             limits: self.saves.limits.clone(),
             paths: self.paths.clone(),
             scan: self.config.scan.clone(),
-            online: c.enabled,
+            online: self.saves_used(),
             cloud_backed: c.cloud_backed(),
             turn: None,
         }
@@ -987,15 +1000,16 @@ impl AppState {
     /// half-written backups are tidied, and the list is checked when due.
     fn saves_start(&mut self) {
         self.saves.started = true;
+        self.saves.used = self.saves_used();
         let journal = self.paths.data_dir.join("save-backups");
         let unfinished = crate::saves::restore::unfinished(&journal, &self.saves.unfinished_stuck);
         if unfinished {
             self.saves.unfinished = Some(std::time::Instant::now() + PAGE_AGAIN);
         }
-        if self.config.save_backups.enabled || unfinished {
+        if self.saves.used || unfinished {
             self.saves_send(Job::Recover);
         }
-        if self.config.save_backups.enabled {
+        if self.saves.used {
             self.saves_send(Job::CheckList { force: false });
             self.count_saves();
             self.moving_start();
@@ -1713,7 +1727,7 @@ impl AppState {
                 }
             }
         }
-        if !self.config.save_backups.enabled {
+        if !self.saves_used() {
             return;
         }
         let Some(g) = self.saves_game(id).filter(|g| can_back_up(g)) else { return };
@@ -1767,16 +1781,25 @@ impl AppState {
     /// What a game page's Saves section says first about this game (`page_view`, else what the
     /// backup folder's list knows while it looks).
     pub fn save_status(&self, id: GameId) -> Option<SaveStatus> {
+        use SaveStatus::*;
+        // (Another PC's game: its saves are there, until it is here.)
+        let g = self.saves_game(id).filter(|g| g.source != Source::Paired)?;
+        if !self.saves_used() {
+            return Some(Off);
+        }
+        let status = self.status_of(id, g)?;
+        // (Nothing is backed up then, so nothing is said of what is and isn't.)
+        let of_backups = matches!(status, BackedUp { .. } | Last { .. } | Changed { .. } | NotYet);
+        Some(if of_backups && !self.config.save_backups.enabled { Synced } else { status })
+    }
+
+    fn status_of(&self, id: GameId, g: &Game) -> Option<SaveStatus> {
         use crate::saves::emu::Unplaced;
-        let g = self.saves_game(id)?;
         if no_rom(g) {
             return Some(SaveStatus::NoRom);
         }
         if !can_back_up(g) {
             return Some(SaveStatus::Streamed);
-        }
-        if !self.config.save_backups.enabled {
-            return Some(SaveStatus::Off);
         }
         if crate::saves::online::left_out(g, &self.config.save_backups) {
             return Some(SaveStatus::Online);
@@ -1846,6 +1869,12 @@ impl AppState {
             (false, None) if g.source == Source::Minecraft && !own => SaveStatus::NoWorlds,
             (false, None) => SaveStatus::NoSaves { shipped: false },
         })
+    }
+
+    /// A game's page has the mark: of its backups, or with those off of its sync with another PC.
+    pub fn marks_page(&self) -> bool {
+        let c = &self.config.save_backups;
+        self.saves_used() && c.show_mark && c.mark_page
     }
 
     /// The game's page reminds the player to back it up: its saves changed since its newest backup, or,
@@ -2064,7 +2093,7 @@ impl AppState {
         let c = &self.config.save_backups;
         let shown = self.saves.page_view.iter().chain(&self.saves.view);
         let looked = shown.filter(|(v, _)| Some(*v) == id).any(|(_, v)| v.as_ref().is_some_and(|v| v.away));
-        let away = c.enabled && (looked || self.saves.totals.as_ref().is_some_and(|t| t.away.is_some()));
+        let away = self.saves_used() && (looked || self.saves.totals.as_ref().is_some_and(|t| t.away.is_some()));
         away.then(|| crate::saves::away::line(&c.folder(&self.paths), &self.paths.home))
     }
 
@@ -2117,7 +2146,7 @@ impl AppState {
 
     /// While the backup folder isn't there: look now and then whether it is back.
     fn look_for_folder(&mut self) {
-        if !self.config.save_backups.enabled || self.saves.totals.as_ref().is_none_or(|t| t.away.is_none()) {
+        if !self.saves_used() || self.saves.totals.as_ref().is_none_or(|t| t.away.is_none()) {
             return;
         }
         if !self.launcher.active_games().is_empty() || !self.ctx().input(|i| i.focused) {
@@ -2214,13 +2243,41 @@ impl AppState {
         self.save_config();
         // What was found before may have changed while they were off.
         self.saves.page_view = None;
-        if self.config.save_backups.enabled {
-            self.saves_send(Job::Recover);
-            self.saves_send(Job::CheckList { force: false });
-            self.count_saves();
-            self.count_cloud_games();
-            self.moving_start();
+        self.saves.used = self.saves_used();
+        if self.saves.used {
+            self.saves_begin();
         }
+    }
+
+    /// Lodestar looks after saves: save backups are on, or they go to another PC, which finds them the same way and
+    /// keeps a copy of what it replaces in the backup folder.
+    pub fn saves_used(&self) -> bool {
+        self.config.save_backups.enabled || self.syncs_saves()
+    }
+
+    /// Whether that began or ended with a PC the player chose saves for, or one that is gone.
+    pub(crate) fn saves_used_changed(&mut self) {
+        let used = self.saves_used();
+        if !self.saves.started || std::mem::replace(&mut self.saves.used, used) == used {
+            return;
+        }
+        self.saves.page_view = None;
+        if used {
+            self.saves_begin();
+        }
+    }
+
+    fn saves_begin(&mut self) {
+        self.saves_send(Job::Recover);
+        self.saves_send(Job::CheckList { force: false });
+        self.count_saves();
+        self.count_cloud_games();
+        self.moving_start();
+    }
+
+    /// There are backups, whatever is switched on now: Settings shows them.
+    pub fn has_backups(&self) -> bool {
+        self.saves.totals.as_ref().is_some_and(|t| t.backups > 0)
     }
 
     /// Open the backup folder in the file manager (made first when missing).
@@ -2554,7 +2611,7 @@ impl AppState {
                             self.notify(format!("{name}: no changes since the last backup.{but}"))
                         }
                         Outcome::Cloud(c, _) if one && kind == Kind::Manual => self.notify(format!(
-                            "{name}: left out, {} keeps its saves. Back it up from its Save backups to keep a copy \
+                            "{name}: left out, {} keeps its saves. Back it up from its Saves menu to keep a copy \
                              here too.",
                             crate::saves::cloud_name(c)
                         )),
@@ -2563,7 +2620,7 @@ impl AppState {
                         {
                             self.notify(format!(
                                 "{name}: nothing to back up yet, only the files the game came with. If you have saved in it, \
-                                 add its save folder (Save backups… in desktop mode)."
+                                 add its save folder (Saves, on its page in desktop mode)."
                             ))
                         }
                         Outcome::NoSaves { why: crate::saves::report::Why::Registry, .. }
@@ -2588,12 +2645,12 @@ impl AppState {
                         } else if self.library.get(*id).is_some_and(never_played) {
                             format!(
                                 "Lodestar hasn't seen {name} played yet. If you already have saves, add its save folder \
-                                 in desktop mode: right-click it → Save backups…"
+                                 in desktop mode: right-click it → Saves"
                             )
                         } else {
                             format!(
                                 "Lodestar doesn't know where {name} keeps its saves. Add its save folder in desktop \
-                                 mode: right-click it → Save backups…"
+                                 mode: right-click it → Saves"
                             )
                         }),
                         Outcome::Failed(why) => failed.push(format!("{name}: {why}")),
@@ -2839,13 +2896,13 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
     }
     if unknown > 0 {
         out.push(format!(
-            "{unknown} that Lodestar doesn't know where their saves are (add the folder in a game's Save backups…)"
+            "{unknown} that Lodestar doesn't know where their saves are (add the folder under Saves on a game's page)"
         ));
     }
     if shared > 0 {
         out.push(format!(
             "{shared} in a Wine prefix that may hold other games, whose saves Lodestar doesn't know (add the folder \
-             in a game's Save backups…)"
+             under Saves on a game's page)"
         ));
     }
     if registry > 0 {
@@ -2945,8 +3002,8 @@ mod tests {
             "Save backups: saves of 1 game backed up (1 KB): Game 0. 1 game had no changes since the last backup. 1 game \
              couldn't be backed up. Left out: 3 kept in their store's cloud (Steam 2, Heroic 1; Settings → Save \
              backups → Advanced can include them); 2 with no saves on this computer; 1 that Lodestar doesn't know \
-             where their saves are (add the folder in a game's Save backups…); 1 in a Wine prefix that may hold \
-             other games, whose saves Lodestar doesn't know (add the folder in a game's Save backups…); 1 that keep \
+             where their saves are (add the folder under Saves on a game's page); 1 in a Wine prefix that may hold \
+             other games, whose saves Lodestar doesn't know (add the folder under Saves on a game's page); 1 that keep \
              their progress in the Windows registry, not in files; 1 emulated whose saves Lodestar can't find yet."
         );
         let same = [Outcome::Same, Outcome::Same];

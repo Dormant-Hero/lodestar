@@ -168,8 +168,9 @@ fn a_windows_folder_is_made_for_the_saves() {
     let (mut t, quest) = two("Games/Quest/quest.exe", b"MZ");
     proton(&t.lap, "GE-Proton10-4", 1);
     t.lap.sharing.copies.maker = Maker(makes);
-    // (Without backups of saves none are asked for yet.)
-    t.lap.config.save_backups.enabled = false;
+    // (With no saves shared with that PC, none are asked for yet.)
+    let other = pc(&t.lap).id;
+    t.lap.share_saves(other, crate::db::sharing::SavesWith::Off);
     // Its files got here, and the player starts another game.
     put(&t.lap, "Games/Quest/quest.exe", b"MZ", 0o755);
     let racer = t.lap.library.games.iter().find(|g| g.name == "Racer").unwrap().id;
@@ -199,7 +200,7 @@ fn a_windows_folder_is_made_for_the_saves() {
     let g = here(&t, NAME).unwrap();
     assert_eq!(crate::model::ItchProton::of(g.launch.as_ref().unwrap()).prefix, Some(prefix));
     assert!(copies(&t).done[0].saves && t.lap.db.copies().unwrap().is_empty());
-    assert_eq!(copies(&t).saves_of, [(desk, quest)], "backups of saves are off");
+    assert_eq!(copies(&t).saves_of, [(desk, quest)], "no saves are shared with it");
     t.restart();
     assert!(t.until(|t| copies(t).saves_of == [(desk, quest)]));
 }

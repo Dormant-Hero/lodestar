@@ -160,7 +160,7 @@ impl AppState {
         let c = &self.config.save_backups;
         let listed = self.saves.totals.as_ref().is_some_and(|t| t.away.is_none());
         let busy = !self.launcher.active_games().is_empty();
-        if !(k.due || k.plays != plays || k.busy && !busy) || k.asked || !listed || !c.enabled {
+        if !(k.due || k.plays != plays || k.busy && !busy) || k.asked || !listed || !self.saves_used() {
             return;
         }
         let added = |g: &&Game| judged(g) && c.own.get(&c.key(g)).is_some_and(|own| !own.is_empty());

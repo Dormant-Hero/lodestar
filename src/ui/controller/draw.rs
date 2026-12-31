@@ -615,13 +615,20 @@ fn playing_text(
 pub(super) const CHECK_FOLDER: &str = "Check its folder";
 
 /// The game page's "Saves" stat: what is known of its saves, short, and whether they are backed
-/// up (the mark's tick). Only while save backups are on and the mark is (Settings).
+/// up (the mark's tick). Only while the mark is on (Settings).
 fn saves_mark(st: &mut AppState, id: GameId) -> Option<(String, bool)> {
-    if !st.config.save_backups.marks_page() {
+    if !st.marks_page() {
         return None;
     }
     st.look_for_page(id);
     let status = st.save_status(id)?;
+    if let Some(m) = st.newer_mark(id) {
+        return Some((m.label, false));
+    }
+    if status == crate::saves_app::SaveStatus::Synced {
+        let m = st.sync_mark(id)?;
+        return Some((m.label, m.how == crate::sharing_app::saves::card::Marked::InStep));
+    }
     let text = status.short(crate::model::now_unix());
     if status.backed_up() && st.folder_doubt(id).is_some() {
         // (No tick: it would look safe. The Saves menu says why.)

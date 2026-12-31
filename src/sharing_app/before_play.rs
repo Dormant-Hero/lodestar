@@ -505,9 +505,11 @@ impl AppState {
                 let pc = on(pc);
                 let line = match why {
                     None => format!("{pc} can't be reached now. Turn it on and open Lodestar there to get them."),
-                    Some(Refused::Off) => format!("Save backups are off on {pc}. Turn them on there to get them."),
+                    Some(Refused::Off) => {
+                        format!("{pc} doesn't share saves now. Look there in Settings, Share between PCs.")
+                    }
                     Some(Refused::ByHand) => {
-                        format!("\"{BY_ITSELF}\" is off on {pc}. You can still get them on the game's page.")
+                        format!("Saves don't go \"{BY_ITSELF}\" on {pc}. You can still get them on the game's page.")
                     }
                     Some(Refused::Older) => {
                         format!("Lodestar on {pc} is an older one. You can still get them on the game's page.")

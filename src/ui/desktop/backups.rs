@@ -375,9 +375,18 @@ fn header(
             if ui.add(egui::Button::new(RichText::new("Back to games").size(13.5))).on_hover_text("Esc").clicked() {
                 *click = Some(Click::Close);
             }
-            if ui.add(egui::Button::new(RichText::new("Open folder").size(13.5))).clicked() {
-                *click = Some(Click::OpenFolder);
-            }
+            ui.menu_button(RichText::new("More").size(13.5), |ui| {
+                if ui.button("Open folder").on_hover_text("The backup folder, in the file manager").clicked() {
+                    *click = Some(Click::OpenFolder);
+                }
+                if ui
+                    .button("Settings…")
+                    .on_hover_text("When games are backed up, where to, and how many stay")
+                    .clicked()
+                {
+                    *click = Some(Click::Settings);
+                }
+            });
             let label = match &st.saves.progress {
                 Some((done, of, _)) if *of > 0 => format!("Backing up… {} of {of}", (done + 1).min(*of)),
                 _ => "Back up all saves now".to_string(),
@@ -617,8 +626,8 @@ fn memory_cards(
     ui.add_space(4.0);
 }
 
-/// The games with backups, newest first: tick, cover, name, newest backup, count and size,
-/// Restore latest.
+/// The games with backups, newest first: tick, cover, name, newest backup, count and size. Picking one shows it, with
+/// its Restore saves; Restore latest is in the row's right-click menu too.
 fn list(
     ui: &mut Ui,
     st: &mut AppState,
@@ -691,6 +700,11 @@ fn game_row(
     } else if resp.hovered() {
         ui.painter().rect_filled(rect.shrink2(vec2(4.0, 2.0)), 6.0, pal.hover);
     }
+    // (Reached with Tab: Enter shows it, with its Restore saves.)
+    if resp.has_focus() {
+        let line = egui::Stroke::new(1.5, pal.accent);
+        ui.painter().rect_stroke(rect.shrink2(vec2(4.0, 2.0)), 6.0, line, egui::StrokeKind::Inside);
+    }
     // The tick box.
     let tick = Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), vec2(20.0, 20.0));
     let mut on = page.checked.contains(&e.key);
@@ -712,8 +726,7 @@ fn game_row(
         }
     }
     let x = if e.is_card() { rect.left() + 16.0 } else { cover.right() + 12.0 };
-    let button_w = 120.0;
-    let text_w = rect.right() - x - button_w - 16.0;
+    let text_w = rect.right() - x - 12.0;
     let fg = if sel { pal.text } else { mix(pal.text, pal.dim, 0.1) };
     let ng = truncated(p, &e.name, egui::FontId::proportional(14.0), fg, text_w);
     p.galley(pos2(x, rect.top() + 9.0), ng, fg);
@@ -726,20 +739,18 @@ fn game_row(
     p.galley(pos2(x, rect.top() + 31.0), sg, pal.dim);
     // Restore latest.
     if let (Some(id), Some(b)) = (e.id, e.latest()) {
-        let br =
-            Rect::from_min_size(pos2(rect.right() - button_w - 10.0, rect.center().y - 14.0), vec2(button_w, 28.0));
         let blocked = st.restore_waits(id);
-        let r = ui
-            .put(br, |ui: &mut Ui| {
-                ui.add_enabled(!blocked && !busy, egui::Button::new(RichText::new("Restore latest").size(13.0)))
-            })
-            .on_hover_text(format!("Restore the backup from {}", when_in_text(b.created)))
-            .on_disabled_hover_text("Saves are never restored while a game runs, or during another restore");
-        if r.clicked() {
-            *click = Some(Click::Ask(Ask::one(id, &e.name, b)));
-        }
+        resp.context_menu(|ui| {
+            let r = ui
+                .add_enabled(!blocked && !busy, egui::Button::new("Restore latest"))
+                .on_hover_text(format!("Restore the backup from {}", when_in_text(b.created)))
+                .on_disabled_hover_text("Saves are never restored while a game runs, or during another restore");
+            if r.clicked() {
+                *click = Some(Click::Ask(Ask::one(id, &e.name, b)));
+            }
+        });
     }
-    // (The tick box and the button moved where the next row goes: up into this one.)
+    // (The tick box moved where the next row goes: up into this one.)
     ui.advance_cursor_after_rect(rect);
     if resp.clicked() {
         *click = Some(Click::Select(e.key.clone()));

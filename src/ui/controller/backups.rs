@@ -38,7 +38,9 @@ impl ControllerUi {
         let mut v = vec![];
         let progress = s.progress.as_ref().filter(|(_, of, _)| *of > 0);
         let value = progress.map(|(done, of, _)| format!("{} of {of}", (done + 1).min(*of))).unwrap_or_default();
-        v.push(Item::value("Back up all saves now", value, Act::BackUpAllSaves));
+        if st.config.save_backups.enabled {
+            v.push(Item::value("Back up all saves now", value, Act::BackUpAllSaves));
+        }
         v.extend(moving_items(st));
         if games.iter().filter(|g| g.tickable()).count() > 1 {
             v.push(Item::action("Restore latest for several games", Act::RestorePickMenu).with_help(
@@ -68,6 +70,7 @@ impl ControllerUi {
             None => v.push(Item::info("Backups", "Reading the backup folder…")),
             Some(t) if t.away.is_some() => v.extend(super::saves::folder_away(st).into_iter().flatten()),
             Some(_) if games.is_empty() && !cards.is_empty() => {}
+            Some(_) if games.is_empty() && !st.config.save_backups.enabled => v.push(Item::info("Backups", "None.")),
             Some(_) if games.is_empty() => {
                 v.push(Item::info("Backups", "None yet. \"Back up all saves now\" makes the first ones."))
             }

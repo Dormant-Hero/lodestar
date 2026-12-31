@@ -903,6 +903,7 @@ impl ControllerUi {
             MenuKind::Themes => self.end_theme_preview(st, false),
             MenuKind::SaveBackups(_) => st.close_saves_view(),
             MenuKind::SharingPair => st.stop_pairing(),
+            MenuKind::SyncSaves(pc, id) => st.close_card(pc, id),
             MenuKind::SharedGame => drop(st.answer_copy(false)),
             // (Closing the question starts nothing.)
             MenuKind::ItchAsk(..) => st.itch_answer(crate::itch_app::ask::Answer::Cancel),

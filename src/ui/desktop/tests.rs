@@ -2190,12 +2190,12 @@ fn save_backups_appear_only_when_switched_on() {
         texts(&out.shapes).into_iter().map(|(_, g)| g.text().to_string()).collect::<Vec<_>>()
     };
     let off = menu_texts(&st, 1, st.config.save_backups.enabled);
-    assert!(!off.iter().any(|t| t == "Save backups…" || t == "Back up saves of these games"), "{off:?}");
+    assert!(!off.iter().any(|t| t.starts_with("Saves") || t == "Back up saves of these games"), "{off:?}");
     st.config.save_backups.enabled = true;
     let on = menu_texts(&st, 1, true);
-    assert!(on.iter().any(|t| t == "Save backups…"), "{on:?}");
+    assert!(on.iter().any(|t| t.starts_with("Saves")), "{on:?}");
     assert!(on.iter().any(|t| t == "Back up saves of these games"), "{on:?}");
-    assert!(!StoreCaps::compute(&st, 2).save_backups, "emulated games come later");
+    assert!(StoreCaps::compute(&st, 2).saves.is_empty(), "one that isn't downloaded");
 }
 
 /// Settings → Save backups shows only its switch while off; switched on, the folder, the
@@ -2217,7 +2217,11 @@ fn the_save_backups_page_is_one_switch_until_on() {
     assert!(drawn_at(&shown, crate::saves::EXPERIMENTAL_NOTE).is_some());
     assert!(drawn_at(&shown, "Back up all saves now").is_none());
     assert!(drawn_at(&shown, "Backup folder").is_none());
-    assert!(!st.saves.busy, "nothing is asked of the save-backups thread while off");
+    // (Only whether there are backups from before is looked at.)
+    saves_settle(&mut st);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(!st.has_backups() && drawn_at(&shown, "Backup folder").is_none());
+    assert!(!st.saves.started || !st.saves_ctx().online, "and no list is fetched");
     saves_on_offline(&mut st, dir.path().join("backups"));
     frame_with(&mut ui, &mut st, vec![]);
     let shown = frame_with(&mut ui, &mut st, vec![]);
@@ -2247,10 +2251,31 @@ fn a_restore_asks_first_and_waits_for_a_running_game() {
     std::fs::write(saves.join("slot.sav"), b"second").unwrap();
 
     let mut ui = DesktopUi::new();
+    // A wrong folder: taken away and another one added right there, not only under Advanced.
     ui.push(Action::SaveBackups(1));
     frame_with(&mut ui, &mut st, vec![]);
     saves_settle(&mut st);
-    for _ in 0..2 {
+    (0..3).for_each(|_| drop(frame_with(&mut ui, &mut st, vec![])));
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    let advanced = drawn_at(&shown, "Advanced").unwrap().top();
+    assert!(["Leave out", "Add folder…"].iter().all(|b| drawn_at(&shown, b).is_some_and(|at| at.top() < advanced)));
+    // Named after what was clicked, and that first.
+    for (open, name, first) in [
+        (Action::SaveBackups(1), "Save folders and choices", "THIS GAME'S CHOICES"),
+        (Action::AllBackups(1), "All backups", "BACKUPS"),
+    ] {
+        ui.push(open);
+        frame_with(&mut ui, &mut st, vec![]);
+        saves_settle(&mut st);
+        for _ in 0..3 {
+            frame_with(&mut ui, &mut st, vec![]);
+        }
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let at = |text: &str| drawn_last_at(&shown, text).unwrap_or_else(|| panic!("{name}: {text}")).top();
+        let second = if first == "BACKUPS" { "THIS GAME'S CHOICES" } else { "BACKUPS" };
+        assert!(at(name) < at(first) && at(first) < at(second), "{name}");
+    }
+    for _ in 0..4 {
         frame_with(&mut ui, &mut st, vec![]);
     }
     let shown = frame_with(&mut ui, &mut st, vec![]);
@@ -2284,6 +2309,49 @@ fn a_restore_asks_first_and_waits_for_a_running_game() {
     let restore = drawn_last_at(&shown, "Restore…").unwrap();
     let shown = click_at(&mut ui, &mut st, restore);
     assert!(drawn_at(&shown, "Restore saves?").is_none(), "no question while a game runs");
+}
+
+/// The game's page has one button for its saves, with all of it in a menu; "All backups" opens them on the page.
+#[test]
+fn one_button_has_all_of_a_games_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    crate::test_support::write_file(&saves.join("slot.sav"), b"first");
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    st.add_own_save_folder(1, saves);
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(1);
+    let frames = |ui: &mut DesktopUi, st: &mut AppState| {
+        for _ in 0..3 {
+            frame_with(ui, st, vec![]);
+            saves_settle(st);
+        }
+        frame_with(ui, st, vec![])
+    };
+    let menu = ["Back up now", "Restore latest…", "All backups (1)…", "Save folders and choices…"];
+    let button = "Saves      ";
+    let shown = frames(&mut ui, &mut st);
+    assert_eq!(menu.map(|t| drawn_at(&shown, t).is_some()), [false; 4], "only the one button");
+    let shown = click_at(&mut ui, &mut st, drawn_last_at(&shown, button).expect("the button"));
+    assert_eq!(menu.map(|t| drawn_at(&shown, t).is_some()), [true; 4]);
+    click_at(&mut ui, &mut st, drawn_at(&shown, menu[2]).unwrap());
+    let shown = frames(&mut ui, &mut st);
+    assert!(drawn_at(&shown, "All backups (1)").is_some() && drawn_at(&shown, menu[0]).is_none());
+    click_at(&mut ui, &mut st, drawn_at(&shown, "Hide").unwrap());
+    let shown = frames(&mut ui, &mut st);
+    assert!(drawn_at(&shown, "All backups (1)").is_none());
+    // When it is backed up is in the window behind the last entry.
+    let shown = click_at(&mut ui, &mut st, drawn_last_at(&shown, button).unwrap());
+    click_at(&mut ui, &mut st, drawn_at(&shown, menu[3]).unwrap());
+    assert!(drawn_at(&frames(&mut ui, &mut st), "When to back up").is_some());
+    // Switched off while the page is open: nothing of it stays.
+    st.config.save_backups.enabled = false;
+    let shown = frames(&mut ui, &mut st);
+    assert!(drawn_at(&shown, "Saves").is_none() && drawn_at(&shown, button).is_none());
 }
 
 /// A folder the player added isn't known to hold saves: the page says so beside the backup, and "It's right"
@@ -2322,6 +2390,72 @@ fn a_folder_not_known_to_hold_saves_is_said_on_the_page() {
     let shown = look(&mut ui, &mut st);
     assert!(drawn_at(&shown, unsure).is_none() && drawn_at(&shown, "It's right").is_none());
     assert_eq!(st.config.save_backups.fine, [own]);
+}
+
+/// Whatever the mark on the game's page says, a click opens the menu of its saves, and so does the keyboard. Where there
+/// is no mark, the Saves part of the page has the button.
+#[test]
+fn every_save_mark_opens_the_menu() {
+    use crate::saves::worker::{Folder, View};
+    let (_dir, mut st, _) = page_of_backups(1);
+    let backup = |settings| crate::saves::store::Backup { settings, ..st.backups_of(1)[0].clone() };
+    let (saves, copy) = (vec![backup(false)], vec![backup(true)]);
+    let here = || vec![Folder { path: "/p".into(), files: 1, bytes: 1 }];
+    let view = |folders: Vec<Folder>, backups: &[_], changed| View {
+        folders,
+        backups: backups.to_vec(),
+        changed,
+        known: true,
+        ..View::default()
+    };
+    let states = [
+        ("Backed up", view(here(), &saves, Some(false))),
+        ("Has backups", View { untold: true, ..view(here(), &saves, None) }),
+        ("Saves changed since backup", view(here(), &saves, Some(true))),
+        ("Saves in your backups", view(vec![], &saves, None)),
+        ("Only settings in your backups", view(vec![], &copy, None)),
+        ("Not backed up yet", view(here(), &[], None)),
+        ("Backup folder isn't there", View { away: true, ..view(here(), &[], None) }),
+    ];
+    st.config.save_backups.set_when(crate::saves::rules::When::ByHand);
+    // (The first frame takes the selection of the last run, and the page looks once when it opens. What is made up here
+    // comes after that.)
+    let page = |st: &mut AppState| {
+        let mut ui = DesktopUi::new();
+        frame_with(&mut ui, st, vec![]);
+        ui.selected = Some(1);
+        frame_with(&mut ui, st, vec![]);
+        saves_settle(st);
+        ui
+    };
+    let menu = "Save folders and choices…";
+    for (label, view) in states {
+        for by_key in [false, true] {
+            let mut ui = page(&mut st);
+            st.saves.page_view = Some((1, Some(view.clone())));
+            frame_with(&mut ui, &mut st, vec![]);
+            let shown = frame_with(&mut ui, &mut st, vec![]);
+            // (The page's line about it can have the same words: the mark is above.)
+            let at = drawn_at(&shown, label).unwrap_or_else(|| panic!("no mark: {label}"));
+            assert!(drawn_at(&shown, menu).is_none());
+            let shown = if by_key {
+                assert!(tab_to(&mut ui, &mut st, at), "{label}");
+                press_key(&mut ui, &mut st, egui::Key::Enter)
+            } else {
+                click_at(&mut ui, &mut st, at)
+            };
+            assert!(drawn_at(&shown, menu).is_some(), "{label}, by key: {by_key}");
+        }
+    }
+    // None of them: the button.
+    for view in [View::default(), View { known: true, ..View::default() }] {
+        let mut ui = page(&mut st);
+        st.saves.page_view = Some((1, Some(view)));
+        frame_with(&mut ui, &mut st, vec![]);
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let button = drawn_at(&shown, "Saves      ").expect("the button");
+        assert!(drawn_at(&click_at(&mut ui, &mut st, button), menu).is_some());
+    }
 }
 
 /// On the game's page, "Saves changed since backup" offers to back up now: two clicks. The switches under
@@ -2413,6 +2547,9 @@ fn a_save_folder_that_may_be_wrong_is_said() {
             frame_with(ui, st, vec![]);
             saves_settle(st);
         }
+        for _ in 0..3 {
+            frame_with(ui, st, vec![]);
+        }
         frame_with(ui, st, vec![])
     };
     let line = "The folder ~/Games/Odd may not be where this game saves: it has only settings or logs.";
@@ -2466,14 +2603,16 @@ fn a_backup_folder_that_is_away_is_said() {
         let line = |t: &&str| t.starts_with("The backup folder isn't there: ") && t.contains("drive/backups");
         assert!(all.iter().any(line), "{page}: {all:?}");
         for t in [ANOTHER, AGAIN] {
-            assert!(all.contains(&t), "{page}: {t}: {all:?}");
+            assert!(all.iter().any(|a| a.trim_end_matches('…') == t), "{page}: {t}: {all:?}");
         }
         let wrong = ["Backed up", "Not backed up yet", "No backups yet", "Saves changed since backup"];
         assert!(!all.iter().any(|t| wrong.iter().any(|w| t.starts_with(w))), "{page}: {all:?}");
     };
     let mut ui = DesktopUi::new();
     ui.selected = Some(1);
-    says(&frames(&mut ui, &mut st), "the game's page");
+    let shown = frames(&mut ui, &mut st);
+    let saves = drawn_last_at(&shown, "Saves      ").expect("its menu");
+    says(&click_at(&mut ui, &mut st, saves), "the game's page");
     ui.push(Action::BackupsPage);
     says(&frames(&mut ui, &mut st), "the Save backups page");
     let mut ui = DesktopUi::new();
@@ -2556,6 +2695,9 @@ fn a_restore_with_no_backup_never_asks_later() {
             frame_with(ui, st, vec![]);
             saves_settle(st);
         }
+        for _ in 0..3 {
+            frame_with(ui, st, vec![]);
+        }
         frame_with(ui, st, vec![])
     };
     ui.push(Action::RestoreSaves(1));
@@ -2634,7 +2776,44 @@ fn a_double_click_on_the_backups_page_leaves_its_question_open() {
     assert!(drawn_at(&shown, "Restore saves?").is_some(), "still open");
 }
 
-/// "Restore latest" on the row of a game that isn't shown: it is shown then, with how it went.
+/// With the keyboard alone: Tab to a game of the list, Enter shows it, Tab to its Restore saves, which asks.
+#[test]
+fn a_restore_is_reached_from_the_list_with_the_keyboard() {
+    let (_dir, mut st, mut ui) = page_of_backups(3);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    let times = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], what: &str| {
+        shown.iter().filter(|(_, g)| g.text() == what).count()
+    };
+    let name = "Quest 002";
+    assert_eq!(times(&shown, name), 1, "only its row");
+    let row = drawn_at(&shown, name).unwrap();
+    assert!(tab_to(&mut ui, &mut st, row));
+    let shown = press_key(&mut ui, &mut st, egui::Key::Enter);
+    assert_eq!(times(&shown, name), 2, "it is shown");
+    let restore = drawn_last_at(&shown, "Restore saves").expect("its button");
+    assert!(tab_to(&mut ui, &mut st, restore));
+    let shown = press_key(&mut ui, &mut st, egui::Key::Enter);
+    assert!(drawn_at(&shown, "Restore saves?").is_some(), "it asks");
+}
+
+/// A key pressed, and what is drawn after it.
+fn press_key(ui: &mut DesktopUi, st: &mut AppState, key: egui::Key) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
+    let key = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+    frame_with(ui, st, vec![key]);
+    frame_with(ui, st, vec![]);
+    frame_with(ui, st, vec![])
+}
+
+/// Tab until what is drawn at `at` has the focus: whether it can be reached.
+fn tab_to(ui: &mut DesktopUi, st: &mut AppState, at: egui::Rect) -> bool {
+    (0..100).any(|_| {
+        press_key(ui, st, egui::Key::Tab);
+        let focus = st.ctx().memory(|m| m.focused()).and_then(|id| st.ctx().read_response(id));
+        focus.is_some_and(|r| r.rect.contains(at.center()))
+    })
+}
+
+/// "Restore latest" in the right-click menu of a game that isn't shown: it is shown then, with how it went.
 #[test]
 fn restore_latest_on_a_row_shows_how_it_went() {
     let dir = tempfile::tempdir().unwrap();
@@ -2659,10 +2838,19 @@ fn restore_latest_on_a_row_shows_how_it_went() {
     }
     for (_, name) in games {
         let shown = frame_with(&mut ui, &mut st, vec![]);
-        let row = drawn_at(&shown, name).expect("its row").center().y;
-        let rows = shown.iter().filter(|(_, g)| g.text() == "Restore latest").map(|(r, _)| *r);
-        let far = |r: &egui::Rect| (r.center().y - row).abs();
-        let button = rows.min_by(|a, b| far(a).total_cmp(&far(b))).unwrap();
+        let row = drawn_at(&shown, name).expect("its row").center();
+        assert!(drawn_at(&shown, "Restore latest").is_none(), "in its right-click menu");
+        let press = |pressed| egui::Event::PointerButton {
+            pos: row,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame_with(&mut ui, &mut st, vec![egui::Event::PointerMoved(row)]);
+        frame_with(&mut ui, &mut st, vec![press(true)]);
+        frame_with(&mut ui, &mut st, vec![press(false)]);
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let button = drawn_at(&shown, "Restore latest").expect("the menu");
         click_at(&mut ui, &mut st, button);
         saves_settle(&mut st);
         let shown = frame_with(&mut ui, &mut st, vec![]);
@@ -2937,7 +3125,7 @@ fn backups_under_another_games_number_are_asked_about_on_the_page() {
     click_at(&mut ui, &mut st, drawn_at(&shown, "Another game").expect("the other answer"));
     let shown = look(&mut ui, &mut st);
     assert_eq!(st.backed_up_games().iter().map(|e| e.id).collect::<Vec<_>>(), [Some(3)]);
-    assert!(drawn_at(&shown, "Restore latest").is_some() && !says(&shown, "in Lutris now"));
+    assert!(drawn_at(&shown, "Restore saves").is_some() && !says(&shown, "in Lutris now"));
 }
 
 /// With its save folders left out, the question before a restore doesn't say there are no saves here.
@@ -4160,6 +4348,156 @@ fn sharing_between_pcs_is_off_and_marked_experimental() {
     assert!(drawn_at(&shown, "Show a code").is_none());
 }
 
+/// Settings → Share between PCs: a click on the row of this PC, which opens it.
+fn open_pc(ui: &mut DesktopUi, st: &mut AppState, name: &str) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
+    frame_with(ui, st, vec![]);
+    let page = frame_with(ui, st, vec![]);
+    click_at(ui, st, drawn_at(&page, name).expect("its row"));
+    frame_with(ui, st, vec![]);
+    frame_with(ui, st, vec![])
+}
+
+/// A PC is one row that says how it is set up; all there is to do with it is under it, and nothing got lost. With one
+/// paired, both ways to pair are behind one button.
+#[test]
+fn a_paired_pc_is_one_row_until_it_is_opened() {
+    use crate::db::sharing::SavesWith;
+    use crate::sharing_app::by_itself::{SHARE_SAVES, SYNC_ALL, takes_label};
+    use crate::sharing_app::games_page::{GIVES_PC, gives_label};
+    use crate::sharing_app::saves::tests::{GAMES, Two, pc};
+    let mut t = Two::new(GAMES, GAMES);
+    let id = pc(&t.desk).id;
+    t.desk.share_saves(id, SavesWith::Themselves);
+    t.desk.give_games_to(id, true);
+    let mut ui = DesktopUi::new();
+    ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
+    let st = &mut t.desk;
+    let shown = |ui: &mut DesktopUi, st: &mut AppState| {
+        frame_with(ui, st, vec![]);
+        frame_with(ui, st, vec![])
+    };
+    let says = "Saves: by themselves · May copy games: yes";
+    let (takes, gives, shows) =
+        (takes_label("Laptop"), gives_label("Laptop"), crate::sharing_app::in_library::shows_label("Laptop"));
+    let inside =
+        [SHARE_SAVES, SYNC_ALL, "By themselves", &takes, "Games", "Games on Laptop…", &shows, &gives, GIVES_PC];
+    let has = |page: &[(egui::Rect, std::sync::Arc<egui::Galley>)], text: &str| {
+        page.iter().any(|(_, g)| g.text() == text && !g.elided)
+    };
+    let page = shown(&mut ui, st);
+    for text in ["Laptop", "Connected", says, "Pair a PC…"] {
+        assert!(has(&page, text), "{text}");
+    }
+    // ("Games" is a page of Settings too.)
+    let folded = inside.iter().filter(|t| **t != "Games");
+    for text in folded.chain(&["Remove…", "Show a code", "Type a code"]) {
+        assert!(!has(&page, text), "{text}");
+    }
+    let page = open_pc(&mut ui, st, "Laptop");
+    for text in inside.iter().chain(&["Remove…"]) {
+        assert!(has(&page, text), "{text}");
+    }
+    // (Each choice's line is drawn whole beside its buttons.)
+    for how in [SavesWith::Off, SavesWith::Ask, SavesWith::Themselves] {
+        st.share_saves(id, how);
+        let page = shown(&mut ui, st);
+        assert!(has(&page, &crate::sharing_app::by_itself::saves_note(&st.sharing.pcs[0])), "{how:?}");
+    }
+    // Folded again, the way to pair another is in view.
+    let page = shown(&mut ui, st);
+    let page = click_at(&mut ui, st, drawn_at(&page, "Laptop").unwrap());
+    assert!(!has(&page, "Games on Laptop…"));
+    click_at(&mut ui, st, drawn_at(&page, "Pair a PC…").unwrap());
+    let page = shown(&mut ui, st);
+    assert!(has(&page, "Show a code") && has(&page, "Type a code"));
+    // By keyboard too.
+    let row = drawn_at(&shown(&mut ui, st), "Laptop").unwrap();
+    assert!(tab_to(&mut ui, st, row), "reached by keyboard");
+    press_key(&mut ui, st, egui::Key::Enter);
+    assert!(has(&shown(&mut ui, st), "Games on Laptop…"));
+    // Removing asks first. (It is the last of them, so down the page.)
+    let down = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, -30.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: Default::default(),
+    };
+    frame_with(&mut ui, st, vec![egui::Event::PointerMoved(egui::pos2(700.0, 500.0)), down]);
+    (0..20).for_each(|_| drop(frame_with(&mut ui, st, vec![])));
+    let page = shown(&mut ui, st);
+    click_at(&mut ui, st, drawn_at(&page, "Remove…").unwrap());
+    let page = shown(&mut ui, st);
+    assert!(has(&page, "Remove Laptop?") && st.sharing.pcs.len() == 1);
+    click_at(&mut ui, st, drawn_at(&page, "Remove").unwrap());
+    assert!(st.sharing.pcs.is_empty());
+    let page = shown(&mut ui, st);
+    assert!(has(&page, "No PC is paired yet.") && has(&page, "Show a code"), "nothing to unfold with none paired");
+}
+
+/// The only PC's row opens while something waits there; with two of them the row says so and stays folded.
+#[test]
+fn a_pc_where_something_waits_says_so() {
+    use crate::sharing_app::saves::tests::{GAMES, Two, save};
+    for two in [false, true] {
+        let mut t = Two::new(GAMES, GAMES);
+        save(&t.desk, "quest", "slot.sav", "here");
+        save(&t.lap, "quest", "slot.sav", "there");
+        if two {
+            let other = crate::sharing::identity::Identity::new_key().unwrap();
+            let key = crate::sharing::identity::Identity::read(&other).unwrap().public();
+            t.desk.db.add_paired_pc(&key, "Attic", "192.168.1.31:28757", crate::model::now_unix()).unwrap();
+            t.desk.reload_sharing();
+        }
+        let id = t.desk.sharing.pcs[0].id;
+        t.desk.get_saves(id, crate::sharing_app::saves::Which::LookAll);
+        t.settle();
+        let mut ui = DesktopUi::new();
+        ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
+        frame_with(&mut ui, &mut t.desk, vec![]);
+        let page = frame_with(&mut ui, &mut t.desk, vec![]);
+        let said = drawn_at(&page, "1 game needs your answer").is_some();
+        let open = drawn_at(&page, "Use Laptop's").is_some();
+        assert_eq!((said, open), (two, !two));
+        let page = open_pc(&mut ui, &mut t.desk, "Laptop");
+        assert_eq!(drawn_at(&page, "Use Laptop's").is_some(), two, "the player has the last word");
+    }
+}
+
+/// Saves are switched on for a PC and save backups are off: right under the choice it asks about those, once.
+#[test]
+fn turning_saves_on_asks_under_it_about_save_backups() {
+    use crate::db::sharing::SavesWith;
+    use crate::sharing_app::by_itself::{BACKUPS_TOO, EITHER_WAY};
+    use crate::sharing_app::saves::tests::Two;
+    for answer in ["Turn on backups", "No thanks"] {
+        let mut t = Two::new(&[], &[]);
+        let st = &mut t.desk;
+        let pc = st.sharing.pcs[0].id;
+        st.share_saves(pc, SavesWith::Off);
+        st.config.save_backups.enabled = false;
+        let mut ui = DesktopUi::new();
+        ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
+        open_pc(&mut ui, st, "Laptop");
+        let pick = |ui: &mut DesktopUi, st: &mut AppState, from: &str, to: &str| {
+            frame_with(ui, st, vec![]);
+            let page = frame_with(ui, st, vec![]);
+            let list = click_at(ui, st, drawn_at(&page, from).expect("the choice"));
+            click_at(ui, st, drawn_last_at(&list, to).expect("in its list"))
+        };
+        let page = pick(&mut ui, st, "Off", "When I ask");
+        assert_eq!(st.sharing.pcs[0].saves, SavesWith::Ask, "on, whatever is answered");
+        assert!(drawn_at(&page, EITHER_WAY).is_some());
+        let page = click_at(&mut ui, st, drawn_at(&page, answer).expect("the answer"));
+        assert!(drawn_at(&page, BACKUPS_TOO).is_none());
+        assert_eq!(st.config.save_backups.enabled, answer == "Turn on backups");
+        st.config.save_backups.enabled = false;
+        pick(&mut ui, st, "When I ask", "Off");
+        let page = pick(&mut ui, st, "Off", "When I ask");
+        assert!(drawn_at(&page, BACKUPS_TOO).is_none(), "asked once");
+    }
+}
+
 /// Settings → Share between PCs and the game's page: get saves, the question, its answer.
 #[test]
 fn saves_are_got_from_another_pc_with_a_few_clicks() {
@@ -4174,17 +4512,26 @@ fn saves_are_got_from_another_pc_with_a_few_clicks() {
         frame_with(ui, st, vec![])
     };
     ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
-    let page = shown(&mut ui, &mut t.desk);
-    click_at(&mut ui, &mut t.desk, drawn_at(&page, "Get saves").expect("the button"));
+    let page = open_pc(&mut ui, &mut t.desk, "Laptop");
+    click_at(&mut ui, &mut t.desk, drawn_at(&page, crate::sharing_app::by_itself::SYNC_ALL).expect("the button"));
     t.settle();
     let page = shown(&mut ui, &mut t.desk);
-    let line = "Got the saves of 1 game. Nothing newer for 1 game. Your answer is needed for 1 game.";
+    let line = "1 newer on Laptop, 1 for you to look at. The one for you to choose is listed here. It stays as it is until then.";
     // (Drawn, and not cut off at the end.)
     let whole = |page: &[(egui::Rect, std::sync::Arc<egui::Galley>)], text: &str| {
         page.iter().any(|(_, g)| g.text() == text && !g.elided)
     };
     assert!(whole(&page, line), "{:?}", page.iter().map(|p| p.1.text()).collect::<Vec<_>>());
     assert!(drawn_at(&page, "Both PCs have saves of Made-up Quest").is_some());
+    assert_eq!(read(&t.desk, "racer", "slot.sav"), None, "only looked");
+    // Which one it is can be seen, and left out.
+    click_at(&mut ui, &mut t.desk, drawn_last_at(&page, "Racer").expect("its name"));
+    let page = shown(&mut ui, &mut t.desk);
+    assert!(drawn_at(&page, "None picked").is_some() && drawn_at(&page, "Get 1 from Laptop").is_none());
+    click_at(&mut ui, &mut t.desk, drawn_last_at(&page, "Racer").unwrap());
+    let page = shown(&mut ui, &mut t.desk);
+    click_at(&mut ui, &mut t.desk, drawn_at(&page, "Get 1 from Laptop").expect("the clear one"));
+    t.settle();
     assert_eq!(read(&t.desk, "racer", "slot.sav").as_deref(), Some("new"));
     // The same question on the game's page.
     ui.dlg.settings = None;
@@ -4196,10 +4543,21 @@ fn saves_are_got_from_another_pc_with_a_few_clicks() {
     click_at(&mut ui, &mut t.desk, drawn_at(&page, "Use Laptop's").expect("an answer"));
     t.settle();
     assert_eq!(read(&t.desk, "quest", "slot.sav").as_deref(), Some("there"));
-    // Offered: the laptop's page asks.
-    let page = shown(&mut ui, &mut t.desk);
-    click_at(&mut ui, &mut t.desk, drawn_last_at(&page, "Send saves").expect("the button"));
+    // One game, from its Saves menu. Offered: the laptop's page asks.
+    save(&t.desk, "quest", "slot.sav", "went on");
+    ui.dlg.settings = None;
+    ui.push(Action::SyncSaves(t.desk.sharing.pcs[0].id, quest));
+    shown(&mut ui, &mut t.desk);
     t.settle();
+    let page = shown(&mut ui, &mut t.desk);
+    for text in ["This PC has the latest saves", "Latest", "Get from Laptop", "Not now"] {
+        assert!(drawn_at(&page, text).is_some(), "{text}");
+    }
+    click_at(&mut ui, &mut t.desk, drawn_last_at(&page, "Send to Laptop").expect("the button"));
+    t.settle();
+    let page = shown(&mut ui, &mut t.desk);
+    click_at(&mut ui, &mut t.desk, drawn_last_at(&page, "Close").expect("a way out"));
+    assert!(ui.dlg.sync.is_none());
     let mut other = DesktopUi::new();
     other.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
     let page = shown(&mut other, &mut t.lap);
@@ -4266,10 +4624,11 @@ fn the_other_pcs_games_lead_to_those_that_are_missing() {
 /// The page asks for the saves in the same go as the question of the library does, with the answer given last.
 #[test]
 fn a_game_copied_on_the_page_gets_its_saves_too() {
+    use crate::db::sharing::SavesWith;
     use crate::sharing_app::in_library::SAVES_TOO;
     let (mut t, mut ui) = theirs_in_the_library();
     let desk = t.lap.sharing.pcs[0].id;
-    t.lap.config.save_backups.enabled = false;
+    t.lap.share_saves(desk, SavesWith::Off);
     ui.push(Action::GamesOn(desk));
     // (The page asks for the games when it is drawn the first time.)
     frame_with(&mut ui, &mut t.lap, vec![]);
@@ -4284,8 +4643,13 @@ fn a_game_copied_on_the_page_gets_its_saves_too() {
         frame_with(ui, &mut t.lap, vec![])
     };
     let page = look(&mut t, &mut ui);
-    assert!(drawn_at(&page, "Copy these?").is_some() && drawn_at(&page, SAVES_TOO).is_none(), "backups are off");
-    t.lap.config.save_backups.enabled = true;
+    assert!(
+        drawn_at(&page, "Copy these?").is_some() && drawn_at(&page, SAVES_TOO).is_none(),
+        "none go between the two"
+    );
+    // (It goes by the choice for that PC, whether saves are backed up or not.)
+    t.lap.config.save_backups.enabled = false;
+    t.lap.share_saves(desk, SavesWith::Ask);
     frame_with(&mut ui, &mut t.lap, vec![]);
     let page = frame_with(&mut ui, &mut t.lap, vec![]);
     let page = click_at(&mut ui, &mut t.lap, drawn_at(&page, SAVES_TOO).expect("the tick"));
@@ -4343,8 +4707,8 @@ fn a_game_is_copied_from_another_pc_with_a_few_clicks() {
     // Off for each PC at first, and said to need testing.
     let mut other = DesktopUi::new();
     other.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
-    let page = shown(&mut other, &mut t.desk);
-    assert!(drawn_at(&page, crate::sharing_app::games_page::GIVES).is_some() && !pc(&t.desk).gives);
+    let page = open_pc(&mut other, &mut t.desk, "Laptop");
+    assert!(drawn_at(&page, &crate::sharing_app::games_page::gives_label("Laptop")).is_some() && !pc(&t.desk).gives);
     t.desk.give_games_to(lap, true);
     let mut ui = DesktopUi::new();
     ui.push(Action::GamesOn(desk));

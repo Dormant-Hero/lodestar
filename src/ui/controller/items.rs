@@ -203,12 +203,6 @@ impl ControllerUi {
             // Not installed: Install leads (Play would only fail or open the store anyway).
             items.push(Item::action(st.install_label(g), Act::Install(id)));
         } else {
-            // (Its page says so: this is one press away in Options, so it comes first.)
-            if st.needs_backup(id) {
-                let changed = matches!(st.save_status(id), Some(crate::saves_app::SaveStatus::Changed { .. }));
-                let why = if changed { "Saves changed" } else { "Not backed up yet" };
-                items.push(Item::value("Back up saves now", why, Act::BackUpSaves(id)));
-            }
             items.push(Item::action("Play", Act::Play(id)));
             // The game's other actions ("Settings", "Launcher" …); the main one is what Play runs.
             for (i, a) in g.edits.actions.iter().enumerate() {
@@ -258,27 +252,22 @@ impl ControllerUi {
             _ => "",
         };
         items.push(Item::value("Launch options", lo, Act::LaunchOptions(id)));
-        // Only once save backups are switched on (Settings). Every game but a streamed one has the
-        // line (one that isn't downloaded says so).
-        if st.config.save_backups.enabled
-            && let Some(status) = st.save_status(id).filter(|s| *s != crate::saves_app::SaveStatus::Streamed)
+        // (Not where nothing can be done about its saves.)
+        if !st.saves_menu(id).is_empty()
+            && let Some(status) = st.save_status(id)
         {
+            let newer = st.newer_mark(id);
             let value = match status.short(crate::model::now_unix()) {
+                _ if newer.is_some() => newer.map(|m| m.label).unwrap_or_default(),
                 _ if status.backed_up() && st.folder_doubt(id).is_some() => super::draw::CHECK_FOLDER.into(),
-                v if v.is_empty() => super::saves::menu_value(st, g),
+                v if v.is_empty() => {
+                    let synced = status == crate::saves_app::SaveStatus::Synced;
+                    let mark = st.sync_mark(id).filter(|_| synced).map(|m| m.label);
+                    mark.unwrap_or_else(|| super::saves::menu_value(st, g))
+                }
                 v => v,
             };
             items.push(Item::value("Saves", value, Act::SaveBackupsMenu(id)));
-        }
-        if st.config.save_backups.enabled && crate::saves_app::can_back_up(g) {
-            // The quick way back after losing a save: its newest backup, one question.
-            if let Some(b) = st.latest_backup(id) {
-                let value = format!("from {}", crate::saves::store::day_label(b.created));
-                items.push(
-                    Item::value(format!("Restore {}", b.what()), value, Act::AskRestoreSaves(id, b.path))
-                        .with_help("Puts its newest backup back. It asks first."),
-                );
-            }
         }
         if crate::optiscaler_app::can_offer(g) {
             items.push(Item::value("OptiScaler", super::optiscaler::menu_value(st, id), Act::OptiScalerMenu(id)));

@@ -81,7 +81,7 @@ pub const CLOUD_MAYBE: &str = "If a store or Heroic keeps saves in its cloud too
 pub const CLOUD_HEADING: &str = "Also back up games whose saves are kept in the cloud";
 pub const CLOUD_HELP: &str = "These games' saves are already kept in the cloud, so they are left out of \"Back up \
                               all\" and backups after playing. Turn a source on to back its games up here too. \
-                              Backing up one game from its Save backups always works.";
+                              Backing up one game from its Saves menu always works.";
 
 /// Said when no game in the library has its saves kept in a cloud.
 pub const CLOUD_NONE: &str = "None of your games' saves are kept in a store's cloud here, so all are backed up.";
@@ -359,7 +359,7 @@ impl SavesConfig {
         self.enabled && self.show_mark && self.mark_list
     }
 
-    /// A game's page has the mark, and says when its saves changed since.
+    /// A game's page says when its saves changed since its newest backup.
     pub fn marks_page(&self) -> bool {
         self.enabled && self.show_mark && self.mark_page
     }

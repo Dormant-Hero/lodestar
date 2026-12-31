@@ -10,7 +10,7 @@ impl Two {
     pub fn by_itself(&mut self) {
         for st in [&mut self.desk, &mut self.lap] {
             let pc = pc(st).id;
-            st.share_by_itself(pc, true);
+            st.share_saves(pc, SavesWith::Themselves);
         }
         // (And which game is which.)
         let ready = |st: &AppState| agreed(st) && with(st).is_some_and(|w| w.pairs.is_some());
@@ -75,7 +75,7 @@ fn after_a_play_the_other_pc_hears_of_the_saves_and_gets_them_with_a_click() {
     t.for_a_while(Duration::from_millis(500));
     assert_eq!(read(&t.lap, "quest", "slot.sav"), None);
     assert_eq!(notices(&t.lap), ["Desktop has new saves of Made-up Quest. Get them on its page."]);
-    assert_eq!(line(&t.lap, QUEST).as_deref(), Some("Desktop has new saves."));
+    assert_eq!(line(&t.lap, QUEST).as_deref(), Some("Newer saves on Desktop"));
     assert_eq!(line(&t.desk, QUEST).as_deref(), Some("Laptop doesn't have this PC's newest saves yet."));
     assert_eq!((line(&t.lap, "Racer"), line(&t.desk, "Racer")), (None, None));
     let from = pc(&t.lap).id;
@@ -218,11 +218,11 @@ fn still_newer_saves_arent_forgotten_with_an_answer_about_older_ones() {
 #[test]
 fn switched_off_nothing_is_sent_or_kept() {
     let mut t = Two::new(GAMES, GAMES);
-    assert!(!pc(&t.desk).by_itself && !pc(&t.lap).by_itself, "off at first");
+    assert!([&t.desk, &t.lap].iter().all(|st| pc(st).saves != SavesWith::Themselves), "not at first");
     save(&t.desk, "quest", "slot.sav", "one");
     // (Stage by hand still works, and leaves no word to tell either.)
     let from = pc(&t.lap).id;
-    t.lap.get_saves(from, Which::All);
+    t.lap.get_saves(from, Which::Offered(vec![]));
     t.settle();
     save(&t.desk, "quest", "slot.sav", "two");
     t.played(QUEST);
@@ -246,20 +246,20 @@ fn switched_off_nothing_is_sent_or_kept() {
 fn a_pc_where_it_is_off_is_left_alone() {
     let mut t = Two::new(GAMES, GAMES);
     let to = pc(&t.desk).id;
-    t.desk.share_by_itself(to, true);
+    t.desk.share_saves(to, SavesWith::Themselves);
     save(&t.desk, "quest", "slot.sav", "one");
     t.played(QUEST);
     assert!(t.until(|t| with(&t.desk).is_some_and(|w| w.refused == Some(Refused::ByHand))));
     assert_eq!(
         t.desk.by_itself_trouble(&pc(&t.desk)).as_deref(),
-        Some("Turn on \"Share saves by itself\" on Laptop too.")
+        Some("Choose \"By themselves\" for saves on Laptop too.")
     );
     t.for_a_while(Duration::from_millis(300));
     assert!(t.lap.db.news(pc(&t.lap).id).unwrap().is_empty());
     assert_eq!(due(&t.desk), [QUEST]);
     // Switched on there too: it hears what waited.
     let from = pc(&t.lap).id;
-    t.lap.share_by_itself(from, true);
+    t.lap.share_saves(from, SavesWith::Themselves);
     let quest = id(&t.lap, QUEST);
     assert!(t.until(|t| news(&t.lap) == [quest]));
     assert_eq!(t.desk.by_itself_trouble(&pc(&t.desk)), None);
@@ -309,7 +309,7 @@ fn saves_that_changed_without_a_play_from_here_are_told_of() {
     let mut t = Two::new(GAMES, GAMES);
     save(&t.desk, "quest", "slot.sav", "one");
     let from = pc(&t.lap).id;
-    t.lap.get_saves(from, Which::All);
+    t.lap.get_saves(from, Which::Offered(vec![]));
     t.settle();
     save(&t.desk, "quest", "slot.sav", "two");
     // (Never on both: that isn't told of without a play.)
@@ -330,7 +330,7 @@ fn a_third_pc_is_told_of_saves_that_came_from_another() {
     t.lap.sharing_switched();
     t.connect_first();
     let deck = t.lap.db.paired_pcs().unwrap().into_iter().find(|p| p.key == third).unwrap().id;
-    t.lap.share_by_itself(deck, true);
+    t.lap.share_saves(deck, SavesWith::Themselves);
     save(&t.desk, "quest", "slot.sav", "one");
     let (from, quest) = (pc(&t.lap).id, id(&t.lap, QUEST));
     t.lap.get_saves(from, Which::Game(quest));
@@ -350,12 +350,15 @@ fn what_waits_isnt_got_once_it_is_switched_off() {
     let pairs = [QUEST, "Racer"].map(|g| (id(&t.lap, g), id(&t.desk, g)));
     let offs: [fn(&mut AppState, i64); 3] = [
         |st, pc| st.ask_before_taking(pc),
-        |st, pc| st.share_by_itself(pc, false),
-        |st, _| st.config.save_backups.enabled = false,
+        |st, pc| {
+            st.share_saves(pc, SavesWith::Ask);
+        },
+        |st, pc| {
+            st.share_saves(pc, SavesWith::Off);
+        },
     ];
     for off in offs {
-        t.lap.config.save_backups.enabled = true;
-        t.lap.share_by_itself(from, true);
+        t.lap.share_saves(from, SavesWith::Themselves);
         t.lap.take_from(from, true);
         // (They wait while a game runs.)
         t.lap.launcher.pretend_running(pairs[1].0);
