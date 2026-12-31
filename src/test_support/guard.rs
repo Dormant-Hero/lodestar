@@ -95,7 +95,7 @@ fn is_temporary(path: &Path) -> bool {
 /// Neither by this program nor by one it starts, and also not where the check above isn't asked.
 #[test]
 fn real_folders_cant_be_written() {
-    use std::io::ErrorKind::PermissionDenied;
+    use std::io::ErrorKind::{PermissionDenied, ReadOnlyFilesystem};
     let name = format!("lodestar-test-guard-{}", std::process::id());
     // (The source first: that is ours. The others are only tried once it is known to hold.)
     let source = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -112,7 +112,10 @@ fn real_folders_cant_be_written() {
         if file.is_ok() {
             let _ = std::fs::remove_file(&at);
         }
-        assert_eq!(file.unwrap_err().kind(), PermissionDenied, "a file in {}", dir.display());
+        let why = file.unwrap_err().kind();
+        // (A drive that is mounted read-only says so before Linux asks who may write. The source must be refused.)
+        let refused = why == PermissionDenied || why == ReadOnlyFilesystem && dir != source;
+        assert!(refused, "a file in {}: {why:?}", dir.display());
         assert!(std::fs::create_dir(&at).is_err(), "a folder in {}", dir.display());
     }
     let there = real[0].join(&name);
