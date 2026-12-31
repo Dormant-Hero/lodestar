@@ -219,12 +219,12 @@ fn a_ubisoft_game_loads_until_its_uninstall_entry_is_there() {
         env: vec![("WINEPREFIX".into(), at.display().to_string())],
         ..Default::default()
     };
-    assert!(settle(&pfx, &mut found, || vec![app(&pfx)]));
+    assert_eq!(settle(&pfx, &mut found, || vec![app(&pfx)]), [Source::Ubisoft]);
     assert_eq!(loading(&found), ["5595"], "Ubisoft Connect is open there");
-    assert!(!settle(&pfx, &mut found, || vec![app(&home.join("Games/other"))]));
+    assert_eq!(settle(&pfx, &mut found, || vec![app(&home.join("Games/other"))]), []);
     assert_eq!(found.iter().find(|f| f.id == "5595").unwrap().loading, Loading::Closed);
     found.retain(|f| f.loading == Loading::No);
-    assert!(!settle(&pfx, &mut found, || panic!("nothing loads, nobody is asked")));
+    assert_eq!(settle(&pfx, &mut found, || panic!("nothing loads, nobody is asked")), []);
 }
 
 #[test]

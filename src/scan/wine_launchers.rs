@@ -63,23 +63,30 @@ pub enum Loading {
 }
 
 /// Settle which of the games `found` in `prefix` may still load: only while their store app runs
-/// there. Whether one that may load something does. `procs` is asked only when needed.
-pub fn settle(prefix: &Path, found: &mut [Found], procs: impl FnOnce() -> Vec<Proc>) -> bool {
+/// there. Of the stores that may load something, those that do. `procs` is asked only when needed.
+pub fn settle(prefix: &Path, found: &mut [Found], procs: impl FnOnce() -> Vec<Proc>) -> Vec<Source> {
+    let mut open = vec![];
     if found.iter().all(|f| f.loading == Loading::No) {
-        return false;
+        return open;
     }
     let procs = procs();
-    let mut open = false;
     for f in found.iter_mut().filter(|f| f.loading != Loading::No) {
-        let client = crate::client_launch::client_name(f.source).unwrap_or("");
-        let mains: Vec<String> = crate::client_launch::default_main(client).iter().map(|m| m.to_string()).collect();
-        if !main_procs(&procs, prefix, &mains).is_empty() {
-            open = true;
+        if open.contains(&f.source) {
+            continue;
+        } else if is_open(prefix, f.source, &procs) {
+            open.push(f.source);
         } else if f.loading == Loading::Maybe {
             f.loading = Loading::Closed;
         }
     }
     open
+}
+
+/// Whether the app of `store` runs in `prefix`.
+pub fn is_open(prefix: &Path, store: Source, procs: &[Proc]) -> bool {
+    let client = crate::client_launch::client_name(store).unwrap_or("");
+    let mains: Vec<String> = crate::client_launch::default_main(client).iter().map(|m| m.to_string()).collect();
+    !main_procs(procs, prefix, &mains).is_empty()
 }
 
 /// A prefix being looked at, with its registry hives read on first use.

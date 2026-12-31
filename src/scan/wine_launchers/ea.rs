@@ -442,6 +442,21 @@ fn still_loads(p: &PrefixData, dir: &Path, statuses: &[log::Status]) -> Loading 
     }
 }
 
+/// Where the EA app makes a folder for each game it begins to load.
+pub fn begun(prefix: &Path) -> Option<PathBuf> {
+    crate::scan::winprefix::win_to_unix(prefix, "C:\\ProgramData\\EA Desktop\\InstallData")
+}
+
+/// The EA app has begun with a game whose own folder doesn't say yet which one it is.
+pub fn begins(p: &PrefixData) -> bool {
+    let dirs = begun(&p.path).map(|d| super::dirs_in(&d)).unwrap_or_default();
+    if dirs.is_empty() {
+        return false;
+    }
+    let known = candidates(p);
+    dirs.iter().any(|d| known.iter().all(|c| c.dir.file_name() != d.file_name()))
+}
+
 pub fn ea(p: &PrefixData) -> Vec<Found> {
     if !p.has_any(EA_DIRS) {
         return vec![];

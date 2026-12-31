@@ -12,6 +12,7 @@
 //!
 //! [`watch`] notices games installed or removed in a Windows store app.
 
+pub mod download;
 pub mod installer;
 pub mod set_up;
 pub mod watch;
@@ -104,37 +105,52 @@ pub fn windows_apps(ctx: &ScanContext) -> Vec<StoreApp> {
         .collect()
 }
 
+/// The name of a store's app.
+fn name(store: Source) -> &'static str {
+    match store {
+        Source::Epic => "Epic Games Launcher",
+        Source::Itch => "itch",
+        Source::Rockstar => "Rockstar Games Launcher",
+        Source::Riot => "Riot Client",
+        s => s.display(),
+    }
+}
+
+/// … in a sentence: "the EA app", "Battle.net".
+pub fn said(store: Source) -> &'static str {
+    match store {
+        Source::Ea => "the EA app",
+        Source::Epic => "the Epic Games Launcher",
+        Source::Rockstar => "the Rockstar Games Launcher",
+        Source::Riot => "the Riot Client",
+        _ => name(store),
+    }
+}
+
+/// … at its start: "The EA app", "Battle.net".
+pub fn said_first(store: Source) -> &'static str {
+    match store {
+        Source::Ea => "The EA app",
+        Source::Epic => "The Epic Games Launcher",
+        Source::Rockstar => "The Rockstar Games Launcher",
+        Source::Riot => "The Riot Client",
+        _ => name(store),
+    }
+}
+
 impl StoreApp {
     pub fn name(&self) -> &'static str {
-        match self.store {
-            Source::Epic => "Epic Games Launcher",
-            Source::Itch => "itch",
-            Source::Rockstar => "Rockstar Games Launcher",
-            Source::Riot => "Riot Client",
-            s => s.display(),
-        }
+        name(self.store)
     }
 
     /// Its name in a sentence: "the EA app", "Battle.net".
     pub fn said(&self) -> &'static str {
-        match self.store {
-            Source::Ea => "the EA app",
-            Source::Epic => "the Epic Games Launcher",
-            Source::Rockstar => "the Rockstar Games Launcher",
-            Source::Riot => "the Riot Client",
-            _ => self.name(),
-        }
+        said(self.store)
     }
 
     /// … at the start of a sentence: "The EA app", "Battle.net".
     pub fn said_first(&self) -> &'static str {
-        match self.store {
-            Source::Ea => "The EA app",
-            Source::Epic => "The Epic Games Launcher",
-            Source::Rockstar => "The Rockstar Games Launcher",
-            Source::Riot => "The Riot Client",
-            _ => self.name(),
-        }
+        said_first(self.store)
     }
 
     /// Lodestar set it up. Reads its note: not on the UI thread.

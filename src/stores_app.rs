@@ -9,7 +9,7 @@ use crate::library::Library;
 use crate::model::{LaunchSpec, Source};
 use crate::scan::winprefix::Runner;
 use crate::store_app::{Plan, StoreAction};
-use crate::stores::watch::Watch;
+use crate::stores::watch::{News, Watch};
 use crate::stores::{self, Place, StoreApp};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -162,6 +162,9 @@ pub struct StoresState {
     /// A message's Show was clicked: the window opens the page with the rows.
     pub(crate) show_page: bool,
     set_ups: set_up::SetUps,
+    /// The watching knows that a game is played, and that the window is in front.
+    playing: bool,
+    focused: bool,
 }
 
 impl StoresState {
@@ -360,8 +363,8 @@ impl AppState {
             return;
         }
         let (changed, ctx) = (self.stores.changed.clone(), self.ctx().clone());
-        let watch = Watch::start(sctx, move || {
-            changed.store(true, Ordering::Relaxed);
+        let watch = Watch::start(sctx, move |news| {
+            changed.fetch_or(news == News::Games, Ordering::Relaxed);
             ctx.request_repaint();
         });
         self.stores.watch = watch.inspect_err(|e| log::warn!("the store apps aren't watched: {e}")).ok();
@@ -373,6 +376,18 @@ impl AppState {
             log::info!("scanning: the games of a store app changed");
             self.stores.for_store = true;
             self.rescan_local_libraries();
+        }
+        if let Some(w) = &self.stores.watch {
+            let playing = !self.launcher.active_games().is_empty();
+            if std::mem::replace(&mut self.stores.playing, playing) != playing {
+                w.set_playing(playing);
+            }
+            // The player may come back from the store app.
+            let focused = self.ctx().input(|i| i.focused);
+            if focused && !std::mem::replace(&mut self.stores.focused, focused) {
+                w.look_again();
+            }
+            self.stores.focused = focused;
         }
         self.poll_set_ups();
         self.look_at_stores();
