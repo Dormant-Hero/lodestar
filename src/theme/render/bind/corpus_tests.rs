@@ -261,9 +261,10 @@ fn every_text_gives_what_the_table_says() {
     assert!(wrong.is_empty(), "{} rows differ:\n{}", wrong.len(), wrong.join("\n"));
 }
 
-/// Rewrites the table from the code as it is now, keeping its inputs. Run it only when a value
-/// is meant to change (`cargo test --release regenerate_corpus_table -- --ignored`), and say in
-/// the commit which rows changed and why.
+/// Writes the table anew from the code as it is now, keeping its inputs, to a temporary file (tests can't write to the
+/// source) and says how to put it in place. Run it only when a value is meant to change
+/// (`cargo test --release regenerate_corpus_table -- --ignored --nocapture`), and say in the commit which rows changed and
+/// why.
 #[test]
 #[ignore]
 fn regenerate_corpus_table() {
@@ -283,5 +284,7 @@ fn regenerate_corpus_table() {
             out.push_str(&format!("{state}\t{usage}\t{}\t{}\n", escape(input), escape(&expected)));
         }
     }
-    std::fs::write(&path, out).unwrap();
+    let (_, new) = tempfile::Builder::new().prefix("lodestar-corpus-").tempfile().unwrap().keep().unwrap();
+    std::fs::write(&new, out).unwrap();
+    println!("cp {} {}", new.display(), path.display());
 }
