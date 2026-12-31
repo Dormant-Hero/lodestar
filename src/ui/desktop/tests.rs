@@ -291,7 +291,7 @@ fn a_long_folder_keeps_its_start_and_end() {
 fn library_row_with_a_failed_part() {
     use crate::scan::{Part, PartError};
     use libraries::{Status, with_part_errors};
-    let parts = [PartError { part: Part::EpicLauncher, error: "couldn't read x: too large".into() }];
+    let parts = [PartError { part: Part::EpicLauncher, error: "couldn't read x: too large".into(), folder: None }];
     let failed = |n| Status::PartFailed(n, "Epic Games Launcher: couldn't read x: too large".into());
     assert_eq!(with_part_errors(Status::Found(4), Source::Epic, &parts), failed(4));
     assert_eq!(with_part_errors(Status::NotFound, Source::Epic, &parts), failed(0));

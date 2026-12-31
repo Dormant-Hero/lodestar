@@ -136,16 +136,24 @@ impl Part {
             Part::BattleNetList => Source::BattleNet,
         }
     }
+}
 
-    /// Whether a library entry has something of this part: its launch, or one of its installs.
-    pub fn has(self, launch: Option<&LaunchSpec>, installs: &[Install]) -> bool {
-        match self {
+impl PartError {
+    /// Whether a library entry has something of what failed: its launch, or one of its installs.
+    pub fn has(&self, installed: bool, launch: Option<&LaunchSpec>, installs: &[Install]) -> bool {
+        match self.part {
             Part::EpicLauncher => {
                 matches!(launch, Some(LaunchSpec::Url(u)) if epic_launcher::is_link(u))
                     || installs.iter().any(|i| i.via == epic_launcher::VIA)
             }
-            // Which of its folders a game not listed is from isn't told: all of them stay.
-            Part::BattleNetList => true,
+            // Those of the folder whose list it is. One that isn't installed has nothing to lose.
+            Part::BattleNetList => {
+                installed
+                    && self
+                        .folder
+                        .as_deref()
+                        .is_some_and(|f| launch.and_then(wine_launchers::folder_of).is_some_and(|of| of == f))
+            }
         }
     }
 }
@@ -154,6 +162,8 @@ impl Part {
 pub struct PartError {
     pub part: Part,
     pub error: String,
+    /// The Windows folder whose games those are, when the part is one per folder.
+    pub folder: Option<PathBuf>,
 }
 
 /// Where scanners put the parts that failed (shared by the clones of one `ScanContext`).
@@ -162,7 +172,11 @@ pub struct PartErrors(Arc<parking_lot::Mutex<Vec<PartError>>>);
 
 impl PartErrors {
     pub fn push(&self, part: Part, error: String) {
-        self.0.lock().push(PartError { part, error });
+        self.0.lock().push(PartError { part, error, folder: None });
+    }
+
+    pub fn push_in(&self, folder: &std::path::Path, part: Part, error: String) {
+        self.0.lock().push(PartError { part, error, folder: Some(folder.to_path_buf()) });
     }
 
     pub fn take(&self) -> Vec<PartError> {

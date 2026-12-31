@@ -311,7 +311,7 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
     for (p, (found, errors)) in prefixes.into_iter().zip(scanned) {
         for e in errors {
             log::warn!("wine launchers: {e}");
-            ctx.part_errors.push(super::Part::BattleNetList, e);
+            ctx.part_errors.push_in(&p.path, super::Part::BattleNetList, e);
         }
         if !found.is_empty() {
             per_prefix.push((p, found));
@@ -323,11 +323,7 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
     let mut out = vec![];
     for (prefix, (_, found)) in ps.iter().zip(per_prefix) {
         for f in found {
-            let id = if seen.insert((f.source, f.id.clone())) {
-                f.id.clone()
-            } else {
-                format!("{}@{}", f.id, winprefix::prefix_hash(&prefix.path))
-            };
+            let id = if seen.insert((f.source, f.id.clone())) { f.id.clone() } else { second_id(&f.id, &prefix.path) };
             if id != f.id && !seen.insert((f.source, id.clone())) {
                 continue;
             }
@@ -335,6 +331,18 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
         }
     }
     Ok(out)
+}
+
+/// The id of a game that another Windows folder than `folder` has as well, and has the plain one of.
+pub fn second_id(id: &str, folder: &Path) -> String {
+    format!("{id}@{}", winprefix::prefix_hash(folder))
+}
+
+/// The Windows folder of the game that `launch` starts.
+pub fn folder_of(launch: &LaunchSpec) -> Option<PathBuf> {
+    let LaunchSpec::Command { args, env, .. } = launch else { return None };
+    let own = || env.iter().find(|(k, _)| k == "WINEPREFIX").map(|(_, v)| v.into());
+    crate::client_launch::folder(args).or_else(own)
 }
 
 /// The command that opens the store client holding `source_id` (for Install / Uninstall, which

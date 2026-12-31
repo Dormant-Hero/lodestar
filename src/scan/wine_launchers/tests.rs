@@ -529,7 +529,7 @@ fn a_half_written_battle_net_list_takes_no_game_away() {
     let (_t, home) = crate::scan::winprefix::tests::fixture_home();
     let ctx = crate::scan::winprefix::tests::ctx(&home);
     let mut db = crate::db::Db::open_memory().unwrap();
-    let mut merge = |ctx: &ScanContext| {
+    let merge = |ctx: &ScanContext, db: &mut crate::db::Db| {
         let report = ScanReport {
             games: scan(ctx).unwrap(),
             ok_sources: vec![Source::BattleNet, Source::Ubisoft],
@@ -542,12 +542,23 @@ fn a_half_written_battle_net_list_takes_no_game_away() {
         let failed: Vec<Part> = report.part_errors.iter().map(|e| e.part).collect();
         (there(Source::BattleNet), there(Source::Ubisoft), failed)
     };
-    let (bnet, ubisoft, failed) = merge(&ctx);
+    let (bnet, ubisoft, failed) = merge(&ctx, &mut db);
     assert!(bnet > 0 && ubisoft > 0 && failed.is_empty());
     let list = home.join("Faugus/battlenet/drive_c/ProgramData/Battle.net/Agent/product.db");
     std::fs::remove_file(home.join("Games/ubisoft/system.reg")).unwrap();
     for half in [&[][..], &[0xff, 0xff]] {
         std::fs::write(&list, half).unwrap();
-        assert_eq!(merge(&ctx), (bnet, 0, vec![Part::BattleNetList]));
+        assert_eq!(merge(&ctx, &mut db), (bnet, 0, vec![Part::BattleNetList]));
     }
+    // Only that folder's: one in another folder goes when it is uninstalled there.
+    let failed = |folder: &str| crate::scan::PartError {
+        part: Part::BattleNetList,
+        error: String::new(),
+        folder: Some(home.join(folder)),
+    };
+    let games = db.load_all().unwrap();
+    let g = games.iter().find(|g| g.source == Source::BattleNet).unwrap();
+    assert!(failed("Faugus/battlenet").has(true, g.launch.as_ref(), &[]));
+    assert!(!failed("Faugus/battlenet").has(false, g.launch.as_ref(), &[]), "nothing to lose");
+    assert!(!failed("Games/other").has(true, g.launch.as_ref(), &[]));
 }
