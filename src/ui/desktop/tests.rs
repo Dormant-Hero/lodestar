@@ -4263,6 +4263,41 @@ fn the_other_pcs_games_lead_to_those_that_are_missing() {
     assert!(drawn_at(&page, "Games on Desktop").is_some());
 }
 
+/// The page asks for the saves in the same go as the question of the library does, with the answer given last.
+#[test]
+fn a_game_copied_on_the_page_gets_its_saves_too() {
+    use crate::sharing_app::in_library::SAVES_TOO;
+    let (mut t, mut ui) = theirs_in_the_library();
+    let desk = t.lap.sharing.pcs[0].id;
+    t.lap.config.save_backups.enabled = false;
+    ui.push(Action::GamesOn(desk));
+    // (The page asks for the games when it is drawn the first time.)
+    frame_with(&mut ui, &mut t.lap, vec![]);
+    let look = |t: &mut crate::sharing_app::saves::tests::Two, ui: &mut DesktopUi| {
+        frame_with(ui, &mut t.lap, vec![]);
+        assert!(t.until(|t| t.lap.sharing.copies.has_games(desk)));
+        let games = t.lap.games_on(desk).unwrap();
+        let game = games.iter().find(|g| g.can == crate::sharing_app::games_page::Can::Copy).unwrap().game.clone();
+        t.lap.look_into(desk, vec![game]);
+        assert!(t.until(|t| t.lap.sharing.copies.look.as_ref().is_some_and(|l| !l.looking())));
+        frame_with(ui, &mut t.lap, vec![]);
+        frame_with(ui, &mut t.lap, vec![])
+    };
+    let page = look(&mut t, &mut ui);
+    assert!(drawn_at(&page, "Copy these?").is_some() && drawn_at(&page, SAVES_TOO).is_none(), "backups are off");
+    t.lap.config.save_backups.enabled = true;
+    frame_with(&mut ui, &mut t.lap, vec![]);
+    let page = frame_with(&mut ui, &mut t.lap, vec![]);
+    let page = click_at(&mut ui, &mut t.lap, drawn_at(&page, SAVES_TOO).expect("the tick"));
+    assert_eq!(t.lap.saves_too(), Some(false));
+    let page = click_at(&mut ui, &mut t.lap, drawn_at(&page, SAVES_TOO).unwrap());
+    assert_eq!(t.lap.saves_too(), Some(true));
+    click_at(&mut ui, &mut t.lap, drawn_at(&page, "Copy").expect("the button"));
+    assert!(t.until(|t| t.lap.sharing.copies.done.len() == 1));
+    let done = &t.lap.sharing.copies.done[0];
+    assert!(done.saves && done.main.starts_with(&t.lap.paths.home), "{:?}", done.main);
+}
+
 /// While a game is copied, the bottom bar says so wherever one is in the library, and leads to all copies.
 #[test]
 fn the_bottom_bar_says_how_far_a_copy_is() {

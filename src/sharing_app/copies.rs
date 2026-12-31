@@ -520,6 +520,7 @@ impl AppState {
     /// The player picked `games` of the PC `pc`: find out what each consists of and where it goes.
     pub(crate) fn look_into(&mut self, pc: i64, games: Vec<Shown>) {
         self.stop_asking_to_copy();
+        self.saves_as_the_last_time();
         let proton = self.db.kv_get(PROTON).map(PathBuf::from);
         self.look_anew(pc, games, (None, None), proton);
     }
@@ -591,6 +592,7 @@ impl AppState {
 
     /// Yes: these are copied. Those that can't be are told of. False: not yet, the ones before are still being begun, or
     /// the notes on earlier copies are still being read.
+    #[cfg(test)]
     pub(crate) fn copy_games(&mut self) -> bool {
         self.copy_games_and(false)
     }

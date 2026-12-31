@@ -29,7 +29,7 @@ pub const FORGET: &str = "Lodestar stops asking for it. What was copied stays on
 pub const STAYS: &str = "BIOS files, keys and store logins never leave a PC.";
 /// … when PC games are among them: of their logins it can't be said so surely.
 const STAYS_PC: &str = "BIOS files and console keys never leave a PC.";
-/// About the saves of a game that is copied.
+/// About the saves of a game that is copied, when they aren't wanted (yet).
 const SAVES: &str = "Saves aren't part of the copy. Once a game is here you can get them too, but not for every \
                          emulator yet. If a game keeps its save inside its own file, that comes along.";
 
@@ -37,6 +37,12 @@ const SAVES: &str = "Saves aren't part of the copy. Once a game is here you can 
 const PC_SAVES: &str = "Saves aren't part of the copy. Once the game is here you can get them too.";
 /// … when a Windows game is among them: they are mostly in the Windows folder that its first start makes.
 const WINDOWS_SAVES: &str = "To get the saves of a Windows game, start it once on this PC and close it first.";
+/// … and when they are.
+const SAVES_COME: &str = "The saves come once a game is here, but not for every emulator yet. If a game keeps its save \
+                          inside its own file, that comes along anyway.";
+const PC_SAVES_COME: &str = "The saves come once the game is here.";
+const WINDOWS_SAVES_COME: &str = "A Windows game gets its Windows folder first, so that its saves have a place. Proton may \
+                                  download its runtime for that.";
 /// What it does when the player adds a copied game by hand.
 pub const ADD_MYSELF: &str = "It stays where it was copied to. Add it with Add Game.";
 /// Of each Windows game.
@@ -363,13 +369,20 @@ pub fn needs_line(found: &Found) -> Option<String> {
     found.needs.as_ref().map(|n| format!("{n}. It can be copied, {then}."))
 }
 
-/// What there is to say of all that is looked at together.
-pub fn notes(look: &Look) -> Vec<&'static str> {
+/// What there is to say of all that is looked at together, each with a word for what it is about. `saves`: theirs are
+/// wanted too.
+pub fn notes(look: &Look, saves: bool) -> Vec<(&'static str, &'static str)> {
     let any = |pc: bool| look.plans.iter().any(|p| p.found.as_ref().is_ok_and(|f| f.pc == pc));
-    let mut all = vec![if any(false) { SAVES } else { PC_SAVES }, if any(true) { STAYS_PC } else { STAYS }];
-    all.extend(any(true).then_some(LOGINS));
+    let of_saves = match (any(false), saves) {
+        (true, false) => SAVES,
+        (true, true) => SAVES_COME,
+        (false, false) => PC_SAVES,
+        (false, true) => PC_SAVES_COME,
+    };
+    let mut all = vec![("Saves", of_saves), ("Never copied", if any(true) { STAYS_PC } else { STAYS })];
+    all.extend(any(true).then_some(("Logins", LOGINS)));
     let windows = look.plans.iter().any(|p| p.found.as_ref().is_ok_and(|f| f.windows));
-    all.extend(windows.then_some(WINDOWS_SAVES));
+    all.extend(windows.then_some(("Its saves", if saves { WINDOWS_SAVES_COME } else { WINDOWS_SAVES })));
     all
 }
 

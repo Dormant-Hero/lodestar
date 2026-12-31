@@ -838,7 +838,7 @@ fn real_rom_folder() {
     let mut auto = c.clone();
     auto.emulation.auto_folders = true;
     auto.emulation.rom_folders.clear();
-    for r in roots::collect(&auto, &Env::real(&auto)) {
+    for r in roots::collect(&auto, &Env::this_pc(&auto)) {
         println!("auto root: {} [{}] {:?} ({})", r.path.display(), r.id, r.layout.map_id(), r.how);
     }
     println!(
@@ -2326,4 +2326,14 @@ fn a_multi_disc_game_starts_from_its_first_disc() {
     assert_eq!(games.len(), 1, "{:?}", summary(&games));
     let disc1 = psx.join("Final Fantasy VII (USA) (Disc 1)/Final Fantasy VII (USA) (Disc 1).cue");
     assert_eq!(play_file(vec![emulator("duckstation", "/usr/bin/duckstation-qt")], &games[0]), disc1);
+}
+
+/// A test copies into the folders that are found: those of the PC it runs on aren't.
+#[test]
+fn tests_dont_see_the_drives_of_this_pc() {
+    let tmp = tempfile::tempdir().unwrap();
+    let c = ctx(tmp.path(), &tmp.path().join("data"), EmulationConfig::default());
+    let env = Env::real(&c);
+    assert!(env.system.is_empty() && env.removable.is_empty() && env.mounts.is_none());
+    assert!(roots::collect(&c, &env).iter().all(|r| r.path.starts_with(tmp.path())));
 }
