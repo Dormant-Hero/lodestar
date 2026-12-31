@@ -4322,6 +4322,14 @@ fn a_store_app_opens_from_the_menus() {
     assert!(texts.contains(&"1 game fits the search, but the filters hide it."), "{texts:?}");
     assert!(drawn_at(&shown, "From a store").is_none());
     ui.src_sel.clear();
+    // Nor one the player hid.
+    let id = st.library.games.iter().find(|g| g.name.contains("Alpha")).unwrap().id;
+    st.set_hidden(id, true);
+    let shown = draw(&mut ui, &mut st);
+    let texts: Vec<&str> = shown.iter().map(|(_, g)| g.text()).collect();
+    assert!(texts.contains(&"1 game fits the search, but it's hidden."), "{texts:?}");
+    assert!(drawn_at(&shown, "From a store").is_none());
+    st.set_hidden(id, false);
     ui.filter.search.clear();
 
     // A right-click on the source.

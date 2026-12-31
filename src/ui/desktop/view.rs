@@ -98,11 +98,21 @@ impl DesktopUi {
             || !self.no_filters_on_top()
     }
 
-    /// How many games of the library the search fits, whatever the filters say.
-    pub(crate) fn found_in_library(&self, lib: &crate::library::Library) -> usize {
-        let mut v = lib.filter(&Filter { search: self.filter.search.clone(), ..Default::default() });
-        crate::search::leave_out_loose(&self.filter.search, &mut v, |i| lib.games[i].display_name());
-        v.len()
+    /// How many games of the library the search fits, whatever the filters say, and how many of
+    /// them the player hid.
+    pub(crate) fn found_in_library(&mut self, lib: &crate::library::Library) -> (usize, usize) {
+        let search = &self.filter.search;
+        if let Some((text, generation, found)) = &self.found
+            && text == search
+            && *generation == lib.generation
+        {
+            return *found;
+        }
+        let mut v = lib.filter(&Filter { search: search.clone(), show_hidden: true, ..Default::default() });
+        crate::search::leave_out_loose(search, &mut v, |i| lib.games[i].display_name());
+        let found = (v.len(), v.iter().filter(|i| lib.games[**i].hidden).count());
+        self.found = Some((search.clone(), lib.generation, found));
+        found
     }
 
     /// The empty view's Clear filters: the Show: preset and the sidebar, not the search, and
