@@ -62,7 +62,7 @@ fn the_question_says_what_happens_and_where() {
     assert_eq!(q.place.unwrap(), ("~/Games/Lodestar/It".to_string(), "361 GB free".to_string()));
     assert_eq!((q.too_small, q.can, q.yes), (None, true, "Set up"));
     assert_eq!(q.proton.unwrap().0, "GE-Proton10-1");
-    assert!(q.note.unwrap().starts_with("Nobody has set up Battle.net with Lodestar yet"));
+    assert_eq!(q.note, None, "somebody has, and it stayed signed in");
     st.set_up_with("/p/Proton 9".into());
     assert_eq!(st.set_up_question().unwrap().proton.unwrap().0, "Proton 9");
     // Little room is said before the click.

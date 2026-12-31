@@ -9,7 +9,8 @@
   password. Nothing is loaded until you say yes, and Cancel removes what was made.
   - One that you set up with Lutris or another launcher stays as it is, with its games. Lodestar's own comes beside it.
   - You choose the folder or drive, and the Proton. "Set up again" runs the installer once more.
-  - This hasn't been tried with the real stores yet, so it may not work.
+  - Battle.net has been set up and signed in to this way, and it stays signed in. The other three haven't been tried that
+    far yet, so they may not work.
 
 ## 0.18.31 — 31 December 2026
 

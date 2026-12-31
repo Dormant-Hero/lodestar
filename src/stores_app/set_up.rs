@@ -349,9 +349,8 @@ impl AppState {
                         "Lodestar gets {whose}'s own installer (about {about} MB), checks that it is {whose}'s, and \
                          runs it once more in the same folder. Lodestar deletes nothing there."
                     ));
-                    if !ask.installer.proven {
-                        lines.push("Whether your games and your sign-in stay is up to the installer.".into());
-                    }
+                    // (`proven` or not: that is about a new one.)
+                    lines.push("Whether your games and your sign-in stay is up to the installer.".into());
                 }
                 What::Proton(_) => lines.push(format!("{first} runs with it from the next time it is opened.")),
             }

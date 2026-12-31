@@ -22,8 +22,8 @@ pub struct Installer {
     pub signed_by: Expected,
     /// How big it was when this was written, in bytes: for "about 260 MB" and the progress.
     pub about: u64,
-    /// Somebody has set this app up with Lodestar for real. Until then the question says that
-    /// nobody has.
+    /// Somebody has set this app up with Lodestar for real, signed in, and it stayed signed in. Until
+    /// then the question says that nobody has.
     pub proven: bool,
 }
 
@@ -43,7 +43,7 @@ pub const INSTALLERS: [Installer; 4] = [
             since: Y2026,
         },
         about: 4_700_880,
-        proven: false,
+        proven: true,
     },
     Installer {
         store: Source::Ea,
