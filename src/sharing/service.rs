@@ -10,7 +10,6 @@ mod games;
 mod links;
 mod pairing;
 mod saves;
-#[allow(dead_code)] // (Until the app uses it.)
 mod steps;
 
 pub use super::identity::PublicKey;
@@ -20,7 +19,6 @@ pub use links::Trouble;
 pub use pairing::Other;
 pub use pairing::{Pairing, Step, typed_address};
 pub use saves::{Asked, Asker, Got, Installed, Not, Progress, Question};
-#[allow(unused_imports)] // (Until the app uses it.)
 pub use steps::Said;
 
 use super::find::Finder;
@@ -268,7 +266,6 @@ impl Service {
     }
 
     /// Which paired PCs hear of favourites, collections and the like: none before this is called.
-    #[allow(dead_code)] // (Until the app uses it.)
     pub fn set_in_step(&self, with: BTreeSet<PublicKey>) {
         *self.inner.in_step.lock() = with;
     }

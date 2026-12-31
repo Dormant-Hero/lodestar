@@ -407,6 +407,12 @@ impl AppState {
         }
     }
 
+    /// Which game of the PC `pc` a game here is, by the player's word or the saves that went. (None: it isn't there.)
+    pub(super) fn said_by_the_player(&self, pc: i64) -> Vec<(GameId, Option<GameId>)> {
+        let all = self.db.shared_games(pc).unwrap_or_default();
+        all.iter().filter_map(|s| Some((self.game_of(&s.game, &s.name)?.id, s.theirs))).collect()
+    }
+
     /// By the player's word, else where there is no doubt.
     fn pairs_with(&self, pc: i64, there: &[Told]) -> HashMap<GameId, GameId> {
         let here: Vec<Told> = self.library.games.iter().filter(|g| can_back_up(g)).filter_map(tell).collect();
@@ -415,9 +421,8 @@ impl AppState {
             _ => None,
         };
         let mut all: HashMap<GameId, GameId> = matches(&here, there).into_iter().filter_map(same).collect();
-        for s in self.db.shared_games(pc).unwrap_or_default() {
-            let Some(id) = self.game_of(&s.game, &s.name).map(|g| g.id) else { continue };
-            match s.theirs {
+        for (id, theirs) in self.said_by_the_player(pc) {
+            match theirs {
                 None => drop(all.remove(&id)),
                 Some(t) if there.iter().any(|g| g.id == t) => {
                     all.retain(|_, theirs| *theirs != t);

@@ -24,6 +24,8 @@ pub mod copies;
 pub mod games;
 pub mod games_page;
 pub mod in_library;
+#[allow(dead_code)] // (Until there is a switch.)
+pub mod in_step;
 pub mod saves;
 
 /// A PC paired with the code that never connected since is forgotten after a day.
@@ -69,6 +71,8 @@ pub struct SharingState {
     pub copies: copies::Copies,
     /// Their games in this library.
     pub in_library: in_library::InLibrary,
+    /// What is the same here and there.
+    pub in_step: in_step::InStep,
     /// Which games of this PC can be copied.
     pub ahead: games::ahead::Ahead,
     /// What each PC last asked for, to copy it.
@@ -147,6 +151,7 @@ impl AppState {
         self.poll_exchanges();
         self.poll_copies();
         self.poll_lists();
+        self.poll_in_step();
         let Some(since) = self.sharing.here else { return };
         match self.sharing.status().map(|s| s.place) {
             // (Not one it comes to later, a café's: that is asked about.)
@@ -202,6 +207,7 @@ impl AppState {
         }
         self.sharing.networks = self.db.shared_networks().unwrap_or_default();
         self.say_who_may_have_games();
+        self.say_who_is_in_step();
         self.saves_used_changed();
     }
 
@@ -231,6 +237,7 @@ impl AppState {
             wake: Box::new(move || ctx.request_repaint()),
         }));
         self.say_who_may_have_games();
+        self.say_who_is_in_step();
     }
 
     /// This Lodestar's key: the stored one, or a new one when it never had any. One that was

@@ -26,7 +26,6 @@ pub mod firewall;
 pub mod games;
 pub mod home;
 pub mod identity;
-#[allow(dead_code)] // (Until the app uses it.)
 pub mod in_step;
 pub mod link;
 pub mod lists;

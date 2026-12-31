@@ -44,6 +44,16 @@ pub(super) fn toast_frame(ui: &egui::Ui, pal: &Pal) -> egui::Frame {
 }
 
 impl DesktopUi {
+    /// The player is changing what may come from another PC too, or can still undo it: what is written then is what was
+    /// there when it began. (Also while the dialog waits behind controller mode.)
+    pub(crate) fn say_what_changes(&self, st: &mut AppState) {
+        let of_that =
+            |u: &&Undo| matches!(u.what, UndoWhat::Collections(_) | UndoWhat::Completion(_) | UndoWhat::Score(_));
+        let s = &mut st.sharing.in_step;
+        s.changing = self.dlg.edit.is_some() || self.dlg.tags.is_some() || self.coll_dlg.is_some();
+        s.undo_until = self.undo.as_ref().filter(of_that).map(|u| u.until);
+    }
+
     /// `gone` leave the view: keep the user's place (the next game that stays, else the one
     /// before) and drop them from the multi-selection.
     pub(super) fn step_off(&mut self, st: &AppState, gone: &[GameId]) {

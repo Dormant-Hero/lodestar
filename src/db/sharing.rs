@@ -344,7 +344,6 @@ impl super::Db {
     }
 
     /// Whether favourites, collections and the like are kept the same as on the PC `pc`.
-    #[allow(dead_code)] // (Until the app uses it.)
     pub fn keep_in_step(&self, pc: i64, on: bool) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         let set = "UPDATE sharing_pcs SET in_step = ?2 WHERE id = ?1 AND in_step != ?2";

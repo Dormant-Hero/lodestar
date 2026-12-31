@@ -980,6 +980,12 @@ impl Db {
             .is_some()
     }
 
+    /// Another one as soon as anything in the library was written, here or by another Lodestar.
+    pub fn version(&self) -> Result<(i64, i64)> {
+        let by_others = self.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?;
+        Ok((by_others, self.conn.query_row("SELECT total_changes()", [], |r| r.get(0))?))
+    }
+
     pub fn kv_get(&self, key: &str) -> Option<String> {
         self.conn.query_row("SELECT value FROM kv WHERE key = ?1", [key], |r| r.get(0)).optional().ok().flatten()
     }
@@ -1580,7 +1586,6 @@ pub mod paired;
 pub mod played;
 mod sessions;
 pub mod sharing;
-#[allow(dead_code)] // (Until the app uses it.)
 pub mod steps;
 
 #[cfg(test)]

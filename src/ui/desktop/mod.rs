@@ -452,6 +452,7 @@ impl DesktopUi {
     pub fn show(&mut self, ui: &mut egui::Ui, st: &mut AppState) {
         let t0 = Instant::now();
         self.show_inner(ui, st);
+        self.say_what_changes(st);
         self.menu_open = ui.ctx().any_popup_open();
         if let Some((sum, n, max)) = &mut self.timing {
             let el = t0.elapsed();
