@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 
 /// The switch for it, per PC.
 pub const SHOWS: &str = "Show its games in my library";
+/// Where they come back after "Hide these games".
+pub const BACK: &str = "Settings → Share between PCs shows them again.";
 pub const SHOWS_NOTE: &str =
     "The games it lets this PC copy are listed with those that aren't installed. Turn this off to hide them.";
 
@@ -103,6 +105,20 @@ impl AppState {
             self.notify_error(format!("Couldn't keep that: {e:#}"));
         }
         self.reload_sharing();
+    }
+
+    /// The games of every other PC go out of the library, as with the switch of each.
+    pub(crate) fn hide_paired_games(&mut self) {
+        let shown: Vec<_> = self.sharing.pcs.iter().filter(|p| p.shows).map(|p| (p.id, p.name.clone())).collect();
+        for (pc, _) in &shown {
+            self.show_games_of(*pc, false);
+        }
+        // (It couldn't be written down: that was said.)
+        if self.sharing.pcs.iter().any(|p| p.shows) {
+            return;
+        }
+        let whose = if let [(_, name)] = &shown[..] { format!("The games of {name}") } else { "Their games".into() };
+        self.notify(format!("{whose} are hidden. {BACK}"));
     }
 
     /// The switch for all sharing was turned: their games go, or come back.

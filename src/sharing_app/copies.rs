@@ -1175,13 +1175,20 @@ impl AppState {
         }
     }
 
+    /// The game that comes right now, how much of it is here in percent, and the PC it comes from.
+    pub(crate) fn copying_now(&self) -> Option<(&str, u64, i64)> {
+        let c = &self.sharing.copies;
+        let n = c.now.as_ref()?;
+        let about = &c.row(&n.id)?.about;
+        let (bytes, of) = n.control.now();
+        Some((&about.name, percent(bytes, of), about.pc))
+    }
+
     /// How the copies stand, in a few words (the tray). None: there are none.
     pub(crate) fn copying_line(&self) -> Option<String> {
         let c = &self.sharing.copies;
-        if let Some(n) = &c.now {
-            let (bytes, of) = n.control.now();
-            let name = &c.row(&n.id)?.about.name;
-            return Some(format!("copying {name}, {} %", percent(bytes, of)));
+        if c.now.is_some() {
+            return self.copying_now().map(|(name, part, _)| format!("copying {name}, {part} %"));
         }
         // (While sharing is off nothing is waited for.)
         let waits = self.sharing.service.is_some() && c.rows.iter().any(Row::goes_on);

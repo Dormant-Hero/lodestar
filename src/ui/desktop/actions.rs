@@ -107,6 +107,8 @@ pub(crate) enum Action {
     SettingsAt(settings::Tab, &'static str),
     /// Settings → Share between PCs → the games of this paired PC.
     GamesOn(i64),
+    /// "Your other PCs" right-click → Hide these games.
+    HideTheirGames,
     /// The button of a game that a paired PC has: copy it, or pause that.
     FromPc(GameId),
     /// Stop this copy, and remove what came of it.
@@ -416,6 +418,11 @@ impl DesktopUi {
                 }
             }
             Action::DropCopy(copy) => st.drop_copy(&copy),
+            Action::HideTheirGames => {
+                st.hide_paired_games();
+                // (Else the library stays on them, and is empty.)
+                self.src_sel.retain(|s| *s != super::facets::SrcKey::source(crate::model::Source::Paired));
+            }
             Action::GamesOn(pc) => {
                 self.apply(ctx, st, Action::Settings(settings::Tab::Sharing));
                 if let Some(d) = &mut self.dlg.settings {

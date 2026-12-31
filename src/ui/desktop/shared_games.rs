@@ -401,7 +401,7 @@ fn list(ui: &mut Ui, st: &mut AppState, p: &mut GamesPage, pc: &PairedPc, pal: &
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(&mut p.search).hint_text("Search").desired_width(200.0));
         if here > 0 {
-            ui.checkbox(&mut p.all, format!("Also those that are here ({here})"));
+            ui.checkbox(&mut p.all, format!("Show games I already have ({here})"));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let get = match p.ticked.len() {
