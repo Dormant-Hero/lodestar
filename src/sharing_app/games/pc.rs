@@ -5,7 +5,7 @@ use crate::addgame::{ProgKey, ProgramKind, is_a_script, is_windows_name, program
 use crate::app::AppState;
 use crate::db::sharing::PairedPc;
 use crate::game_files;
-use crate::model::{Game, LaunchSpec, Source};
+use crate::model::{Game, GameId, LaunchSpec, Source};
 use crate::saves::find::GameInfo;
 use crate::saves::received::No;
 use crate::saves::worker::pcs::its_saves;
@@ -20,6 +20,7 @@ use crate::sharing::games::PcSays;
 use crossbeam_channel::Sender;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// Whether a store's own launcher keeps the games of this source.
 fn is_a_store(s: Source) -> bool {
@@ -155,8 +156,19 @@ pub(super) fn says(g: &Game, allowed: bool) -> Option<PcSays> {
     })
 }
 
+/// The library's games and where they are, for all that are looked at.
+#[derive(Debug, Default)]
+pub(super) struct Others {
+    /// None: also beside the game itself.
+    all: Vec<(Option<GameId>, Other)>,
+    /// Those whose program is only known as a path on a Windows drive: name, prefix, program.
+    in_prefixes: Vec<(GameId, String, PathBuf, PathBuf)>,
+}
+
 /// What finding a game's files needs of the app.
-struct Look {
+#[derive(Clone, Debug)]
+pub(super) struct Look {
+    id: GameId,
     source: Source,
     source_id: String,
     name: String,
@@ -169,23 +181,39 @@ struct Look {
     /// The folder the player set.
     set: Option<PathBuf>,
     install_dir: Option<PathBuf>,
-    others: Vec<Other>,
-    /// Those whose program is only known as a path on a Windows drive: name, prefix, program.
-    in_prefixes: Vec<(String, PathBuf, PathBuf)>,
-    info: GameInfo,
-    saves: Ctx,
-    scan: ScanContext,
+    lutris_flatpak: bool,
+}
+
+/// … for all games.
+pub(super) struct Here {
+    pub others: Others,
+    pub saves: Ctx,
+    pub scan: ScanContext,
 }
 
 impl AppState {
     /// `pc` may have PC games, and wants the files of `g`.
     pub(super) fn give_pc_files(&self, pc: &PairedPc, g: &Game, reply: Sender<Result<Arc<Given>, No>>) {
-        let mut scan = ScanContext::from_config(&self.config);
-        scan.home = self.paths.home.clone();
         let mut info = [self.game_info(g)];
         self.with_others(&mut info);
         let [info] = info;
-        let look = Look {
+        let (look, here) = (self.look_at(g), self.here_for_looks());
+        let (id, shown) = (pc.id, self.sharing.given.clone());
+        std::thread::spawn(move || {
+            give_way();
+            say(look.files(&here, &info), id, look.name.clone(), &shown, &reply);
+        });
+    }
+
+    pub(super) fn here_for_looks(&self) -> Here {
+        let mut scan = ScanContext::from_config(&self.config);
+        scan.home = self.paths.home.clone();
+        Here { others: others(&self.library.games, &self.paths.home), saves: self.saves_ctx(), scan }
+    }
+
+    pub(super) fn look_at(&self, g: &Game) -> Look {
+        Look {
+            id: g.id,
             source: g.source,
             source_id: g.source_id.clone(),
             name: g.display_name().to_string(),
@@ -194,50 +222,81 @@ impl AppState {
             options: has_options(g),
             set: set_folder(g),
             install_dir: g.install_dir.clone(),
-            others: others(&self.library.games, g),
-            in_prefixes: in_prefixes(&self.library.games, g, &self.paths.home),
-            info,
-            saves: self.saves_ctx(),
-            scan,
-        };
-        let (id, shown) = (pc.id, self.sharing.given.clone());
-        std::thread::spawn(move || {
-            give_way();
-            say(look.files(), id, look.name.clone(), &shown, &reply);
-        });
+            lutris_flatpak: self.game_info(g).lutris_flatpak,
+        }
     }
 }
 
-/// The library's games but `g` that are started as `C:\…`. (Where that is, is looked up later: it reads folders.)
-fn in_prefixes(games: &[Game], g: &Game, home: &Path) -> Vec<(String, PathBuf, PathBuf)> {
-    let its = |o: &Game| Some((o.display_name().to_string(), prefix_of(o, home)?, program_of(o)?));
-    let others = games.iter().filter(|o| o.installed && o.id != g.id);
-    others.filter_map(its).filter(|(_, _, program)| on_a_windows_drive(program)).collect()
-}
-
-/// The library's games but `g`, and where they are. What a store has of `g` itself is one too.
-fn others(games: &[Game], g: &Game) -> Vec<Other> {
-    let mut all = vec![];
+/// The library's games, and where they are. What a store has of a game itself is another one too. (Where `C:\…` is,
+/// is looked up later: it reads folders.)
+fn others(games: &[Game], home: &Path) -> Others {
+    let mut found = Others::default();
     for o in games.iter().filter(|o| o.installed) {
         // (By another launcher: Heroic, Epic's own, itch.)
-        let by_a_store = o.installs.iter().filter_map(|i| i.install_dir.clone());
-        all.push(Other { name: o.display_name().to_string(), at: by_a_store.collect(), store: true });
-        if o.id == g.id {
-            continue;
+        let by_a_store: Vec<PathBuf> = o.installs.iter().filter_map(|i| i.install_dir.clone()).collect();
+        if !by_a_store.is_empty() {
+            found.all.push((None, Other { name: o.display_name().to_string(), at: by_a_store, store: true }));
         }
-        let mut at: Vec<PathBuf> = o.install_dir.iter().cloned().chain(program_of(o)).collect();
+        let program = program_of(o);
+        let mut at: Vec<PathBuf> = o.install_dir.iter().chain(&program).cloned().collect();
         at.extend(o.emu.iter().flat_map(|e| [&e.rom].into_iter().chain(&e.files).cloned()));
         // (A game of the player's own that they added to Steam isn't Steam's.)
         let store = is_a_store(o.source) && (o.source != Source::Steam || o.steam_appid().is_some());
-        all.push(Other { name: o.display_name().to_string(), at, store });
+        found.all.push((Some(o.id), Other { name: o.display_name().to_string(), at, store }));
+        if let (Some(prefix), Some(program)) = (prefix_of(o, home), program.filter(|p| on_a_windows_drive(p))) {
+            found.in_prefixes.push((o.id, o.display_name().to_string(), prefix, program));
+        }
     }
-    all
+    found
+}
+
+impl Others {
+    /// … but for the game `id`.
+    fn but(&self, id: GameId) -> Vec<Other> {
+        let all = self.all.iter().filter(|(whose, _)| *whose != Some(id)).map(|(_, o)| o.clone());
+        let in_prefixes = self.in_prefixes.iter().filter(|o| o.0 != id).filter_map(|(_, name, prefix, program)| {
+            Some(Other { name: name.clone(), at: vec![on_drive_c(prefix, program)?], store: false })
+        });
+        all.chain(in_prefixes).collect()
+    }
 }
 
 impl Look {
-    fn files(&self) -> Result<Given, Cant> {
-        let env = self.saves.env();
-        let (mut program, known, args) = self.start(&env.lutris).map_err(Cant::Unfit)?;
+    fn files(&self, here: &Here, info: &GameInfo) -> Result<Given, Cant> {
+        let env = here.saves.env();
+        let saves = its_saves(&here.saves, &env, info);
+        let (mut game, args) = self.game(here, &env.lutris, saves.never)?;
+        // (Whatever the saves are taken for, what starts the game is none.)
+        let its = |mut files: std::collections::HashSet<PathBuf>| {
+            files.retain(|f| *f != game.program && !received::is_program(&f.to_string_lossy()));
+            files
+        };
+        (game.saves, game.maybe_saves) = (its(saves.sure), its(saves.maybe));
+        let mut given = game.files()?;
+        given.options = args || self.options;
+        Ok(given)
+    }
+
+    /// Whether it could be copied, and what that goes by. `never`: [`crate::saves::worker::pcs::never_a_games`].
+    pub(super) fn fits(
+        &self,
+        here: &Here,
+        lutris: &[lutris::Install],
+        never: &[PathBuf],
+        stop: &Arc<AtomicBool>,
+    ) -> (Result<(), Cant>, Vec<PathBuf>) {
+        let mut by: Vec<PathBuf> =
+            [&self.set, &self.install_dir, &self.program].into_iter().flatten().cloned().collect();
+        let fits = self.game(here, lutris, never.to_vec()).and_then(|(game, _)| {
+            by.extend(game.dir.iter().chain([&game.program]).cloned());
+            game.fits(stop.clone())
+        });
+        (fits, by)
+    }
+
+    /// Its folder and what starts it, with nothing known of its saves; and whether its launcher starts it with arguments.
+    fn game(&self, here: &Here, lutris: &[lutris::Install], never: Vec<PathBuf>) -> Result<(PcGame, bool), Cant> {
+        let (mut program, known, args) = self.start(lutris, &here.scan).map_err(Cant::Unfit)?;
         if on_a_windows_drive(&program) {
             let its = self.prefix.as_ref().and_then(|p| on_drive_c(p, &program));
             program = its.ok_or(Cant::Unfit(Unfit::Prefix))?;
@@ -245,12 +304,7 @@ impl Look {
         if is_java(&program) {
             return Err(Cant::Java);
         }
-        let saves = its_saves(&self.saves, &env, &self.info);
-        let in_prefixes = self.in_prefixes.iter().filter_map(|(name, prefix, program)| {
-            Some(Other { name: name.clone(), at: vec![on_drive_c(prefix, program)?], store: false })
-        });
-        let others = self.others.iter().cloned().chain(in_prefixes).collect();
-        let around = Around { home: self.scan.home.clone(), never: saves.never, others };
+        let around = Around { home: here.scan.home.clone(), never, others: here.others.but(self.id) };
         let kind = program_at(&program).map(|(kind, _)| kind);
         let kind = kind.or_else(|| is_a_script(&program).then_some(ProgramKind::Script));
         // (`python3 /games/Quest/main.py`: no folder that is set makes a program of it.)
@@ -267,36 +321,28 @@ impl Look {
         };
         let (dir, program) = found.map_err(Cant::Unfit)?;
         let ours = match &dir {
-            Some(dir) => game_files::ours_in(&self.saves.paths.data_dir, dir).map_err(|e| {
+            Some(dir) => game_files::ours_in(&here.saves.paths.data_dir, dir).map_err(|e| {
                 log::warn!("a game isn't given, as what Lodestar changed in its folder can't be told: {e}");
                 Cant::Failed
             })?,
             None => Default::default(),
         };
-        // (Whatever the saves are taken for, what starts the game is none.)
-        let its = |mut files: std::collections::HashSet<PathBuf>| {
-            files.retain(|f| *f != program && !received::is_program(&f.to_string_lossy()));
-            files
-        };
-        let (saves, maybe_saves) = (its(saves.sure), its(saves.maybe));
-        let mut given = PcGame { dir, program, saves, maybe_saves, ours }.files()?;
-        given.options = args || self.options;
-        Ok(given)
+        Ok((PcGame { dir, program, ours, ..Default::default() }, args))
     }
 
     /// What starts the game, what is known of its folder, and whether its launcher's own notes have arguments.
-    fn start(&self, installs: &[lutris::Install]) -> Result<(PathBuf, Known, bool), Unfit> {
+    fn start(&self, installs: &[lutris::Install], scan: &ScanContext) -> Result<(PathBuf, Known, bool), Unfit> {
         let (mut known, mut args) = (Known::Nothing, false);
         let program = match self.source {
             Source::Manual => self.program.clone(),
-            Source::Faugus => faugus::program_of(&self.scan, &self.source_id),
+            Source::Faugus => faugus::program_of(scan, &self.source_id),
             Source::Bottles => {
                 known = Known::Launcher(self.install_dir.iter().cloned().collect());
-                bottles::program_of(&self.scan, &self.source_id)
+                bottles::program_of(scan, &self.source_id)
             }
             Source::Lutris => {
-                let home: &Path = &self.scan.home;
-                let game = lutris::game(installs, home, &self.source_id, self.info.lutris_flatpak);
+                let home: &Path = &scan.home;
+                let game = lutris::game(installs, home, &self.source_id, self.lutris_flatpak);
                 let game = game.ok_or(Unfit::Unclear)?;
                 // (A shop Lutris only opens the launcher of, or that has a launcher of its own here.)
                 if game.service.as_ref().is_some_and(|(s, _)| !["gog", "humblebundle"].contains(&s.as_str())) {
@@ -319,4 +365,4 @@ impl Look {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

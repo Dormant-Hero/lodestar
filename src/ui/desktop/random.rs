@@ -42,13 +42,13 @@ fn random_below(n: usize) -> usize {
 }
 
 /// Pick from `view` (indices into the library), never the game already selected when there
-/// is another one.
+/// is another one, nor one that only another PC has.
 pub(crate) fn pick(lib: &Library, view: &[usize], current: Option<GameId>, r: usize) -> Option<GameId> {
-    let ids: Vec<GameId> = view
-        .iter()
-        .filter_map(|&i| lib.games.get(i).map(|g| g.id))
-        .filter(|&id| view.len() < 2 || Some(id) != current)
-        .collect();
+    let here = view.iter().filter_map(|&i| lib.games.get(i)).filter(|g| g.source != Source::Paired);
+    let mut ids: Vec<GameId> = here.map(|g| g.id).collect();
+    if ids.len() > 1 {
+        ids.retain(|&id| Some(id) != current);
+    }
     ids.get(r % ids.len().max(1)).copied()
 }
 
@@ -128,6 +128,9 @@ mod tests {
         }
         assert_eq!(pick(&lib, &[1], Some(2), 5), Some(2), "the only game can be picked again");
         assert_eq!(pick(&lib, &[], None, 0), None);
+        let lib = Library::new(vec![fake_game(1, "Theirs", Source::Paired), fake_game(2, "Mine", Source::Steam)]);
+        assert!((0..9).all(|r| pick(&lib, &[0, 1], Some(2), r) == Some(2)), "not what only another PC has");
+        assert_eq!(pick(&lib, &[0], None, 0), None);
         let mut seen = std::collections::HashSet::new();
         for _ in 0..200 {
             seen.insert(random_below(3));

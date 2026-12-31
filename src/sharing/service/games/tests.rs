@@ -59,7 +59,7 @@ impl Two {
                     Some(Question { what: Asked::Games { reply }, .. }) => drop(reply.send(vec![])),
                     Some(Question { what: Asked::Installed { reply }, .. }) => {
                         asked.fetch_add(1, Ordering::Relaxed);
-                        drop(reply.send(Ok((0..MANY).map(shown).collect())));
+                        drop(reply.send(Ok(Installed { games: (0..MANY).map(shown).collect(), looking: true })));
                     }
                     Some(Question { what: Asked::Files { reply, .. }, .. }) => drop(reply.send(Err(No::NotThere))),
                     _ => std::thread::sleep(Duration::from_millis(2)),
@@ -107,7 +107,17 @@ impl Two {
     fn copy(&self) -> Copy {
         let l = self.files(QUEST).unwrap();
         let into = self.here.path().join("roms");
-        let about = About { pc: 1, game: QUEST, name: "Quest".into(), into, main: l.main, rom: true, proton: None };
+        let about = About {
+            pc: 1,
+            game: QUEST,
+            name: "Quest".into(),
+            into,
+            main: l.main,
+            rom: true,
+            proton: None,
+            saves: false,
+            prefix: None,
+        };
         Copy::start(&self.data(), about, l.entries).unwrap()
     }
 
@@ -135,7 +145,7 @@ const MANY: GameId = 3_000;
 fn shown(id: GameId) -> Shown {
     let name = format!("{id:0200}");
     let told = Told { id, name, source: "steam".into(), store_id: None, installed: true, version: None, rom: None };
-    Shown { told, size: Some(id as u64), pc: None }
+    Shown { told, size: Some(id as u64), pc: None, ready: false }
 }
 
 #[test]
@@ -143,6 +153,21 @@ fn the_games_that_are_installed_there_are_told() {
     let t = Two::new(FILES);
     assert_eq!(t.shown().unwrap(), (0..MANY).map(shown).collect::<Vec<_>>());
     assert_eq!(t.asked.load(Ordering::Relaxed), 1);
+}
+
+/// The same list isn't sent again; that more comes soon is told all the same.
+#[test]
+fn a_list_that_is_known_isnt_told_again() {
+    let t = Two::new(FILES);
+    let ask = |known: Option<&str>| {
+        let asker = t.lap.asker(t.keys.1);
+        asker.installed_since(known.map(Into::into)).recv().unwrap().unwrap()
+    };
+    let first = ask(None);
+    assert_eq!((first.games.as_ref().unwrap().len(), first.looking), (MANY as usize, true));
+    let again = ask(first.tag.as_deref());
+    assert_eq!(again, List { games: None, ..first.clone() });
+    assert_eq!(ask(Some("another")), first);
 }
 
 const FILES: &[&str] = &["quest.cue", "tracks/one, a little longer than a block.bin", "tracks/two.bin"];
@@ -186,11 +211,23 @@ fn a_pc_that_may_not_have_games_gets_none() {
 fn what_a_pc_tells_of_is_fit_to_be_shown() {
     let mut s = shown(1);
     s.told.name = format!("Quest\n\u{202e}is here{}", "!".repeat(5000));
+    s.told.version = Some("version".repeat(5000));
     s.told.rom = Some(Rom { console: "x\0y".into(), crc: None, serial: None, region: None });
     let s = to_show(s);
     assert!(s.told.name.starts_with("Quest is here!!") && s.told.name.chars().count() == LONGEST, "{}", s.told.name);
+    assert_eq!(s.told.version.as_deref().map(str::len), Some(LONGEST));
     assert_eq!(s.told.rom.unwrap().console, "xy");
     assert_eq!(fit_to_show("\u{200b}\n"), "(no name)");
+}
+
+/// Each of them is compared with all others of its name, so a list can't be made of one name.
+#[test]
+fn no_list_is_full_of_one_name() {
+    let mut all: Vec<Shown> = (0..500).map(shown).collect();
+    all.iter_mut().skip(1).for_each(|s| s.told.name = "Same".into());
+    all[0].told.name = "Another".into();
+    not_too_many_alike(&mut all);
+    assert_eq!(all.len(), 1 + MOST_OF_ONE_NAME);
 }
 
 #[test]

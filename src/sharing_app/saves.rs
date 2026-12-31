@@ -683,6 +683,30 @@ impl AppState {
         }
     }
 
+    /// What the player has to know of the saves that were got from `pc` just now. None: all is well, or there are none.
+    pub(super) fn saves_need_the_player(&self, pc: i64) -> Option<String> {
+        let (r, name) = (self.sharing.exchanges.reports.get(&pc)?, self.pc_named(pc));
+        if let Some((said, true)) = &r.said {
+            return Some(format!("The saves didn't come. {said}"));
+        }
+        let none = [No::Empty, No::NotThere, No::Online, No::Cloud];
+        let fine: Vec<String> = none.iter().flat_map(|n| [why_not(*n, None), why_not(*n, Some(&name))]).collect();
+        let needs = |w: &&(GameId, String, Went)| match &w.2 {
+            Went::Asked => true,
+            Went::Not(why) => !fine.contains(why),
+            _ => false,
+        };
+        match r.went.iter().filter(needs).collect::<Vec<_>>()[..] {
+            [] => None,
+            [(_, game, Went::Not(why))] => Some(format!("The saves of {game}: {why}")),
+            [(_, game, _)] => Some(format!("The saves of {game} need your answer: page Share between PCs.")),
+            ref some => {
+                let games: Vec<String> = some.iter().map(|w| w.1.clone()).collect();
+                Some(format!("Not all saves came: {}. Why is on the page Games on {name}.", some_names(&games)))
+            }
+        }
+    }
+
     /// Ask the PC `pc` to get this one's saves (of one game, or all).
     pub(crate) fn send_saves(&mut self, pc: i64, game: Option<GameId>) {
         let name = self.pc_named(pc);
@@ -1042,7 +1066,8 @@ impl AppState {
             }
             // What the player said counts, while that game is still there. Said "none" for this one game now: asked
             // again. (Nothing was asked where nothing is like it.)
-            let like = one || found.contains_key(&t.id);
+            let few = matches!(which, Which::Offered(v) if !v.is_empty());
+            let like = one || few || found.contains_key(&t.id);
             let picked = self.save_ref(t.id).filter(|_| like).and_then(|g| self.db.shared_game(pc, &g).ok()?.picked);
             let found = match picked {
                 Some(Some((id, n))) if there.iter().any(|t| t.id == id && t.name == n) => Some(Match::Same(id)),

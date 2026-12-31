@@ -13,6 +13,7 @@ use crate::sharing_app::games_page::{
     ADD_MYSELF, COPY_NOTE, Can, FORGET, Help, OnPage, done_line, found_line, help, may_go_elsewhere, needs_line, notes,
     picked_line, programs_line, room_line, stays_lines, steam_note,
 };
+use crate::sharing_app::in_library::SAVES_TOO;
 use egui::{RichText, Ui};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -57,6 +58,7 @@ enum Do {
     Look,
     Get,
     Copy,
+    SavesToo(bool),
     NotNow,
     /// Another folder, for PC games or for ROMs.
     Folder(bool),
@@ -310,7 +312,7 @@ fn before(ui: &mut Ui, st: &AppState, p: &GamesPage, pc: &PairedPc, pal: &Pal, g
                                     }
                                 });
                             }
-                            files(ui, f, pal);
+                            files(ui, f, None, pal);
                         }
                         Err(end) => say(ui, &format!("Not copied: {}", end_line(end, &pc.name)), warn),
                     }
@@ -320,7 +322,8 @@ fn before(ui: &mut Ui, st: &AppState, p: &GamesPage, pc: &PairedPc, pal: &Pal, g
     });
     ui.add_space(8.0);
     if found().next().is_some() {
-        notes(look).into_iter().for_each(|n| say(ui, n, pal.dim));
+        let saves = st.saves_too().unwrap_or_default();
+        notes(look, saves).into_iter().for_each(|(_, n)| say(ui, n, pal.dim));
     }
     if let Some(proton) = look.starts_with() {
         ui.add_space(4.0);
@@ -341,6 +344,11 @@ fn before(ui: &mut Ui, st: &AppState, p: &GamesPage, pc: &PairedPc, pal: &Pal, g
     let any = found().next().is_some();
     if any {
         say(ui, &line, if full { warn } else { pal.text });
+        if let Some(mut on) = st.saves_too()
+            && ui.checkbox(&mut on, if look.plans.len() > 1 { "Get their saves too" } else { SAVES_TOO }).changed()
+        {
+            act = Some(Do::SavesToo(on));
+        }
     }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
@@ -363,9 +371,12 @@ fn before(ui: &mut Ui, st: &AppState, p: &GamesPage, pc: &PairedPc, pal: &Pal, g
     act
 }
 
-fn files(ui: &mut Ui, f: &Found, pal: &Pal) {
+pub(super) fn files(ui: &mut Ui, f: &Found, programs: Option<&str>, pal: &Pal) {
     let title = RichText::new("Show the files").size(12.5).color(pal.dim);
     egui::CollapsingHeader::new(title).id_salt("ls_copy_files").show(ui, |ui| {
+        if let Some(line) = programs {
+            say(ui, line, pal.text);
+        }
         for (path, size) in f.files().take(FILES) {
             let line = format!("{}  ({})", fit_to_show(path), crate::saves::size_label(size));
             say(ui, &line, pal.dim);
@@ -398,7 +409,7 @@ fn list(ui: &mut Ui, st: &mut AppState, p: &mut GamesPage, pc: &PairedPc, pal: &
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(&mut p.search).hint_text("Search").desired_width(200.0));
         if here > 0 {
-            ui.checkbox(&mut p.all, format!("Also those that are here ({here})"));
+            ui.checkbox(&mut p.all, format!("Show games I already have ({here})"));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let get = match p.ticked.len() {
@@ -501,10 +512,11 @@ fn do_it(ui: &Ui, st: &mut AppState, p: &mut GamesPage, act: Option<Do>) {
             st.look_into(p.pc, picked);
         }
         Some(Do::Copy) => {
-            if st.copy_games() {
+            if st.answer_copy(true) {
                 p.ticked.clear();
             }
         }
+        Some(Do::SavesToo(on)) => st.copy_with_saves(on),
         Some(Do::NotNow) => st.sharing.copies.look = None,
         Some(Do::Folder(for_pc)) => {
             p.pick = Some((Pick::start(ui.ctx(), PickKind::Folder, "Folder for these games", None), for_pc));

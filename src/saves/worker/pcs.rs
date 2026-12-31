@@ -254,15 +254,20 @@ pub struct ItsSaves {
     pub never: Vec<PathBuf>,
 }
 
+/// … on this PC.
+pub fn never_a_games(env: &Env) -> Vec<PathBuf> {
+    let mut never: Vec<PathBuf> = env.never.iter().chain(&env.steam_roots).cloned().collect();
+    // (A library may be a whole drive, with other games beside it.)
+    never.extend(env.steam_libraries.iter().map(|l| l.join("steamapps")));
+    never.extend(env.heroic.iter().chain(&env.epic).cloned());
+    never
+}
+
 /// … of the PC game `g`. (Reads the list and looks through folders: not on the app's own thread.)
 pub fn its_saves(ctx: &Ctx, env: &Env, g: &GameInfo) -> ItsSaves {
     let m = manifest::load(&ctx.paths.cache_dir);
     let l = find::locate(g, env, m.as_ref());
-    let mut out = ItsSaves::default();
-    out.never.extend(env.never.iter().chain(&env.steam_roots).cloned());
-    // (A library may be a whole drive, with other games beside it.)
-    out.never.extend(env.steam_libraries.iter().map(|l| l.join("steamapps")));
-    out.never.extend(env.heroic.iter().chain(&env.epic).cloned());
+    let mut out = ItsSaves { never: never_a_games(env), ..Default::default() };
     // (Only what the game came with is no save.)
     if l.shipped {
         return out;

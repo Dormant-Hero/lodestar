@@ -29,7 +29,7 @@ pub const FORGET: &str = "Lodestar stops asking for it. What was copied stays on
 pub const STAYS: &str = "BIOS files, keys and store logins never leave a PC.";
 /// … when PC games are among them: of their logins it can't be said so surely.
 const STAYS_PC: &str = "BIOS files and console keys never leave a PC.";
-/// About the saves of a game that is copied.
+/// About the saves of a game that is copied, when they aren't wanted (yet).
 const SAVES: &str = "Saves aren't part of the copy. Once a game is here you can get them too, but not for every \
                          emulator yet. If a game keeps its save inside its own file, that comes along.";
 
@@ -37,11 +37,20 @@ const SAVES: &str = "Saves aren't part of the copy. Once a game is here you can 
 const PC_SAVES: &str = "Saves aren't part of the copy. Once the game is here you can get them too.";
 /// … when a Windows game is among them: they are mostly in the Windows folder that its first start makes.
 const WINDOWS_SAVES: &str = "To get the saves of a Windows game, start it once on this PC and close it first.";
+/// … and when they are.
+const SAVES_COME: &str = "The saves come once a game is here, but not for every emulator yet. If a game keeps its save \
+                          inside its own file, that comes along anyway.";
+const PC_SAVES_COME: &str = "The saves come once the game is here.";
+const WINDOWS_SAVES_COME: &str = "A Windows game gets its Windows folder first, so that its saves have a place. Proton may \
+                                  download its runtime for that.";
 /// What it does when the player adds a copied game by hand.
 pub const ADD_MYSELF: &str = "It stays where it was copied to. Add it with Add Game.";
 /// Of each Windows game.
-const WINDOWS: &str = "It may not start here: what its installer set up outside the game's folder, like the Windows registry, \
+pub const WINDOWS: &str = "It may not start here: what its installer set up outside the game's folder, like the Windows registry, \
                        doesn't come along. If it doesn't start, install it here.";
+/// … in the one question before a game of the library is copied.
+pub const WINDOWS_SHORT: &str =
+    "It may not start here, as what its installer set up outside its folder doesn't come along.";
 /// No Proton is here, and a Windows game is.
 const NO_PROTON: &str =
     "It needs Proton, and none was found here. Install one in Steam, or GE-Proton with ProtonUp-Qt, then look again.";
@@ -360,13 +369,20 @@ pub fn needs_line(found: &Found) -> Option<String> {
     found.needs.as_ref().map(|n| format!("{n}. It can be copied, {then}."))
 }
 
-/// What there is to say of all that is looked at together.
-pub fn notes(look: &Look) -> Vec<&'static str> {
+/// What there is to say of all that is looked at together, each with a word for what it is about. `saves`: theirs are
+/// wanted too.
+pub fn notes(look: &Look, saves: bool) -> Vec<(&'static str, &'static str)> {
     let any = |pc: bool| look.plans.iter().any(|p| p.found.as_ref().is_ok_and(|f| f.pc == pc));
-    let mut all = vec![if any(false) { SAVES } else { PC_SAVES }, if any(true) { STAYS_PC } else { STAYS }];
-    all.extend(any(true).then_some(LOGINS));
+    let of_saves = match (any(false), saves) {
+        (true, false) => SAVES,
+        (true, true) => SAVES_COME,
+        (false, false) => PC_SAVES,
+        (false, true) => PC_SAVES_COME,
+    };
+    let mut all = vec![("Saves", of_saves), ("Never copied", if any(true) { STAYS_PC } else { STAYS })];
+    all.extend(any(true).then_some(("Logins", LOGINS)));
     let windows = look.plans.iter().any(|p| p.found.as_ref().is_ok_and(|f| f.windows));
-    all.extend(windows.then_some(WINDOWS_SAVES));
+    all.extend(windows.then_some(("Its saves", if saves { WINDOWS_SAVES_COME } else { WINDOWS_SAVES })));
     all
 }
 
@@ -403,6 +419,18 @@ pub fn found_line(found: &Found, home: &std::path::Path) -> String {
     };
     let into = super::copies::fit_to_show(&into);
     format!("{files}, {}, into {into}", size_label(found.size()))
+}
+
+/// … in one line, with the room there is: "650 MB into ~/ROMs/psx, 401 GB free". True: it doesn't fit.
+pub fn short_line(found: &Found, home: &std::path::Path) -> Said {
+    let line = found_line(found, home);
+    let into = line.split_once(", into ").map_or(line.as_str(), |(_, into)| into);
+    let (room, full) = room_line(std::iter::once(found));
+    if full {
+        return (format!("{room}: it doesn't fit into {into}"), true);
+    }
+    let free = found.free.map(|n| format!(", {} free", size_label(n))).unwrap_or_default();
+    (format!("{} into {into}{free}", size_label(found.size())), false)
 }
 
 /// The first files of a game by name, and how many more there are.

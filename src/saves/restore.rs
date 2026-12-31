@@ -50,6 +50,12 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 const STAGE_PREFIX: &str = ".lodestar-restore-";
+
+/// A folder of a restore's own in a save folder, by its name. What is in it is no save.
+pub fn is_stage(name: &std::ffi::OsStr) -> bool {
+    name.to_string_lossy().starts_with(STAGE_PREFIX)
+}
+
 /// Room kept free on a drive beyond what a restore writes there (as a backup keeps).
 const STAGE_MARGIN: u64 = 1024 * 1024 * 1024;
 
@@ -441,6 +447,8 @@ pub struct Recovered {
     pub away: Option<PathBuf>,
     /// A save folder was made again meanwhile, without the originals that were set aside here in it.
     pub lost: Option<PathBuf>,
+    /// This is a link (or no folder) now, and a save folder was there or in it: set aside, nothing changed.
+    pub linked: Option<PathBuf>,
 }
 
 impl Recovered {
@@ -460,6 +468,21 @@ impl Recovered {
         if self.other_computer {
             return format!(
                 "{g}: a note about an unfinished restore from another computer was set aside; nothing was changed."
+            );
+        }
+        if let Some(p) = self.linked.as_ref().filter(|_| self.settled) {
+            if self.was_done {
+                return format!(
+                    "{g}: the last restore had finished; leftover files stay, its save folder is a link now."
+                );
+            }
+            let p = p.display();
+            return format!(
+                "{g}: a restore was interrupted (Lodestar closed or the power went), and {p} is a link now, or not a \
+                 folder any more. Lodestar doesn't follow links, so it changed nothing: some of the saves may be from \
+                 before the restore, some from the backup, and some may be missing. Put the folder itself back in that \
+                 place, then restore a backup of the game. If it had saves before the restore, those are there too, \
+                 as \"Before a restore\"."
             );
         }
         if let Some(why) = &self.held {
@@ -655,7 +678,9 @@ fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Resul
     let bytes = std::fs::read(path).ok()?;
     let set_aside = |why: &str| {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        let to = journal_dir.join(format!("restore-journal.{why}-{now}.json"));
+        let name = |n: u64| journal_dir.join(format!("restore-journal.{why}-{}.json", now + n));
+        // (Two of them in one second.)
+        let to = (0..100).map(name).find(|p| !p.exists()).unwrap_or_else(|| name(0));
         let moved = std::fs::rename(path, &to).is_ok();
         archive::sync_dir(Some(journal_dir));
         log::warn!("a restore journal was set aside ({why}): {}", to.display());
@@ -682,6 +707,14 @@ fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Resul
         return Some(r);
     }
     r.was_done = j.state == State::Committed;
+    // Files may have come from one place into another then, and nothing goes through a link: it is left to the player.
+    // It wouldn't end either, and hold up every other restore.
+    let linked = linked_root(&j, &roots);
+    if linked.is_some() && j.state == State::Swapping {
+        r.linked = linked;
+        r.settled = set_aside("linked");
+        return Some(r);
+    }
     (r.away, r.lost) = missing(&j);
     if r.away.is_some() {
         return Some(r);
@@ -771,6 +804,10 @@ fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Resul
         let _ = std::fs::remove_file(path);
         archive::sync_dir(Some(journal_dir));
         r.settled = true;
+    } else if all_back && linked.is_some() {
+        // (All saves are as they should be. What is left over can't be tidied there.)
+        r.linked = linked;
+        r.settled = set_aside("linked");
     }
     Some(r)
 }
@@ -782,6 +819,19 @@ fn journal_roots(j: &Journal) -> Vec<PathBuf> {
     } else {
         j.roots.clone()
     }
+}
+
+/// Of the save folders the restore wrote in: the first link, or other thing that is no folder, in the place of one or on
+/// the way to it. (There was none when it began, see [`check_root`].)
+fn linked_root(j: &Journal, roots: &[PathBuf]) -> Option<PathBuf> {
+    let of_files = j.entries.iter().map(|e| place_of(&e.dest, roots).0);
+    let written = of_files.chain(j.stages.iter().filter_map(|s| s.parent()));
+    let on_the_way = |root: &Path| {
+        let mut down: Vec<&Path> = root.ancestors().collect();
+        down.reverse();
+        down.into_iter().find(|d| !matches!(walk::kind_of(d), FsKind::Dir | FsKind::Missing)).map(Path::to_path_buf)
+    };
+    written.collect::<std::collections::BTreeSet<_>>().into_iter().find_map(on_the_way)
 }
 
 /// Put `from` back at `dest`, never replacing anything and never through a link: the folders
@@ -1022,7 +1072,7 @@ fn tidy_after(j: &Journal) -> (bool, Vec<PathBuf>) {
         }
     }
     for s in &j.stages {
-        let ours = s.file_name().is_some_and(|n| n.to_string_lossy().starts_with(STAGE_PREFIX));
+        let ours = s.file_name().is_some_and(is_stage);
         if !ours || walk::kind_of(s) != FsKind::Dir {
             continue;
         }

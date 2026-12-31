@@ -217,6 +217,7 @@ impl Db {
         // 0.19: play history (`history.rs`).
         conn.execute_batch(sessions::CREATE)?;
         conn.execute_batch(sharing::CREATE)?;
+        conn.execute_batch(paired::CREATE)?;
         sharing::upgrade(&conn)?;
         Ok(Db { conn })
     }
@@ -526,7 +527,17 @@ impl Db {
 
     /// Add a game by hand (Source::Manual). Returns its id.
     pub fn add_manual(&mut self, name: &str, launch: LaunchSpec, art: Art) -> Result<GameId> {
-        let sid = format!("manual-{}-{}", now_unix(), fnv1a(name.as_bytes()));
+        let first = format!("manual-{}-{}", now_unix(), fnv1a(name.as_bytes()));
+        let (mut sid, mut n) = (first.clone(), 1);
+        // (Two of one name in the same second.)
+        while self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM games WHERE source = 'manual' AND source_id = ?1)",
+            [&sid],
+            |r| r.get(0),
+        )? {
+            n += 1;
+            sid = format!("{first}-{n}");
+        }
         self.add_manual_as(&sid, name, launch, art)
     }
 
@@ -841,18 +852,12 @@ impl Db {
     /// (`art::tidy`).
     pub fn art_rows(&self) -> Result<Vec<crate::art::tidy::ArtRow>> {
         let mut st = self.conn.prepare("SELECT id, added, art_json, user_art_json, fetched_art_json FROM games")?;
-        let rows = st.query_map([], |r| {
-            Ok((
-                r.get::<_, GameId>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-            ))
-        })?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+        let mut rows: Vec<paired::Pictures> = rows.collect::<rusqlite::Result<_>>()?;
+        // (An entry that is set aside has its pictures when it comes back.)
+        rows.extend(paired::pictures_aside(&self.conn)?);
         let mut out = vec![];
-        for row in rows {
-            let (id, added, scanned, user, fetched) = row?;
+        for (id, added, scanned, user, fetched) in rows {
             let fetched: Art = json_or_default(&fetched);
             let referenced = [json_or_default::<Art>(&scanned), json_or_default::<Art>(&user), fetched.clone()]
                 .into_iter()
@@ -1515,7 +1520,7 @@ fn adoptable(src: Source, old: &str, new: &str) -> bool {
         Source::Steam => old.starts_with("shortcut:") && new.starts_with("shortcut:"),
         Source::Heroic | Source::Manual | Source::Epic | Source::Gog | Source::Amazon => false,
         Source::BattleNet | Source::Ea | Source::Ubisoft | Source::Rockstar | Source::Riot | Source::HoYoPlay => false,
-        Source::Addon | Source::Romm => false,
+        Source::Addon | Source::Romm | Source::Paired => false,
         Source::Faugus | Source::Lutris | Source::Bottles | Source::Itch | Source::Desktop => true,
         Source::Minecraft | Source::Moonlight => true,
         // A renamed or moved ROM with the same clean name takes over its row.
@@ -1561,6 +1566,7 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
 mod emu_dupes;
 mod emu_roms;
 mod fold;
+pub mod paired;
 mod sessions;
 pub mod sharing;
 

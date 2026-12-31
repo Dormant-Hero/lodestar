@@ -17,6 +17,7 @@
 //! Files: user-chosen art lives in `<art_dir>/user/<game id>/<slot>.<ext>`; candidate thumbnails
 //! in `<cache>/art-thumbs/`.
 
+pub mod aside;
 pub mod limits;
 #[cfg(test)]
 mod limits_tests;

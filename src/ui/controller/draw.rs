@@ -187,6 +187,10 @@ impl ControllerUi {
         pass: &ScreenPass,
     ) -> bool {
         let ScreenPass { screen, hints, opacity, interactive, now, dt } = *pass;
+        // (A game that was copied from another PC took its place.)
+        if let Some(d) = &mut self.details {
+            d.game = st.now_called(d.game).unwrap_or(d.game);
+        }
         let Some(id) = self.details.as_ref().map(|d| d.game) else {
             return false;
         };

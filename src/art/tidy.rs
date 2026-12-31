@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The per-game folders under the art folder (Steam's art is keyed by app id instead).
-const PER_GAME: [&str; 3] = ["sgdb", "auto", "user"];
+pub(super) const PER_GAME: [&str; 3] = ["sgdb", "auto", "user"];
 /// Folders the art fetcher fills on its own; a file there older than the game is inherited.
 const FETCHED: [&str; 2] = ["sgdb", "auto"];
 /// Allowance for clocks and for a scan that added the game a little after the file was written.
@@ -39,6 +39,7 @@ pub struct Tidied {
 
 /// Remove folders of games that are gone, and (once per library) forget inherited pictures.
 pub fn run(db: &Db, art_dir: &Path) -> Result<Tidied> {
+    super::aside::keep(art_dir, &db.paired_aside()?);
     let rows = db.art_rows()?;
     let mut done = Tidied { folders_removed: remove_orphans(art_dir, &rows), ..Default::default() };
     remove_stale_videos(art_dir, &rows, SystemTime::now());

@@ -379,7 +379,7 @@ impl ControllerUi {
         }
     }
 
-    fn enter_collection(&mut self, lib: &Library, i: usize, now: f64) {
+    pub(super) fn enter_collection(&mut self, lib: &Library, i: usize, now: f64) {
         self.search.clear();
         self.show_collection(lib, i, now);
     }
@@ -710,6 +710,7 @@ impl ControllerUi {
                 details::Primary::Install | details::Primary::OpenInSteam | details::Primary::OpenEpicLauncher => {
                     Self::install(st, id)
                 }
+                details::Primary::FromPc(_) => self.press_from_pc(st, id, now),
                 details::Primary::Play => emu::play_or_choose(self, st, id, now),
             },
             1 => st.toggle_favorite(id),
@@ -743,6 +744,9 @@ impl ControllerUi {
     /// can install it) or Play.
     fn primary(st: &AppState, id: GameId) -> details::Primary {
         let running = crate::ui::launching::is_active(st, id);
+        if let Some(from) = st.pc_button(id) {
+            return details::Primary::FromPc(from);
+        }
         match st.library.get(id) {
             Some(g) => match details::Primary::for_game(
                 g,
@@ -900,7 +904,7 @@ impl ControllerUi {
             MenuKind::Themes => self.end_theme_preview(st, false),
             MenuKind::SaveBackups(_) => st.close_saves_view(),
             MenuKind::SharingPair => st.stop_pairing(),
-            MenuKind::SharedGame => st.sharing.copies.look = None,
+            MenuKind::SharedGame => drop(st.answer_copy(false)),
             // (Closing the question starts nothing.)
             MenuKind::ItchAsk(..) => st.itch_answer(crate::itch_app::ask::Answer::Cancel),
             MenuKind::BeforePlay(..) => st.answer_before_play(&crate::sharing_app::before_play::Answer::Cancel),
@@ -1094,7 +1098,9 @@ impl ControllerUi {
                     details::ACHIEVEMENTS => "Achievements",
                     _ => "Options",
                 };
-                vec![
+                // (Nothing to press while the PC that has the game is off.)
+                let idle = focus == 0 && matches!(primary, details::Primary::FromPc(from) if !from.works());
+                let mut v = vec![
                     Hint::new(Button::A, a),
                     Hint::new(Button::B, "Back"),
                     Hint::new(Button::X, if fav { "Unfavourite" } else { "Favourite" }),
@@ -1102,7 +1108,11 @@ impl ControllerUi {
                     Hint::new(Button::LB, "Prev"),
                     Hint::new(Button::RB, "Next"),
                     Hint::new(Button::Select, "Options"),
-                ]
+                ];
+                if idle {
+                    v.remove(0);
+                }
+                v
             }
         }
     }

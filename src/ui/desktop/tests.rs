@@ -81,6 +81,9 @@ fn play_state_uses_the_store_caps() {
     assert_eq!(play_state(&g, None, Some(&caps(true))), PlayState::Install);
     assert_eq!(play_state(&g, Some(1), Some(&caps(true))), PlayState::Running);
     let gone = StoreCaps { not_in_steam_library: true, ..caps(true) };
+    let there = crate::sharing_app::in_library::FromPc::Copy("Desktop");
+    let paired = StoreCaps { from_pc: Some(there), ..caps(false) };
+    assert_eq!(play_state(&g, None, Some(&paired)), PlayState::FromPc(there));
     assert_eq!(play_state(&g, None, Some(&gone)), PlayState::OpenInSteam, "no longer in the Steam library");
     let epic = StoreCaps { in_epic_launcher: true, ..caps(true) };
     assert_eq!(play_state(&g, None, Some(&epic)), PlayState::OpenEpicLauncher, "only Epic's launcher had it");
@@ -181,7 +184,8 @@ fn the_details_page_says_to_install_it_in_epics_launcher() {
 fn every_library_source_has_a_settings_row() {
     let listed = libraries::listed_sources();
     for s in Source::ALL {
-        if s == Source::Manual {
+        // (Another PC's games are switched on for each PC: Settings → Share between PCs.)
+        if matches!(s, Source::Manual | Source::Paired) {
             continue;
         }
         assert!(listed.contains(&s), "{s:?} has no row in Settings → Libraries");
@@ -4205,6 +4209,124 @@ fn saves_are_got_from_another_pc_with_a_few_clicks() {
     assert!(drawn_at(&shown(&mut other, &mut t.lap), "Desktop wants to send its saves").is_none());
 }
 
+/// A PC's games are in the library of the other one, and the desktop view shows them.
+fn theirs_in_the_library() -> (crate::sharing_app::saves::tests::Two, DesktopUi) {
+    use crate::sharing_app::games::tests::{QUEST, rom_here};
+    use crate::sharing_app::saves::tests::{GAMES, Two, pc};
+    let mut t = Two::new(GAMES, GAMES);
+    rom_here(&mut t.desk, QUEST, "sony_playstation", &["ps1/q.chd"]);
+    let lap = pc(&t.desk).id;
+    t.desk.give_games_to(lap, true);
+    assert!(t.until(|t| t.lap.library.games.iter().any(|g| g.source == Source::Paired)));
+    let mut ui = DesktopUi::new();
+    frame_with(&mut ui, &mut t.lap, vec![]);
+    (t, ui)
+}
+
+/// "Your other PCs" in the sidebar, right-click: its games can be hidden from there, and there are no saves to back up.
+#[test]
+fn another_pcs_games_are_hidden_where_they_are_listed() {
+    let (mut t, mut ui) = theirs_in_the_library();
+    t.lap.config.save_backups.enabled = true;
+    let page = frame_with(&mut ui, &mut t.lap, vec![]);
+    let row = drawn_at(&page, "Your other PCs").expect("the row").center();
+    let press = |pressed| egui::Event::PointerButton {
+        pos: row,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame_with(&mut ui, &mut t.lap, vec![egui::Event::PointerMoved(row)]);
+    frame_with(&mut ui, &mut t.lap, vec![press(true)]);
+    frame_with(&mut ui, &mut t.lap, vec![press(false)]);
+    let menu = frame_with(&mut ui, &mut t.lap, vec![]);
+    assert!(drawn_at(&menu, "Back up saves of these games").is_none());
+    let hide = drawn_at(&menu, "Hide these games").expect("the entry");
+    ui.src_sel = vec![SrcKey::source(Source::Paired)];
+    click_at(&mut ui, &mut t.lap, hide);
+    assert!(t.lap.sharing.pcs.iter().all(|p| !p.shows));
+    assert!(t.lap.library.games.iter().all(|g| g.source != Source::Paired));
+    assert!(ui.src_sel.is_empty(), "the library isn't left empty");
+}
+
+/// A game that can't be copied isn't in the library: from there it is one click to the page that says why.
+#[test]
+fn the_other_pcs_games_lead_to_those_that_are_missing() {
+    let (mut t, mut ui) = theirs_in_the_library();
+    let link = "Is one missing? See all games on Desktop";
+    let page = frame_with(&mut ui, &mut t.lap, vec![]);
+    assert!(drawn_at(&page, link).is_none(), "only where one looks at them");
+    ui.src_sel = vec![SrcKey::source(Source::Paired)];
+    frame_with(&mut ui, &mut t.lap, vec![]);
+    let page = frame_with(&mut ui, &mut t.lap, vec![]);
+    let page = click_at(&mut ui, &mut t.lap, drawn_at(&page, link).expect("the way there"));
+    assert!(drawn_at(&page, "Games on Desktop").is_some());
+}
+
+/// The page asks for the saves in the same go as the question of the library does, with the answer given last.
+#[test]
+fn a_game_copied_on_the_page_gets_its_saves_too() {
+    use crate::sharing_app::in_library::SAVES_TOO;
+    let (mut t, mut ui) = theirs_in_the_library();
+    let desk = t.lap.sharing.pcs[0].id;
+    t.lap.config.save_backups.enabled = false;
+    ui.push(Action::GamesOn(desk));
+    // (The page asks for the games when it is drawn the first time.)
+    frame_with(&mut ui, &mut t.lap, vec![]);
+    let look = |t: &mut crate::sharing_app::saves::tests::Two, ui: &mut DesktopUi| {
+        frame_with(ui, &mut t.lap, vec![]);
+        assert!(t.until(|t| t.lap.sharing.copies.has_games(desk)));
+        let games = t.lap.games_on(desk).unwrap();
+        let game = games.iter().find(|g| g.can == crate::sharing_app::games_page::Can::Copy).unwrap().game.clone();
+        t.lap.look_into(desk, vec![game]);
+        assert!(t.until(|t| t.lap.sharing.copies.look.as_ref().is_some_and(|l| !l.looking())));
+        frame_with(ui, &mut t.lap, vec![]);
+        frame_with(ui, &mut t.lap, vec![])
+    };
+    let page = look(&mut t, &mut ui);
+    assert!(drawn_at(&page, "Copy these?").is_some() && drawn_at(&page, SAVES_TOO).is_none(), "backups are off");
+    t.lap.config.save_backups.enabled = true;
+    frame_with(&mut ui, &mut t.lap, vec![]);
+    let page = frame_with(&mut ui, &mut t.lap, vec![]);
+    let page = click_at(&mut ui, &mut t.lap, drawn_at(&page, SAVES_TOO).expect("the tick"));
+    assert_eq!(t.lap.saves_too(), Some(false));
+    let page = click_at(&mut ui, &mut t.lap, drawn_at(&page, SAVES_TOO).unwrap());
+    assert_eq!(t.lap.saves_too(), Some(true));
+    click_at(&mut ui, &mut t.lap, drawn_at(&page, "Copy").expect("the button"));
+    assert!(t.until(|t| t.lap.sharing.copies.done.len() == 1));
+    let done = &t.lap.sharing.copies.done[0];
+    assert!(done.saves && done.main.starts_with(&t.lap.paths.home), "{:?}", done.main);
+}
+
+/// While a game is copied, the bottom bar says so wherever one is in the library, and leads to all copies.
+#[test]
+fn the_bottom_bar_says_how_far_a_copy_is() {
+    let (mut t, mut ui) = theirs_in_the_library();
+    let says = |page: &[(egui::Rect, std::sync::Arc<egui::Galley>)]| {
+        page.iter().find(|(_, g)| g.text().starts_with("Copying ")).map(|(r, g)| (*r, g.text().to_string()))
+    };
+    // (Where its line begins, not its ink: a "p" and a "y" hang lower than "installed".)
+    let line = |(r, g): &(egui::Rect, std::sync::Arc<egui::Galley>)| r.min.y - g.mesh_bounds.min.y;
+    assert!(says(&frame_with(&mut ui, &mut t.lap, vec![])).is_none(), "nothing is copied");
+    let theirs = t.lap.library.games.iter().find(|g| g.source == Source::Paired).unwrap().id;
+    let count = |page: &[(egui::Rect, std::sync::Arc<egui::Galley>)]| {
+        page.iter().find(|(_, g)| g.text().starts_with(" · ") && g.text().ends_with(" installed")).map(line)
+    };
+    let before = count(&frame_with(&mut ui, &mut t.lap, vec![])).expect("how many games there are");
+    crate::sharing_app::in_library::pretend(&mut t.lap, "-coming", theirs);
+    frame_with(&mut ui, &mut t.lap, vec![]);
+    let page = frame_with(&mut ui, &mut t.lap, vec![]);
+    assert_eq!(count(&page), Some(before), "the bar stays as high as it was");
+    let copy = page.iter().find(|(_, g)| g.text().starts_with("Copying ")).map(line).expect("the copy");
+    assert!((copy - before).abs() < 0.5, "{copy} beside {before}");
+    ui.filter.search = "no such game".into();
+    frame_with(&mut ui, &mut t.lap, vec![]);
+    let (at, text) = says(&frame_with(&mut ui, &mut t.lap, vec![])).expect("the copy");
+    assert!(text.ends_with(" %"), "{text}");
+    let page = click_at(&mut ui, &mut t.lap, at);
+    assert!(drawn_at(&page, "Games on Desktop").is_some());
+}
+
 /// Settings → Share between PCs → Games on <PC>: pick, read what would come, and only then copy.
 #[test]
 fn a_game_is_copied_from_another_pc_with_a_few_clicks() {
@@ -4234,7 +4356,7 @@ fn a_game_is_copied_from_another_pc_with_a_few_clicks() {
     }
     // (Those that are here already are left out, and counted.)
     assert!(drawn_at(&page, "On this PC").is_none());
-    assert!(page.iter().any(|(_, g)| g.text().starts_with("Also those that are here (")));
+    assert!(page.iter().any(|(_, g)| g.text().starts_with("Show games I already have (")));
     let tick = drawn_at(&page, "Copy").expect("the box");
     let page = click_at(&mut ui, &mut t.lap, tick);
     assert_eq!(drawn_at(&page, "Copy"), Some(tick), "the list stays where it is");

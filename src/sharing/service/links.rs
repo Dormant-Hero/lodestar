@@ -91,7 +91,12 @@ pub(super) enum Request {
         known: Option<String>,
     },
     /// What games are installed there, from the one at this place on? They may be copied.
-    Installed { from: usize },
+    /// `known`: the list that PC has of an earlier time ([`Answer::Installed::tag`]).
+    Installed {
+        from: usize,
+        #[serde(default)]
+        known: Option<String>,
+    },
     /// What files does `game` have? `now`: to copy them right away, which waits while a game runs there. Else the
     /// player only looks.
     Files {
@@ -133,6 +138,15 @@ pub(super) enum Answer {
     Installed {
         games: Vec<Shown>,
         more: bool,
+        /// Which list it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tag: Option<String>,
+        /// … the known one: no games are told.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        same: bool,
+        /// Not all games were looked at yet ([`Shown::ready`]): more of the list comes soon.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        looking: bool,
     },
     /// `list`: a name for exactly this list, on this connection. `left`: the names of files that aren't told of, as
     /// they never leave a PC.
@@ -405,9 +419,10 @@ fn run(slot: Slot, link: Link, key: PublicKey, kind: Kind) {
     let done = std::thread::Builder::new().name(name.into()).spawn(move || {
         let end = match jobs {
             Some(jobs) => ask(link, &jobs),
-            None => {
-                answer(link, Answering { inner: &slot.inner, from: key, told: vec![], shown: vec![], lists: vec![] })
-            }
+            None => answer(
+                link,
+                Answering { inner: &slot.inner, from: key, told: vec![], shown: Default::default(), lists: vec![] },
+            ),
         };
         if let Err(e) = end {
             log::debug!("sharing: a connection ended: {e}");

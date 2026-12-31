@@ -12,7 +12,7 @@ use std::time::Duration;
 
 const ELF: &[u8] = b"\x7fELF\x01\x01\x01";
 
-fn put(st: &AppState, path: &str, what: &[u8]) -> PathBuf {
+pub(in crate::sharing_app) fn put(st: &AppState, path: &str, what: &[u8]) -> PathBuf {
     let p = st.paths.home.join(path);
     fs::create_dir_all(p.parent().unwrap()).unwrap();
     fs::write(&p, what).unwrap();
@@ -34,7 +34,7 @@ fn game(st: &mut AppState, source: Source, source_id: &str, name: &str, launch: 
 }
 
 /// A game added by hand, as Add Game keeps it: its folder is the program's.
-fn by_hand(st: &mut AppState, name: &str, program: &str) -> GameId {
+pub(in crate::sharing_app) fn by_hand(st: &mut AppState, name: &str, program: &str) -> GameId {
     let p = put(st, program, ELF);
     fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
     game(st, Source::Manual, program, name, command(&p, &[]), p.parent().unwrap())

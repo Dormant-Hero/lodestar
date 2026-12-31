@@ -10,6 +10,8 @@ const MIN_NAME_W: f32 = 30.0;
 /// Room kept for the artwork download's progress: its bar, its text (cut to at least 120 px)
 /// and its button.
 const BULK_W: f32 = 300.0;
+/// A copy from another PC takes at most this much, with a long name.
+const COPY_W: f32 = 260.0;
 
 impl DesktopUi {
     /// "6 of 195 games in Weekend · 2 installed": the collection is named, as it has no chip
@@ -178,8 +180,12 @@ impl DesktopUi {
                     if let Some(job) = self.dlg.theme_job.as_ref().and_then(|t| t.job.as_ref()) {
                         busy.push((job.label.clone(), pal.dim));
                     }
+                    let copying = st.copying_now().map(|(name, part, pc)| (format!("Copying {name}, {part} %"), pc));
                     let mut keep = selected.as_deref().map_or(0.0, |t| gap + text_w(ui, t));
                     keep += busy.iter().map(|(t, _)| 12.0 + text_w(ui, t) + 2.0 * gap).sum::<f32>();
+                    if let Some((text, _)) = &copying {
+                        keep += text_w(ui, text).min(COPY_W) + 2.0 * gap;
+                    }
                     if st.art_state.bulk.is_some() {
                         keep += BULK_W;
                     }
@@ -191,6 +197,22 @@ impl DesktopUi {
                     for (text, spinner) in busy {
                         lazy_spinner(ui, 12.0, spinner);
                         ui.label(RichText::new(text).size(12.0).color(pal.dim));
+                    }
+                    if let Some((text, pc)) = copying {
+                        let text = truncated(ui.painter(), &text, FontId::proportional(12.0), pal.dim, COPY_W);
+                        // (Laid out like the count beside it, not as a button: it is on the same line, and the bar
+                        // doesn't grow when a copy begins.)
+                        let (rect, r) = ui.allocate_exact_size(text.size(), Sense::click());
+                        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text.text()));
+                        if r.has_focus() {
+                            let ring = ui.visuals().selection.stroke;
+                            ui.painter().rect_stroke(rect.expand(2.0), 4.0, ring, egui::StrokeKind::Outside);
+                        }
+                        ui.painter().galley(rect.min, text, pal.dim);
+                        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if r.on_hover_text("Shows all copies, to pause or stop them").clicked() {
+                            self.push(Action::GamesOn(pc));
+                        }
                     }
                     self.bulk_status(ui, st);
                 });

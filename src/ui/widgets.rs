@@ -733,11 +733,12 @@ pub fn paint_lazy_spinner(ui: &Ui, rect: egui::Rect, color: Color32) {
     ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(next.clamp(0.01, 1.0)));
 }
 
-/// Small rounded "pill" label painted at `pos` (top-left). Returns its rect.
-pub fn pill(painter: &Painter, pos: Pos2, text: &str, size: f32, fg: Color32, bg: Color32) -> Rect {
+/// Small rounded "pill" label painted at `pos`, which is its corner `at`. Returns its rect.
+pub fn pill(painter: &Painter, at: egui::Align2, pos: Pos2, text: &str, size: f32, fg: Color32, bg: Color32) -> Rect {
     let galley = painter.layout_no_wrap(text.to_owned(), egui::FontId::proportional(size), fg);
-    let pad = vec2(size * 0.55, size * 0.22);
-    let rect = Rect::from_min_size(pos, galley.size() + pad * 2.0);
+    // (The round ends take room from the first and the last letter.)
+    let pad = vec2(size * 0.85, size * 0.36);
+    let rect = at.anchor_size(pos, galley.size() + pad * 2.0);
     painter.rect_filled(rect, rect.height() / 2.0, bg);
     painter.galley(rect.min + pad, galley, fg);
     rect

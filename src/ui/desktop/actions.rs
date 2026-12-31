@@ -109,6 +109,12 @@ pub(crate) enum Action {
     GamesOn(i64),
     /// Open a store's own app, or bring up the one that runs.
     OpenStoreApp(Box<crate::stores_app::Listed>),
+    /// "Your other PCs" right-click → Hide these games.
+    HideTheirGames,
+    /// The button of a game that a paired PC has: copy it, or pause that.
+    FromPc(GameId),
+    /// Stop this copy, and remove what came of it.
+    DropCopy(String),
     /// The Add-ons window on a page.
     Addons(addons::Section),
     /// The Add-ons window with an add-on's "Switch on?" prompt open.
@@ -239,7 +245,12 @@ impl DesktopUi {
             }
             Action::AddMusic => self.open_add_music(st),
             Action::GameSong(id) => self.open_game_song(st, id),
-            Action::Play(id) => Self::play(ctx, st, id),
+            Action::Play(id) => match st.pc_button(id) {
+                None => Self::play(ctx, st, id),
+                // (A double click asks for the game; it doesn't pause one that is on its way.)
+                Some(from) if from.percent().is_none() && from.works() => self.push(Action::FromPc(id)),
+                Some(from) => st.notify(from.stands().unwrap_or_else(|| from.tip())),
+            },
             Action::Install(id) => Self::install(st, id),
             Action::Stop(id) => crate::ui::launching::stop(st, id),
             Action::Pause(id, pause) => {
@@ -402,6 +413,17 @@ impl DesktopUi {
                 if let Some(d) = &mut self.dlg.settings {
                     d.to_topbar = true;
                 }
+            }
+            Action::FromPc(id) => {
+                if let Some(pc) = st.press_from_pc(id) {
+                    self.push(Action::GamesOn(pc));
+                }
+            }
+            Action::DropCopy(copy) => st.drop_copy(&copy),
+            Action::HideTheirGames => {
+                st.hide_paired_games();
+                // (Else the library stays on them, and is empty.)
+                self.src_sel.retain(|s| *s != super::facets::SrcKey::source(crate::model::Source::Paired));
             }
             Action::GamesOn(pc) => {
                 self.apply(ctx, st, Action::Settings(settings::Tab::Sharing));

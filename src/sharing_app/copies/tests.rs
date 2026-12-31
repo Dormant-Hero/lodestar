@@ -14,7 +14,7 @@ fn two() -> (Two, GameId) {
     (t, quest)
 }
 
-pub(super) fn copies(t: &Two) -> &Copies {
+pub(in crate::sharing_app) fn copies(t: &Two) -> &Copies {
     &t.lap.sharing.copies
 }
 
@@ -114,6 +114,20 @@ fn a_game_goes_into_the_folder_the_player_chose() {
     assert!(console.join("Quest/q.bin").is_file());
     let folders: Vec<_> = t.lap.config.emulation.rom_folders.values().map(|f| f.path.clone()).collect();
     assert_eq!(folders, [home.join("big drive")]);
+}
+
+/// With nothing set up for ROMs, Lodestar looks for a folder on its own: in a test never on this PC's drives.
+#[test]
+fn a_copy_in_a_test_finds_no_folder_of_this_pc() {
+    let (mut t, quest) = two();
+    t.lap.config.emulation = Default::default();
+    assert!(t.lap.config.emulation.auto_folders && t.lap.config.emulation.rom_folders.is_empty());
+    t.pick(quest);
+    let into = copies(&t).look.as_ref().unwrap().plans[0].found.as_ref().unwrap().into.clone();
+    assert!(into.starts_with(&t.lap.paths.home), "{}", into.display());
+    t.lap.copy_games();
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    assert!(copies(&t).done[0].main.starts_with(&t.lap.paths.home));
 }
 
 #[test]

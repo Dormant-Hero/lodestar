@@ -46,8 +46,9 @@ fn plan(t: &Two) -> &Result<Found, End> {
     &copies(t).look.as_ref().unwrap().plans[0].found
 }
 
+/// (Not the entry for the one the other PC has: that is there as well until the lists are looked at again.)
 fn here(t: &Two, name: &str) -> Option<Game> {
-    t.lap.library.games.iter().find(|g| g.name == name).cloned()
+    t.lap.library.games.iter().find(|g| g.source != Source::Paired && g.name == name).cloned()
 }
 
 fn start(t: &Two) -> &Start {
@@ -152,6 +153,73 @@ fn a_windows_game_starts_with_a_proton_and_a_windows_folder_of_this_pc() {
     assert!(!copies(&t).done[0].saves);
 }
 
+/// The Windows folder of `launch`, as Proton makes it.
+fn makes(launch: &LaunchSpec) -> Result<(), String> {
+    let prefix = crate::model::ItchProton::of(launch).prefix.unwrap();
+    fs::create_dir_all(prefix.join("drive_c/windows")).unwrap();
+    ["system.reg", "user.reg"].iter().for_each(|f| fs::write(prefix.join(f), "").unwrap());
+    Ok(())
+}
+
+/// The saves of a Windows game go into its Windows folder, so that is made first: with the tick on, and never while a
+/// game runs. They are still wanted after a restart.
+#[test]
+fn a_windows_folder_is_made_for_the_saves() {
+    let (mut t, quest) = two("Games/Quest/quest.exe", b"MZ");
+    proton(&t.lap, "GE-Proton10-4", 1);
+    t.lap.sharing.copies.maker = Maker(makes);
+    // (Without backups of saves none are asked for yet.)
+    t.lap.config.save_backups.enabled = false;
+    // Its files got here, and the player starts another game.
+    put(&t.lap, "Games/Quest/quest.exe", b"MZ", 0o755);
+    let racer = t.lap.library.games.iter().find(|g| g.name == "Racer").unwrap().id;
+    t.lap.launcher.pretend_running(racer);
+    let (desk, into) = (pc(&t.lap).id, t.lap.paths.home.join("Games"));
+    let about = About {
+        pc: desk,
+        game: quest,
+        name: NAME.into(),
+        into,
+        main: "Quest/quest.exe".into(),
+        saves: true,
+        rom: false,
+        proton: None,
+        prefix: None,
+    };
+    t.lap.db.add_copy("c1", &about).unwrap();
+    t.lap.add_copied("c1".into(), about, true);
+    assert!(t.until(|t| copies(t).is_made_ready(desk, quest)));
+    let prefix = t.lap.paths.home.join(format!("Games/Lodestar/{NAME}"));
+    let since = std::time::Instant::now();
+    t.until(|_| since.elapsed().as_millis() > 300);
+    assert!(!prefix.exists() && here(&t, NAME).is_none(), "not while a game runs");
+    t.lap.launcher.pretend_ended(racer);
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    assert!(prefix.join("drive_c/windows").is_dir());
+    let g = here(&t, NAME).unwrap();
+    assert_eq!(crate::model::ItchProton::of(g.launch.as_ref().unwrap()).prefix, Some(prefix));
+    assert!(copies(&t).done[0].saves && t.lap.db.copies().unwrap().is_empty());
+    assert_eq!(copies(&t).saves_of, [(desk, quest)], "backups of saves are off");
+    t.restart();
+    assert!(t.until(|t| copies(t).saves_of == [(desk, quest)]));
+}
+
+/// No Windows folder could be made: the game is here all the same, and the one message says how to get its saves.
+#[test]
+fn without_a_windows_folder_the_player_is_told_to_start_it_first() {
+    let (mut t, quest) = two("Games/Quest/quest.exe", b"MZ");
+    proton(&t.lap, "GE-Proton10-4", 1);
+    t.pick(quest);
+    assert!(t.lap.copy_games_and(true));
+    assert!(t.until(|t| copies(t).done.len() == 1));
+    let g = here(&t, NAME).unwrap();
+    assert_eq!(start(&t), &Start::Here(g.id));
+    assert!(!copies(&t).done[0].saves && copies(&t).saves_of.is_empty());
+    assert!(t.until(|t| !t.lap.toasts.is_empty()));
+    let said: Vec<_> = t.lap.toasts.iter().map(|m| m.text.clone()).collect();
+    assert!(said.len() == 1 && said[0].contains("start it once"), "{said:?}");
+}
+
 /// The files can come first and Proton later: also after a restart nothing of it is lost.
 #[test]
 fn a_windows_game_waits_for_a_proton() {
@@ -189,16 +257,17 @@ fn a_new_prefix_is_one_that_nobody_has() {
     let of = |name: &str| home.join("Games/Lodestar").join(name);
     let id = t.lap.add_game(NewGame { name: "Another".into(), ..Default::default() }).unwrap();
     let mut g = t.lap.library.get(id).unwrap().clone();
-    assert_eq!(new_prefix(&home, "Quest", std::slice::from_ref(&g)), of("Quest"));
+    assert_eq!(new_prefix(&home, "Quest", std::slice::from_ref(&g), &[]), of("Quest"));
     let options = format!("WINEPREFIX='{}' %command%", of("Quest").display());
     g.launch_override = Some(LaunchOverride { options, ..Default::default() });
     g.edits.itch.prefix = Some(of("Quest 2"));
-    assert_eq!(new_prefix(&home, "Quest", &[g]), of("Quest 3"));
+    assert_eq!(new_prefix(&home, "Quest", &[g], &[]), of("Quest 3"));
+    assert_eq!(new_prefix(&home, "Quest", &[], &[&of("Quest")]), of("Quest 2"), "another copy gets that one");
     for name in ["\u{30af}".repeat(200), "q".repeat(200), "..".into(), "a/../../b".into()] {
-        let first = new_prefix(&home, &name, &[]);
+        let first = new_prefix(&home, &name, &[], &[]);
         assert_eq!(first.parent(), of("x").parent(), "{name}");
         fs::create_dir_all(&first).unwrap();
-        fs::create_dir(new_prefix(&home, &name, &[])).unwrap();
+        fs::create_dir(new_prefix(&home, &name, &[], &[])).unwrap();
     }
 }
 
@@ -253,6 +322,8 @@ fn arrived(t: &Two, main: &str) -> About {
         main: main.into(),
         rom: false,
         proton: None,
+        saves: false,
+        prefix: None,
     };
     t.lap.db.add_copy("c1", &about).unwrap();
     about
@@ -376,4 +447,60 @@ fn a_game_whose_pc_is_gone_gets_into_the_library_too() {
     assert!(matches!(starts(&ctx, &dir, &dir.join("quest"), None), Starts::With(i) if i.kind == ProgramKind::Linux));
     assert!(t.until(|t| copies(t).adding.is_empty()));
     assert!(here(&t, "Lost Quest").is_some() && copies(&t).done.is_empty());
+}
+
+fn windows_copy(t: &Two, game: GameId, folder: &str) -> About {
+    put(&t.lap, &format!("Games/{folder}/quest.exe"), b"MZ", 0o755);
+    About {
+        pc: pc(&t.lap).id,
+        game,
+        name: NAME.into(),
+        into: t.lap.paths.home.join("Games"),
+        main: format!("{folder}/quest.exe"),
+        saves: true,
+        rom: false,
+        proton: None,
+        prefix: None,
+    }
+}
+
+/// Its PC is removed while its Windows folder is made, and Lodestar ends before that is through.
+#[test]
+fn a_game_whose_pc_is_gone_is_still_noted() {
+    let (mut t, quest) = two("Games/Quest/quest.exe", b"MZ");
+    proton(&t.lap, "GE-Proton10-4", 1);
+    t.lap.sharing.copies.maker = Maker(makes);
+    // (It waits as long as a game runs.)
+    let racer = t.lap.library.games.iter().find(|g| g.name == "Racer").unwrap().id;
+    t.lap.launcher.pretend_running(racer);
+    let about = windows_copy(&t, quest, "Quest");
+    t.lap.db.add_copy("c1", &about).unwrap();
+    t.lap.add_copied("c1".into(), about, true);
+    let desk = pc(&t.lap);
+    assert!(t.until(|t| copies(t).adding.iter().any(|a| a.about.prefix.is_some())));
+    t.lap.remove_paired_pc(&desk);
+    assert_eq!(t.lap.db.copies().unwrap().len(), 1);
+    t.lap.launcher.pretend_ended(racer);
+    t.lap.sharing.copies = Default::default();
+    t.lap.sharing.copies.maker = Maker(makes);
+    assert!(t.until(|t| here(t, NAME).is_some() && t.lap.db.copies().unwrap().is_empty()));
+}
+
+/// Two copies of one name: each has a Windows folder of its own.
+#[test]
+fn games_of_one_name_dont_share_a_windows_folder() {
+    let (mut t, quest) = two("Games/Quest/quest.exe", b"MZ");
+    proton(&t.lap, "GE-Proton10-4", 1);
+    t.lap.sharing.copies.maker = Maker(makes);
+    for (copy, about) in [("c1", windows_copy(&t, quest, "Quest")), ("c2", windows_copy(&t, 4000, "Quest b"))] {
+        t.lap.db.add_copy(copy, &about).unwrap();
+        t.lap.add_copied(copy.into(), about, true);
+    }
+    assert!(t.until(|t| copies(t).done.len() == 2));
+    let all = t.lap.library.games.iter().filter(|g| g.name == NAME && g.source == Source::Manual);
+    let its = |g: &Game| crate::model::ItchProton::of(g.launch.as_ref().unwrap()).prefix.unwrap();
+    let mut all: Vec<_> = all.map(its).collect();
+    all.sort();
+    let of = |n: &str| t.lap.paths.home.join("Games/Lodestar").join(n);
+    assert_eq!(all, [of(NAME), of(&format!("{NAME} 2"))]);
 }
