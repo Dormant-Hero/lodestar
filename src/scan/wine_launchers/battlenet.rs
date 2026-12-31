@@ -6,8 +6,9 @@
 //! message ProductInstall  { string uid = 1; string product_code = 2; UserSettings settings = 3;
 //!                           CachedProductState cached_product_state = 4; … }
 //! message UserSettings    { string install_path = 1; string play_region = 2; … }
-//! message CachedProductState { BaseProductState base_product_state = 1; … }
+//! message CachedProductState { BaseProductState base_product_state = 1; … UpdateProgress update_progress = 4; }
 //! message BaseProductState   { bool installed = 1; bool playable = 2; … }
+//! message UpdateProgress     { … double progress = 2; … uint64 total = 4; uint64 remaining = 5; }
 //! ```
 //!
 //! Games launch through the client: `Battle.net.exe --exec="launch <CODE>"`.
@@ -86,9 +87,16 @@ fn string_of(f: &[(u32, Wire<'_>)], n: u32) -> String {
     bytes_of(f, n).map(|b| String::from_utf8_lossy(b).trim().to_string()).unwrap_or_default()
 }
 
-fn bool_of(f: &[(u32, Wire<'_>)], n: u32) -> Option<bool> {
+fn number_of(f: &[(u32, Wire<'_>)], n: u32) -> Option<u64> {
     f.iter().find_map(|(k, w)| match w {
-        Wire::Varint(v) if *k == n => Some(*v != 0),
+        Wire::Varint(v) if *k == n => Some(*v),
+        _ => None,
+    })
+}
+
+fn double_of(f: &[(u32, Wire<'_>)], n: u32) -> Option<f64> {
+    f.iter().find_map(|(k, w)| match w {
+        Wire::Fixed64(v) if *k == n => Some(f64::from_bits(*v)),
         _ => None,
     })
 }
@@ -96,7 +104,7 @@ fn bool_of(f: &[(u32, Wire<'_>)], n: u32) -> Option<bool> {
 // ---------------------------------------------------------------------------------------------
 // product.db
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Install {
     pub uid: String,
     pub product_code: String,
@@ -104,6 +112,29 @@ pub struct Install {
     pub install_path: String,
     /// `cached_product_state.base_product_state.installed` when present.
     pub installed: Option<bool>,
+    pub update: Update,
+}
+
+/// How far its download is. (Written when one starts, pauses and ends, not while it runs.)
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Update {
+    /// 0 to 1.
+    pub part: f32,
+    /// In bytes. 0 for both once it goes on.
+    pub total: u64,
+    pub left: u64,
+}
+
+impl Update {
+    /// Some of it is there, and not all.
+    pub fn begun(&self) -> bool {
+        self.left > 0 || (self.part > 0.0 && self.part < 1.0)
+    }
+
+    /// It is paused, unless the log of updates is further than this, `told`. (That log's "Cancel" is a pause too.)
+    pub fn paused(&self, told: Option<f32>) -> bool {
+        self.total > 0 && self.left > 0 && told.is_none_or(|t| t <= self.part + 0.0001)
+    }
 }
 
 /// Decode the product installs of a `product.db`. Errors only when the file isn't a protobuf
@@ -117,11 +148,12 @@ pub fn decode_product_db(bytes: &[u8]) -> anyhow::Result<Vec<Install>> {
         };
         let Some(f) = fields(b) else { continue };
         let install_path = bytes_of(&f, 3).and_then(fields).map(|s| string_of(&s, 1)).unwrap_or_default();
-        let installed = bytes_of(&f, 4)
-            .and_then(fields)
-            .and_then(|c| bytes_of(&c, 1).and_then(fields))
-            .and_then(|b| bool_of(&b, 1));
-        out.push(Install { uid: string_of(&f, 1), product_code: string_of(&f, 2), install_path, installed });
+        let state = bytes_of(&f, 4).and_then(fields).unwrap_or_default();
+        let installed = bytes_of(&state, 1).and_then(fields).and_then(|b| number_of(&b, 1)).map(|v| v != 0);
+        let far = bytes_of(&state, 4).and_then(fields).unwrap_or_default();
+        let part = double_of(&far, 2).filter(|p| (0.0..=1.0).contains(p)).unwrap_or(0.0) as f32;
+        let update = Update { part, total: number_of(&far, 4).unwrap_or(0), left: number_of(&far, 5).unwrap_or(0) };
+        out.push(Install { uid: string_of(&f, 1), product_code: string_of(&f, 2), install_path, installed, update });
     }
     Ok(out)
 }
@@ -185,7 +217,7 @@ pub fn client_exe(prefix: &Path, installs: &[Install]) -> Option<PathBuf> {
     cands.into_iter().find(|p| p.is_file())
 }
 
-fn db_path(prefix: &Path) -> Option<PathBuf> {
+pub fn db_path(prefix: &Path) -> Option<PathBuf> {
     win_to_unix(prefix, "C:\\ProgramData\\Battle.net\\Agent\\product.db").filter(|p| p.is_file())
 }
 
@@ -220,6 +252,13 @@ pub fn update_progress(line: &str, uid: &str) -> Option<f32> {
     (who == uid && (0.0..=1.0).contains(&far)).then_some(far)
 }
 
+/// How far its list says that `uid` is. None: it can't be read now.
+pub fn update_in_list(db: &Path, uid: &str) -> Option<Update> {
+    let bytes = crate::scan::util::read_bytes(db).ok().filter(|b| !b.is_empty())?;
+    let all = decode_product_db(&bytes).ok()?;
+    Some(all.into_iter().find(|i| i.uid == uid).map(|i| i.update).unwrap_or_default())
+}
+
 /// Battle.net's games of a prefix: those installed, and those its list names as not installed (yet).
 pub fn scan(prefix: &Path) -> anyhow::Result<Vec<Found>> {
     let Some(db) = db_path(prefix) else {
@@ -245,8 +284,11 @@ pub fn scan(prefix: &Path) -> anyhow::Result<Vec<Found>> {
         let loading = if missing {
             let read = || update_log(prefix).and_then(|f| crate::scan::util::read_text(f).ok()).unwrap_or_default();
             let log = log.get_or_insert_with(read);
-            let told = log.lines().any(|l| update_progress(l, &i.uid).is_some());
-            if told { Loading::Yes } else { Loading::Left }
+            if i.update.begun() || log.lines().any(|l| update_progress(l, &i.uid).is_some()) {
+                Loading::Yes
+            } else {
+                Loading::Left
+            }
         } else {
             Loading::No
         };

@@ -1,7 +1,8 @@
 //! How far a store app is with loading a game, from the plain files it writes for itself:
 //!
-//! - Battle.net: `Agent/Agent.<n>/Logs/AgentUpdate-<time>.log`, "s1 Update Progress - 0.5095". (The Agent's own big log
-//!   beside it has more, but also what belongs to the sign-in: it is never opened.)
+//! - Battle.net: `Agent/Agent.<n>/Logs/AgentUpdate-<time>.log`, "s1 Update Progress - 0.5095", and its list of games for
+//!   a pause ([`battlenet::Update`]). (The Agent's own big log beside it has more, but also what belongs to the
+//!   sign-in: it is never opened.)
 //! - EA app: `EADesktopVerbose.log`, "received download progress downloaded = […] … offer = […]", and where the game
 //!   stands ([`ea::log`]). It writes no total: that is what it has and what is left at its own speed and time.
 //! - Others say nothing: what is in the game's folder so far.
@@ -95,9 +96,55 @@ pub struct Reader {
 }
 
 enum From {
-    BattleNet { prefix: PathBuf, uid: String, log: Option<Tail> },
+    BattleNet(BattleNet),
     Ea { log: Option<Tail>, prefix: PrefixData, dir: PathBuf, offer: Option<String> },
     Folder { dir: PathBuf, counted: Option<Instant> },
+}
+
+#[derive(Default)]
+struct BattleNet {
+    prefix: PathBuf,
+    uid: String,
+    log: Option<Tail>,
+    /// What the log said last.
+    told: Option<f32>,
+    /// What its list says, and when that was written.
+    list: Option<(SystemTime, battlenet::Update)>,
+}
+
+impl BattleNet {
+    /// How far it is, and whether it is paused.
+    fn read(&mut self) -> (Option<f32>, bool) {
+        self.read_log();
+        if let Some(db) = battlenet::db_path(&self.prefix)
+            && let Ok(written) = std::fs::metadata(&db).and_then(|m| m.modified())
+            && self.list.is_none_or(|(t, _)| t != written)
+            && let Some(u) = battlenet::update_in_list(&db, &self.uid)
+        {
+            self.list = Some((written, u));
+        }
+        let list = self.list.map(|(_, u)| u).unwrap_or_default();
+        if list.paused(self.told) {
+            return (Some(list.part), true);
+        }
+        (self.told.or((list.part > 0.0).then_some(list.part)), false)
+    }
+
+    fn read_log(&mut self) {
+        let Some(newest) = battlenet::update_log(&self.prefix) else { return };
+        let known = self.log.as_ref().is_some_and(|l| l.path == newest);
+        if !known {
+            // Battle.net was started anew.
+            self.told = None;
+            self.log = Some(Tail::new(newest));
+        }
+        let Some(log) = &mut self.log else { return };
+        // (One nobody wrote to lately may tell of an earlier download that was done.)
+        let old = !known && log.is_old();
+        let text = log.more();
+        let last = text.lines().rev().find_map(|l| battlenet::update_progress(l, &self.uid));
+        self.told = last.filter(|p| !old || *p < 1.0).or(self.told);
+    }
 }
 
 impl Reader {
@@ -105,7 +152,9 @@ impl Reader {
     pub fn new(prefix: &Path, source: Source, ids: &[String], dir: &Path) -> Reader {
         let data = PrefixData::new(prefix);
         let from = match (source, ids.first()) {
-            (Source::BattleNet, Some(uid)) => From::BattleNet { prefix: prefix.into(), uid: uid.clone(), log: None },
+            (Source::BattleNet, Some(uid)) => {
+                From::BattleNet(BattleNet { prefix: prefix.into(), uid: uid.clone(), ..Default::default() })
+            }
             (Source::Ea, ..) => {
                 From::Ea { log: ea::log::path(&data).map(Tail::new), prefix: data, dir: dir.into(), offer: None }
             }
@@ -149,6 +198,10 @@ impl Reader {
     /// The store app was closed.
     pub fn stopped(&mut self, now_unix: i64) -> &Download {
         if self.seen.state != State::Stopped {
+            // (Closed since before Lodestar looked: how far it came is there all the same.)
+            if self.seen.lines.is_empty() {
+                self.read(Instant::now());
+            }
             self.seen.state = State::Stopped;
             // (Closed before it was seen: when isn't known.)
             if !self.seen.lines.is_empty() {
@@ -168,22 +221,10 @@ impl Reader {
     fn read(&mut self, now: Instant) -> bool {
         let seen = &mut self.seen;
         match &mut self.from {
-            From::BattleNet { prefix, uid, log } => {
-                let Some(newest) = battlenet::update_log(prefix) else { return false };
-                let known = log.as_ref().is_some_and(|l| l.path == newest);
-                if !known {
-                    *log = Some(Tail::new(newest));
-                }
-                let Some(log) = log else { return false };
-                // (One nobody wrote to lately may tell of an earlier download that was done.)
-                let old = !known && log.is_old();
-                let text = log.more();
-                if let Some(p) =
-                    text.lines().rev().find_map(|l| battlenet::update_progress(l, uid)).filter(|p| !old || *p < 1.0)
-                {
-                    seen.part = Some(p);
-                }
-                false
+            From::BattleNet(b) => {
+                let (part, paused) = b.read();
+                seen.part = part.or(seen.part);
+                paused
             }
             From::Ea { log, prefix, dir, offer } => {
                 if log.is_none() {

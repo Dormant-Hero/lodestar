@@ -42,6 +42,16 @@ fn ln(field: u32, b: &[u8]) -> Vec<u8> {
     v
 }
 
+/// Battle.net's list with one game in `folder`; `far`: how much of it is loaded, its size and what is left.
+pub(crate) fn product_db(uid: &str, folder: &str, installed: bool, far: (f64, u64, u64)) -> Vec<u8> {
+    let number = |field: u64, v: u64| [varint(field << 3), varint(v)].concat();
+    let part = [varint(2 << 3 | 1), far.0.to_le_bytes().to_vec()].concat();
+    let far = [part, number(4, far.1), number(5, far.2)].concat();
+    let state = [ln(1, &number(1, installed.into())), ln(4, &far)].concat();
+    let uid = ln(1, uid.as_bytes());
+    ln(1, &[uid.clone(), [&[0x12], &uid[1..]].concat(), ln(3, &ln(1, folder.as_bytes())), ln(4, &state)].concat())
+}
+
 #[test]
 fn protobuf_wire_format() {
     let mut msg = varint(1 << 3); // field 1 varint
@@ -92,7 +102,12 @@ fn decodes_product_db() {
     let one = decode_product_db(&ln(1, &inst)).unwrap();
     assert_eq!(
         one,
-        vec![Install { uid: "wow".into(), product_code: "wow".into(), install_path: "C:/WoW".into(), installed: None }]
+        vec![Install {
+            uid: "wow".into(),
+            product_code: "wow".into(),
+            install_path: "C:/WoW".into(),
+            ..Default::default()
+        }]
     );
     assert_eq!(product_info(&one[0]).0, "WoW");
     // Not protobuf at all → error; a broken install inside a good message → skipped.
@@ -139,15 +154,18 @@ fn a_battle_net_game_loads_until_the_list_says_it_is_installed() {
     std::fs::create_dir_all(agent.join("Agent.9886/Logs")).unwrap();
     std::fs::create_dir_all(c.join("Program Files (x86)/Battle.net")).unwrap();
     std::fs::write(c.join("Program Files (x86)/Battle.net/Battle.net.exe"), "").unwrap();
-    let list = |installed: u64| {
-        let state = ln(1, &[varint(1 << 3), varint(installed)].concat());
-        let game = [ln(1, b"s1"), ln(2, b"s1"), ln(3, &ln(1, b"C:/Games/StarCraft")), ln(4, &state)].concat();
-        std::fs::write(agent.join("product.db"), ln(1, &game)).unwrap();
+    let list_far = |installed: bool, far: (f64, u64, u64)| {
+        std::fs::write(agent.join("product.db"), product_db("s1", "C:/Games/StarCraft", installed, far)).unwrap();
     };
+    let list = |installed: u64| list_far(installed == 1, (0.0, 0, 0));
     let found = || battlenet::scan(pfx).unwrap().into_iter().map(|f| (f.id, f.name, f.loading)).collect::<Vec<_>>();
     let is = |l: Loading| vec![("S1".to_string(), "StarCraft".to_string(), l)];
     list(0);
     assert_eq!(found(), is(Loading::Left), "nothing says that it loads");
+    // Paused before Battle.net was started anew: its new log doesn't say a word.
+    list_far(false, (0.19159794658077106, 5_741_742_039, 4_721_141_888));
+    assert_eq!(found(), is(Loading::Yes));
+    list(0);
     let log = |name: &str, text: &str| std::fs::write(agent.join("Agent.9886/Logs").join(name), text).unwrap();
     log("AgentUpdate-1.log", "[I 2026-12-31 13:32:00.0973] agent Update Progress - 1.0000 (1.0000)\n");
     assert_eq!(found(), is(Loading::Left), "the Agent itself");

@@ -75,6 +75,50 @@ fn battle_net_says_how_much_is_done() {
     assert_eq!(says(&pc.look(&mut r, 600)), "Battle.net is finishing it", "that may take its time");
 }
 
+/// As recorded with StarCraft: the list is written at the start, at a pause and when it goes on, not in between.
+/// The log says "Cancel" at a pause, but only the list tells it from one that was given up.
+#[test]
+fn battle_nets_list_says_that_it_is_paused() {
+    let mut pc = Pc::new();
+    let list = |pc: &Pc, far, secs| {
+        let db = pc.at(&format!("{AGENT}/product.db"));
+        std::fs::write(&db, crate::scan::wine_launchers::tests::product_db("s1", "C:/Games/SC", false, far)).unwrap();
+        let written = SystemTime::now() + Duration::from_secs(secs);
+        std::fs::File::options().append(true).open(db).unwrap().set_modified(written).unwrap();
+    };
+    let log = |pc: &Pc, n: u32, part: &str| {
+        let line = format!("[I 2026-12-31 21:22:06.0081] s1 Update Progress - {part} ({part})\n");
+        pc.write(&format!("{AGENT}/Agent.{n}/Logs/AgentUpdate-{n}.log"), &line);
+    };
+    let mut r = pc.reader(Source::BattleNet, "s1", "Games/SC");
+    list(&pc, (0.0, 0, 0), 1);
+    assert_eq!(says(&pc.look(&mut r, 2)), "Battle.net is downloading it");
+    log(&pc, 1, "0.0380");
+    assert_eq!(says(&pc.look(&mut r, 2)), "Battle.net is downloading it: 3 %");
+    list(&pc, (0.037959152594839264, 5747611241, 5610657618), 2);
+    assert_eq!(says(&pc.look(&mut r, 2)), "Paused in Battle.net (3 %)");
+    assert_eq!(pc.look(&mut r, 600).state, State::Paused);
+    // Resume, before the log says more.
+    list(&pc, (0.037959152594839264, 0, 0), 3);
+    assert_eq!(pc.look(&mut r, 2).state, State::Loading);
+    log(&pc, 1, "0.1618");
+    log(&pc, 1, "0.1916");
+    list(&pc, (0.19159794658077106, 5741742039, 4721141888), 4);
+    assert_eq!(says(&pc.look(&mut r, 2)), "Paused in Battle.net (19 %)", "both since the last look");
+    // Were the list not written when it goes on, the log is further.
+    log(&pc, 1, "0.2000");
+    assert_eq!(says(&pc.look(&mut r, 2)), "Battle.net is downloading it: 20 %");
+    // Closed and opened again: a new log without a word of it, and it stays paused.
+    assert_eq!(says(r.stopped(NOON)), "Stopped (20 %). Open Battle.net to go on.");
+    pc.write(&format!("{AGENT}/Agent.2/Logs/AgentUpdate-2.log"), "[I x] agent Update Progress - 1.0000 (1.0000)\n");
+    let f = std::fs::File::options().append(true).open(pc.at(&format!("{AGENT}/Agent.2/Logs/AgentUpdate-2.log")));
+    f.unwrap().set_modified(SystemTime::now() + Duration::from_secs(5)).unwrap();
+    assert_eq!(says(&pc.look(&mut r, 20)), "Paused in Battle.net (19 %)");
+    // Lodestar was started while Battle.net was closed.
+    let mut r = pc.reader(Source::BattleNet, "s1", "Games/SC");
+    assert_eq!(says(r.stopped(NOON)), "Stopped (19 %). Open Battle.net to go on.");
+}
+
 /// Battle.net was closed and opened again: it goes on in a new log.
 #[test]
 fn a_store_app_closed_halfway_goes_on_later() {
