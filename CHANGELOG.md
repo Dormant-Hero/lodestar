@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.31 — 31 December 2026
 
 ### Your other PC's games in your library (experimental)
 - **Games that only your other PC has are now in your library too**, with the games that aren't installed. Each says which
@@ -76,7 +76,10 @@
   put it there.
 - **Games you install or remove in one of the Windows store apps appear in Lodestar by themselves**, usually within a minute.
   A Ubisoft game that is still downloading waits until it is there.
-- Install and Uninstall bring up a Windows store app that is open already.
+- Open brings a Windows store app that is running already to the front, and starts it again if it was just closing. Install
+  and Uninstall bring it up too.
+- **After a game, Lodestar asks the Windows store app it had opened for it to save and quit**, as Windows does when you log
+  off. Before, it was often cut off after 8 seconds. This hasn't been tried with a real game yet.
 - When a Windows store app doesn't start, Lodestar says why, and what you can do. When a store never starts the game you
   play, such as while it waits for you to sign in, Lodestar says so too.
 - This still needs testing. Opening was tried with the real Battle.net, EA app and Ubisoft Connect, and a game installed and
