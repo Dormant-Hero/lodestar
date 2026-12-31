@@ -5,10 +5,10 @@
 ### Your other PC's games in your library (experimental)
 - **Games that only your other PC has are now in your library too**, with the games that aren't installed. Each says which
   PC has it, such as "On Desktop", and has a button to copy it from there.
-  - On the PC that has the games, allow it first: Settings → Share between PCs → "Let it copy games". Only games that can be
-    copied are shown. "Is one missing?" beside the filter "Your other PCs" opens the list of all of them, with the reason.
+  - On the PC that has the games, allow it first: Settings → Share between PCs → "Let … copy games from this PC".
+    Only games that can be copied are shown. "Is one missing?" beside the filter "Your other PCs" opens the list of all of them, with the reason.
   - If one of your PCs already lets this one copy games, its games show up after this update. Settings → Share between PCs →
-    "Show its games in my library" turns that off.
+    "Show …'s games in my library" turns that off.
   - They follow your Show filter like any other game. They are never in Recently added, Continue Playing or a random pick. A
     game that both PCs have is listed once.
   - One question comes before a copy, with what you chose last time already set. The game's page and its picture show how far

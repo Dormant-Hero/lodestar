@@ -22,7 +22,9 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The switch for it, per PC.
-pub const SHOWS: &str = "Show its games in my library";
+pub fn shows_label(pc: &str) -> String {
+    format!("Show {pc}'s games in my library")
+}
 /// Where they come back after "Hide these games".
 pub const BACK: &str = "Settings → Share between PCs shows them again.";
 pub const SHOWS_NOTE: &str =

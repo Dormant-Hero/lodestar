@@ -945,7 +945,9 @@ pub fn saves_note(pc: &PairedPc) -> String {
 }
 
 /// The switch for "Always".
-pub const TAKES: &str = "Get its newer saves without asking";
+pub fn takes_label(pc: &str) -> String {
+    format!("Get {pc}'s newer saves without asking")
+}
 
 /// What it does for `pc`, as it is now.
 pub fn takes_note(pc: &PairedPc) -> String {

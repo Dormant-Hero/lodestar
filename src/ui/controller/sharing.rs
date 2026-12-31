@@ -10,7 +10,7 @@ use crate::sharing::pair::Side;
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
 use crate::sharing_app::at_a_glance::set_up;
 use crate::sharing_app::by_itself::{
-    BACKUPS_TOO, CHOICES, EITHER_WAY, KEEP, SHARE_SAVES, SYNC_ALL, TAKES, saves_note, takes_note,
+    BACKUPS_TOO, CHOICES, EITHER_WAY, KEEP, SHARE_SAVES, SYNC_ALL, saves_note, takes_label, takes_note,
 };
 use crate::sharing_app::saves::card::{BACKED_UP_FIRST, Choice};
 use crate::sharing_app::saves::{Answered, Open, Which, exchange_line, exchange_misses};
@@ -443,7 +443,7 @@ fn saves_items(st: &AppState, pc: &PairedPc, status: &Status, game: Option<GameI
     }
     if pc.takes || pc.saves == SavesWith::Themselves {
         let switch = act(if pc.takes { SharingAct::AskFirst(pc.id) } else { SharingAct::AlwaysGet(pc.id) });
-        v.push(Item::value(TAKES, settings::on(pc.takes), switch).with_help(takes_note(pc)));
+        v.push(Item::value(takes_label(&pc.name), settings::on(pc.takes), switch).with_help(takes_note(pc)));
     }
 }
 
@@ -530,8 +530,7 @@ mod tests {
     /// A PC is one row; its own menu has the rest, in the groups of desktop mode, and closes once it is removed.
     #[test]
     fn a_paired_pc_has_a_menu_of_its_own() {
-        use crate::sharing_app::games_page::{GIVES, GIVES_PC};
-        use crate::sharing_app::in_library::SHOWS;
+        use crate::sharing_app::games_page::{GIVES_PC, gives_label};
         use crate::sharing_app::saves::tests::{GAMES, Two};
         let mut t = Two::new(GAMES, GAMES);
         let st = &mut t.desk;
@@ -544,14 +543,16 @@ mod tests {
         assert_eq!(labels(&page), ["Share with my other PCs", "Laptop", "Keep Lodestar running", "Pair a PC…"]);
         let row = page.iter().find(|i| i.label == "Laptop").unwrap();
         assert_eq!(row.value.as_deref(), Some("Connected"));
-        assert_eq!(row.help.as_deref(), Some("Saves: by themselves · Games: on"));
+        assert_eq!(row.help.as_deref(), Some("Saves: by themselves · May copy games: yes"));
         ui.menu_act(st, act(SharingAct::Pc(pc)), 0.0);
-        let all = [SHARE_SAVES, SYNC_ALL, TAKES, "Games on Laptop", SHOWS, GIVES, GIVES_PC, "Remove Laptop…"];
+        let (takes, shows, gives) =
+            (takes_label("Laptop"), crate::sharing_app::in_library::shows_label("Laptop"), gives_label("Laptop"));
+        let all = [SHARE_SAVES, SYNC_ALL, &takes, "Games on Laptop", &shows, &gives, GIVES_PC, "Remove Laptop…"];
         assert_eq!(labels(&ui.menus.last().unwrap().items), all);
         // It follows what is chosen.
         ui.menu_act(st, act(SharingAct::AlwaysGet(pc)), 0.0);
-        let takes = ui.menus.last().unwrap().items.iter().find(|i| i.label == TAKES).unwrap().clone();
-        assert_eq!((takes.value.as_deref(), takes.act), (Some("On"), Some(act(SharingAct::AskFirst(pc)))));
+        let switch = ui.menus.last().unwrap().items.iter().find(|i| i.label == takes).unwrap().clone();
+        assert_eq!((switch.value.as_deref(), switch.act), (Some("On"), Some(act(SharingAct::AskFirst(pc)))));
         ui.menu_act(st, act(SharingAct::AskRemove(pc)), 0.0);
         assert_eq!(ui.menus.last().unwrap().selected_act(), Some(&Act::CloseMenu));
         ui.menu_act(st, act(SharingAct::Remove(pc)), 0.0);

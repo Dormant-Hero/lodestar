@@ -15,12 +15,12 @@ pub struct Glance {
     pub asks: bool,
 }
 
-/// "Saves: when I ask · Games: off".
+/// "Saves: when I ask · May copy games: no".
 pub fn set_up(pc: &PairedPc) -> String {
     let saves = CHOICES.iter().find(|c| c.0 == pc.saves).map_or("", |c| c.1);
     let mut rest = saves.chars();
     let saves: String = rest.next().into_iter().flat_map(char::to_lowercase).chain(rest).collect();
-    format!("Saves: {saves} · Games: {}", if pc.gives { "on" } else { "off" })
+    format!("Saves: {saves} · May copy games: {}", if pc.gives { "yes" } else { "no" })
 }
 
 impl AppState {

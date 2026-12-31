@@ -4362,8 +4362,8 @@ fn open_pc(ui: &mut DesktopUi, st: &mut AppState, name: &str) -> Vec<(egui::Rect
 #[test]
 fn a_paired_pc_is_one_row_until_it_is_opened() {
     use crate::db::sharing::SavesWith;
-    use crate::sharing_app::by_itself::{SHARE_SAVES, SYNC_ALL, TAKES};
-    use crate::sharing_app::games_page::{GIVES, GIVES_PC};
+    use crate::sharing_app::by_itself::{SHARE_SAVES, SYNC_ALL, takes_label};
+    use crate::sharing_app::games_page::{GIVES_PC, gives_label};
     use crate::sharing_app::saves::tests::{GAMES, Two, pc};
     let mut t = Two::new(GAMES, GAMES);
     let id = pc(&t.desk).id;
@@ -4376,8 +4376,11 @@ fn a_paired_pc_is_one_row_until_it_is_opened() {
         frame_with(ui, st, vec![]);
         frame_with(ui, st, vec![])
     };
-    let says = "Saves: by themselves · Games: on";
-    let inside = [SHARE_SAVES, SYNC_ALL, "By themselves", TAKES, "Games", "Games on Laptop…", GIVES, GIVES_PC];
+    let says = "Saves: by themselves · May copy games: yes";
+    let (takes, gives, shows) =
+        (takes_label("Laptop"), gives_label("Laptop"), crate::sharing_app::in_library::shows_label("Laptop"));
+    let inside =
+        [SHARE_SAVES, SYNC_ALL, "By themselves", &takes, "Games", "Games on Laptop…", &shows, &gives, GIVES_PC];
     let has = |page: &[(egui::Rect, std::sync::Arc<egui::Galley>)], text: &str| {
         page.iter().any(|(_, g)| g.text() == text && !g.elided)
     };
@@ -4664,7 +4667,7 @@ fn a_game_is_copied_from_another_pc_with_a_few_clicks() {
     let mut other = DesktopUi::new();
     other.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
     let page = open_pc(&mut other, &mut t.desk, "Laptop");
-    assert!(drawn_at(&page, crate::sharing_app::games_page::GIVES).is_some() && !pc(&t.desk).gives);
+    assert!(drawn_at(&page, &crate::sharing_app::games_page::gives_label("Laptop")).is_some() && !pc(&t.desk).gives);
     t.desk.give_games_to(lap, true);
     let mut ui = DesktopUi::new();
     ui.push(Action::GamesOn(desk));

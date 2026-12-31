@@ -19,8 +19,8 @@ use std::path::Path;
 
 /// What copying is, under the page's heading.
 pub const COPY_NOTE: &str = "Copying games is new and needs testing. Nothing that is on this PC already is replaced.";
-/// What the switch for it is called, on the PC that has the games.
-pub const GIVES: &str = "Let it copy games";
+/// What the switch for it is called on the PC that has the games, as the other one says it.
+pub const GIVES: &str = "Let … copy games from this PC";
 /// … for PC games, under it: a permission of its own.
 pub const GIVES_PC: &str = "Also PC games";
 /// What "Forget it" does with a copy whose folder can't be reached.
@@ -75,8 +75,17 @@ pub fn unread_line(n: usize) -> Option<String> {
     })
 }
 
-pub fn gives_note(pc: &str) -> String {
-    format!("{pc} may copy emulated games from here, never BIOS files, keys or logins. Needs testing.")
+pub fn gives_note(pc: &PairedPc) -> String {
+    let what = "Emulated games, never BIOS files, keys or logins.";
+    match pc.gives {
+        true => what.into(),
+        false => format!("{what} Once this is on, you can let {} copy PC games too.", pc.name),
+    }
+}
+
+/// [`GIVES`], for the PC `pc`.
+pub fn gives_label(pc: &str) -> String {
+    GIVES.replace('…', pc)
 }
 
 /// … and what that lets another PC do. (Short: a row has one line for it.)

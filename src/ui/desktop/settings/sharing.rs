@@ -8,10 +8,10 @@ use crate::saves_app::menu::NOT_CONNECTED;
 use crate::sharing::pair::{Side, clean_name};
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
 use crate::sharing_app::by_itself::{
-    BACKUPS_TOO, CHOICES, EITHER_WAY, KEEP, SHARE_SAVES, SYNC_ALL, TAKES, saves_note, takes_note,
+    BACKUPS_TOO, CHOICES, EITHER_WAY, KEEP, SHARE_SAVES, SYNC_ALL, saves_note, takes_label, takes_note,
 };
-use crate::sharing_app::games_page::{FORGET, GIVES, GIVES_PC, GIVES_PC_NOTE, gives_note, unread_line};
-use crate::sharing_app::in_library::{SHOWS, SHOWS_NOTE};
+use crate::sharing_app::games_page::{FORGET, GIVES_PC, GIVES_PC_NOTE, gives_label, gives_note, unread_line};
+use crate::sharing_app::in_library::{SHOWS_NOTE, shows_label};
 use crate::sharing_app::saves::card::BACKED_UP_FIRST;
 use crate::sharing_app::saves::{Answered, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
@@ -322,8 +322,12 @@ fn remove_row(ui: &mut Ui, p: &mut SharingPage, pc: &PairedPc, pal: &Pal) -> Opt
     let asking = p.removing == Some(pc.id);
     // (Never "this PC": that is the one the player sits at.)
     let title = format!("Remove {}{}", pc.name, if asking { "?" } else { "" });
-    let again = "To connect again, pair the two again.";
-    let says = if asking { format!("Your saves and games here stay. {again}") } else { again.to_string() };
+    let stay = "Your saves and games here stay.";
+    let goes = if pc.shows { format!(" {}'s own games go from your library.", pc.name) } else { String::new() };
+    let says = match asking {
+        true => format!("{stay}{goes} To connect again, pair the two again."),
+        false => format!("Saves and games no longer go between the two. {stay}"),
+    };
     row(ui, pal, &title, &[(says, if asking { pal.text } else { pal.dim })], |ui| {
         if !asking {
             if ui.button("Remove…").clicked() {
@@ -475,7 +479,7 @@ fn saves_with(ui: &mut Ui, st: &AppState, p: &SharingPage, pc: &PairedPc, status
     }
     if pc.takes || pc.saves == SavesWith::Themselves {
         let mut on = pc.takes;
-        if switch_row(ui, TAKES, &takes_note(pc), &mut on, pal) {
+        if switch_row(ui, &takes_label(&pc.name), &takes_note(pc), &mut on, pal) {
             act = Some(Do::Takes(pc.id, on));
         }
     }
@@ -493,15 +497,18 @@ fn games_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, pal: &Pal) -> Option<Do
     });
     let mut on = pc.shows;
     let notes = [(SHOWS_NOTE.to_string(), pal.dim)];
-    row_tagged(ui, pal, SHOWS, Some(crate::saves::EXPERIMENTAL), &notes, |ui| {
+    row_tagged(ui, pal, &shows_label(&pc.name), Some(crate::saves::EXPERIMENTAL), &notes, |ui| {
         if crate::ui::widgets::toggle_switch(ui, &mut on, 20.0, pal.accent).changed() {
             act = Some(Do::Shows(pc.id, on));
         }
     });
     let mut on = pc.gives;
-    if switch_row(ui, GIVES, &gives_note(&pc.name), &mut on, pal) {
-        act = Some(Do::Gives(pc.id, on));
-    }
+    let notes = [(gives_note(pc), pal.dim)];
+    row_tagged(ui, pal, &gives_label(&pc.name), Some(crate::saves::EXPERIMENTAL), &notes, |ui| {
+        if crate::ui::widgets::toggle_switch(ui, &mut on, 20.0, pal.accent).changed() {
+            act = Some(Do::Gives(pc.id, on));
+        }
+    });
     // (Nothing without the first.)
     if pc.gives {
         let mut on = pc.gives_pc;

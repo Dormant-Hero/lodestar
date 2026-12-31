@@ -5,11 +5,11 @@ use super::*;
 use crate::db::sharing::PairedPc;
 use crate::sharing_app::copies::{Row, Stands, Start, end_line};
 use crate::sharing_app::games_page::{
-    ADD_MYSELF, COPY_NOTE, Can, FORGET, GIVES, GIVES_PC, GIVES_PC_NOTE, Help, OnPage, done_line, found_line,
+    ADD_MYSELF, COPY_NOTE, Can, FORGET, GIVES_PC, GIVES_PC_NOTE, Help, OnPage, done_line, found_line, gives_label,
     gives_note, help, names_line, needs_line, notes, programs_line, room_line, stays_lines, steam_note, unread_line,
     wants_folder,
 };
-use crate::sharing_app::in_library::{ELSEWHERE, FromPc, Question, SAVES_TOO, SHOWS, SHOWS_NOTE};
+use crate::sharing_app::in_library::{ELSEWHERE, FromPc, Question, SAVES_TOO, SHOWS_NOTE, shows_label};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -233,9 +233,10 @@ pub(super) fn of_pc(st: &AppState, pc: &PairedPc, v: &mut Vec<Item>) {
     v.push(Item::action(games, act(GamesAct::Page(pc.id))).with_help(COPY_NOTE));
     let shows = act(GamesAct::Shows(pc.id, !pc.shows));
     let note = format!("{}. {SHOWS_NOTE}", crate::saves::EXPERIMENTAL);
-    v.push(Item::value(SHOWS, settings::on(pc.shows), shows).with_help(note));
+    v.push(Item::value(shows_label(&pc.name), settings::on(pc.shows), shows).with_help(note));
     let switch = act(GamesAct::Gives(pc.id, !pc.gives));
-    v.push(Item::value(GIVES, settings::on(pc.gives), switch).with_help(gives_note(&pc.name)));
+    let note = format!("{}. {}", crate::saves::EXPERIMENTAL, gives_note(pc));
+    v.push(Item::value(gives_label(&pc.name), settings::on(pc.gives), switch).with_help(note));
     if pc.gives {
         let switch = act(GamesAct::GivesPc(pc.id, !pc.gives_pc));
         let note = format!("{}. {}", crate::saves::EXPERIMENTAL, GIVES_PC_NOTE);
