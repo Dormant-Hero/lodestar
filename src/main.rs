@@ -68,6 +68,8 @@ mod steam_names;
 mod steam_names_app;
 mod steam_owned;
 mod store_app;
+mod stores;
+mod stores_app;
 #[cfg(test)]
 mod test_support;
 mod theme;

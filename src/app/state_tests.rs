@@ -130,7 +130,7 @@ fn a_failed_part_stays_until_its_library_is_rescanned() {
     use crate::scan::{Part, PartError, SourceReport};
     let dir = tempfile::tempdir().unwrap();
     let mut st = AppState::for_test(dir.path());
-    let failed = PartError { part: Part::EpicLauncher, error: "couldn't read it".into() };
+    let failed = PartError { part: Part::EpicLauncher, error: "couldn't read it".into(), folder: None };
     st.scan.last = Some(ScanSummary {
         total: 30,
         added: 0,

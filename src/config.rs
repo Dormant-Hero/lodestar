@@ -1608,6 +1608,45 @@ mod tests {
         assert_eq!(old.desktop.topbar.hidden, back.desktop.topbar.hidden);
     }
 
+    /// The stores' menu came with an update: nobody finds a new button on the bar, standard or
+    /// arranged, and nothing says it was taken off. Put there by the player it stays; off again
+    /// it leaves no trace.
+    #[test]
+    fn desktop_topbar_stores_only_when_asked_for() {
+        use crate::config::{Lanes, TopBarItem as I};
+        let mut t = TopBarChoice::default();
+        assert!(!t.shows(I::Stores) && t.lanes().find(I::Stores).is_none());
+        t.set(I::Stores, false);
+        assert!(t.is_empty(), "{t:?}");
+        t.set(I::Random, false);
+        assert!(!t.shows(I::Stores), "a control taken off changes nothing about it");
+        // Arranged before the update.
+        let mut old = TopBarChoice {
+            left: Some(vec!["views".into()]),
+            right: Some(vec!["show".into(), "sort".into()]),
+            ..Default::default()
+        };
+        assert!(!old.shows(I::Stores) && old.lanes().find(I::Stores).is_none());
+        // Put on the bar: after Show, and kept over a save.
+        for bar in [&mut t, &mut old] {
+            bar.set(I::Stores, true);
+            assert!(bar.shows(I::Stores) && bar.customised());
+            let mut c = Config::default();
+            c.desktop.topbar = bar.clone();
+            let (back, problems) = Config::parse_lenient(&toml::to_string_pretty(&c).unwrap());
+            assert!(problems.is_empty(), "{problems:?}");
+            assert_eq!(back.desktop.topbar.lanes().right[..2].last(), bar.lanes().right[..2].last());
+            assert!(back.desktop.topbar.shows(I::Stores));
+        }
+        assert_eq!(old.lanes().right, [I::Show, I::Stores, I::Sort]);
+        assert_eq!(t.lanes().right[..4], [I::Search, I::Show, I::Stores, I::Group]);
+        assert!(!t.shows(I::Random), "what was off stays off");
+        old.set(I::Stores, false);
+        assert!(!old.shows(I::Stores) && !old.hidden.contains(&"stores".to_string()), "{old:?}");
+        t.reset();
+        assert!(!t.shows(I::Stores) && t.lanes() == Lanes::today());
+    }
+
     /// Reset brings the standard bar back: no layout, everything on it, More on; a newer
     /// Lodestar's choices stay.
     #[test]

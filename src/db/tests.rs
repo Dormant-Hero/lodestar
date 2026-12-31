@@ -314,7 +314,7 @@ fn a_failed_part_keeps_its_games_and_the_rest_updates() {
     let report = ScanReport {
         games: vec![both_in_heroic, owned_in_heroic],
         ok_sources: vec![Source::Epic],
-        part_errors: vec![PartError { part: Part::EpicLauncher, error: "couldn't read it".into() }],
+        part_errors: vec![PartError { part: Part::EpicLauncher, error: "couldn't read it".into(), folder: None }],
         ..Default::default()
     };
     let stats = db.merge_report(&report).unwrap();

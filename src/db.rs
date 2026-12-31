@@ -374,8 +374,32 @@ impl Db {
     /// entries left out because their game's library failed to scan (`ScanReport::left_alone`)
     /// stay as they are as well.
     pub fn merge_report(&mut self, report: &crate::scan::ScanReport) -> Result<MergeStats> {
-        let parts: Vec<crate::scan::Part> = report.part_errors.iter().map(|e| e.part).collect();
-        self.merge(&report.games, &report.ok_sources, &report.dropped_shortcuts, &parts, &report.left_alone)
+        let r = report;
+        let games = self.beside_held(&r.games, &r.part_errors)?;
+        self.merge(&games, &r.ok_sources, &r.dropped_shortcuts, &r.part_errors, &r.left_alone)
+    }
+
+    /// A game that two Windows folders have is listed by its plain id for one of them. When that
+    /// one's list failed, the scan gives the plain id to the other: it keeps its own instead.
+    fn beside_held<'a>(
+        &self,
+        scanned: &'a [ScannedGame],
+        failed: &[crate::scan::PartError],
+    ) -> Result<std::borrow::Cow<'a, [ScannedGame]>> {
+        use crate::scan::wine_launchers::{folder_of, second_id};
+        let mut games = std::borrow::Cow::Borrowed(scanned);
+        if failed.iter().all(|e| e.folder.is_none()) {
+            return Ok(games);
+        }
+        let held = held_rows(&self.conn, failed)?;
+        for (i, g) in scanned.iter().enumerate().filter(|(_, g)| held.contains(&(g.source, g.source_id.clone()))) {
+            if let Some(folder) = g.launch.as_ref().and_then(folder_of)
+                && !failed.iter().any(|e| e.folder.as_ref() == Some(&folder))
+            {
+                games.to_mut()[i].source_id = second_id(&g.source_id, &folder);
+            }
+        }
+        Ok(games)
     }
 
     fn merge(
@@ -383,7 +407,7 @@ impl Db {
         scanned: &[ScannedGame],
         scanned_sources: &[Source],
         dropped: &[DroppedShortcut],
-        failed_parts: &[crate::scan::Part],
+        failed_parts: &[crate::scan::PartError],
         left_alone: &[(Source, String)],
     ) -> Result<MergeStats> {
         let now = now_unix();
@@ -929,6 +953,12 @@ impl Db {
         self.has_game_key(source.key(), source_id)
     }
 
+    /// Is (source, source id) in the library, as installed?
+    pub fn has_installed(&self, source: Source, source_id: &str) -> bool {
+        let sql = "SELECT 1 FROM games WHERE source = ?1 AND source_id = ?2 AND installed";
+        self.conn.query_row(sql, params![source.key(), source_id], |_| Ok(())).optional().ok().flatten().is_some()
+    }
+
     /// [`Db::has_game`] by the library's key.
     pub fn has_game_key(&self, source: &str, source_id: &str) -> bool {
         self.conn
@@ -1115,20 +1145,25 @@ fn existing_row(
 
 /// The rows (source, source id) that the failed `parts` had a hand in: their launch or one of
 /// their installs is the part's.
-fn held_rows(conn: &Connection, parts: &[crate::scan::Part]) -> Result<HashSet<(Source, String)>> {
+fn held_rows(conn: &Connection, parts: &[crate::scan::PartError]) -> Result<HashSet<(Source, String)>> {
     let mut held = HashSet::new();
-    for part in parts {
-        let src = part.source();
-        let mut st =
-            conn.prepare_cached("SELECT source_id, launch_json, installs_json FROM games WHERE source = ?1")?;
+    for failed in parts {
+        let src = failed.part.source();
+        let mut st = conn
+            .prepare_cached("SELECT source_id, launch_json, installs_json, installed FROM games WHERE source = ?1")?;
         let rows = st.query_map([src.key()], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, i64>(3)? != 0,
+            ))
         })?;
         for row in rows {
-            let (sid, launch, installs) = row?;
+            let (sid, launch, installs, installed) = row?;
             let launch: Option<LaunchSpec> = launch.and_then(|s| serde_json::from_str(&s).ok());
             let installs: Vec<Install> = installs.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-            if part.has(launch.as_ref(), &installs) {
+            if failed.has(installed, launch.as_ref(), &installs) {
                 held.insert((src, sid));
             }
         }

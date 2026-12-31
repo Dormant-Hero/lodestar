@@ -3,7 +3,9 @@
 //!
 //! * Ubisoft: `Software\…\Ubisoft\Launcher` `InstallDir` (the client), `…\Launcher\Installs\<id>`
 //!   `InstallDir` per game; names from the `Uninstall\Uplay Install <id>` `DisplayName`, else the
-//!   install folder. Launch: `UbisoftConnect.exe uplay://launch/<id>/0` (or `upc.exe`).
+//!   install folder. `Installs\<id>` is there from the start of the download, the Uninstall entry
+//!   from its end (one game on a real machine: last written about 160 s apart). Launch:
+//!   `UbisoftConnect.exe uplay://launch/<id>/0` (or `upc.exe`).
 //! * EA app / Origin live in `ea.rs`.
 //! * Rockstar: `Software\…\Rockstar Games\<title>` `InstallFolder`; the client is
 //!   `…\Rockstar Games\Launcher` `InstallFolder\Launcher.exe`. Launch:
@@ -64,10 +66,9 @@ pub fn ubisoft(p: &PrefixData) -> Vec<Found> {
         let Some(dir) = k.get_str("InstallDir").and_then(|d| existing_dir(p, d)) else {
             continue;
         };
-        let name = both(&format!("Microsoft\\Windows\\CurrentVersion\\Uninstall\\Uplay Install {id}"))
-            .iter()
-            .find_map(|u| p.system().get_str(u, "DisplayName").map(str::to_string))
-            .unwrap_or_else(|| super::folder_title(&dir));
+        let uninstall = first_key(p, &format!("Microsoft\\Windows\\CurrentVersion\\Uninstall\\Uplay Install {id}"));
+        let name =
+            uninstall.and_then(|u| u.get_str("DisplayName")).map_or_else(|| super::folder_title(&dir), str::to_string);
         out.push(Found {
             source: Source::Ubisoft,
             args: vec![format!("uplay://launch/{id}/0")],
@@ -76,6 +77,7 @@ pub fn ubisoft(p: &PrefixData) -> Vec<Found> {
             install_dir: dir,
             exe: client.clone(),
             launch_ids: vec![],
+            loading: uninstall.is_none(),
         });
     }
     out
@@ -154,6 +156,7 @@ pub fn rockstar(p: &PrefixData) -> Vec<Found> {
             exe: client.clone(),
             args: vec!["-launchTitleInFolder".into(), win.trim_end_matches(['\\', '/']).to_string()],
             launch_ids: vec![],
+            loading: false,
         });
     }
     out

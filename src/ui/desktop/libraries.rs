@@ -1,5 +1,5 @@
 //! Settings → Libraries: one row per library integration (Steam, the stores Heroic manages, the
-//! Windows launchers found in Wine prefixes, game managers, Minecraft, Moonlight, desktop
+//! Windows store apps found in Wine prefixes, game managers, Minecraft, Moonlight, desktop
 //! entries, add-ons) with the last scan's result, an on / off switch and, where it applies,
 //! manual paths. Detection is automatic; the paths only add to what is found.
 
@@ -7,10 +7,12 @@ use super::Pal;
 use super::add::{Pick, PickKind};
 use super::dialogs::hint_text;
 use super::settings::{SettingsDlg, expand_tilde};
+use super::store_apps;
 use crate::app::AppState;
 use crate::model::Source;
 use crate::scan::Part;
 use crate::scan::epic_launcher::Detection;
+use crate::stores_app::{EXPERIMENTAL_NOTE, Listed, known_for};
 use crate::ui::widgets::{Icon, lazy_spinner, mix, paint_icon, toggle_switch, with_alpha};
 use egui::{Align, Layout, RichText, Sense, Ui, pos2, vec2};
 use std::path::{Path, PathBuf};
@@ -56,8 +58,10 @@ struct Group {
     title: &'static str,
     hint: Option<&'static str>,
     rows: &'static [Row],
-    /// A path list for the whole group (Wine prefixes for the Windows launchers).
+    /// A path list for the whole group (Wine prefixes for the Windows store apps).
     footer: Option<PathTarget>,
+    /// Its rows are the stores' own Windows apps: each says where it is and can be opened.
+    apps: bool,
 }
 
 const fn row(source: Source, name: &'static str, via: &'static str, extra: Extra) -> Row {
@@ -77,12 +81,14 @@ const GROUPS: &[Group] = &[
             row(Source::Itch, "itch.io", "itch app", Extra::Itch),
         ],
         footer: None,
+        apps: false,
     },
     Group {
-        title: "Windows launchers",
+        title: "More stores",
         hint: Some(
-            "Installed games of these launchers, found in Wine prefixes (Lutris, Bottles, Faugus, \
-             Heroic, Steam shortcuts, ~/Games). They start through the launcher in their prefix.",
+            "These stores have an app for Windows only, which runs here like a Windows game. Open it, sign in and \
+             install games there: they appear in Lodestar by themselves. Lodestar finds the ones set up with Lutris, \
+             Bottles, Faugus, Heroic or Steam.",
         ),
         rows: &[
             row(Source::BattleNet, "Battle.net", "Wine prefixes", Extra::None),
@@ -93,6 +99,7 @@ const GROUPS: &[Group] = &[
             row(Source::HoYoPlay, "HoYoPlay", "Wine prefixes", Extra::None),
         ],
         footer: Some(PathTarget::PrefixDirs),
+        apps: true,
     },
     Group {
         title: "Game managers",
@@ -103,6 +110,7 @@ const GROUPS: &[Group] = &[
             row(Source::Faugus, "Faugus Launcher", "Faugus games", Extra::None),
         ],
         footer: None,
+        apps: false,
     },
     Group {
         title: "Emulation",
@@ -112,6 +120,7 @@ const GROUPS: &[Group] = &[
             row(Source::Romm, "RomM server", "Games on your own RomM server", Extra::Romm),
         ],
         footer: None,
+        apps: false,
     },
     Group {
         title: "More",
@@ -128,6 +137,7 @@ const GROUPS: &[Group] = &[
             row(Source::Addon, "Add-ons", "Games from external library add-ons", Extra::Addons),
         ],
         footer: None,
+        apps: false,
     },
 ];
 
@@ -217,7 +227,7 @@ pub(crate) fn listed_under(libs: &[Source]) -> String {
     format!("Its games are listed under {list}.")
 }
 
-fn games(n: usize) -> String {
+pub(super) fn games(n: usize) -> String {
     if n == 1 { "1 game".into() } else { format!("{n} games") }
 }
 
@@ -353,9 +363,16 @@ fn library_group(
     pal: &Pal,
 ) -> Changes {
     let mut c = Changes::default();
-    super::settings::page_heading(ui, group.title, pal);
+    let title = super::settings::page_heading(ui, group.title, pal);
+    if group.apps {
+        super::emulation_ui::experimental_tag(ui, title.rect, EXPERIMENTAL_NOTE, pal);
+        store_apps::keep_fresh(ui);
+    }
     if let Some(h) = group.hint {
         hint_text(ui, h, pal);
+    }
+    if group.apps {
+        hint_text(ui, EXPERIMENTAL_NOTE, pal);
     }
     ui.add_space(4.0);
     egui::Frame::new()
@@ -366,10 +383,9 @@ fn library_group(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
-            for (i, r) in group.rows.iter().enumerate() {
-                if i > 0 {
-                    row_separator(ui, pal);
-                }
+            let mut first = true;
+            let mut others: Vec<&Row> = vec![];
+            for r in group.rows {
                 // Library add-ons: one row each, in the generic row's place.
                 if r.source == Source::Addon {
                     let libs: Vec<crate::addons::AddonInfo> = st
@@ -380,8 +396,8 @@ fn library_group(
                         .cloned()
                         .collect();
                     if !libs.is_empty() {
-                        for (j, info) in libs.iter().enumerate() {
-                            if j > 0 {
+                        for info in &libs {
+                            if !std::mem::take(&mut first) {
                                 row_separator(ui, pal);
                             }
                             c |= addon_row(ui, st, d, info, pal);
@@ -389,34 +405,26 @@ fn library_group(
                         continue;
                     }
                 }
-                let enabled = st.config.source_enabled(r.source);
-                let status = status_for(r.source, enabled, st.scan.scanning(r.source), last, in_library);
-                let parts = st.scan.last.as_ref().map_or(&[][..], |l| &l.part_errors[..]);
-                let status = with_part_errors(status, r.source, parts);
-                let elsewhere = st.scan.last.as_ref().map_or(&[][..], |l| &l.elsewhere[..]);
-                let status = with_elsewhere(status, r.source, elsewhere);
-                let expandable = r.extra != Extra::None;
-                let expanded = expandable && d.expanded.contains(&r.source);
-                let out = source_row(ui, r, enabled, &status, expandable, expanded, pal);
-                if let Some(on) = out.toggled {
-                    let key = r.source.key().to_string();
-                    st.config.scan.disabled_sources.retain(|k| *k != key);
-                    if !on {
-                        st.config.scan.disabled_sources.push(key);
-                    }
-                    c.scan = true;
+                if group.apps && can_fold(st, r, last, in_library) {
+                    others.push(r);
+                    continue;
                 }
-                if out.expand_clicked {
-                    if expanded {
-                        d.expanded.retain(|s| *s != r.source);
-                    } else {
-                        d.expanded.push(r.source);
-                    }
+                if !std::mem::take(&mut first) {
+                    row_separator(ui, pal);
                 }
-                if expanded {
-                    egui::Frame::new()
-                        .inner_margin(egui::Margin { left: 40, right: 14, top: 0, bottom: 10 })
-                        .show(ui, |ui| c |= expanded_row(ui, st, d, r.extra, pal));
+                c |= library_row(ui, st, d, group, r, last, in_library, pal);
+            }
+            if !others.is_empty() {
+                row_separator(ui, pal);
+                let names: Vec<&str> = others.iter().map(|r| r.name).collect();
+                if store_apps::others_row(ui, &names.join(", "), d.other_stores, pal) {
+                    d.other_stores = !d.other_stores;
+                }
+            }
+            if d.other_stores {
+                for r in others {
+                    row_separator(ui, pal);
+                    c |= library_row(ui, st, d, group, r, last, in_library, pal);
                 }
             }
             if let Some(t) = group.footer {
@@ -430,6 +438,118 @@ fn library_group(
                 );
             }
         });
+    c
+}
+
+/// What the last scan says about a row.
+fn row_status(
+    st: &AppState,
+    r: &Row,
+    last: Option<&[(Source, usize, Option<String>)]>,
+    in_library: &[(Source, usize)],
+) -> Status {
+    let enabled = st.config.source_enabled(r.source);
+    let status = status_for(r.source, enabled, st.scan.scanning(r.source), last, in_library);
+    let parts = st.scan.last.as_ref().map_or(&[][..], |l| &l.part_errors[..]);
+    let status = with_part_errors(status, r.source, parts);
+    let elsewhere = st.scan.last.as_ref().map_or(&[][..], |l| &l.elsewhere[..]);
+    with_elsewhere(status, r.source, elsewhere)
+}
+
+/// A store app Lodestar can only find, never set up, and that isn't here: it goes behind "Others".
+/// One with games or an error stays in sight.
+fn can_fold(
+    st: &AppState,
+    r: &Row,
+    last: Option<&[(Source, usize, Option<String>)]>,
+    in_library: &[(Source, usize)],
+) -> bool {
+    matches!(r.source, Source::Riot | Source::HoYoPlay)
+        && st.apps_of(r.source).next().is_none()
+        && !in_library.iter().any(|&(s, n)| s == r.source && n > 0)
+        && matches!(
+            row_status(st, r, last, in_library),
+            Status::Off | Status::Scanning | Status::NotFound | Status::NotScanned
+        )
+}
+
+/// A library's row, and what is below it while it is open.
+#[allow(clippy::too_many_arguments)]
+fn library_row(
+    ui: &mut Ui,
+    st: &mut AppState,
+    d: &mut SettingsDlg,
+    group: &Group,
+    r: &Row,
+    last: Option<&[(Source, usize, Option<String>)]>,
+    in_library: &[(Source, usize)],
+    pal: &Pal,
+) -> Changes {
+    let mut c = Changes::default();
+    let status = row_status(st, r, last, in_library);
+    let known = group.apps && st.store_apps().is_some();
+    let apps: Vec<Listed> = if group.apps { st.apps_of(r.source).cloned().collect() } else { vec![] };
+    let expandable = r.extra != Extra::None || apps.len() > 1;
+    let expanded = expandable && d.expanded.contains(&r.source);
+    let trouble: Vec<Option<String>> = apps.iter().map(|l| st.store_trouble(l).map(str::to_string)).collect();
+    let failed = trouble.iter().flatten().count();
+    let absent = format!("{}. Not on this PC", known_for(r.source));
+    let several = store_apps::several_line(&apps, failed);
+    let enabled = st.config.source_enabled(r.source);
+    let look = RowLook {
+        enabled,
+        status: &status,
+        expandable,
+        expanded,
+        via: match (&apps[..], group.apps) {
+            (_, false) => r.via,
+            ([one], _) => store_apps::place_line(one, enabled),
+            ([], _) if known => &absent,
+            ([], _) => known_for(r.source),
+            _ => &several,
+        },
+        apps: group.apps,
+        // (Unfolded, each of several has a button of its own.)
+        here: if expanded && apps.len() > 1 { &[] } else { &apps },
+        open: apps.iter().any(|l| l.open),
+        failed: failed > 0 && apps.len() > 1,
+        there: !known || !apps.is_empty(),
+    };
+    let out = source_row(ui, st, r, &look, pal);
+    if let ([_], [Some(why)]) = (&apps[..], &trouble[..]) {
+        store_apps::why_line(ui, why, 40, pal);
+    }
+    if let Some(l) = out.open.and_then(|i| apps.get(i)) {
+        st.open_store_app(l);
+    }
+    if let Some(on) = out.toggled {
+        let key = r.source.key().to_string();
+        st.config.scan.disabled_sources.retain(|k| *k != key);
+        if !on {
+            st.config.scan.disabled_sources.push(key);
+        }
+        c.scan = true;
+    }
+    if out.expand_clicked {
+        if expanded {
+            d.expanded.retain(|s| *s != r.source);
+        } else {
+            d.expanded.push(r.source);
+        }
+    }
+    if expanded && apps.len() > 1 {
+        for l in &apps {
+            row_separator(ui, pal);
+            if store_apps::app_row(ui, st, l, 14.0 + SWITCH_H * 1.8 + 14.0, pal) {
+                st.open_store_app(l);
+            }
+        }
+    }
+    if expanded && r.extra != Extra::None {
+        egui::Frame::new()
+            .inner_margin(egui::Margin { left: 40, right: 14, top: 0, bottom: 10 })
+            .show(ui, |ui| c |= expanded_row(ui, st, d, r.extra, pal));
+    }
     c
 }
 
@@ -601,30 +721,47 @@ fn row_separator(ui: &mut Ui, pal: &Pal) {
     );
 }
 
+/// The height of a row's on / off switch.
+const SWITCH_H: f32 = 20.0;
+
+/// How a library's row looks now.
+struct RowLook<'a> {
+    enabled: bool,
+    status: &'a Status,
+    expandable: bool,
+    expanded: bool,
+    /// The line under its name.
+    via: &'a str,
+    /// A Windows store app's row: with room for a button, which opens one of `here`.
+    apps: bool,
+    here: &'a [Listed],
+    /// A store app of it runs.
+    open: bool,
+    /// One didn't come up when it was last opened: the line says why.
+    failed: bool,
+    /// Its app is on this computer (always true of the other libraries).
+    there: bool,
+}
+
 struct RowOut {
     toggled: Option<bool>,
     expand_clicked: bool,
+    /// This one of the row's store apps is to be opened.
+    open: Option<usize>,
 }
 
 /// One integration: chevron (when it has settings) · name + where it reads from · status ·
 /// switch. Clicking the row (outside the switch) expands it.
-fn source_row(
-    ui: &mut Ui,
-    r: &Row,
-    enabled: bool,
-    status: &Status,
-    expandable: bool,
-    expanded: bool,
-    pal: &Pal,
-) -> RowOut {
-    let mut out = RowOut { toggled: None, expand_clicked: false };
+fn source_row(ui: &mut Ui, st: &AppState, r: &Row, look: &RowLook, pal: &Pal) -> RowOut {
+    let &RowLook { enabled, status, expandable, expanded, .. } = look;
+    let mut out = RowOut { toggled: None, expand_clicked: false, open: None };
     let h = 46.0;
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
     let id = ui.scope_id().with(("ls_lib_row", r.source.key()));
     let row_resp = ui.interact(rect, id, if expandable { Sense::click() } else { Sense::hover() });
     // switch first (it sits on top of the row's click area)
-    let sw_h = 20.0;
+    let sw_h = SWITCH_H;
     let sw_rect = egui::Rect::from_min_size(
         pos2(rect.right() - 14.0 - sw_h * 1.8, rect.center().y - sw_h / 2.0),
         vec2(sw_h * 1.8, sw_h),
@@ -653,13 +790,30 @@ fn source_row(
         let ir = egui::Rect::from_center_size(pos2(left + 7.0, rect.center().y), vec2(13.0, 13.0));
         paint_icon(p, ir, if expanded { Icon::ChevronDown } else { Icon::ChevronRight }, pal.dim);
     }
-    let text_x = left + 26.0;
+    let mut text_x = left + 26.0;
+    if look.open {
+        text_x += store_apps::open_dot(p, pos2(text_x, rect.center().y), pal);
+    }
+    // the store app's button, before the switch
+    let mut status_right = sw_rect.left() - 14.0;
+    if look.apps {
+        let at = pos2(status_right - store_apps::BUTTON_W, rect.center().y - 14.0);
+        let place = egui::Rect::from_min_size(at, vec2(store_apps::BUTTON_W, 28.0));
+        out.open = match look.here {
+            [] => None,
+            [one] => store_apps::open_button(ui, place, st, one).then_some(0),
+            several => store_apps::open_one_of(ui, place, st, several),
+        };
+        status_right = at.x - 14.0;
+    }
+    let p = ui.painter();
     // status (right, before the switch)
-    let status_right = sw_rect.left() - 14.0;
     let (status_text, status_color, status_icon) = match status {
         Status::Off => ("Off".to_string(), mix(pal.dim, pal.bg, 0.25), None),
         Status::Scanning => ("Scanning…".to_string(), pal.dim, None),
         Status::Found(n) => (games(*n), mix(pal.text, pal.dim, 0.2), None),
+        // ("Not on this PC" says it.)
+        Status::NotFound | Status::NotScanned if !look.there => (String::new(), pal.dim, None),
         Status::NotFound | Status::ListedElsewhere(_) => ("No games".to_string(), pal.dim, None),
         Status::Error(_) => ("Error".to_string(), pal.danger, Some(Icon::Warning)),
         Status::PartFailed(0, _) => ("No games".to_string(), pal.danger, Some(Icon::Warning)),
@@ -697,17 +851,16 @@ fn source_row(
     let name_w = (status_rect.left() - 16.0 - text_x).max(40.0);
     let name_color = if enabled { pal.text } else { pal.dim };
     let ng = crate::ui::widgets::truncated(p, r.name, egui::FontId::proportional(14.0), name_color, name_w);
-    let vg = crate::ui::widgets::truncated(
-        p,
-        r.via,
-        egui::FontId::proportional(11.5),
-        mix(pal.dim, pal.bg, if enabled { 0.0 } else { 0.25 }),
-        name_w,
-    );
+    let via_color = if look.failed { pal.danger } else { mix(pal.dim, pal.bg, if enabled { 0.0 } else { 0.25 }) };
+    let vg = crate::ui::widgets::truncated(p, look.via, egui::FontId::proportional(11.5), via_color, name_w);
     let total = ng.size().y + 1.0 + vg.size().y;
     let y0 = rect.center().y - total / 2.0;
     p.galley(pos2(text_x, y0), ng.clone(), name_color);
     p.galley(pos2(text_x, y0 + ng.size().y + 1.0), vg, pal.dim);
+    if look.failed {
+        let line = egui::Rect::from_min_max(pos2(text_x, rect.top()), pos2(text_x + name_w, rect.bottom()));
+        ui.interact(line, id.with("failed"), Sense::hover()).on_hover_text(look.via);
+    }
     if let Status::Error(e) = status {
         ui.interact(status_rect, id.with("err"), Sense::hover()).on_hover_text(format!("The last scan failed:\n{e}"));
     } else if let Status::PartFailed(_, e) = status {

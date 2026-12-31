@@ -136,7 +136,7 @@ impl DesktopUi {
                     back_hint(ui, &pal);
                 }
             };
-            if let Some(k) = games_menu_with(&r, n, saves, hide_item) {
+            if let Some(k) = games_menu_with(&r, n, saves, |_| {}, hide_item) {
                 asked = Some((k, sel, label));
             }
         }
@@ -167,6 +167,7 @@ impl DesktopUi {
     fn source_rows(&mut self, ui: &mut Ui, st: &AppState) {
         let pal = self.pal;
         let mut clicked: Option<(SrcKey, bool)> = None;
+        let mut open = None;
         let saves = st.config.save_backups.enabled;
         let (mut asked, mut hide) = (None, false);
         for &(s, n) in &self.counts.sources {
@@ -180,9 +181,16 @@ impl DesktopUi {
             if r.clicked() {
                 clicked = Some((s, multi_key(ui)));
             }
+            // A click only lists its games.
+            if r.hovered()
+                && let Some(name) = s.as_source().and_then(|s| st.store_app_name(s))
+            {
+                r.clone().on_hover_text(format!("Right-click to open {name}"));
+            }
+            let open_app = |ui: &mut Ui| open = super::store_apps::open_items(ui, st, s.as_source()).or(open.take());
             // (Another PC's games have no saves here to back up.)
             let theirs = s == SrcKey::source(crate::model::Source::Paired);
-            let picked = games_menu_with(&r, n, saves && !theirs, |ui| {
+            let picked = games_menu_with(&r, n, saves && !theirs, open_app, |ui| {
                 if theirs && ui.button("Hide these games").on_hover_text(crate::sharing_app::in_library::BACK).clicked()
                 {
                     hide = true;
@@ -191,6 +199,9 @@ impl DesktopUi {
             if let Some(k) = picked {
                 asked = Some((k, s));
             }
+        }
+        if let Some(a) = open {
+            self.push(a);
         }
         if let Some((k, s)) = asked {
             let ids = section_games(st, |g| !g.hidden && s.matches(g));
@@ -653,18 +664,25 @@ pub(crate) enum RowPick {
 /// Right-click menu on an explorer row: Download artwork…, and Back up saves of these games
 /// when `saves` (save backups are on).
 fn games_menu(r: &Response, n: usize, saves: bool) -> Option<RowPick> {
-    games_menu_with(r, n, saves, |_| {})
+    games_menu_with(r, n, saves, |_| {}, |_| {})
 }
 
-/// [`games_menu`] with `extra` items after its own.
-fn games_menu_with(r: &Response, n: usize, saves: bool, extra: impl FnOnce(&mut Ui)) -> Option<RowPick> {
+/// [`games_menu`] with `first` before its own items and `last` after them.
+fn games_menu_with(
+    r: &Response,
+    n: usize,
+    saves: bool,
+    first: impl FnOnce(&mut Ui),
+    last: impl FnOnce(&mut Ui),
+) -> Option<RowPick> {
     let mut chosen = None;
     r.context_menu(|ui| {
         ui.set_min_width(220.0);
+        first(ui);
         if let Some(k) = games_menu_items(ui, n, saves) {
             chosen = Some(k);
         }
-        extra(ui);
+        last(ui);
     });
     chosen
 }

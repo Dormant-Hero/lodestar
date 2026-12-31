@@ -21,6 +21,10 @@
 //!   client's known names, else the exe's file name) runs in the prefix, the request goes through
 //!   its own wineserver; otherwise E starts with the args via the prefix's runner (umu-run /
 //!   proton / wine), which works from a cold start (Ubisoft verified).
+//! * `open --client NAME` — the client itself, no game: the player opens the store app. Running:
+//!   started once more through its own wineserver, which brings its window up. Not running:
+//!   started bare. Either way it is the player's from then on: it gets no record, and one it had
+//!   from a game goes, so Lodestar never closes it.
 //!
 //! Common options: `--prefix` the prefix (the folder with `drive_c`), `--exe` the Windows
 //! program (Unix path), `--runner` `proton:<dir>` / `wine:<binary>` / `unknown`, `--arg` one
@@ -88,6 +92,8 @@ pub enum Kind {
     BattleNet,
     Ea,
     Generic,
+    /// The store app itself, no game.
+    Open,
 }
 
 impl Kind {
@@ -96,6 +102,7 @@ impl Kind {
             Kind::BattleNet => "battlenet",
             Kind::Ea => "ea",
             Kind::Generic => "generic",
+            Kind::Open => "open",
         }
     }
     pub fn parse(s: &str) -> Option<Kind> {
@@ -103,6 +110,7 @@ impl Kind {
             "battlenet" => Kind::BattleNet,
             "ea" => Kind::Ea,
             "generic" => Kind::Generic,
+            "open" => Kind::Open,
             _ => return None,
         })
     }
@@ -143,7 +151,7 @@ impl Args {
             client: match kind {
                 Kind::BattleNet => "battlenet".into(),
                 Kind::Ea => "ea".into(),
-                Kind::Generic => String::new(),
+                Kind::Generic | Kind::Open => String::new(),
             },
             main: vec![],
             exe_is_game: false,
@@ -169,7 +177,7 @@ impl Args {
         for i in &self.ids {
             opt("--id", i.clone());
         }
-        if self.kind == Kind::Generic && !self.client.is_empty() {
+        if matches!(self.kind, Kind::Generic | Kind::Open) && !self.client.is_empty() {
             opt("--client", self.client.clone());
         }
         for m in &self.main {
@@ -290,9 +298,26 @@ pub fn battlenet_args(prefix: &Path, exe: &Path, code: &str, runner: &Runner) ->
 
 /// The prefix a `@lodestar --client-launch …` spec runs in (for matching a game to a
 /// [`StartedClient`]).
-#[cfg(test)]
 pub fn spec_prefix(args: &[String]) -> Option<PathBuf> {
     args.windows(2).find(|w| w[0] == "--prefix").map(|w| PathBuf::from(&w[1]))
+}
+
+/// What opens the store app that `args` (a game's `--client-launch …`) start their game through.
+/// None when they start the game's own program.
+pub fn open_instead(args: &[String]) -> Option<LaunchSpec> {
+    let [_, kind, rest @ ..] = args else { return None };
+    let a = parse_kind_args(Kind::parse(kind)?, &mut rest.iter().cloned()).ok()?;
+    let mut open = Args::new(Kind::Open, &a.prefix, &a.exe, &a.runner);
+    open.client = a.client;
+    (!a.exe_is_game).then(|| open.spec())
+}
+
+/// Which store app `args` (`--client-launch open …`) open: its Windows folder and its name here
+/// ("battlenet").
+pub fn opens(args: &[String]) -> Option<(PathBuf, String)> {
+    let [_, kind, rest @ ..] = args else { return None };
+    let kind = Kind::parse(kind).filter(|k| *k == Kind::Open)?;
+    parse_kind_args(kind, &mut rest.iter().cloned()).ok().map(|a| (a.prefix, a.client))
 }
 
 /// Parse the options after `--client-launch <kind>`.
@@ -308,7 +333,7 @@ pub fn parse_kind_args(kind: Kind, it: &mut dyn Iterator<Item = String>) -> anyh
             "--arg" => a.args.push(val()?),
             "--code" if kind == Kind::BattleNet => a.code = val()?,
             "--id" if kind == Kind::Ea => a.ids.push(val()?),
-            "--client" if kind == Kind::Generic => a.client = val()?,
+            "--client" if matches!(kind, Kind::Generic | Kind::Open) => a.client = val()?,
             "--main" => a.main.push(val()?),
             "--exe-is-game" if kind == Kind::Generic => a.exe_is_game = true,
             other => anyhow::bail!("unknown argument {other} for {}", kind.as_str()),
@@ -334,7 +359,7 @@ pub fn parse_args(it: &mut dyn Iterator<Item = String>) -> anyhow::Result<Args> 
 /// `lodestar --client-launch <kind> …`: returns the process exit code.
 pub fn cli(kind: &str, it: &mut dyn Iterator<Item = String>) -> i32 {
     let Some(k) = Kind::parse(kind) else {
-        eprintln!("--client-launch: unknown client {kind:?} (battlenet, ea, generic)");
+        eprintln!("--client-launch: unknown client {kind:?} (battlenet, ea, generic, open)");
         return 2;
     };
     match parse_kind_args(k, it) {
@@ -346,6 +371,20 @@ pub fn cli(kind: &str, it: &mut dyn Iterator<Item = String>) -> i32 {
     }
 }
 
+/// The helper's exit code when the store app ended before it was up.
+pub const ENDED_EARLY: i32 = 3;
+
+#[derive(Debug)]
+struct EndedEarly;
+
+impl std::fmt::Display for EndedEarly {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("it ended before its window came up")
+    }
+}
+
+impl std::error::Error for EndedEarly {}
+
 /// Run a parsed request on this machine.
 pub fn run(a: &Args) -> i32 {
     let mut ops = RealOps::new();
@@ -356,7 +395,7 @@ pub fn run(a: &Args) -> i32 {
         }
         Err(e) => {
             eprintln!("{} launch: {e:#}", a.label());
-            1
+            if e.is::<EndedEarly>() { ENDED_EARLY } else { 1 }
         }
     }
 }
@@ -572,6 +611,7 @@ pub(crate) fn launch(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
         Kind::BattleNet => battlenet(a, ops),
         Kind::Ea => ea(a, ops),
         Kind::Generic => generic(a, ops),
+        Kind::Open => open(a, ops),
     }
 }
 
@@ -652,7 +692,8 @@ fn refresh_record(a: &Args, ops: &dyn Ops, c: &mut Option<StartedClient>) {
             c.pids.push(record::RecordedPid { pid: p.pid, start: p.start });
         }
     }
-    if !c.record.as_os_str().is_empty()
+    // Gone meanwhile: the player opened the client, it is theirs now ([`open`]).
+    if c.record.is_file()
         && let Err(e) = record::write_record(&ops.records_dir(), c)
     {
         eprintln!("couldn't update the started client's record: {e:#}");
@@ -723,6 +764,7 @@ fn deliver_any_sync(
 fn battlenet(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
     let logs = LogSet::new(&a.prefix, LogKind::BattleNet);
     let mut mark = logs.mark();
+    let_it_start(a, ops, false);
     if running(a, ops).is_empty() {
         // Started bare: on a cold start Battle.net only selects the game named in --exec.
         let mut c = start_cold(a, ops, &[])?;
@@ -734,6 +776,16 @@ fn battlenet(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
         ops.sleep(Duration::from_secs(4));
         refresh_record(a, ops, &mut c);
         mark = logs.mark();
+    } else if let Some(began) = began_lately(a, ops) {
+        // The player opened it a moment ago: it takes no request before it is ready either.
+        let ready = |logs: &LogSet| logs.written_after(began).iter().any(|l| is_bnet_ready(l));
+        if !ready(&logs) {
+            if !wait_for(ops, READY_TIMEOUT, READY_POLL, &mut |_| ready(&logs)) {
+                eprintln!("Battle.net didn't report ready; trying anyway");
+            }
+            ops.sleep(Duration::from_secs(4));
+            mark = logs.mark();
+        }
     }
     let req = vec![format!("--exec=launch {}", a.code)];
     for attempt in 1..=ATTEMPTS {
@@ -743,7 +795,7 @@ fn battlenet(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
         }
         eprintln!("Battle.net didn't launch {} yet (attempt {attempt})", a.code);
     }
-    anyhow::bail!("Battle.net didn't start {} — open Battle.net and press Play", a.code)
+    anyhow::bail!("Battle.net didn't start {}. Open Battle.net, sign in if it asks, and press Play again.", a.code)
 }
 
 /// The link the EA app takes for a game id.
@@ -785,6 +837,7 @@ fn ea(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
     let id_for = |n: usize| ids[(n / 2) % ids.len()].clone();
     let mut sent = 0usize; // requests sent so far (the cold start's pending link counts)
     let mut mark = logs.mark();
+    let_it_start(a, ops, false);
     if running(a, ops).is_empty() {
         let mut c = start_cold(a, ops, &[ea_link(&id_for(0))])?;
         sent = 1;
@@ -823,7 +876,9 @@ fn ea(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
                     }
                 }
                 EaOutcome::Failed { error, .. } => {
-                    anyhow::bail!("the EA app couldn't start the game ({error}) — open the EA app and press Play")
+                    anyhow::bail!(
+                        "the EA app couldn't start the game ({error}). Open the EA app, sign in if it asks, and press Play again."
+                    )
                 }
                 EaOutcome::Nothing => {
                     last = "no answer in its log".into();
@@ -840,18 +895,98 @@ fn ea(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
         sent += 1;
     }
     anyhow::bail!(
-        "the EA app didn't start the game after {sent} requests for {} ({last}) — open the EA app and press Play",
+        "the EA app didn't start the game after {sent} requests for {} ({last}). Open the EA app, sign in if it asks, and press Play again.",
         ids.join(" / ")
     )
 }
 
 fn generic(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
+    let_it_start(a, ops, false);
     if running(a, ops).is_empty() {
         start_cold(a, ops, &a.args)?;
         return Ok(format!("started {}", a.label()));
     }
     let d = deliver_any_sync(a, ops, &a.args, true, None)?;
     Ok(format!("handed the request to {} (running) ({d:?})", a.label()))
+}
+
+/// How long a store app the player opens is waited for: a first start sets up a lot, and may
+/// download what it needs first.
+const OPEN_WAIT: Duration = Duration::from_secs(900);
+/// It failed when neither it nor what starts it has run for this long.
+const OPEN_GONE: Duration = Duration::from_secs(10);
+
+/// Another helper that starts the same store app and began before this one: one that opens it, or
+/// with `any` one that starts a game as well.
+fn starts_already(a: &Args, ops: &dyn Ops, any: bool) -> bool {
+    let procs = ops.procs();
+    let me = std::process::id() as i32;
+    let since = procs.iter().find(|p| p.pid == me).map_or(u64::MAX, |p| p.start);
+    procs.iter().filter(|p| p.pid != me && (p.start, p.pid) < (since, me)).any(|p| {
+        let Some(i) = p.cmdline.iter().position(|x| x == "--client-launch") else { return false };
+        let [_, kind, rest @ ..] = &p.cmdline[i..] else { return false };
+        let Some(kind) = Kind::parse(kind).filter(|k| any || *k == Kind::Open) else { return false };
+        parse_kind_args(kind, &mut rest.iter().cloned())
+            .is_ok_and(|o| procs::same_prefix(&o.prefix, &a.prefix) && o.record_name() == a.record_name())
+    })
+}
+
+/// About when the running client began, if that was so lately that it may not be ready yet.
+fn began_lately(a: &Args, ops: &dyn Ops) -> Option<std::time::SystemTime> {
+    let me = ops.procs().iter().find(|p| p.pid == std::process::id() as i32)?.start;
+    let first = running(a, ops).iter().map(|p| p.start).min()?;
+    let ago = Duration::from_secs(me.saturating_sub(first) / crate::procfs::clock_ticks());
+    // (A little earlier: this helper may have waited for it, and looked once a second.)
+    (ago < READY_TIMEOUT).then(|| std::time::SystemTime::now() - ago - Duration::from_secs(5))
+}
+
+/// While another helper starts the same store app, wait until it is up or that helper gave up: a
+/// second start would wait for the first app to be closed (umu's `waitforexitandrun`) and then
+/// open it again.
+fn let_it_start(a: &Args, ops: &mut dyn Ops, any: bool) {
+    if running(a, ops).is_empty() && starts_already(a, ops, any) {
+        eprintln!("{} is being started already: waiting for it", a.label());
+        wait_for(ops, OPEN_WAIT, POLL, &mut |o| !running(a, o).is_empty() || !starts_already(a, o, any));
+    }
+}
+
+/// The player opens the store app: it is theirs, so no record stays that would let Lodestar close
+/// it after a game.
+fn open(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
+    record::forget(&ops.records_dir(), &a.prefix, a.record_name());
+    let_it_start(a, ops, true);
+    // The start waited for may have been a game's, which writes one.
+    record::forget(&ops.records_dir(), &a.prefix, a.record_name());
+    if running(a, ops).is_empty() {
+        // One of its own: what an earlier opening left behind isn't this one starting.
+        let me = std::process::id();
+        let tag = format!("{}-{}-opened-{me}", winprefix::prefix_hash(&a.prefix), a.record_name());
+        let pid = ops.cold_start(a, &a.args, Some(&tag))?;
+        // What starts it may end before the app itself is there, and an update runs under another
+        // name. Nothing left of the start for a while (Wine's own processes don't count): it failed.
+        let mut gone = None;
+        let settled = wait_for(ops, OPEN_WAIT, POLL, &mut |o| {
+            let procs = o.procs();
+            if !procs::main_procs(&procs, &a.prefix, &a.mains()).is_empty() {
+                return true;
+            }
+            let of_start = |p: &Proc| {
+                p.env(TAG_VAR) == Some(&tag)
+                    && p.image_name().is_some_and(|n| !crate::launch::hygiene::is_wine_system(&n))
+            };
+            if procs.iter().any(|p| p.pid == pid || of_start(p)) {
+                gone = None;
+                return false;
+            }
+            o.now().saturating_sub(*gone.get_or_insert(o.now())) >= OPEN_GONE
+        });
+        if settled && running(a, ops).is_empty() {
+            return Err(EndedEarly.into());
+        }
+        return Ok(format!("opened {}", a.label()));
+    }
+    let d = deliver_any_sync(a, ops, &a.args, true, None)?;
+    Ok(format!("{} runs already: asked it to show itself ({d:?})", a.label()))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -962,6 +1097,13 @@ impl LogSet {
             }
         }
         out
+    }
+
+    /// Every line of the log files written to after `t`.
+    fn written_after(&self, t: std::time::SystemTime) -> Vec<String> {
+        let old = |f: &PathBuf| std::fs::metadata(f).and_then(|m| m.modified()).is_ok_and(|m| m < t);
+        let skip: Mark = self.mark().into_iter().filter(|(f, _)| old(f)).collect();
+        self.since(&skip)
     }
 
     /// Every line of every log file.

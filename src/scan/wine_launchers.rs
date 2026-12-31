@@ -21,6 +21,7 @@ pub mod stores;
 
 use super::ScanContext;
 use super::winprefix::{self, Hive, Prefix, Registry};
+use crate::client_launch::procs::{Proc, ProcTable, main_procs};
 use crate::model::*;
 use std::cell::OnceCell;
 use std::collections::HashSet;
@@ -39,6 +40,24 @@ pub struct Found {
     /// The ids the store client may know the game by, in the order a launch request tries them
     /// (EA app: content id, then offer id). Empty for the other stores.
     pub launch_ids: Vec<String>,
+    /// No sign yet that all of it is there: a Ubisoft game has its entry from the start of its
+    /// download, and one for uninstalling it after the last file. True only while it may still
+    /// load, see [`settle`].
+    pub loading: bool,
+}
+
+/// Settle which of the games `found` in `prefix` still load: only while their store app runs
+/// there. With the app closed a game counts as it is. `procs` is asked only when needed.
+pub fn settle(prefix: &Path, found: &mut [Found], procs: impl FnOnce() -> Vec<Proc>) {
+    if !found.iter().any(|f| f.loading) {
+        return;
+    }
+    let procs = procs();
+    for f in found.iter_mut().filter(|f| f.loading) {
+        let client = crate::client_launch::client_name(f.source).unwrap_or("");
+        let mains: Vec<String> = crate::client_launch::default_main(client).iter().map(|m| m.to_string()).collect();
+        f.loading = !main_procs(&procs, prefix, &mains).is_empty();
+    }
 }
 
 /// A prefix being looked at, with its registry hives read on first use.
@@ -170,8 +189,8 @@ pub(crate) fn slug(s: &str) -> String {
     out.trim_end_matches('-').to_string()
 }
 
-/// Every installed launcher game of one prefix. Errors (an unreadable `product.db`) are returned
-/// next to whatever else was found.
+/// Every installed launcher game of one prefix (`loading` as far as its own files tell). Errors
+/// (an unreadable `product.db`) are returned next to whatever else was found.
 pub fn scan_prefix(prefix: &Path) -> (Vec<Found>, Vec<String>) {
     let p = PrefixData::new(prefix);
     let mut errors = vec![];
@@ -251,6 +270,7 @@ pub fn helper_args(prefix: &Prefix, f: &Found) -> crate::client_launch::Args {
 fn to_game(_ctx: &ScanContext, prefix: &Prefix, f: Found, source_id: String) -> ScannedGame {
     let launch = helper_args(prefix, &f).spec();
     let mut g = ScannedGame::new(f.source, source_id, f.name);
+    g.loading = f.loading;
     g.installed = true;
     g.platform = Some("windows".into());
     g.launch = Some(launch);
@@ -266,7 +286,23 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
     // One thread per prefix: a prefix with a store client reads its registry hives (a Proton
     // prefix's system.reg is several MB), and those reads shouldn't add up. Order is kept.
     let scanned: Vec<(Vec<Found>, Vec<String>)> = std::thread::scope(|sc| {
-        let handles: Vec<_> = prefixes.iter().map(|p| sc.spawn(|| scan_prefix(&p.path))).collect();
+        let handles: Vec<_> = prefixes
+            .iter()
+            .map(|p| {
+                sc.spawn(|| {
+                    let (mut found, mut errors) = scan_prefix(&p.path);
+                    // Battle.net may be writing its list right now.
+                    for _ in 0..2 {
+                        if !errors.is_empty() {
+                            std::thread::sleep(std::time::Duration::from_millis(300));
+                            (found, errors) = scan_prefix(&p.path);
+                        }
+                    }
+                    settle(&p.path, &mut found, || ProcTable::real().list());
+                    (found, errors)
+                })
+            })
+            .collect();
         handles
             .into_iter()
             .map(|h| h.join().unwrap_or_else(|_| (vec![], vec!["a prefix scan panicked".into()])))
@@ -275,6 +311,7 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
     for (p, (found, errors)) in prefixes.into_iter().zip(scanned) {
         for e in errors {
             log::warn!("wine launchers: {e}");
+            ctx.part_errors.push_in(&p.path, super::Part::BattleNetList, e);
         }
         if !found.is_empty() {
             per_prefix.push((p, found));
@@ -286,11 +323,7 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
     let mut out = vec![];
     for (prefix, (_, found)) in ps.iter().zip(per_prefix) {
         for f in found {
-            let id = if seen.insert((f.source, f.id.clone())) {
-                f.id.clone()
-            } else {
-                format!("{}@{}", f.id, winprefix::prefix_hash(&prefix.path))
-            };
+            let id = if seen.insert((f.source, f.id.clone())) { f.id.clone() } else { second_id(&f.id, &prefix.path) };
             if id != f.id && !seen.insert((f.source, id.clone())) {
                 continue;
             }
@@ -300,8 +333,21 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
     Ok(out)
 }
 
+/// The id of a game that another Windows folder than `folder` has as well, and has the plain one of.
+pub fn second_id(id: &str, folder: &Path) -> String {
+    format!("{id}@{}", winprefix::prefix_hash(folder))
+}
+
+/// The Windows folder of the game that `launch` starts.
+pub fn folder_of(launch: &LaunchSpec) -> Option<PathBuf> {
+    let LaunchSpec::Command { args, env, .. } = launch else { return None };
+    let own = || env.iter().find(|(k, _)| k == "WINEPREFIX").map(|(_, v)| v.into());
+    crate::client_launch::spec_prefix(args).or_else(own)
+}
+
 /// The command that opens the store client holding `source_id` (for Install / Uninstall, which
-/// the client does). `None` when the game's prefix or client is gone. Builds a spec only.
+/// the client does), or brings up the one that runs. `None` when the game's prefix or client is
+/// gone. Builds a spec only.
 pub fn launcher_command(ctx: &ScanContext, source: Source, source_id: &str) -> Option<LaunchSpec> {
     let (id, hash) = match source_id.rsplit_once('@') {
         Some((id, h)) => (id, Some(h)),
@@ -313,7 +359,7 @@ pub fn launcher_command(ctx: &ScanContext, source: Source, source_id: &str) -> O
         prefixes.into_iter().find(|p| scan_prefix(&p.path).0.iter().any(|f| f.source == source && f.id == id))?;
     let exe = launchers_in(&hit.path).into_iter().find(|(s, _)| *s == source)?.1;
     winprefix::resolve_runners(ctx, std::slice::from_mut(&mut hit));
-    Some(winprefix::run_in_prefix_ctx(ctx, &hit, &exe, &[]))
+    Some(crate::stores::open_args(source, &hit, &exe).spec())
 }
 
 #[cfg(test)]

@@ -1,0 +1,238 @@
+//! The stores' own apps on this computer: the one list every place in Lodestar that offers them
+//! reads (which are here, where from, how to open one).
+//!
+//! * Linux apps (Steam, Heroic, Epic's launcher, itch) are found the way their games' links are
+//!   opened (`app_locate`).
+//! * Windows apps (Battle.net, EA app, Ubisoft Connect, Rockstar …) live in a Windows folder (a
+//!   Wine prefix) that Lodestar, Lutris, Bottles, Faugus, Heroic or the player made
+//!   (`scan::winprefix`). One store can be there more than once, each in a folder of its own.
+//!
+//! A store app isn't a game: it never goes in the library or the play history, and one the player
+//! opened is never closed by Lodestar (`client_launch`, kind `open`).
+//!
+//! [`watch`] notices games installed or removed in a Windows store app.
+
+pub mod watch;
+
+use crate::client_launch::procs::{Proc, main_procs};
+use crate::client_launch::{Args, Kind, client_name};
+use crate::model::{LaunchSpec, Source};
+use crate::scan::winprefix::{self, Prefix};
+use crate::scan::{ScanContext, wine_launchers};
+use std::path::{Path, PathBuf};
+
+/// One store app on this computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreApp {
+    /// The store: whose games it installs (Heroic: `Source::Heroic`).
+    pub store: Source,
+    pub place: Place,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// A Linux app: its command.
+    Linux { program: String, args: Vec<String> },
+    /// A Windows app: its program (a Unix path) in its Windows folder.
+    Windows { prefix: Prefix, exe: PathBuf },
+}
+
+/// The store apps on this computer: Linux ones first, then the Windows ones in the order their
+/// folders are found, those of one store together. Reads files: not on the UI thread.
+pub fn apps(ctx: &ScanContext) -> Vec<StoreApp> {
+    let mut v = linux_apps(ctx);
+    v.extend(windows_apps(ctx));
+    together(v)
+}
+
+/// The apps of a store that is here more than once follow its first one.
+fn together(mut v: Vec<StoreApp>) -> Vec<StoreApp> {
+    let mut order: Vec<Source> = vec![];
+    for a in &v {
+        if !order.contains(&a.store) {
+            order.push(a.store);
+        }
+    }
+    v.sort_by_key(|a| order.iter().position(|s| *s == a.store));
+    v
+}
+
+fn linux_apps(ctx: &ScanContext) -> Vec<StoreApp> {
+    use crate::app_locate::{HEROIC, ITCH, command};
+    use crate::launch::{Host, SteamCmd};
+    let steam = match Host::detect().steam {
+        SteamCmd::Native => Some(("steam".to_string(), vec![])),
+        SteamCmd::Flatpak => Some(("flatpak".to_string(), vec!["run".into(), "com.valvesoftware.Steam".into()])),
+        SteamCmd::XdgOpen => None,
+    };
+    [
+        (Source::Steam, steam),
+        (Source::Heroic, command(&HEROIC, &ctx.home)),
+        (Source::Epic, crate::scan::epic_launcher::open_command(ctx)),
+        (Source::Itch, command(&ITCH, &ctx.home)),
+    ]
+    .into_iter()
+    .filter_map(|(store, c)| c.map(|(program, args)| StoreApp { store, place: Place::Linux { program, args } }))
+    .collect()
+}
+
+/// The Windows store apps, each with what runs its folder.
+pub fn windows_apps(ctx: &ScanContext) -> Vec<StoreApp> {
+    let mut found: Vec<(Prefix, Vec<(Source, PathBuf)>)> = winprefix::find_prefixes(ctx)
+        .into_iter()
+        .map(|p| {
+            let apps = wine_launchers::launchers_in(&p.path);
+            (p, apps)
+        })
+        .filter(|(_, apps)| !apps.is_empty())
+        .collect();
+    let mut prefixes: Vec<Prefix> = found.iter().map(|(p, _)| p.clone()).collect();
+    winprefix::resolve_runners(ctx, &mut prefixes);
+    prefixes
+        .into_iter()
+        .zip(found.iter_mut())
+        .flat_map(|(prefix, (_, apps))| {
+            std::mem::take(apps)
+                .into_iter()
+                .map(move |(store, exe)| StoreApp { store, place: Place::Windows { prefix: prefix.clone(), exe } })
+        })
+        .collect()
+}
+
+impl StoreApp {
+    pub fn name(&self) -> &'static str {
+        match self.store {
+            Source::Epic => "Epic Games Launcher",
+            Source::Itch => "itch",
+            Source::Rockstar => "Rockstar Games Launcher",
+            Source::Riot => "Riot Client",
+            s => s.display(),
+        }
+    }
+
+    /// Where a Windows app is and who made its folder: "From Lutris, in ~/Games/battlenet".
+    pub fn where_from(&self, home: &Path) -> Option<String> {
+        let Place::Windows { prefix, .. } = &self.place else { return None };
+        let at = winprefix::tilde(&winprefix::compat_root(&prefix.path), home);
+        Some(match maker(&prefix.origin) {
+            Some("Lodestar") => format!("Set up by Lodestar, in {at}"),
+            Some(m) => format!("From {m}, in {at}"),
+            None => format!("In {at}"),
+        })
+    }
+
+    /// What opens it. A Windows app goes through Lodestar's helper, which brings up the one that
+    /// runs already.
+    pub fn open_spec(&self) -> LaunchSpec {
+        match &self.place {
+            Place::Linux { program, args } => {
+                LaunchSpec::Command { program: program.clone(), args: args.clone(), cwd: None, env: vec![] }
+            }
+            Place::Windows { prefix, exe } => open_args(self.store, prefix, exe).spec(),
+        }
+    }
+
+    /// Runs right now (a Windows app; `procs`: every process).
+    pub fn runs(&self, procs: &[Proc]) -> bool {
+        let Place::Windows { prefix, exe } = &self.place else { return false };
+        !main_procs(procs, &prefix.path, &open_args(self.store, prefix, exe).mains()).is_empty()
+    }
+}
+
+/// What tells the apps of one store apart when it is here more than once: who made each one's
+/// folder ("from Lutris"), or the folder's name where that says too little. None for a store that is here once.
+pub fn told_apart(apps: &[StoreApp], home: &Path) -> Vec<Option<String>> {
+    fn of(a: &StoreApp) -> Option<(Option<&str>, PathBuf)> {
+        match &a.place {
+            Place::Linux { .. } => None,
+            Place::Windows { prefix, .. } => Some((maker(&prefix.origin), winprefix::compat_root(&prefix.path))),
+        }
+    }
+    let folder = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    apps.iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let (by, at) = of(a)?;
+            let others: Vec<_> = apps
+                .iter()
+                .enumerate()
+                .filter(|(j, o)| *j != i && o.store == a.store)
+                .filter_map(|(_, o)| of(o))
+                .collect();
+            if others.is_empty() {
+                None
+            } else if let Some(by) = by.filter(|_| others.iter().all(|(o, _)| *o != by)) {
+                Some(format!("from {by}"))
+            } else if others.iter().all(|(_, o)| folder(o) != folder(&at)) {
+                Some(folder(&at))
+            } else {
+                Some(winprefix::tilde(&at, home))
+            }
+        })
+        .collect()
+}
+
+/// The helper's arguments that open the store app `exe` in `prefix`.
+pub fn open_args(store: Source, prefix: &Prefix, exe: &Path) -> Args {
+    // EA's own shortcut starts the launcher beside the app.
+    let exe = if store == Source::Ea && exe.ends_with("EADesktop.exe") {
+        wine_launchers::ea::link_handler(exe, true)
+    } else {
+        exe.to_path_buf()
+    };
+    let mut a = Args::new(Kind::Open, &prefix.path, &exe, &prefix.runner);
+    a.client = client_name(store).unwrap_or("").into();
+    a
+}
+
+/// The launcher that made a Windows folder, from its origin ("Lutris: battlenet"). None for a
+/// folder found by its place alone ("~/Games/x").
+pub fn maker(origin: &str) -> Option<&str> {
+    if origin.starts_with("Steam shortcut") {
+        return Some("Steam");
+    }
+    origin.split_once(": ").map(|(m, _)| m)
+}
+
+/// A game its store app still loads isn't installed yet: it waits outside the library until it is
+/// there ([`watch`] sees that). One the library has as installed stays as it is.
+pub fn hold_loading(db: &crate::db::Db, report: &mut crate::scan::ScanReport) {
+    let mut held: Vec<Source> = vec![];
+    report.games.retain(|g| {
+        let hold = g.loading && !db.has_installed(g.source, &g.source_id);
+        if hold {
+            log::info!("{} is still loading in its store app", g.name);
+            held.push(g.source);
+        }
+        !hold
+    });
+    for s in held {
+        if let Some((_, r)) = report.per_source.iter_mut().find(|(x, _)| *x == s) {
+            r.found = r.found.saturating_sub(1);
+        }
+    }
+}
+
+/// `--store-apps`: the list as text.
+pub fn report(ctx: &ScanContext, procs: &[Proc]) -> String {
+    let mut out = String::new();
+    for a in apps(ctx) {
+        out.push_str(a.name());
+        if let Some(w) = a.where_from(&ctx.home) {
+            out.push_str(&format!(": {w}"));
+        }
+        if a.runs(procs) {
+            out.push_str(" (open)");
+        }
+        out.push('\n');
+        if let LaunchSpec::Command { program, args, .. } = a.open_spec() {
+            let words: Vec<String> =
+                std::iter::once(&program).chain(&args).map(|w| crate::launch::shell_quote(w)).collect();
+            out.push_str(&format!("  opens with: {}\n", words.join(" ")));
+        }
+    }
+    if out.is_empty() { "No store apps found.\n".into() } else { out }
+}
+
+#[cfg(test)]
+mod tests;

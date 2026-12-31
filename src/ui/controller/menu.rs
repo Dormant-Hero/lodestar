@@ -49,6 +49,9 @@ pub enum Act {
     ToggleFullscreen,
     /// Settings → Launchers (store clients around games, one game at a time).
     LaunchersMenu,
+    /// Menu → Store apps, and one of the store apps there.
+    StoresMenu,
+    OpenStoreApp(Box<crate::stores::StoreApp>),
     /// Settings → Categories: which categories controller mode lists.
     CategoriesMenu,
     /// Show or hide one category (its collection key).
@@ -405,6 +408,8 @@ pub enum MenuKind {
     GameOptions(GameId),
     Sort,
     Launchers,
+    /// Menu → Store apps (store_apps.rs).
+    Stores,
     Categories,
     LaunchOptions(GameId),
     Completion(GameId),

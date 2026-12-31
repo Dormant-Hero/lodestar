@@ -204,7 +204,10 @@ pub fn scan(prefix: &Path) -> anyhow::Result<Vec<Found>> {
     let Some(db) = db_path(prefix) else {
         return Ok(vec![]);
     };
-    let installs = decode_product_db(&crate::scan::util::read_bytes(&db)?)?;
+    let bytes = crate::scan::util::read_bytes(&db)?;
+    // Battle.net itself is always in it: an empty one is being written.
+    anyhow::ensure!(!bytes.is_empty(), "product.db is empty");
+    let installs = decode_product_db(&bytes)?;
     let Some(client) = client_exe(prefix, &installs) else {
         return Ok(vec![]);
     };
@@ -229,6 +232,7 @@ pub fn scan(prefix: &Path) -> anyhow::Result<Vec<Found>> {
             exe: client.clone(),
             args: vec![format!("--exec=launch {code}")],
             launch_ids: vec![],
+            loading: false,
         });
     }
     Ok(out)

@@ -504,6 +504,48 @@ fn battle_net_cold_start_waits_then_delivers() {
     assert_eq!(record::read_records(&fake.records).len(), 1);
 }
 
+/// Play a moment after the player opened Battle.net: it is asked once it is ready, whether or not
+/// the start had to be waited for. An earlier session's log says nothing about this one.
+#[test]
+fn battle_net_opened_a_moment_ago_is_asked_once_it_is_ready() {
+    let hz = crate::procfs::clock_ticks();
+    let ready = "D [GameController] {Main} Active product set to: OSI_retail";
+    // (Its start after this helper's, in seconds; ready already; is it waited for?)
+    for (after, is_ready, waits) in [(-10, false, true), (20, false, true), (-10, true, false), (-3600, false, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let pfx = dir.path().join("bnet");
+        let logs = pfx.join("drive_c/users/steamuser/AppData/Local/Battle.net/Logs");
+        let mut a = Args::new(Kind::BattleNet, &pfx, &pfx.join("drive_c/B/Battle.net.exe"), &Runner::Unknown);
+        a.code = "OSI".into();
+        let mut fake = Fake::new(logs.join("battle.net-2.log"), dir.path().join("records"));
+        let before = logs.join("battle.net-1.log");
+        append(&before, ready);
+        let day = std::time::SystemTime::now() - Duration::from_secs(86_400);
+        std::fs::File::options().write(true).open(&before).unwrap().set_modified(day).unwrap();
+        append(&fake.log, if is_ready { ready } else { "start" });
+        let mut app = wine_proc(1, &pfx, "C:\\B\\Battle.net.exe", &[]);
+        app.start = (10_000 * hz).saturating_add_signed(after * hz as i64);
+        let me = Proc { pid: std::process::id() as i32, start: 10_000 * hz, ..Default::default() };
+        fake.procs = vec![app, me];
+        if !is_ready {
+            fake.schedule(vec![(30, ready.into())]);
+        }
+        fake.on_deliver = Box::new(|_, _, _| {
+            let said = |l: &str| (0, l.to_string());
+            (
+                Delivery::Exited(Some(0)),
+                vec![
+                    said("I {Main} Command line: --exec=launch OSI"),
+                    said("I {Main} LaunchBinary: uid=osi selectedRegion=EU binaryType=game"),
+                ],
+            )
+        });
+        launch(&a, &mut fake).unwrap();
+        assert_eq!(fake.t >= Duration::from_secs(30), waits, "{after} {is_ready}: {:?}", fake.t);
+        assert_eq!((fake.colds.len(), fake.deliveries.len()), (0, 1));
+    }
+}
+
 #[test]
 fn battle_net_delivery_without_a_trace_tries_other_sync_methods() {
     let dir = tempfile::tempdir().unwrap();
@@ -519,6 +561,123 @@ fn battle_net_delivery_without_a_trace_tries_other_sync_methods() {
     assert!(e.contains("no sign of the request"), "{e}");
     assert_eq!(fake.deliveries.len(), 3);
     assert!(fake.colds.is_empty());
+}
+
+#[test]
+fn a_store_app_the_player_opens_is_never_lodestars_to_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let pfx = dir.path().join("ubi");
+    let exe = pfx.join("drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe");
+    let mut a = Args::new(Kind::Open, &pfx, &exe, &Runner::Unknown);
+    a.client = "ubisoft".into();
+    assert_eq!(parse_kind_args(Kind::Open, &mut a.to_cli().into_iter().skip(2)).unwrap(), a);
+
+    // Not running: started bare, detached from any game's launch, and without a record.
+    let upc = "C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\upc.exe";
+    let mut fake = Fake::new(dir.path().join("log"), dir.path().join("clients"));
+    fake.cold_proc = Some(wine_proc(500, &pfx, upc, &[]));
+    launch(&a, &mut fake).unwrap();
+    assert_eq!(fake.colds.len(), 1);
+    assert!(fake.colds[0].0.is_empty() && fake.colds[0].1.is_some(), "{:?}", fake.colds);
+    assert!(record::read_records(&fake.records).is_empty());
+
+    // Running, started by Lodestar for a game: asked to show itself, and the player's from now on.
+    let mut fake = Fake::new(dir.path().join("log"), dir.path().join("clients"));
+    fake.procs.push(wine_proc(500, &pfx, "C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\upc.exe", &[]));
+    let started = |client: &str| StartedClient { client: client.into(), prefix: pfx.clone(), ..Default::default() };
+    record::write_record(&fake.records, &started("ubisoft")).unwrap();
+    record::write_record(&fake.records, &started("ea")).unwrap();
+    launch(&a, &mut fake).unwrap();
+    assert!(fake.colds.is_empty());
+    assert_eq!(fake.deliveries.len(), 1);
+    assert!(fake.deliveries[0].0.is_empty(), "no game is asked for");
+    let left: Vec<String> = record::read_records(&fake.records).into_iter().map(|r| r.client).collect();
+    assert_eq!(left, ["ea"], "another client's record stays");
+}
+
+/// A store app that ends before it is up is told; one that takes its time isn't.
+#[test]
+fn a_store_app_that_ends_at_once_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let pfx = dir.path().join("bnet");
+    let mut a = Args::new(Kind::Open, &pfx, &pfx.join("drive_c/Battle.net Launcher.exe"), &Runner::Unknown);
+    a.client = "battlenet".into();
+    assert_eq!(opens(&a.to_cli()), Some((pfx.clone(), "battlenet".to_string())));
+    let new = || Fake::new(dir.path().join("log"), dir.path().join("clients"));
+
+    let mut fake = new();
+    let e = launch(&a, &mut fake).unwrap_err();
+    assert!(e.is::<EndedEarly>(), "{e:#}");
+    assert!(fake.t < Duration::from_secs(20), "told soon: {:?}", fake.t);
+
+    // What starts it runs for a minute (a first start), ends, and a moment later the app is there.
+    let mut fake = new();
+    fake.cold_proc = Some(Proc { pid: 4242, ..Default::default() });
+    let p = pfx.clone();
+    fake.at = Some((
+        Duration::from_secs(60),
+        Box::new(move |f: &mut Fake| {
+            f.procs.clear();
+            let p = p.clone();
+            let up = move |f: &mut Fake| f.procs.push(wine_proc(9, &p, "C:\\Battle.net\\Battle.net.exe", &[]));
+            f.at = Some((f.t + Duration::from_secs(5), Box::new(up)));
+        }),
+    ));
+    launch(&a, &mut fake).unwrap();
+    assert!(fake.t >= Duration::from_secs(65));
+
+    // It updates itself first: another program of the same start, for longer than it may be gone.
+    let mut fake = new();
+    fake.cold_proc = Some(wine_proc(7, &pfx, "C:\\ProgramData\\Battle.net\\Setup\\Updater.exe", &[]));
+    let p = pfx.clone();
+    let up = move |f: &mut Fake| f.procs = vec![wine_proc(9, &p, "C:\\Battle.net\\Battle.net.exe", &[])];
+    fake.at = Some((Duration::from_secs(90), Box::new(up)));
+    launch(&a, &mut fake).unwrap();
+    assert!(fake.t >= Duration::from_secs(90));
+
+    // Only Wine itself is left of it.
+    let mut fake = new();
+    fake.cold_proc = Some(wine_proc(7, &pfx, "C:\\windows\\system32\\services.exe", &[]));
+    assert!(launch(&a, &mut fake).unwrap_err().is::<EndedEarly>());
+}
+
+/// A second click while the app starts, or Play on one of its games, waits for that start: a start
+/// of its own would open the app again once the player closes it.
+#[test]
+fn a_store_app_is_started_once_however_often_it_is_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let pfx = dir.path().join("ubi");
+    let mut a = Args::new(Kind::Open, &pfx, &pfx.join("drive_c/UbisoftConnect.exe"), &Runner::Unknown);
+    a.client = "ubisoft".into();
+    let mut game = Args { kind: Kind::Generic, args: sv(&["uplay://launch/635/0"]), ..a.clone() };
+    game.client = "ubisoft".into();
+    let helper = |a: &Args| {
+        let cmdline = std::iter::once("/x/lodestar".to_string()).chain(a.to_cli()).collect();
+        Proc { pid: 1, start: 1, cmdline, env: vec![] }
+    };
+    for asked in [&a, &game] {
+        let mut fake = Fake::new(dir.path().join("log"), dir.path().join("clients"));
+        fake.procs.push(helper(&a));
+        let p = pfx.clone();
+        let up = move |f: &mut Fake| f.procs = vec![wine_proc(9, &p, "C:\\Ubisoft\\upc.exe", &[])];
+        fake.at = Some((Duration::from_secs(60), Box::new(up)));
+        launch(asked, &mut fake).unwrap();
+        assert!(fake.colds.is_empty(), "{:?}", asked.kind);
+        assert_eq!(fake.deliveries.len(), 1, "it gets the request, or comes up");
+        assert!(record::read_records(&fake.records).is_empty(), "the player's");
+    }
+    // The first start came to nothing, or is another folder's: this one starts it.
+    let mut other = a.clone();
+    other.prefix = dir.path().join("two");
+    for first in [&a, &other] {
+        let mut fake = Fake::new(dir.path().join("log"), dir.path().join("clients"));
+        fake.procs.push(helper(first));
+        fake.at = Some((Duration::from_secs(20), Box::new(|f: &mut Fake| f.procs.retain(|p| p.pid != 1))));
+        fake.cold_proc = Some(wine_proc(9, &pfx, "C:\\Ubisoft\\upc.exe", &[]));
+        launch(&a, &mut fake).unwrap();
+        assert_eq!(fake.colds.len(), 1);
+        assert_eq!(fake.t >= Duration::from_secs(20), first.prefix == pfx);
+    }
 }
 
 #[test]

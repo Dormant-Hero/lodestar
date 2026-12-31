@@ -295,7 +295,7 @@ fn a_long_folder_keeps_its_start_and_end() {
 fn library_row_with_a_failed_part() {
     use crate::scan::{Part, PartError};
     use libraries::{Status, with_part_errors};
-    let parts = [PartError { part: Part::EpicLauncher, error: "couldn't read x: too large".into() }];
+    let parts = [PartError { part: Part::EpicLauncher, error: "couldn't read x: too large".into(), folder: None }];
     let failed = |n| Status::PartFailed(n, "Epic Games Launcher: couldn't read x: too large".into());
     assert_eq!(with_part_errors(Status::Found(4), Source::Epic, &parts), failed(4));
     assert_eq!(with_part_errors(Status::NotFound, Source::Epic, &parts), failed(0));
@@ -4739,4 +4739,204 @@ fn a_game_is_copied_from_another_pc_with_a_few_clicks() {
     assert!(drawn_at(&page, "Made-up Quest 2 is copied").is_some());
     click_at(&mut ui, &mut t.lap, drawn_at(&page, "OK").expect("the button"));
     assert!(t.lap.sharing.copies.done.is_empty());
+}
+
+/// The words that set a store app up: nowhere until Lodestar can do that.
+fn offers_a_set_up(shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)]) -> bool {
+    ["Set up…", "Set up another…", "From a store…"].iter().any(|t| drawn_at(shown, t).is_some())
+}
+
+/// The store apps where one looks for them: ☰ → Store apps, a source's right-click menu and, once
+/// the player put it there, the bar's own menu. Without a store app ☰ has no such line.
+#[test]
+fn a_store_app_opens_from_the_menus() {
+    use crate::stores_app::tests::{steam, windows};
+    let mut st = sort_lib();
+    st.no_launch = true;
+    let mut ui = DesktopUi::new();
+    ui.targets.on = true;
+    let draw = |ui: &mut DesktopUi, st: &mut AppState| {
+        for _ in 0..3 {
+            frame_with(ui, st, vec![]);
+        }
+        frame_with(ui, st, vec![])
+    };
+    let feature = |ui: &DesktopUi, name: &'static str| {
+        let at = ui.targets.centre(targets::Target::Feature(name))?;
+        Some(egui::Rect::from_center_size(at, egui::vec2(2.0, 2.0)))
+    };
+    draw(&mut ui, &mut st);
+    let menu = feature(&ui, "menu").expect("the menu button");
+    let shown = click_at(&mut ui, &mut st, menu);
+    assert!(drawn_at(&shown, "Statistics").is_some() && drawn_at(&shown, "Store apps").is_none());
+    frame_with(&mut ui, &mut st, vec![key_press(egui::Key::Escape)]);
+
+    let bnet = windows(Source::BattleNet, "Faugus: Battle.net", "/h/bnet");
+    st.set_store_apps(vec![(steam(), false), (bnet, false)]);
+    let shown = click_at(&mut ui, &mut st, menu);
+    let line = drawn_at(&shown, "Store apps").expect("☰ → Store apps");
+    let shown = click_at(&mut ui, &mut st, line);
+    assert!(!offers_a_set_up(&shown));
+    assert!(drawn_at(&shown, "Blizzard").is_some(), "whose games it has");
+    let item = drawn_at(&shown, "Battle.net").expect("the store app in the menu");
+    click_at(&mut ui, &mut st, item);
+    assert!(st.toasts.last().unwrap().text.ends_with("Opening Battle.net…"));
+    st.toasts.clear();
+    frame_with(&mut ui, &mut st, vec![key_press(egui::Key::Escape)]);
+
+    // Where somebody looks who wants a game: Add game.
+    let shown = click_at(&mut ui, &mut st, menu);
+    let line = drawn_at(&shown, "Add game").expect("☰ → Add game");
+    let shown = click_at(&mut ui, &mut st, line);
+    let line = drawn_at(&shown, "From a store").expect("Add game → From a store");
+    let shown = click_at(&mut ui, &mut st, line);
+    assert!(drawn_at(&shown, "Battle.net").is_some() && !offers_a_set_up(&shown));
+    frame_with(&mut ui, &mut st, vec![key_press(egui::Key::Escape)]);
+
+    // A search that finds nothing leads there too.
+    ui.filter.search = "overwatch".into();
+    let shown = draw(&mut ui, &mut st);
+    assert!(drawn_at(&shown, "Clear filters").is_none(), "it isn't their doing");
+    let line = drawn_at(&shown, "From a store").expect("under \"No games match\"");
+    let shown = click_at(&mut ui, &mut st, line);
+    assert!(drawn_at(&shown, "Blizzard").is_some() && !offers_a_set_up(&shown));
+    frame_with(&mut ui, &mut st, vec![key_press(egui::Key::Escape)]);
+    // A game that is here and only filtered out isn't sent for to a store.
+    ui.filter.search = "Alpha".into();
+    ui.src_sel = vec![SrcKey::source(Source::Riot)];
+    let shown = draw(&mut ui, &mut st);
+    let texts: Vec<&str> = shown.iter().map(|(_, g)| g.text()).collect();
+    assert!(texts.contains(&"1 game fits the search, but the filters hide it."), "{texts:?}");
+    assert!(drawn_at(&shown, "From a store").is_none());
+    ui.src_sel.clear();
+    // Nor one the player hid.
+    let id = st.library.games.iter().find(|g| g.name.contains("Alpha")).unwrap().id;
+    st.set_hidden(id, true);
+    let shown = draw(&mut ui, &mut st);
+    let texts: Vec<&str> = shown.iter().map(|(_, g)| g.text()).collect();
+    assert!(texts.contains(&"1 game fits the search, but it's hidden."), "{texts:?}");
+    assert!(drawn_at(&shown, "From a store").is_none());
+    st.set_hidden(id, false);
+    ui.filter.search.clear();
+
+    // A right-click on the source.
+    let shown = draw(&mut ui, &mut st);
+    let at = drawn_at(&shown, "Steam").expect("the Steam source").center();
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    for e in [egui::Event::PointerMoved(at), press(true), press(false)] {
+        frame_with(&mut ui, &mut st, vec![e]);
+    }
+    let item = drawn_at(&draw(&mut ui, &mut st), "Open Steam").expect("in its menu");
+    click_at(&mut ui, &mut st, item);
+    assert!(st.toasts.last().unwrap().text.ends_with("Opening Steam…"));
+
+    // On the bar only once the player puts it there.
+    assert!(feature(&ui, "stores").is_none());
+    st.config.desktop.topbar.set(crate::config::TopBarItem::Stores, true);
+    draw(&mut ui, &mut st);
+    let bag = feature(&ui, "stores").expect("the button on the bar");
+    let shown = click_at(&mut ui, &mut st, bag);
+    assert!(drawn_at(&shown, "Battle.net").is_some() && !offers_a_set_up(&shown));
+}
+
+/// Settings → Libraries → More stores: where each is, how many games, Open or Show; a
+/// store that is here twice has a row for each; one that isn't here has no button.
+#[test]
+fn the_settings_list_the_windows_store_apps() {
+    use crate::stores_app::tests::windows;
+    let mut st = sort_lib();
+    st.no_launch = true;
+    st.set_store_apps(vec![
+        (windows(Source::BattleNet, "Faugus: b", "/h/bnet"), false),
+        (windows(Source::Ea, "Lutris: e", "/h/ea"), true),
+        (windows(Source::Ubisoft, "Lutris: u", "/h/one"), false),
+        (windows(Source::Ubisoft, "Bottles: u", "/h/two"), false),
+    ]);
+    let mut ui = DesktopUi::new();
+    ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Library));
+    // (Tall enough for the whole page.)
+    let tall = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 3000.0))),
+        ..Default::default()
+    };
+    let mut shown = vec![];
+    for _ in 0..4 {
+        shown = frame_of(&mut ui, &mut st, tall());
+    }
+    // The page is longer than its window: the group goes to the top of it.
+    let up = drawn_at(&shown, "More stores").unwrap().top() - drawn_at(&shown, "Libraries").unwrap().top();
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 40.0 - up),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: Default::default(),
+    };
+    let over = egui::Event::PointerMoved(egui::pos2(700.0, 1500.0));
+    frame_of(&mut ui, &mut st, egui::RawInput { events: vec![over, wheel], ..tall() });
+    for _ in 0..40 {
+        shown = frame_of(&mut ui, &mut st, tall());
+    }
+    // Two apps of a store, and those that aren't here and can't be set up, are folded at first.
+    let count = |t: &str| shown.iter().filter(|(_, g)| g.text() == t).count();
+    assert_eq!((count("Installed 2 times"), count("Others"), count("Riot Client, HoYoPlay")), (1, 1, 1));
+    let absent = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)]| {
+        shown.iter().filter(|(_, g)| g.text().ends_with(". Not on this PC")).count()
+    };
+    assert_eq!((count("Open"), count("Show"), absent(&shown)), (2, 1, 1), "only Rockstar isn't here");
+    assert_eq!((count("Bottles: u"), count("HoYoPlay")), (0, 0));
+    assert!(!offers_a_set_up(&shown));
+    // Folded, its button asks which one.
+    let at = shown.iter().filter(|(_, g)| g.text() == "Open").map(|(r, _)| r.center());
+    let at = at.max_by(|a, b| a.y.total_cmp(&b.y)).expect("Ubisoft Connect's Open");
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    for e in [egui::Event::PointerMoved(at), press(true), press(false)] {
+        frame_of(&mut ui, &mut st, egui::RawInput { events: vec![e], ..tall() });
+    }
+    frame_of(&mut ui, &mut st, tall());
+    shown = frame_of(&mut ui, &mut st, tall());
+    assert!(
+        ["from Lutris", "from Bottles"].iter().all(|w| drawn_at(&shown, &format!("Ubisoft Connect ({w})")).is_some())
+    );
+    assert!(st.toasts.is_empty(), "nothing opened yet");
+    let dlg = ui.dlg.settings.as_mut().unwrap();
+    dlg.expanded.push(Source::Ubisoft);
+    dlg.other_stores = true;
+    for _ in 0..4 {
+        shown = frame_of(&mut ui, &mut st, tall());
+    }
+    let count = |t: &str| shown.iter().filter(|(_, g)| g.text() == t).count();
+    let texts: Vec<&str> = shown.iter().map(|(_, g)| g.text()).collect();
+    for t in ["More stores", "Experimental", "From Faugus, in /h/bnet", "Installed 2 times"] {
+        assert!(count(t) >= 1, "{t}: {texts:#?}");
+    }
+    assert_eq!((count("Ubisoft Connect (from Lutris)"), count("Ubisoft Connect (from Bottles)")), (1, 1));
+    assert_eq!(count(crate::stores_app::EXPERIMENTAL_NOTE), 1, "said once, not on every row");
+    assert_eq!(count("Open. What you install there appears in Lodestar by itself."), 1);
+    assert_eq!((count("Open"), count("Show")), (3, 1), "Battle.net and both Ubisoft Connects; EA app runs");
+    assert_eq!(absent(&shown), 3, "Rockstar, Riot, HoYoPlay");
+    assert!(!offers_a_set_up(&shown));
+    // One of each kind didn't start: the whole reason is under its row, where it can be read.
+    for name in ["Battle.net", "Ubisoft Connect (from Bottles)"] {
+        let l = st.store_apps().unwrap().iter().find(|l| l.name() == name).unwrap().clone();
+        let crate::model::LaunchSpec::Command { args, .. } = l.app.open_spec() else { panic!() };
+        st.store_app_not_opened(&args, true);
+    }
+    for _ in 0..4 {
+        shown = frame_of(&mut ui, &mut st, tall());
+    }
+    for why in ["Battle.net closed again", "Ubisoft Connect (from Bottles) closed again"] {
+        let (_, g) = shown.iter().find(|(r, g)| g.text().starts_with(why) && r.left() < 900.0).expect(why);
+        assert!(!g.elided && g.text().ends_with(" to see why."), "{}", g.text());
+    }
 }

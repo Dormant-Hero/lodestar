@@ -2932,6 +2932,8 @@ mod given_tests;
 mod online_tests;
 #[cfg(test)]
 mod restore_tests;
+#[cfg(test)]
+mod store_app_tests;
 
 #[cfg(test)]
 mod tests {

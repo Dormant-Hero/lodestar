@@ -172,6 +172,26 @@ fn ubisoft_ea_rockstar_games() {
 }
 
 #[test]
+fn a_ubisoft_game_loads_until_its_uninstall_entry_is_there() {
+    let (_t, home) = fixture();
+    let pfx = home.join("Games/ubisoft");
+    let loading = |v: &[Found]| -> Vec<String> { v.iter().filter(|f| f.loading).map(|f| f.id.clone()).collect() };
+    // 635 has the entry, 5595 doesn't.
+    let (mut found, _) = scan_prefix(&pfx);
+    assert_eq!(loading(&found), ["5595"]);
+    let app = |at: &Path| Proc {
+        cmdline: vec!["C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\upc.exe".into()],
+        env: vec![("WINEPREFIX".into(), at.display().to_string())],
+        ..Default::default()
+    };
+    settle(&pfx, &mut found, || vec![app(&pfx)]);
+    assert_eq!(loading(&found), ["5595"], "Ubisoft Connect is open there");
+    settle(&pfx, &mut found, || vec![app(&home.join("Games/other"))]);
+    assert_eq!(loading(&found), [""; 0], "closed: the game counts, entry or not");
+    settle(&pfx, &mut found, || panic!("nothing loads, nobody is asked"));
+}
+
+#[test]
 fn ea_files() {
     let d = parse_installerdata(
         "<DiPManifest><contentIDs><contentID> 71867 </contentID></contentIDs><gameTitles>\
@@ -318,14 +338,13 @@ fn launcher_for_install_uninstall() {
     let (_t, home) = fixture();
     let ctx = crate::scan::winprefix::tests::ctx(&home);
     let Some(LaunchSpec::Command { args, .. }) = launcher_command(&ctx, Source::Ubisoft, "635") else { panic!() };
+    let a = helper(&args);
+    assert_eq!((a.kind, a.client.as_str()), (crate::client_launch::Kind::Open, "ubisoft"));
     assert_eq!(
-        args,
-        vec![
-            home.join("Games/ubisoft/drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe")
-                .to_string_lossy()
-                .into_owned()
-        ]
+        a.exe,
+        home.join("Games/ubisoft/drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe")
     );
+    assert!(a.args.is_empty(), "no game is asked for");
     // The copy in the second prefix opens that prefix's client.
     let steam_pfx = home.join(".local/share/Steam/steamapps/compatdata/3000000001/pfx");
     let id = format!("Pro@{}", winprefix::prefix_hash(&steam_pfx));
@@ -434,6 +453,47 @@ fn ea_app_real_layout() {
     assert_eq!(launchers_in(&pfx), vec![(Source::Ea, client.join("EADesktop.exe"))]);
 }
 
+/// The EA app updates itself into a folder named after its version. It is found when the registry
+/// still names one that is gone, or none at all, and no file is touched.
+#[test]
+fn the_ea_app_is_found_in_its_version_folder() {
+    let t = tempfile::tempdir().unwrap();
+    let pfx = t.path();
+    let base = pfx.join("drive_c/Program Files/Electronic Arts/EA Desktop");
+    let put = |dir: &str| {
+        let d = base.join(dir).join("EA Desktop");
+        std::fs::create_dir_all(&d).unwrap();
+        for f in ["EADesktop.exe", "EALauncher.exe"] {
+            std::fs::write(d.join(f), "").unwrap();
+        }
+        d.join("EADesktop.exe")
+    };
+    let registry = |version: Option<&str>| {
+        let mut s = "WINE REGISTRY Version 2\n;; All keys relative to \\\\Machine\n\n#arch=win64\n".to_string();
+        if let Some(v) = version {
+            let dir = format!("C:\\\\Program Files\\\\Electronic Arts\\\\EA Desktop\\\\{v}\\\\EA Desktop");
+            s += &format!(
+                "\n[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop] 1700000000\n\"ClientPath\"=\"{dir}\\\\EADesktop.exe\"\n"
+            );
+        }
+        std::fs::write(pfx.join("system.reg"), s).unwrap();
+    };
+    let found = || launchers_in(pfx).into_iter().find(|(s, _)| *s == Source::Ea).map(|(_, e)| e);
+    let old = put("13.9.0.5900");
+    registry(None);
+    assert_eq!(found(), Some(old.clone()), "only a version folder, the registry says nothing");
+    let new = put("13.10.0.6000");
+    std::fs::create_dir_all(base.join("VC")).unwrap();
+    registry(Some("13.5.0.5700"));
+    assert_eq!(found(), Some(new.clone()), "the registry names one that is gone: the newest there is");
+    registry(Some("13.9.0.5900"));
+    assert_eq!(found(), Some(old), "one that is there is the one EA uses");
+    // Opened the way EA's own shortcut does.
+    let prefix = Prefix { path: pfx.into(), origin: String::new(), runner: winprefix::Runner::Unknown };
+    assert_eq!(crate::stores::open_args(Source::Ea, &prefix, &new).exe, new.with_file_name("EALauncher.exe"));
+    assert!(base.join("13.9.0.5900").is_dir() && !base.join("EA Desktop").exists(), "nothing moved");
+}
+
 #[test]
 fn ea_logs_and_installerdata() {
     use super::ea::{client_log_installs, install_log_location};
@@ -459,4 +519,46 @@ fn ea_skips_steam_copies() {
     use super::ea::in_steam_library;
     assert!(in_steam_library(Path::new("/home/u/.local/share/Steam/steamapps/common/Battlefield 2042")));
     assert!(!in_steam_library(Path::new("/home/u/Games/ea-app/drive_c/Program Files/EA Games/The Sims 4")));
+}
+
+/// Battle.net's list caught while it is written: its games stay as they are in the library, and the
+/// other stores' update.
+#[test]
+fn a_half_written_battle_net_list_takes_no_game_away() {
+    use crate::scan::{Part, ScanReport};
+    let (_t, home) = crate::scan::winprefix::tests::fixture_home();
+    let ctx = crate::scan::winprefix::tests::ctx(&home);
+    let mut db = crate::db::Db::open_memory().unwrap();
+    let merge = |ctx: &ScanContext, db: &mut crate::db::Db| {
+        let report = ScanReport {
+            games: scan(ctx).unwrap(),
+            ok_sources: vec![Source::BattleNet, Source::Ubisoft],
+            part_errors: ctx.part_errors.take(),
+            ..Default::default()
+        };
+        db.merge_report(&report).unwrap();
+        let games = db.load_all().unwrap();
+        let there = |s: Source| games.iter().filter(|g| g.source == s && g.installed).count();
+        let failed: Vec<Part> = report.part_errors.iter().map(|e| e.part).collect();
+        (there(Source::BattleNet), there(Source::Ubisoft), failed)
+    };
+    let (bnet, ubisoft, failed) = merge(&ctx, &mut db);
+    assert!(bnet > 0 && ubisoft > 0 && failed.is_empty());
+    let list = home.join("Faugus/battlenet/drive_c/ProgramData/Battle.net/Agent/product.db");
+    std::fs::remove_file(home.join("Games/ubisoft/system.reg")).unwrap();
+    for half in [&[][..], &[0xff, 0xff]] {
+        std::fs::write(&list, half).unwrap();
+        assert_eq!(merge(&ctx, &mut db), (bnet, 0, vec![Part::BattleNetList]));
+    }
+    // Only that folder's: one in another folder goes when it is uninstalled there.
+    let failed = |folder: &str| crate::scan::PartError {
+        part: Part::BattleNetList,
+        error: String::new(),
+        folder: Some(home.join(folder)),
+    };
+    let games = db.load_all().unwrap();
+    let g = games.iter().find(|g| g.source == Source::BattleNet).unwrap();
+    assert!(failed("Faugus/battlenet").has(true, g.launch.as_ref(), &[]));
+    assert!(!failed("Faugus/battlenet").has(false, g.launch.as_ref(), &[]), "nothing to lose");
+    assert!(!failed("Games/other").has(true, g.launch.as_ref(), &[]));
 }

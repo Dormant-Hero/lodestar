@@ -66,6 +66,20 @@
   were off are set to "When I ask".
   When you turn saves on for a PC and save backups are off, Lodestar asks once whether you want those too.
 
+### The stores' own apps (experimental)
+- **Open Battle.net, EA app, Ubisoft Connect and Rockstar's launcher from Lodestar**, if Lutris, Bottles, Faugus, Heroic or
+  Steam set them up on your PC. They are in ☰ → Store apps, in Settings → Libraries → More stores, in a store's
+  right-click menu in the sidebar, under Add game → From a store, and in controller mode under Menu → Store apps. A search
+  that finds nothing leads there too. Steam, Heroic, Epic's launcher and itch are in the desktop menu as well.
+- A **Store apps button for the top bar**, if you want one: Settings → Appearance → Top bar. It isn't on the bar until you
+  put it there.
+- **Games you install or remove in one of the Windows store apps appear in Lodestar by themselves**, usually within a minute.
+  A Ubisoft game that is still downloading waits until it is there.
+- Install and Uninstall bring up a Windows store app that is open already.
+- When a Windows store app doesn't start, Lodestar says why, and what you can do.
+- None of this has been tried with the real store apps yet, so it still needs testing. Finding and starting the games of
+  these stores works as before.
+
 ### Save backups
 - **One "Saves" button on the game's page** has everything for its saves: back up now, restore the latest, all backups, and
   its save folders and choices. It shows only what makes sense for that game. A second button appears beside it only when

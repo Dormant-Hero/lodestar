@@ -246,7 +246,7 @@ impl DesktopUi {
         }
         egui::Popup::menu(&menu_resp).show(|ui| {
             ui.set_min_width(230.0);
-            let add = ui.menu_button("Add game", |ui| self.add_game_menu(ui));
+            let add = ui.menu_button("Add game", |ui| self.add_game_menu(ui, st));
             if std::mem::take(&mut self.add_submenu_open) {
                 use egui::containers::menu::{MenuState, SubMenu};
                 let sub = SubMenu::id_from_widget_id(add.response.id);
@@ -296,6 +296,11 @@ impl DesktopUi {
                     .clicked()
             {
                 self.push(Action::GamerCard);
+            }
+            if st.any_store_app() {
+                ui.menu_button("Store apps", |ui| self.stores_menu(ui, st))
+                    .response
+                    .on_hover_text(super::store_apps::MENU_TIP);
             }
             ui.separator();
             ui.menu_button("Top bar", |ui| {
@@ -353,7 +358,7 @@ impl DesktopUi {
     }
 
     /// App menu → Add game ▸.
-    fn add_game_menu(&mut self, ui: &mut Ui) {
+    fn add_game_menu(&mut self, ui: &mut Ui, st: &AppState) {
         ui.set_min_width(190.0);
         if ui.button("Manually…").on_hover_text("Fill in the details yourself").clicked() {
             self.push(Action::AddManual);
@@ -385,6 +390,11 @@ impl DesktopUi {
             .clicked()
         {
             self.push(Action::AddCloud);
+        }
+        if st.any_store_app() {
+            ui.menu_button("From a store", |ui| self.stores_menu(ui, st))
+                .response
+                .on_hover_text("Open the store's own app and install the game there (experimental)");
         }
     }
 
@@ -537,6 +547,13 @@ impl DesktopUi {
         if r.clicked() {
             self.push(Action::RandomGame);
         }
+        r
+    }
+
+    /// The menu of the stores' own apps (off the bar until the player puts it there).
+    fn stores_button(&mut self, ui: &mut Ui, st: &AppState) -> Response {
+        let r = icon_button(ui, Icon::Stores, false, BAR_H, super::store_apps::MENU_TIP);
+        egui::Popup::menu(&r).show(|ui| self.stores_menu(ui, st));
         r
     }
 
@@ -1192,6 +1209,20 @@ mod tests {
     fn the_level_shows_its_number_only_before_it_goes() {
         let form = |room| ChipForm::for_room(room, 100.0, 50.0);
         assert_eq!([form(120.0), form(99.0), form(49.0)], [Some(ChipForm::Full), Some(ChipForm::Short), None]);
+    }
+
+    /// The store apps' menu isn't missed while it's off the bar: no ••• appears for it, on the standard
+    /// bar or one arranged before there was one.
+    #[test]
+    fn the_stores_menu_brings_no_more_button() {
+        let mut arranged = TopBarChoice::default();
+        arranged.set_lanes(&crate::config::Lanes::today());
+        for mut tb in [TopBarChoice::default(), arranged] {
+            assert!(!tb.shows(TopBarItem::Stores) && !More::taken_off(&tb, DesktopView::Grid).any(), "{tb:?}");
+            tb.set(TopBarItem::Stores, true);
+            tb.set(TopBarItem::Stores, false);
+            assert!(!More::taken_off(&tb, DesktopView::Grid).any(), "taken off again: {tb:?}");
+        }
     }
 
     /// By default nothing is taken off the bar, so the More menu shows only on a short bar,

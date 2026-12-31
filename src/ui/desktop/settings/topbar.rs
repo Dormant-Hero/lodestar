@@ -140,8 +140,8 @@ impl Board {
     /// Back onto the bar where today's order has it (Enter on a tile off the bar).
     pub fn home(&mut self, item: TopBarItem) {
         let lane = item.default_lane();
-        let today = Lanes::today();
-        let order = today.lane(lane);
+        let all = Lanes::order();
+        let order = all.lane(lane);
         let rank = |i: &TopBarItem| order.iter().position(|o| o == i);
         let at = self.lanes.lane(lane).iter().take_while(|i| rank(i).is_some_and(|r| Some(r) < rank(&item))).count();
         self.place(item, Area::of(lane), at);
@@ -206,6 +206,9 @@ fn tile_tip(item: TopBarItem) -> Option<&'static str> {
         TopBarItem::CoverSize => Some("The Grid view's slider. Ctrl + mouse wheel over the covers changes it too"),
         TopBarItem::Search => Some("Ctrl+F still opens it, and it stays on the bar while you search"),
         TopBarItem::Card => Some("Your level; click it on the bar to open the card"),
+        TopBarItem::Stores => {
+            Some("A menu that opens the store apps you have: Steam, Heroic, Battle.net … (experimental)")
+        }
         _ => None,
     }
 }
@@ -663,6 +666,7 @@ fn mini(item: TopBarItem) -> &'static str {
         TopBarItem::Sidebar => "Sidebar",
         TopBarItem::Details => "Details",
         TopBarItem::Card => "Level",
+        TopBarItem::Stores => "Stores",
     }
 }
 
@@ -737,8 +741,9 @@ mod tests {
         let tb = TopBarChoice::default();
         let b = Board::of(&tb, false, false);
         assert_eq!(b.lanes.left, [I::Name, I::Views, I::CoverSize]);
-        assert!(b.lanes.middle.is_empty() && b.off.is_empty());
-        assert_eq!(Board::of(&tb, true, false).off, [I::Card], "shown, off the bar until switched on");
+        assert!(b.lanes.middle.is_empty());
+        assert_eq!(b.off, [I::Stores], "off the bar until it is wanted");
+        assert_eq!(Board::of(&tb, true, false).off, [I::Card, I::Stores], "shown, off the bar until switched on");
         assert_eq!(Board::of(&tb, true, true).lanes.left, [I::Name, I::Views, I::Card, I::CoverSize]);
     }
 
@@ -747,7 +752,8 @@ mod tests {
     /// along the row and ↑ back where today's order has it.
     #[test]
     fn tiles_move_with_the_keys() {
-        let today = || Board::of(&TopBarChoice::default(), false, false);
+        // (Without the Stores tile, which waits off the bar.)
+        let today = || Board { off: vec![], ..Board::of(&TopBarChoice::default(), false, false) };
         let mut b = today();
         b.carry(I::Search, Dir::Left);
         assert_eq!(b.lanes.middle, [I::Search], "from the right part into the middle");
@@ -805,7 +811,7 @@ mod tests {
         b.place(I::CoverSize, Area::Left, 0);
         assert_eq!(b.lanes.left, [I::CoverSize, I::Views, I::Name]);
         b.place(I::Group, Area::Off, usize::MAX);
-        assert_eq!(b.off, [I::Group]);
+        assert_eq!(b.off, [I::Stores, I::Group], "Stores starts off the bar");
     }
 
     /// A board still in today's order writes no layout, just what was taken off; any other writes
@@ -830,6 +836,22 @@ mod tests {
         assert!(!tb.customised(), "today's order again: no layout");
         assert!(tb.is_empty(), "{tb:?}");
         assert!(card, "the level stays on");
+    }
+
+    /// The Stores tile waits off the bar; put there it goes after Show, and that is a layout.
+    #[test]
+    fn the_stores_tile_goes_onto_the_bar() {
+        let mut tb = TopBarChoice::default();
+        let mut card = false;
+        let mut b = Board::of(&tb, false, false);
+        assert_eq!(b.off, [I::Stores]);
+        b.apply(&mut tb, &mut card, false);
+        assert!(tb.is_empty(), "left alone, nothing is written: {tb:?}");
+        assert!(standard(&tb) && summary(&tb) == "standard layout");
+        b.home(I::Stores);
+        b.apply(&mut tb, &mut card, false);
+        assert!(tb.customised() && tb.shows(I::Stores));
+        assert_eq!(tb.lanes().right[..3], [I::Search, I::Show, I::Stores]);
     }
 
     /// While the card isn't shown its level keeps its place, on an arranged bar too.

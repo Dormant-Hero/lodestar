@@ -1439,7 +1439,7 @@ fn base_name(argv0: &str) -> String {
 }
 
 /// Wine's (and Proton's) own processes: never minimised or signalled.
-fn is_wine_system(argv0: &str) -> bool {
+pub(crate) fn is_wine_system(argv0: &str) -> bool {
     matches!(
         base_name(argv0).as_str(),
         "wineserver"

@@ -39,6 +39,7 @@ pub(crate) mod settings;
 mod shared_games;
 mod sharing;
 mod sounds;
+mod store_apps;
 mod update;
 mod video_sound;
 mod viewer;
@@ -1343,6 +1344,7 @@ impl ControllerUi {
         self.refresh_sharing(st);
         self.debug_games_on(st, now);
         self.refresh_shared_games(st);
+        self.refresh_stores(st);
         self.refresh_optiscaler(st, now);
         self.refresh_itch(st, now);
         self.refresh_before_play(st, now);

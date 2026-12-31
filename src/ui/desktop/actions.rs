@@ -108,6 +108,8 @@ pub(crate) enum Action {
     SettingsAt(settings::Tab, &'static str),
     /// Settings → Share between PCs → the games of this paired PC.
     GamesOn(i64),
+    /// Open a store's own app, or bring up the one that runs.
+    OpenStoreApp(Box<crate::stores_app::Listed>),
     /// "Your other PCs" right-click → Hide these games.
     HideTheirGames,
     /// The button of a game that a paired PC has: copy it, or pause that.
@@ -430,6 +432,7 @@ impl DesktopUi {
                     d.sharing.games = Some(super::shared_games::GamesPage::new(pc));
                 }
             }
+            Action::OpenStoreApp(l) => st.open_store_app(&l),
             Action::SettingsAt(tab, section) => {
                 self.apply(ctx, st, Action::Settings(tab));
                 if let Some(d) = &mut self.dlg.settings {

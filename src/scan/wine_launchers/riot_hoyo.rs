@@ -73,6 +73,7 @@ pub fn riot(p: &PrefixData) -> Vec<Found> {
             exe: client.clone(),
             args: vec![format!("--launch-product={product}"), format!("--launch-patchline={patchline}")],
             launch_ids: vec![],
+            loading: false,
         });
     };
     if let Some(meta) = p.path_of("C:\\ProgramData\\Riot Games\\Metadata") {
@@ -166,7 +167,16 @@ pub fn hoyoplay(p: &PrefixData) -> Vec<Found> {
             (None, None) => continue,
         };
         let name = known.map_or_else(|| super::folder_title(&dir), |(_, n, _)| (*n).to_string());
-        out.push(Found { source: Source::HoYoPlay, id: biz, name, install_dir: dir, exe, args, launch_ids: vec![] });
+        out.push(Found {
+            source: Source::HoYoPlay,
+            id: biz,
+            name,
+            install_dir: dir,
+            exe,
+            args,
+            launch_ids: vec![],
+            loading: false,
+        });
     }
     out
 }
