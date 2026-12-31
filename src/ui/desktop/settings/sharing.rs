@@ -248,6 +248,11 @@ fn pc_row(
         p.rows.insert(pc.id, !open);
         p.removing.take_if(|id| *id == pc.id);
     }
+    if let Some(says) = st.same_name_says(pc, ": Advanced, This PC's name") {
+        egui::Frame::new()
+            .inner_margin(egui::Margin { left: 26, right: 0, top: 0, bottom: 0 })
+            .show(ui, |ui| rows::note(ui, pal, &says));
+    }
     if !open {
         return None;
     }

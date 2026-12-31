@@ -317,7 +317,8 @@ fn sharing_items(st: &AppState, command: Option<String>) -> Vec<Item> {
             Some(waits) => waits.says,
             None => line,
         };
-        v.push(Item::value(&pc.name, value, act(SharingAct::Pc(pc.id))).with_help(set_up(pc)));
+        let help = st.same_name_says(pc, NAMES).unwrap_or_else(|| set_up(pc));
+        v.push(Item::value(&pc.name, value, act(SharingAct::Pc(pc.id))).with_help(help));
     }
     shared_games::left_over(st, &mut v);
     if let Some(note) = st.could_keep_running() {
@@ -336,6 +337,8 @@ fn sharing_items(st: &AppState, command: Option<String>) -> Vec<Item> {
     v
 }
 
+/// Where a PC gets another name.
+const NAMES: &str = " in desktop mode: Settings, Share between PCs, Advanced";
 const WAYS: &str = "Do this on both PCs: one shows a code, you type it on the other.";
 
 fn ways(status: &Status) -> Vec<Item> {
@@ -352,7 +355,9 @@ fn ways(status: &Status) -> Vec<Item> {
 /// All there is to do with `pc`, grouped as in desktop mode.
 fn pc_items(st: &AppState, pc: &PairedPc, status: &Status) -> Vec<Item> {
     let (line, warn) = pc_line(pc, Some(status));
-    let mut v = vec![Item::info(if warn { "Can't connect" } else { "Connection" }, line), Item::heading("Saves")];
+    let mut v = vec![Item::info(if warn { "Can't connect" } else { "Connection" }, line)];
+    v.extend(st.same_name_says(pc, NAMES).map(|says| Item::info("Same name", says)));
+    v.push(Item::heading("Saves"));
     saves_items(st, pc, status, None, &mut v);
     v.push(Item::heading("Games"));
     shared_games::of_pc(st, pc, &mut v);
@@ -526,6 +531,23 @@ mod tests {
     /// The menu of the only paired PC.
     fn its_items(st: &AppState) -> Vec<Item> {
         pc_items(st, &st.sharing.pcs[0], &st.sharing.status().unwrap())
+    }
+
+    /// Two PCs of the same name can't be told apart: said at the row and in its menu until one has another.
+    #[test]
+    fn a_name_that_two_pcs_have_is_said() {
+        use crate::sharing_app::saves::tests::Two;
+        let mut t = Two::new(&[], &[]);
+        let st = &mut t.desk;
+        let pc = st.sharing.pcs[0].id;
+        for (mine, same) in [("LAPTOP", true), ("Desktop", false)] {
+            st.config.sharing.name = mine.into();
+            let says = "Another of your PCs has this name too. Change it on one of them in desktop mode: Settings, \
+                        Share between PCs, Advanced.";
+            let row = sharing_items(st, None).into_iter().find(|i| i.act == Some(act(SharingAct::Pc(pc)))).unwrap();
+            assert_eq!(row.help.as_deref() == Some(says), same, "{:?}", row.help);
+            assert_eq!(its_items(st).iter().any(|i| i.label == "Same name"), same);
+        }
     }
 
     /// A PC is one row; its own menu has the rest, in the groups of desktop mode, and closes once it is removed.

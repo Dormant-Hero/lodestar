@@ -4398,6 +4398,12 @@ fn a_paired_pc_is_one_row_until_it_is_opened() {
         page.iter().filter(|(_, g)| g.text() == "Experimental").count()
     };
     let before = labels(&page);
+    // Another PC of the same name can't be told from it: said under its row, until one has another name.
+    let same = "Another of your PCs has this name too. Change it on one of them: Advanced, This PC's name.";
+    st.config.sharing.name = "laptop".into();
+    assert!(has(&shown(&mut ui, st), same));
+    st.config.sharing.name = "Desktop".into();
+    assert!(!has(&shown(&mut ui, st), same));
     let page = open_pc(&mut ui, st, "Laptop");
     for text in inside.iter().chain(&["Remove…"]) {
         assert!(has(&page, text), "{text}");

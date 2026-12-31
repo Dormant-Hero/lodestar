@@ -50,6 +50,7 @@
 - **Settings → Share between PCs is tidier.** Each paired PC is one row that says how it is set up and whether something
   there needs you. Open it for its saves, its games, and to remove it. Pairing another PC is behind one button. In
   controller mode each PC has a menu of its own with the same groups.
+- **Two PCs with the same name**, such as two new installs, are pointed out there, with where to change the name.
 - **You choose for each paired PC whether saves go between the two**: Off, When I ask, or By themselves. It is in Settings →
   Share between PCs. With Off, nothing of it is shown and that PC gets no saves from here. PCs you paired before keep doing
   what they did, and a newly paired one starts with Off.
