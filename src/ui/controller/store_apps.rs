@@ -61,7 +61,7 @@ fn act(a: SetUpAct) -> Act {
     Act::SetUpStore(a)
 }
 
-/// The row of the app `l`: A opens it.
+/// The row of the app `l`: A opens it; Options has the rest for one that Lodestar set up.
 fn app_row(st: &AppState, l: &Listed) -> Item {
     let games = if l.games == 1 { "1 game".to_string() } else { format!("{} games", l.games) };
     let trouble = st.store_trouble(l);
@@ -76,7 +76,9 @@ fn app_row(st: &AppState, l: &Listed) -> Item {
         let place = l.place.as_deref().unwrap_or_default();
         format!("{}. {place}", known_for(l.app.store))
     });
-    Item::value(l.name(), says, Act::OpenStoreApp(Box::new(l.app.clone()))).with_help(help)
+    let mut row = Item::value(l.name(), says, Act::OpenStoreApp(Box::new(l.app.clone()))).with_help(help);
+    row.more = l.ours.then(|| act(SetUpAct::More(Box::new(l.app.clone()))));
+    row
 }
 
 /// The rows of a store whose app Lodestar can set up: its apps, and how far that is.
@@ -118,11 +120,6 @@ fn items(st: &AppState) -> Vec<Item> {
         store_rows(st, i.store, &mut v);
     }
     v.extend(windows(st).filter(|l| of(l.app.store).is_none()).map(|l| app_row(st, l)));
-    for l in windows(st).filter(|l| l.ours) {
-        let label = format!("{} options", l.app.name());
-        let help = "Its Proton, and running its installer once more";
-        v.push(Item::action(label, act(SetUpAct::More(Box::new(l.app.clone())))).with_help(help));
-    }
     v
 }
 
@@ -351,6 +348,38 @@ mod tests {
         assert_eq!(said, [Some("Open now"), Some("Open")]);
         ui.menu_act(&mut st, Act::OpenStoreApp(Box::new(bnet)), 0.0);
         assert!(st.toasts.last().unwrap().text.ends_with("Showing Battle.net"));
+    }
+
+    /// What else can be done with one that Lodestar set up is behind its row's Options button, not
+    /// in rows of its own.
+    #[test]
+    fn options_opens_the_rest_of_lodestars_own() {
+        use crate::theme::render::draw::Button;
+        let t = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(t.path());
+        st.no_launch = true;
+        let folder = t.path().join("Battle.net");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("lodestar-store.json"), r#"{"store":"battlenet","proton":"/p/GE"}"#).unwrap();
+        let own = windows(Source::BattleNet, "", folder.to_str().unwrap());
+        st.set_store_apps(vec![(own.clone(), false), (windows(Source::Ea, "Lutris: e", "/h/e"), false)]);
+        let mut ui = ControllerUi::new();
+        ui.menu_act(&mut st, Act::StoresMenu, 0.0);
+        assert!(!ui.menus[0].items.iter().any(|i| i.label.contains("options")));
+        let named = |ui: &ControllerUi| ui.menus[0].own_hints().iter().any(|h| h.button == Button::Select);
+        // Another launcher's has none.
+        ui.menus[0].select_act(&Act::OpenStoreApp(Box::new(windows(Source::Ea, "Lutris: e", "/h/e"))));
+        ui.menu_nav(&mut st, Nav::Select, 0.0);
+        assert!(!named(&ui) && ui.menus.len() == 1);
+        ui.menus[0].select_act(&Act::OpenStoreApp(Box::new(own)));
+        assert!(named(&ui), "the hints name it");
+        ui.menu_nav(&mut st, Nav::Select, 0.0);
+        let m = &ui.menus[1];
+        let said: Vec<&str> = m.items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!((m.title.as_str(), said), ("Battle.net", vec!["Choose Proton…", "Set up again…"]));
+        ui.menu_nav(&mut st, Nav::Down, 0.0);
+        ui.menu_nav(&mut st, Nav::Accept, 0.0);
+        assert_eq!(st.set_up_question().unwrap().title, "Set up Battle.net again?");
     }
 
     #[test]
