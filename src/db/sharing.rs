@@ -551,7 +551,7 @@ fn has_tables(conn: &rusqlite::Connection) -> bool {
             r.get(0)
         })
         .unwrap();
-    n == 12
+    n == 14
 }
 
 #[cfg(test)]

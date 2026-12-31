@@ -133,10 +133,10 @@ fn it_comes_only_when_the_window_lets_it() {
     let (a, b, ids) = two();
     a.set_favorite(ids[0], true).unwrap();
     let theirs = told(&a, 100);
-    assert_eq!(b.take_steps_when(Some(1), &theirs, 100, || false).unwrap(), None);
+    assert_eq!(b.take_steps_when(Some(1), &theirs, None, 100, || false).unwrap(), None);
     assert!(!game(&b, ids[0]).favorite && b.came_first(1, 100).unwrap().is_none());
-    assert_eq!(b.take_steps_when(Some(1), &theirs, 100, || true).unwrap().unwrap().values.len(), 1);
-    assert!(b.take_steps_when(Some(1), &theirs, 100, || panic!("there is nothing to see")).unwrap().is_some());
+    assert_eq!(b.take_steps_when(Some(1), &theirs, None, 100, || true).unwrap().unwrap().0.values.len(), 1);
+    assert!(b.take_steps_when(Some(1), &theirs, None, 100, || panic!("there is nothing to see")).unwrap().is_some());
 }
 
 #[test]

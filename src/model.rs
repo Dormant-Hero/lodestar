@@ -1393,6 +1393,39 @@ impl ScannedGame {
     }
 }
 
+/// What a PC counted of a game.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counted {
+    pub secs: u64,
+    #[serde(default)]
+    pub count: u32,
+    #[serde(default)]
+    pub last: Option<i64>,
+    /// [`Game::counter`].
+    #[serde(default)]
+    pub counter: Option<String>,
+    /// When the game came into that library.
+    #[serde(default)]
+    pub added: i64,
+}
+
+/// … another PC of the player.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OnPc {
+    pub pc: String,
+    pub counted: Counted,
+    /// So much of it was counted before one library was made from the other: this PC has it too.
+    pub same_secs: u64,
+    pub same_count: u32,
+}
+
+impl OnPc {
+    /// Its hours, without those.
+    pub fn secs(&self) -> u64 {
+        self.counted.secs.saturating_sub(self.same_secs)
+    }
+}
+
 /// A game in the library (DB row + user data).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Game {
@@ -1413,6 +1446,9 @@ pub struct Game {
     pub playtime_secs: u64,
     pub last_played: Option<i64>,
     pub play_count: u32,
+    /// What the player's other PCs counted, where the libraries are kept in step. The three above are this PC's.
+    #[serde(skip)]
+    pub elsewhere: Vec<OnPc>,
     /// Unix seconds when first seen.
     pub added: i64,
     /// Unix seconds of the last change to the game's data (edits, favourite, hidden, tags,
@@ -1460,6 +1496,77 @@ pub struct Missing {
 }
 
 impl Game {
+    /// Who else counts its hours, for all PCs of the player: Steam, or a launcher that may share its count online
+    /// (Heroic does for GOG, Lutris with an account, an add-on perhaps). None: only this PC.
+    pub fn counter(&self) -> Option<&'static str> {
+        match self.source {
+            Source::Steam => (!self.source_id.starts_with("shortcut:")).then_some("steam"),
+            Source::Epic | Source::Gog | Source::Amazon | Source::Lutris | Source::Addon => Some(self.source.key()),
+            _ => None,
+        }
+    }
+
+    /// The play time on all PCs. Where they share one count it is the largest.
+    pub fn total_secs(&self) -> u64 {
+        // (Of a shared count nothing is left out: it goes on for both.)
+        if self.elsewhere.is_empty() {
+            return self.playtime_secs;
+        }
+        let (mut sum, mut shared) = (0u64, vec![]);
+        let mut add = |counter: Option<&str>, secs: u64| match counter {
+            None => sum = sum.saturating_add(secs),
+            Some(c) => match shared.iter_mut().find(|(of, _)| of == c) {
+                Some((_, most)) => *most = secs.max(*most),
+                None => shared.push((c.to_string(), secs)),
+            },
+        };
+        add(self.counter(), self.playtime_secs);
+        for e in &self.elsewhere {
+            let counter = e.counted.counter.as_deref();
+            let shared = counter.is_some() && counter == self.counter();
+            add(counter, if shared { e.counted.secs } else { e.secs() });
+        }
+        shared.iter().fold(sum, |all, (_, secs)| all.saturating_add(*secs))
+    }
+
+    /// How often it was started from Lodestar, on all PCs.
+    pub fn total_count(&self) -> u32 {
+        let there = self.elsewhere.iter().map(|e| e.counted.count.saturating_sub(e.same_count));
+        there.fold(self.play_count, u32::saturating_add)
+    }
+
+    /// When it was last played, on any PC.
+    pub fn last_played_anywhere(&self) -> Option<i64> {
+        self.elsewhere.iter().map(|e| e.counted.last).fold(self.last_played, Option::max)
+    }
+
+    /// … for the lists of what to go on with: one that isn't installed here only by its plays here.
+    pub fn recently_played(&self) -> Option<i64> {
+        if self.installed { self.last_played_anywhere() } else { self.last_played }
+    }
+
+    /// The hours of each PC, this one first, where others count besides it. (Of a count they share there is no telling
+    /// which are whose.)
+    pub fn hours_of_each(&self) -> Option<String> {
+        let own =
+            |e: &&OnPc| e.secs() > 0 && (e.counted.counter.is_none() || e.counted.counter.as_deref() != self.counter());
+        let there: Vec<_> = self.elsewhere.iter().filter(own).collect();
+        if there.is_empty() {
+            return None;
+        }
+        let mut by_pc: Vec<(&str, u64)> = vec![];
+        for e in there {
+            // (Once, also a PC that was removed and has another key now.)
+            match by_pc.iter_mut().find(|p| p.0 == e.pc) {
+                Some(p) => p.1 = p.1.saturating_add(e.secs()),
+                None => by_pc.push((&e.pc, e.secs())),
+            }
+        }
+        let mut each = vec![format!("{} here", format_playtime(self.playtime_secs))];
+        each.extend(by_pc.iter().map(|(pc, secs)| format!("{} on {pc}", format_playtime(*secs))));
+        Some(each.join(", "))
+    }
+
     /// What the scan knows of a Windows game from itch.
     pub fn itch_game(&self) -> Option<&ItchGame> {
         self.installs.iter().find_map(|i| i.itch.as_ref())
@@ -1535,6 +1642,7 @@ impl Game {
             playtime_secs: 0,
             last_played: None,
             play_count: 0,
+            elsewhere: vec![],
             added: 0,
             modified: None,
             size_bytes: None,

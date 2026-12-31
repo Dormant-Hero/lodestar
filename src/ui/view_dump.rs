@@ -34,9 +34,9 @@ pub(crate) fn sort_value(lib: &Library, g: &Game, by: SortBy) -> String {
     let none = || "none".to_string();
     match by {
         SortBy::Name => g.sort_name.clone(),
-        SortBy::LastPlayed => g.last_played.map_or_else(|| "never".into(), when),
-        SortBy::Playtime => format!("{} ({} s)", format_playtime(g.playtime_secs), g.playtime_secs),
-        SortBy::PlayCount => g.play_count.to_string(),
+        SortBy::LastPlayed => g.last_played_anywhere().map_or_else(|| "never".into(), when),
+        SortBy::Playtime => format!("{} ({} s)", format_playtime(g.total_secs()), g.total_secs()),
+        SortBy::PlayCount => g.total_count().to_string(),
         SortBy::Added => g.added_here().map_or_else(none, when),
         SortBy::Modified => match g.modified {
             Some(t) => when(t),

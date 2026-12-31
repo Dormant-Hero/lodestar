@@ -55,7 +55,7 @@ impl SmartRule {
         if (self.installed && !g.installed)
             || (self.not_installed && g.installed)
             || (self.favorites && !g.favorite)
-            || (self.played && g.last_played.is_none())
+            || (self.played && g.last_played_anywhere().is_none())
         {
             return false;
         }

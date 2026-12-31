@@ -189,7 +189,7 @@ pub(crate) fn group_games(lib: &Library, view: &[usize], by: GroupBy, cx: &Group
                 ),
                 None => add("", "Not set", true, 0),
             },
-            GroupBy::LastPlayed => match g.last_played {
+            GroupBy::LastPlayed => match g.last_played_anywhere() {
                 None => add("never", "Never", true, 0),
                 Some(t) if t >= cx.today => add("today", "Today", false, 0),
                 Some(t) if t >= cx.week => add("week", "This week", false, 1),
@@ -198,7 +198,7 @@ pub(crate) fn group_games(lib: &Library, view: &[usize], by: GroupBy, cx: &Group
             },
             // The sidebar's ranges, most first; Never last.
             GroupBy::Playtime => {
-                let label = super::facets::playtime_bucket(g.playtime_secs);
+                let label = super::facets::playtime_bucket(g.total_secs());
                 let r = super::facets::PLAYTIME.iter().position(|b| *b == label).unwrap_or(0);
                 add(PLAYTIME_KEYS[r], label, r == 0, -(r as i64))
             }

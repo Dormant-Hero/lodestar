@@ -220,6 +220,7 @@ impl Db {
         conn.execute_batch(paired::CREATE)?;
         conn.execute_batch(steps::CREATE)?;
         conn.execute_batch(steps::undo::CREATE)?;
+        conn.execute_batch(played::CREATE)?;
         sharing::upgrade(&conn)?;
         Ok(Db { conn })
     }
@@ -278,6 +279,7 @@ impl Db {
             playtime_secs,
             last_played,
             play_count,
+            elsewhere: vec![],
             added: r.get(17)?,
             modified: r.get(29)?,
             size_bytes: r.get::<_, Option<i64>>(18)?.map(|v| v.max(0) as u64),
@@ -315,13 +317,18 @@ impl Db {
 
     pub fn load_all(&self) -> Result<Vec<Game>> {
         let mut st = self.conn.prepare_cached(&format!("SELECT {} FROM games ORDER BY sort_name", Self::COLS))?;
-        let rows = st.query_map([], Self::row_to_game)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let mut games = st.query_map([], Self::row_to_game)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        played::attach(&self.conn, &mut games)?;
+        Ok(games)
     }
 
     pub fn get(&self, id: GameId) -> Result<Option<Game>> {
         let mut st = self.conn.prepare_cached(&format!("SELECT {} FROM games WHERE id = ?1", Self::COLS))?;
-        Ok(st.query_row([id], Self::row_to_game).optional()?)
+        let mut game = st.query_row([id], Self::row_to_game).optional()?;
+        if let Some(g) = &mut game {
+            played::attach(&self.conn, std::slice::from_mut(g))?;
+        }
+        Ok(game)
     }
 
     /// Merge one scan. `scanned_sources` lists the sources whose scanner *succeeded*; games of those
@@ -1569,6 +1576,8 @@ mod emu_dupes;
 mod emu_roms;
 mod fold;
 pub mod paired;
+#[allow(dead_code)] // (Until the app uses it.)
+pub mod played;
 mod sessions;
 pub mod sharing;
 #[allow(dead_code)] // (Until the app uses it.)

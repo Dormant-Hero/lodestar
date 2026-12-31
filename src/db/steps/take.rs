@@ -1,6 +1,7 @@
 //! What another PC has, taken in: the library has the values both agree on afterwards.
 
 use super::*;
+use crate::db::played::{self, Played};
 use crate::sharing::values::{agree, agree_at_first, in_either};
 use serde::{Deserialize, Serialize};
 
@@ -287,11 +288,11 @@ pub(super) fn give(conn: &Connection, game: GameId, value: &Value) -> Result<()>
 impl Db {
     #[cfg(test)]
     pub fn take_steps(&self, from: Option<i64>, theirs: &Theirs, now: i64) -> Result<Changed> {
-        Ok(self.take_steps_when(from, theirs, now, || true)?.unwrap_or_default())
+        Ok(self.take_steps_when(from, theirs, None, now, || true)?.unwrap_or_default().0)
     }
 
-    /// The library and that of another PC agree on `theirs` from now on. A hidden game stays as it is.
-    /// What changed.
+    /// The library and that of another PC agree on `theirs` from now on, and what was `played` there is known. A hidden
+    /// game stays as it is. What changed, and whether hours did.
     ///
     /// What the player changed here since the last time counts as changed `now`. `from`: only while that PC has it
     /// switched on here, and what comes first can be taken back ([`Db::take_back`]). `may`: asked with all of it ready
@@ -300,9 +301,10 @@ impl Db {
         &self,
         from: Option<i64>,
         theirs: &Theirs,
+        played: Option<(&PublicKey, &Played)>,
         now: i64,
         may: impl FnOnce() -> bool,
-    ) -> Result<Option<Changed>> {
+    ) -> Result<Option<(Changed, bool)>> {
         let tx = rusqlite::Transaction::new_unchecked(&self.conn, rusqlite::TransactionBehavior::Immediate)?;
         if let Some(pc) = from
             && !tx.prepare_cached("SELECT 1 FROM sharing_pcs WHERE id = ?1 AND in_step")?.exists([pc])?
@@ -416,10 +418,11 @@ impl Db {
         if let Some(key) = new {
             tx.execute("INSERT OR IGNORE INTO sharing_met (pc) VALUES (?1)", [key])?;
         }
-        if !is.is_empty() && !may() {
+        let hours = played.map_or(Ok(false), |(pc, all)| played::take(&tx, pc, all))?;
+        if (hours || !is.is_empty()) && !may() {
             return Ok(None);
         }
         tx.commit()?;
-        Ok(Some(is))
+        Ok(Some((is, hours)))
     }
 }

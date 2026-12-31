@@ -554,8 +554,8 @@ impl DesktopUi {
         self.actions.extend(acts);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(28.0, 8.0);
-            quick_fact(ui, "Play time", &format_playtime(g.playtime_secs), &pal);
-            quick_fact(ui, "Last played", &format_last_played(g.last_played), &pal);
+            quick_fact(ui, "Play time", &format_playtime(g.total_secs()), &pal);
+            quick_fact(ui, "Last played", &format_last_played(g.last_played_anywhere()), &pal);
             // Emulated games: the console says more than "Emulators".
             match crate::emulation::source_label(g) {
                 Some(console) => quick_fact(ui, "Console", &console, &pal),
@@ -1529,6 +1529,8 @@ fn filter_action(ui: &Ui, f: Facet, v: &str) -> Action {
 /// One stats value: plain text, or values that filter the library when clicked.
 enum Val {
     Text(String),
+    /// More about the value above it.
+    Dim(String),
     Links(Vec<(String, FilterValue)>),
     /// A value with its source as a dim suffix ("· IGDB", "· yours") and in full on hover;
     /// clicking opens the source's page when there is one.
@@ -1581,12 +1583,15 @@ fn emulator_hint(ui: &mut Ui, g: &Game, pal: &Pal) -> bool {
 /// clicking one filters the library to it.
 fn stats_grid(ui: &mut Ui, g: &Game, pal: &Pal, id: &str, acts: &mut Vec<Action>) {
     let mut rows: Vec<(&str, Val)> = vec![
-        ("Play time", Val::Text(format_playtime(g.playtime_secs))),
-        ("Last played", Val::Text(format_last_played(g.last_played))),
+        ("Play time", Val::Text(format_playtime(g.total_secs()))),
+        ("Last played", Val::Text(format_last_played(g.last_played_anywhere()))),
     ];
+    if let Some(each) = g.hours_of_each() {
+        rows.insert(1, ("", Val::Dim(each)));
+    }
     // Lodestar counts its own launches: "0" next to hours played through Steam says nothing.
-    if g.play_count > 0 {
-        rows.push(("Play count", Val::Text(g.play_count.to_string())));
+    if g.total_count() > 0 {
+        rows.push(("Play count", Val::Text(g.total_count().to_string())));
     }
     if let Some(c) = g.completion() {
         rows.push((
@@ -1707,6 +1712,9 @@ fn stats_grid(ui: &mut Ui, g: &Game, pal: &Pal, id: &str, acts: &mut Vec<Action>
                 ui.allocate_ui_with_layout(vec2(value_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.set_max_width(value_w);
                     match v {
+                        Val::Dim(t) => {
+                            ui.add(egui::Label::new(RichText::new(t).size(12.0).color(pal.dim)).wrap());
+                        }
                         Val::Text(t) => {
                             ui.add(
                                 egui::Label::new(RichText::new(t).size(13.0).color(pal.text))
