@@ -4755,9 +4755,10 @@ fn a_game_is_copied_from_another_pc_with_a_few_clicks() {
     assert!(t.lap.sharing.copies.done.is_empty());
 }
 
-/// The words that set a store app up: nowhere until Lodestar can do that.
-fn offers_a_set_up(shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)]) -> bool {
-    ["Set up…", "Set up another…", "From a store…"].iter().any(|t| drawn_at(shown, t).is_some())
+/// The one line in the menus that leads to setting a store app up; the button itself is in Settings.
+fn leads_to_a_set_up(shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)]) -> bool {
+    assert!(drawn_at(shown, "Set up…").is_none());
+    drawn_at(shown, "Set up a store app…").is_some()
 }
 
 /// The store apps where one looks for them: ☰ → Store apps, a source's right-click menu and, once
@@ -4790,7 +4791,7 @@ fn a_store_app_opens_from_the_menus() {
     let shown = click_at(&mut ui, &mut st, menu);
     let line = drawn_at(&shown, "Store apps").expect("☰ → Store apps");
     let shown = click_at(&mut ui, &mut st, line);
-    assert!(!offers_a_set_up(&shown));
+    assert!(leads_to_a_set_up(&shown));
     assert!(drawn_at(&shown, "Blizzard").is_some(), "whose games it has");
     let item = drawn_at(&shown, "Battle.net").expect("the store app in the menu");
     click_at(&mut ui, &mut st, item);
@@ -4804,7 +4805,7 @@ fn a_store_app_opens_from_the_menus() {
     let shown = click_at(&mut ui, &mut st, line);
     let line = drawn_at(&shown, "From a store").expect("Add game → From a store");
     let shown = click_at(&mut ui, &mut st, line);
-    assert!(drawn_at(&shown, "Battle.net").is_some() && !offers_a_set_up(&shown));
+    assert!(drawn_at(&shown, "Battle.net").is_some() && leads_to_a_set_up(&shown));
     frame_with(&mut ui, &mut st, vec![key_press(egui::Key::Escape)]);
 
     // A search that finds nothing leads there too.
@@ -4813,7 +4814,7 @@ fn a_store_app_opens_from_the_menus() {
     assert!(drawn_at(&shown, "Clear filters").is_none(), "it isn't their doing");
     let line = drawn_at(&shown, "From a store").expect("under \"No games match\"");
     let shown = click_at(&mut ui, &mut st, line);
-    assert!(drawn_at(&shown, "Blizzard").is_some() && !offers_a_set_up(&shown));
+    assert!(drawn_at(&shown, "Blizzard").is_some() && leads_to_a_set_up(&shown));
     frame_with(&mut ui, &mut st, vec![key_press(egui::Key::Escape)]);
     // A game that is here and only filtered out isn't sent for to a store.
     ui.filter.search = "Alpha".into();
@@ -4855,11 +4856,46 @@ fn a_store_app_opens_from_the_menus() {
     draw(&mut ui, &mut st);
     let bag = feature(&ui, "stores").expect("the button on the bar");
     let shown = click_at(&mut ui, &mut st, bag);
-    assert!(drawn_at(&shown, "Battle.net").is_some() && !offers_a_set_up(&shown));
+    assert!(drawn_at(&shown, "Battle.net").is_some() && leads_to_a_set_up(&shown));
+}
+
+/// ☰ → Store apps → "Set up a store app…" leads to the rows with "Set up…"; that asks first, and the
+/// question's Cancel does nothing.
+#[test]
+fn setting_a_store_app_up_begins_with_a_question() {
+    let mut st = sort_lib();
+    st.no_launch = true;
+    st.set_store_apps(vec![]);
+    let mut ui = DesktopUi::new();
+    ui.push(Action::SetUpStores);
+    let mut shown = vec![];
+    for _ in 0..40 {
+        shown = frame_with(&mut ui, &mut st, vec![]);
+    }
+    let first = shown.iter().filter(|(_, g)| g.text() == "Set up…").map(|(r, _)| *r);
+    let first = first.min_by(|a, b| a.top().total_cmp(&b.top())).expect("Battle.net's, in sight");
+    click_at(&mut ui, &mut st, first);
+    assert_eq!(st.set_up_question().unwrap().title, "Set up Battle.net?");
+    for _ in 0..3 {
+        shown = frame_with(&mut ui, &mut st, vec![]);
+    }
+    assert!(drawn_at(&shown, "Set up Battle.net?").is_some());
+    let cancel = drawn_at(&shown, "Cancel").expect("its Cancel");
+    click_at(&mut ui, &mut st, cancel);
+    assert!(st.set_up_question().is_none());
+    // Under way: the bar's words and Cancel instead of the button; then why it came to nothing.
+    st.pretend_set_ups("battlenet=loading,ea=left,ubisoft=failed");
+    for _ in 0..3 {
+        shown = frame_with(&mut ui, &mut st, vec![]);
+    }
+    let count = |t: &str| shown.iter().filter(|(_, g)| g.text() == t).count();
+    assert!(shown.iter().any(|(_, g)| g.text().starts_with("Getting the installer: ")));
+    assert_eq!((count("Cancel"), count("Try again"), count("Remove what is left")), (1, 2, 1));
+    assert_eq!(count("Ubisoft's page"), 1);
 }
 
 /// Settings → Libraries → More stores: where each is, how many games, Open or Show; a
-/// store that is here twice has a row for each; one that isn't here has no button.
+/// store that is here twice has a row for each; Lodestar can set up its own beside any.
 #[test]
 fn the_settings_list_the_windows_store_apps() {
     use crate::stores_app::tests::windows;
@@ -4904,7 +4940,7 @@ fn the_settings_list_the_windows_store_apps() {
     };
     assert_eq!((count("Open"), count("Show"), absent(&shown)), (2, 1, 1), "only Rockstar isn't here");
     assert_eq!((count("Bottles: u"), count("HoYoPlay")), (0, 0));
-    assert!(!offers_a_set_up(&shown));
+    assert_eq!(count("Set up…"), 4, "each store that Lodestar has an installer of");
     // Folded, its button asks which one.
     let at = shown.iter().filter(|(_, g)| g.text() == "Open").map(|(r, _)| r.center());
     let at = at.max_by(|a, b| a.y.total_cmp(&b.y)).expect("Ubisoft Connect's Open");
@@ -4939,7 +4975,7 @@ fn the_settings_list_the_windows_store_apps() {
     assert_eq!(count("Open. What you install there appears in Lodestar by itself."), 1);
     assert_eq!((count("Open"), count("Show")), (3, 1), "Battle.net and both Ubisoft Connects; EA app runs");
     assert_eq!(absent(&shown), 3, "Rockstar, Riot, HoYoPlay");
-    assert!(!offers_a_set_up(&shown));
+    assert_eq!(count("Set up…"), 4, "not Riot, not HoYoPlay");
     // One of each kind didn't start: the whole reason is under its row, where it can be read.
     for name in ["Battle.net", "Ubisoft Connect (from Bottles)"] {
         let l = st.store_apps().unwrap().iter().find(|l| l.name() == name).unwrap().clone();

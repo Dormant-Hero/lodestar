@@ -86,9 +86,9 @@ const GROUPS: &[Group] = &[
     Group {
         title: "More stores",
         hint: Some(
-            "These stores have an app for Windows only, which runs here like a Windows game. Open it, sign in and \
-             install games there: they appear in Lodestar by themselves. Lodestar finds the ones set up with Lutris, \
-             Bottles, Faugus, Heroic or Steam.",
+            "These stores have an app for Windows only, which runs here like a Windows game. Lodestar sets it up for \
+             you, or finds the one from Lutris, Bottles, Faugus, Heroic or Steam. Sign in and install games there: they \
+             appear in Lodestar by themselves.",
         ),
         rows: &[
             row(Source::BattleNet, "Battle.net", "Wine prefixes", Extra::None),
@@ -365,6 +365,9 @@ fn library_group(
     let mut c = Changes::default();
     let title = super::settings::page_heading(ui, group.title, pal);
     if group.apps {
+        if std::mem::take(&mut d.to_stores) {
+            title.scroll_to_me(Some(Align::Min));
+        }
         super::emulation_ui::experimental_tag(ui, title.rect, EXPERIMENTAL_NOTE, pal);
         store_apps::keep_fresh(ui);
     }
@@ -489,13 +492,29 @@ fn library_row(
     let status = row_status(st, r, last, in_library);
     let known = group.apps && st.store_apps().is_some();
     let apps: Vec<Listed> = if group.apps { st.apps_of(r.source).cloned().collect() } else { vec![] };
+    // Lodestar's own is what the row itself is about; the others are below it.
+    let own = apps.first().filter(|l| l.ours).cloned();
+    let below = if own.is_some() { &apps[1..] } else { &apps[..] };
     let expandable = r.extra != Extra::None || apps.len() > 1;
     let expanded = expandable && d.expanded.contains(&r.source);
     let trouble: Vec<Option<String>> = apps.iter().map(|l| st.store_trouble(l).map(str::to_string)).collect();
-    let failed = trouble.iter().flatten().count();
+    let failed = trouble.iter().skip(own.is_some().into()).flatten().count();
     let absent = format!("{}. Not on this PC", known_for(r.source));
-    let several = store_apps::several_line(&apps, failed);
     let enabled = st.config.source_enabled(r.source);
+    let line = match (&own, &apps[..]) {
+        (Some(own), [_, ..]) if below.is_empty() || expanded => store_apps::place_line(st, own, enabled),
+        (Some(own), _) => match st.next_after_set_up(own) {
+            Some(next) => next,
+            None => store_apps::others_line("Set up by Lodestar", below),
+        },
+        (None, [one]) => store_apps::place_line(st, one, enabled),
+        _ => store_apps::several_line(&apps, failed),
+    };
+    let set_up = (st.can_set_up(r.source) && st.set_up_failed(r.source).is_none()).then(|| {
+        let own = format!("Lodestar sets up {} for you", r.name);
+        if apps.is_empty() { own } else { format!("{own}, beside the one you have, which stays as it is") }
+    });
+    let one = own.as_ref().or(if let [one] = &apps[..] { Some(one) } else { None });
     let look = RowLook {
         enabled,
         status: &status,
@@ -503,24 +522,32 @@ fn library_row(
         expanded,
         via: match (&apps[..], group.apps) {
             (_, false) => r.via,
-            ([one], _) => store_apps::place_line(one, enabled),
             ([], _) if known => &absent,
             ([], _) => known_for(r.source),
-            _ => &several,
+            _ => &line,
         },
         apps: group.apps,
         // (Unfolded, each of several has a button of its own.)
-        here: if expanded && apps.len() > 1 { &[] } else { &apps },
+        here: match &own {
+            Some(own) => std::slice::from_ref(own),
+            None if expanded && apps.len() > 1 => &[],
+            None => &apps,
+        },
+        one,
+        set_up: set_up.as_deref(),
         open: apps.iter().any(|l| l.open),
-        failed: failed > 0 && apps.len() > 1,
+        failed: failed > 0 && apps.len() > 1 && own.is_none(),
         there: !known || !apps.is_empty(),
     };
     let out = source_row(ui, st, r, &look, pal);
-    if let ([_], [Some(why)]) = (&apps[..], &trouble[..]) {
+    if let (Some(_), Some(Some(why))) = (one, trouble.first()) {
         store_apps::why_line(ui, why, 40, pal);
     }
-    if let Some(l) = out.open.and_then(|i| apps.get(i)) {
-        st.open_store_app(l);
+    if let Some(click) = out.app {
+        store_apps::act(st, r.source, click, look.here, one);
+    }
+    if group.apps {
+        store_apps::set_up_block(ui, st, r.source, pal);
     }
     if let Some(on) = out.toggled {
         let key = r.source.key().to_string();
@@ -538,10 +565,10 @@ fn library_row(
         }
     }
     if expanded && apps.len() > 1 {
-        for l in &apps {
+        for l in below {
             row_separator(ui, pal);
-            if store_apps::app_row(ui, st, l, 14.0 + SWITCH_H * 1.8 + 14.0, pal) {
-                st.open_store_app(l);
+            if let Some(click) = store_apps::app_row(ui, st, l, 14.0 + SWITCH_H * 1.8 + 14.0, pal) {
+                store_apps::act(st, r.source, click, std::slice::from_ref(l), Some(l));
             }
         }
     }
@@ -735,6 +762,10 @@ struct RowLook<'a> {
     /// A Windows store app's row: with room for a button, which opens one of `here`.
     apps: bool,
     here: &'a [Listed],
+    /// The one its ••• is about.
+    one: Option<&'a Listed>,
+    /// "Set up…" is offered: what that does.
+    set_up: Option<&'a str>,
     /// A store app of it runs.
     open: bool,
     /// One didn't come up when it was last opened: the line says why.
@@ -746,15 +777,15 @@ struct RowLook<'a> {
 struct RowOut {
     toggled: Option<bool>,
     expand_clicked: bool,
-    /// This one of the row's store apps is to be opened.
-    open: Option<usize>,
+    /// A button of its store app.
+    app: Option<store_apps::Click>,
 }
 
 /// One integration: chevron (when it has settings) · name + where it reads from · status ·
 /// switch. Clicking the row (outside the switch) expands it.
 fn source_row(ui: &mut Ui, st: &AppState, r: &Row, look: &RowLook, pal: &Pal) -> RowOut {
     let &RowLook { enabled, status, expandable, expanded, .. } = look;
-    let mut out = RowOut { toggled: None, expand_clicked: false, open: None };
+    let mut out = RowOut { toggled: None, expand_clicked: false, app: None };
     let h = 46.0;
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
@@ -797,14 +828,8 @@ fn source_row(ui: &mut Ui, st: &AppState, r: &Row, look: &RowLook, pal: &Pal) ->
     // the store app's button, before the switch
     let mut status_right = sw_rect.left() - 14.0;
     if look.apps {
-        let at = pos2(status_right - store_apps::BUTTON_W, rect.center().y - 14.0);
-        let place = egui::Rect::from_min_size(at, vec2(store_apps::BUTTON_W, 28.0));
-        out.open = match look.here {
-            [] => None,
-            [one] => store_apps::open_button(ui, place, st, one).then_some(0),
-            several => store_apps::open_one_of(ui, place, st, several),
-        };
-        status_right = at.x - 14.0;
+        let at = pos2(status_right, rect.center().y);
+        (out.app, status_right) = store_apps::buttons(ui, at, st, look.here, look.one, look.set_up);
     }
     let p = ui.painter();
     // status (right, before the switch)

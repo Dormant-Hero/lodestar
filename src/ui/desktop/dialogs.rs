@@ -42,6 +42,8 @@ pub(crate) struct Dialogs {
     /// Testing hook (`whatsnew-saving`): pretend a save dialog is up.
     pub debug_export_saving: bool,
     pub settings: Option<SettingsDlg>,
+    /// "Set up Battle.net?": its folder picker (set_up_ui.rs).
+    pub set_up_pick: Option<super::add::Pick>,
     pub art: Option<super::artwork::ArtDlg>,
     pub bulk: Option<super::artwork::BulkDlg>,
     /// "Add videos" (add_videos.rs).
@@ -613,6 +615,7 @@ impl DesktopUi {
                             me.dlg.update = super::update_ui::update_dialog(ctx, st, &pal, &fam);
                         }
                         super::remove_backup::show(ctx, st, &pal, &fam);
+                        super::set_up_ui::show(ctx, st, &mut me.dlg.set_up_pick, &pal, &fam);
                         super::move_backups::show(ctx, st, &pal, &fam);
                     }
                     keep
@@ -643,6 +646,7 @@ impl DesktopUi {
         let in_settings = self.dlg.settings.is_some() && self.own_windows_on(ctx, st);
         if !in_settings {
             super::remove_backup::show(ctx, st, &pal, &fam);
+            super::set_up_ui::show(ctx, st, &mut self.dlg.set_up_pick, &pal, &fam);
             super::move_backups::show(ctx, st, &pal, &fam);
         }
         if self.dlg.update && !in_settings && !super::update_ui::update_dialog(ctx, st, &pal, &fam) {
