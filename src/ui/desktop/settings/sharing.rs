@@ -17,9 +17,7 @@ use crate::sharing_app::saves::{Answered, Which, exchange_line, exchange_misses}
 use crate::sharing_app::{
     BLOCKED, COPY, EXPERIMENTAL_NOTE, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
 };
-use crate::ui::desktop::emulation_ui::{
-    ChipTone, card, empty_row, experimental_tag, plural, row, row_separator, row_tagged, tone,
-};
+use crate::ui::desktop::emulation_ui::{ChipTone, card, empty_row, experimental_tag, plural, row, row_separator, tone};
 use crate::ui::desktop::shared_games::{self, GamesPage};
 use crate::ui::desktop::shared_saves::question;
 use crate::ui::widgets::{Icon, paint_icon, truncated, with_alpha};
@@ -485,21 +483,21 @@ fn saves_with(ui: &mut Ui, st: &AppState, p: &SharingPage, pc: &PairedPc, status
 fn games_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, pal: &Pal) -> Option<Do> {
     let mut act = None;
     let says = format!("See what {} has, and copy it here.", pc.name);
-    row_tagged(ui, pal, "Games", Some(crate::saves::EXPERIMENTAL), &[(says, pal.dim)], |ui| {
+    row(ui, pal, "Games", &[(says, pal.dim)], |ui| {
         if ui.button(format!("Games on {}…", pc.name)).clicked() {
             act = Some(Do::Games(pc.id));
         }
     });
     let mut on = pc.shows;
     let notes = [(SHOWS_NOTE.to_string(), pal.dim)];
-    row_tagged(ui, pal, &shows_label(&pc.name), Some(crate::saves::EXPERIMENTAL), &notes, |ui| {
+    row(ui, pal, &shows_label(&pc.name), &notes, |ui| {
         if crate::ui::widgets::toggle_switch(ui, &mut on, 20.0, pal.accent).changed() {
             act = Some(Do::Shows(pc.id, on));
         }
     });
     let mut on = pc.gives;
     let notes = [(gives_note(pc).to_string(), pal.dim)];
-    row_tagged(ui, pal, &gives_label(&pc.name), Some(crate::saves::EXPERIMENTAL), &notes, |ui| {
+    row(ui, pal, &gives_label(&pc.name), &notes, |ui| {
         if crate::ui::widgets::toggle_switch(ui, &mut on, 20.0, pal.accent).changed() {
             act = Some(Do::Gives(pc.id, on));
         }
@@ -508,7 +506,7 @@ fn games_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, pal: &Pal) -> Option<Do
     if pc.gives {
         let mut on = pc.gives_pc;
         let notes = [(GIVES_PC_NOTE.to_string(), pal.dim)];
-        row_tagged(ui, pal, GIVES_PC, Some(crate::saves::EXPERIMENTAL), &notes, |ui| {
+        row(ui, pal, GIVES_PC, &notes, |ui| {
             if crate::ui::widgets::toggle_switch(ui, &mut on, 20.0, pal.accent).changed() {
                 act = Some(Do::GivesPc(pc.id, on));
             }

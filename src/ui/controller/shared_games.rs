@@ -232,15 +232,12 @@ pub(super) fn of_pc(st: &AppState, pc: &PairedPc, v: &mut Vec<Item>) {
     let games = format!("Games on {}", pc.name);
     v.push(Item::action(games, act(GamesAct::Page(pc.id))).with_help(COPY_NOTE));
     let shows = act(GamesAct::Shows(pc.id, !pc.shows));
-    let note = format!("{}. {SHOWS_NOTE}", crate::saves::EXPERIMENTAL);
-    v.push(Item::value(shows_label(&pc.name), settings::on(pc.shows), shows).with_help(note));
+    v.push(Item::value(shows_label(&pc.name), settings::on(pc.shows), shows).with_help(SHOWS_NOTE));
     let switch = act(GamesAct::Gives(pc.id, !pc.gives));
-    let note = format!("{}. {}", crate::saves::EXPERIMENTAL, gives_note(pc));
-    v.push(Item::value(gives_label(&pc.name), settings::on(pc.gives), switch).with_help(note));
+    v.push(Item::value(gives_label(&pc.name), settings::on(pc.gives), switch).with_help(gives_note(pc)));
     if pc.gives {
         let switch = act(GamesAct::GivesPc(pc.id, !pc.gives_pc));
-        let note = format!("{}. {}", crate::saves::EXPERIMENTAL, GIVES_PC_NOTE);
-        v.push(Item::value(GIVES_PC, settings::on(pc.gives_pc), switch).with_help(note));
+        v.push(Item::value(GIVES_PC, settings::on(pc.gives_pc), switch).with_help(GIVES_PC_NOTE));
     }
     if let Some(last) = st.sharing.given.lock().get(&pc.id).filter(|_| pc.gives) {
         v.push(Item::info("Last asked for", format!("{} ({} files)", last.name, last.files.len())));

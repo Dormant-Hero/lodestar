@@ -92,7 +92,8 @@ impl ControllerUi {
                     return;
                 };
                 let items = pc_items(st, pc, &status);
-                self.menus.push(Menu::new(MenuKind::SharingPc(id), &pc.name, items, now).wide());
+                let m = Menu::new(MenuKind::SharingPc(id), &pc.name, items, now);
+                self.menus.push(m.with_subtitle(crate::saves::EXPERIMENTAL).wide());
             }
             SharingAct::Ways => {
                 let Some(status) = st.sharing.status() else { return };
@@ -548,7 +549,11 @@ mod tests {
         let (takes, shows, gives) =
             (takes_label("Laptop"), crate::sharing_app::in_library::shows_label("Laptop"), gives_label("Laptop"));
         let all = [SHARE_SAVES, SYNC_ALL, &takes, "Games on Laptop", &shows, &gives, GIVES_PC, "Remove Laptop…"];
-        assert_eq!(labels(&ui.menus.last().unwrap().items), all);
+        let m = ui.menus.last().unwrap();
+        assert_eq!(labels(&m.items), all);
+        // (Said once, for all of it.)
+        assert_eq!(m.subtitle.as_deref(), Some(crate::saves::EXPERIMENTAL));
+        assert!(!m.items.iter().any(|i| i.help.as_ref().is_some_and(|h| h.contains(crate::saves::EXPERIMENTAL))));
         // It follows what is chosen.
         ui.menu_act(st, act(SharingAct::AlwaysGet(pc)), 0.0);
         let switch = ui.menus.last().unwrap().items.iter().find(|i| i.label == takes).unwrap().clone();
