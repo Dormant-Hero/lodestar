@@ -340,7 +340,7 @@ impl Ops for Fake {
 fn wine_proc(pid: i32, prefix: &Path, image: &str, env: &[(&str, &str)]) -> Proc {
     let mut e = vec![("WINEPREFIX".to_string(), prefix.display().to_string())];
     e.extend(env.iter().map(|(k, v)| (k.to_string(), v.to_string())));
-    Proc { pid, start: 77, cmdline: vec![image.into()], env: e }
+    Proc { pid, start: 77, cmdline: vec![image.into()], env: e, ..Default::default() }
 }
 
 const EA_EXE: &str = "C:\\Program Files\\Electronic Arts\\EA Desktop\\EA Desktop\\EADesktop.exe";
@@ -653,7 +653,7 @@ fn a_store_app_is_started_once_however_often_it_is_asked_for() {
     game.client = "ubisoft".into();
     let helper = |a: &Args| {
         let cmdline = std::iter::once("/x/lodestar".to_string()).chain(a.to_cli()).collect();
-        Proc { pid: 1, start: 1, cmdline, env: vec![] }
+        Proc { pid: 1, start: 1, cmdline, ..Default::default() }
     };
     for asked in [&a, &game] {
         let mut fake = Fake::new(dir.path().join("log"), dir.path().join("clients"));
@@ -678,6 +678,52 @@ fn a_store_app_is_started_once_however_often_it_is_asked_for() {
         assert_eq!(fake.colds.len(), 1);
         assert_eq!(fake.t >= Duration::from_secs(20), first.prefix == pfx);
     }
+}
+
+/// A wrapper has the helper's words among its own, and lasts as long as the helper.
+#[test]
+fn a_helper_waits_for_no_wrapper() {
+    let dir = tempfile::tempdir().unwrap();
+    let pfx = dir.path().join("ubi");
+    let mut a = Args::new(Kind::Open, &pfx, &pfx.join("drive_c/UbisoftConnect.exe"), &Runner::Unknown);
+    a.client = "ubisoft".into();
+    let me = std::process::id() as i32;
+    // (Pids no process has, so that none is this test's own.)
+    let (wrap, sh, other_wrap, other) = (i32::MAX - 1, i32::MAX - 2, i32::MAX - 3, i32::MAX - 4);
+    let proc = |pid: i32, parent: i32, start: u64, before: &[&str]| {
+        let cmdline = sv(before).into_iter().chain(a.to_cli()).collect();
+        Proc { pid, parent, start, cmdline, env: vec![] }
+    };
+    let shell = Proc { pid: sh, parent: wrap, start: 2, cmdline: sv(&["sh", "/x/run"]), env: vec![] };
+    let mine = [proc(wrap, 1, 1, &["timeout", "60", "sh", "/x/run"]), shell, proc(me, sh, 5, &["/x/lodestar"])];
+    let started = |procs: Vec<Proc>, until: Option<u64>| {
+        let mut fake = Fake::new(dir.path().join("log"), dir.path().join("clients"));
+        fake.procs = procs;
+        fake.cold_proc = Some(wine_proc(9, &pfx, "C:\\Ubisoft\\upc.exe", &[]));
+        if let Some(s) = until {
+            let end = move |f: &mut Fake| f.procs.retain(|p| p.pid != other && p.pid != other_wrap);
+            fake.at = Some((Duration::from_secs(s), Box::new(end)));
+        }
+        launch(&a, &mut fake).unwrap();
+        assert_eq!(fake.colds.len(), 1);
+        fake.t
+    };
+    assert!(started(mine.to_vec(), None) < Duration::from_secs(5), "its own parents");
+    // Another one that began later waits for this one: its wrapper, which began earlier, too.
+    let later = [proc(other_wrap, 1, 3, &["timeout", "60"]), proc(other, other_wrap, 6, &["/x/lodestar"])];
+    assert!(started([&mine[..], &later].concat(), None) < Duration::from_secs(5), "a later one's");
+    // One that began earlier is waited for, wrapped or not.
+    let first = [proc(other_wrap, 1, 3, &["timeout", "60"]), proc(other, other_wrap, 4, &["/x/lodestar"])];
+    let took = started([&mine[..], &first].concat(), Some(20));
+    assert!(took >= Duration::from_secs(20) && took < Duration::from_secs(40), "{took:?}");
+}
+
+#[test]
+fn a_circle_of_parents_ends() {
+    let p = |pid, parent| Proc { pid, parent, ..Default::default() };
+    let all = [p(1, 3), p(2, 1), p(3, 2), p(4, 3)];
+    assert_eq!(procs::ancestors(&all, &all[3]), [3, 2, 1]);
+    assert_eq!(procs::ancestors(&all, &all[0]), [3, 2]);
 }
 
 #[test]

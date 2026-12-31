@@ -17,6 +17,8 @@ pub const SYNC_VARS: &[&str] = &["WINEFSYNC", "WINEESYNC", "WINENTSYNC", "PROTON
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Proc {
     pub pid: i32,
+    /// The process that started it.
+    pub parent: i32,
     /// Start time in clock ticks since boot (tells a reused pid apart).
     pub start: u64,
     pub cmdline: Vec<String>,
@@ -71,6 +73,18 @@ pub fn base_name(s: &str) -> &str {
     s.rsplit(['/', '\\']).next().unwrap_or(s)
 }
 
+/// The pids of `of`'s parents, the nearest first.
+pub fn ancestors(procs: &[Proc], of: &Proc) -> Vec<i32> {
+    let mut v = vec![];
+    let mut at = of.parent;
+    // (Read one after the other while they come and go: a circle is possible.)
+    while let Some(p) = procs.iter().find(|p| p.pid == at && p.pid != of.pid && !v.contains(&p.pid)) {
+        v.push(p.pid);
+        at = p.parent;
+    }
+    v
+}
+
 /// `/x/pfx/`, `/x/pfx` and `/x` are the same prefix (umu / Proton pass the compat root,
 /// Wine itself the `pfx` folder).
 pub fn same_prefix(a: &Path, b: &Path) -> bool {
@@ -100,6 +114,7 @@ impl ProcTable {
             .filter(|p| !p.zombie)
             .map(|p| Proc {
                 pid: p.pid,
+                parent: p.ppid,
                 start: p.start,
                 cmdline: p.cmdline.unwrap_or_default(),
                 env: read_env(&self.root, p.pid),
