@@ -101,6 +101,8 @@
 ### Fixes
 - **Windows games you add yourself start without umu too.** With only a Proton installed, a new game ended with an error
   because its Windows folder wasn't there yet.
+- **A restore that waits for a drive no longer undoes a later one.** When a restore was cut off and one of the save folders was
+  on a drive that isn't connected, Lodestar finishes it once the drive is back. Saves you restored meanwhile now stay.
 
 ## 0.18.30 — 29 December 2026
 

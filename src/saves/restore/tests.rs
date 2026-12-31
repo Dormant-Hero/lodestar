@@ -559,6 +559,8 @@ fn a_finished_restore_only_tidies() {
         whole: None,
         sets: vec![],
         same: vec![],
+        had: vec![],
+        windows: false,
         game: "Made-up Quest".into(),
         machine: machine_id(),
         backup: f.backup.clone(),
@@ -572,6 +574,8 @@ fn a_finished_restore_only_tidies() {
             new_sha: String::new(),
             old_sha: Some(archive::hex(&Sha256::digest(b"old"))),
             had_original: true,
+            over: false,
+            played: false,
         }],
         watch_dirs: vec![],
         watch_names: vec![],
@@ -1132,6 +1136,8 @@ fn an_unfinished_restore_is_known_by_the_folder_it_puts_saves_in() {
         whole: None,
         sets: vec![],
         same: vec![],
+        had: vec![],
+        windows: false,
     };
     let is = |folder: &str| unfinished_in(t.path(), Path::new(folder));
     assert!(!is("/games/valley"));
