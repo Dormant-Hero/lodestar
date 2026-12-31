@@ -370,6 +370,7 @@ fn library_group(
         }
         super::emulation_ui::experimental_tag(ui, title.rect, EXPERIMENTAL_NOTE, pal);
         store_apps::keep_fresh(ui);
+        st.set_up_rows_shown();
     }
     if let Some(h) = group.hint {
         hint_text(ui, h, pal);

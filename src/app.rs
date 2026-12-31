@@ -59,6 +59,9 @@ pub enum ToastAction {
     Update,
     /// "Back up all" finished: Show opens the Save backups page (saves_app.rs).
     SaveBackups,
+    /// A store app's set-up came to nothing: Show leads to its row, which says why
+    /// (stores_app/set_up.rs).
+    StoreApps,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -925,6 +928,14 @@ impl AppState {
     /// A toast with a button (`action`), shown for `shown`.
     pub(crate) fn push_toast_with(&mut self, text: String, action: Option<ToastAction>, shown: Duration) {
         self.toasts.push(Toast { text, error: false, until: Instant::now() + shown, action });
+        self.trim_toasts();
+    }
+
+    /// An error notice with a button (desktop mode).
+    pub(crate) fn notify_error_with(&mut self, text: String, action: ToastAction) {
+        log::warn!("{text}");
+        let until = Instant::now() + Duration::from_secs(12);
+        self.toasts.push(Toast { text, error: true, until, action: Some(action) });
         self.trim_toasts();
     }
 

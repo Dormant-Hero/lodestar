@@ -161,12 +161,13 @@ impl ControllerUi {
 
     /// Per frame: the open menu shows which apps are open now and how far a set-up is, the question
     /// what was found meanwhile.
-    pub(super) fn refresh_stores(&mut self, st: &AppState, now: f64) {
+    pub(super) fn refresh_stores(&mut self, st: &mut AppState, now: f64) {
         let Some(m) = self.menus.iter_mut().find(|m| m.kind == MenuKind::Stores) else { return };
         let new = items(st);
         if m.items != new {
             m.replace_items(new);
         }
+        st.set_up_rows_shown();
         self.refresh_question(st, now);
         st.ctx().request_repaint_after(crate::stores_app::LOOK_AGAIN);
     }
@@ -343,7 +344,7 @@ mod tests {
         assert_eq!(said, [&want[..], &absent].concat());
         // It closes meanwhile: the menu says so.
         st.set_store_apps(vec![(bnet.clone(), true), (ea, false)]);
-        ui.refresh_stores(&st, 0.0);
+        ui.refresh_stores(&mut st, 0.0);
         let opens = |i: &&Item| matches!(i.act, Some(Act::OpenStoreApp(_)));
         let said: Vec<Option<&str>> =
             ui.menus.last().unwrap().items.iter().filter(opens).map(|i| i.value.as_deref()).collect();
@@ -370,15 +371,15 @@ mod tests {
         assert_eq!(ui.menus[1].title, "Set up Battle.net?");
         // Cancel and B both answer no, and it doesn't come back.
         ui.menu_act(&mut st, act(SetUpAct::No), 0.0);
-        ui.refresh_stores(&st, 0.0);
+        ui.refresh_stores(&mut st, 0.0);
         assert!(st.set_up_question().is_none() && kinds(&ui) == [MenuKind::Stores]);
         ui.menu_act(&mut st, ask, 0.0);
         ui.pop_menu(&mut st);
-        ui.refresh_stores(&st, 0.0);
+        ui.refresh_stores(&mut st, 0.0);
         assert!(st.set_up_question().is_none() && kinds(&ui) == [MenuKind::Stores]);
         // Under way: A asks before it stops it.
         st.pretend_set_ups("battlenet=loading,ea=left");
-        ui.refresh_stores(&st, 0.0);
+        ui.refresh_stores(&mut st, 0.0);
         let row = |ui: &ControllerUi, name: &str| ui.menus[0].items.iter().find(|i| i.label == name).cloned().unwrap();
         let bnet = row(&ui, "Battle.net");
         assert!(bnet.value.as_deref() == Some("Loading · Cancel") && bnet.bar.is_some());
@@ -387,7 +388,8 @@ mod tests {
         ui.menu_act(&mut st, act(SetUpAct::Stop(Source::BattleNet)), 0.0);
         assert_eq!(kinds(&ui), [MenuKind::Stores]);
         assert_eq!(st.set_up_progress(Source::BattleNet).unwrap().says, "Cancelling…");
-        // It went wrong: why, and what can be done.
+        // It went wrong: why, and what can be done. (No message beside the row.)
+        assert!(st.toasts.iter().all(|t| t.action.is_none()));
         let ea = row(&ui, "EA app");
         assert_eq!(ea.value.as_deref(), Some("Didn't work…"));
         ui.menu_act(&mut st, ea.act.unwrap(), 0.0);

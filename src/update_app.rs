@@ -585,6 +585,7 @@ impl AppState {
                 }
             }
             ToastAction::SaveBackups => self.saves.show_page = true,
+            ToastAction::StoreApps => self.stores.show_page = true,
         }
         self.ctx().request_repaint();
     }

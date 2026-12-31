@@ -493,7 +493,7 @@ impl App {
         let update_label = self.st.update.button_label();
         let label = |a: crate::app::ToastAction| match a {
             crate::app::ToastAction::Update => update_label,
-            crate::app::ToastAction::SaveBackups => "Show",
+            crate::app::ToastAction::SaveBackups | crate::app::ToastAction::StoreApps => "Show",
         };
         let (accent, accent_text) = (pal.accent.to_egui(), pal.accent_text.to_egui());
         let mut clicked = None;

@@ -616,6 +616,9 @@ impl DesktopUi {
         if std::mem::take(&mut st.saves.show_page) {
             self.open_backups_page(st, backups::BackupsPage::default());
         }
+        if std::mem::take(&mut st.stores.show_page) {
+            self.push(Action::SetUpStores);
+        }
         let view_mode = st.config.desktop.view;
         match view_mode {
             _ if self.backups.is_some() => {

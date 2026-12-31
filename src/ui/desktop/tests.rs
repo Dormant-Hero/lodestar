@@ -4894,6 +4894,33 @@ fn setting_a_store_app_up_begins_with_a_question() {
     assert_eq!(count("Ubisoft's page"), 1);
 }
 
+/// A set-up that came to nothing says so in a message while the player is elsewhere, which leads to
+/// the row; with the row on the screen there is no message.
+#[test]
+fn a_failed_set_up_is_said_once() {
+    let mut st = sort_lib();
+    st.no_launch = true;
+    st.set_store_apps(vec![]);
+    let mut ui = DesktopUi::new();
+    st.pretend_set_ups("ea=left");
+    for _ in 0..3 {
+        frame_with(&mut ui, &mut st, vec![]);
+    }
+    let t = st.toasts.last().unwrap();
+    assert!(t.error && t.text.starts_with("EA app: The installer was closed"), "{}", t.text);
+    st.toast_action(t.action.expect("a button"));
+    let mut shown = vec![];
+    for _ in 0..10 {
+        shown = frame_with(&mut ui, &mut st, vec![]);
+    }
+    assert!(shown.iter().any(|(_, g)| g.text() == "Remove what is left"), "its row");
+    assert!(st.toasts.is_empty());
+    st.pretend_set_ups("ubisoft=failed");
+    assert_eq!(st.toasts.len(), 1);
+    frame_with(&mut ui, &mut st, vec![]);
+    assert!(st.toasts.is_empty(), "gone before it is drawn");
+}
+
 /// Settings → Libraries → More stores: where each is, how many games, Open or Show; a
 /// store that is here twice has a row for each; Lodestar can set up its own beside any.
 #[test]

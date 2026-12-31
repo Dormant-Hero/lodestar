@@ -159,6 +159,8 @@ pub struct StoresState {
     opening: Vec<(Source, PathBuf)>,
     /// A window shows the list.
     shown: AtomicBool,
+    /// A message's Show was clicked: the window opens the page with the rows.
+    pub(crate) show_page: bool,
     set_ups: set_up::SetUps,
 }
 

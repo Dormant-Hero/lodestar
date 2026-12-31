@@ -3,7 +3,7 @@
 
 use super::Listed;
 use crate::addgame::{ProtonVersion, proton_versions};
-use crate::app::AppState;
+use crate::app::{AppState, Mode, ToastAction};
 use crate::model::Source;
 use crate::progress::Progress;
 use crate::scan::winprefix::{self, Prefix, Runner, tilde};
@@ -512,6 +512,12 @@ impl AppState {
         self.stores.set_ups.failed.iter().find(|f| f.store == store).filter(|_| !self.set_up_running(store))
     }
 
+    /// The rows of the stores are on the screen: they say why a set-up came to nothing, so its
+    /// message isn't needed.
+    pub(crate) fn set_up_rows_shown(&mut self) {
+        self.toasts.retain(|t| t.action != Some(ToastAction::StoreApps));
+    }
+
     /// Ask again, as before.
     pub(crate) fn try_set_up_again(&mut self, store: Source) {
         if let Some(f) = self.set_up_failed(store) {
@@ -644,7 +650,12 @@ impl AppState {
             why += &format!(" Something is left in {}.", tilde(l, &self.paths.home));
         }
         let page = matches!(e.why, Stop::Installer(Trouble::Download | Trouble::Elsewhere | Trouble::NotTheirs));
-        self.notify_error(format!("{}: {why}", name(store)));
+        // (Dropped again while the row is there to say it: `set_up_rows_shown`.)
+        let more = match self.mode {
+            Mode::Controller => " Menu → Store apps shows what you can do.",
+            _ => "",
+        };
+        self.notify_error_with(format!("{}: {why}{more}", name(store)), ToastAction::StoreApps);
         let removable = e.left.as_ref().zip(installer::of(store)).is_some_and(|(left, installer)| {
             SetUp { installer, folder: left.clone(), proton: PathBuf::new(), lang: String::new(), again }.removable()
         });
