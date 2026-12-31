@@ -100,6 +100,19 @@ fn compat_root_and_hash() {
 }
 
 #[test]
+fn a_folder_on_a_drive_that_isnt_connected_isnt_gone() {
+    let t = tempfile::tempdir().unwrap();
+    let (there, drives) = (t.path().join("there"), t.path().join("mnt"));
+    std::fs::create_dir_all(&there).unwrap();
+    std::fs::create_dir_all(drives.join("space")).unwrap();
+    let gone = |p: &Path| is_gone_below(p, &[&drives, Path::new("/nonexistent"), Path::new("/proc")]);
+    assert!(!gone(&there) && gone(&t.path().join("deleted/pfx")));
+    // Nothing is mounted where the drive goes, whether its folder is still there or not.
+    assert!(!gone(&drives.join("space/Games/bnet")) && !gone(&drives.join("other/bnet")));
+    assert!(!gone(Path::new("/nonexistent/drive/bnet")));
+}
+
+#[test]
 fn resolves_unknown_runners() {
     let (_t, home) = fixture_home();
     let c = ctx(&home);
@@ -319,7 +332,7 @@ fn real_machine_readonly() {
     // What Install / open-client would run (a LaunchSpec only; nothing is started).
     println!(
         "launcher_command(BattleNet, OSI): {:?}",
-        crate::scan::wine_launchers::launcher_command(&c, crate::model::Source::BattleNet, "OSI")
+        crate::scan::wine_launchers::launcher_command(&c, crate::model::Source::BattleNet, "OSI", None)
     );
 }
 

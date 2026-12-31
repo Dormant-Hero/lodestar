@@ -86,6 +86,24 @@ pub fn compat_root(prefix: &Path) -> PathBuf {
     prefix.to_path_buf()
 }
 
+/// The Windows folder was deleted or renamed. Not: it is on a drive that isn't connected.
+pub fn is_gone(prefix: &Path) -> bool {
+    is_gone_below(prefix, &["/run/media", "/media", "/mnt"].map(Path::new))
+}
+
+/// `drives`: the folders where drives appear, each in a folder of its own.
+fn is_gone_below(prefix: &Path, drives: &[&Path]) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    if prefix.exists() {
+        return false;
+    }
+    let Some(place) = drives.iter().find(|d| prefix.starts_with(d)) else { return true };
+    // What is left of the way there: on the drive itself, or only where it would be?
+    let dev = |p: &Path| std::fs::metadata(p).ok().map(|m| m.dev());
+    let left = prefix.ancestors().find_map(dev);
+    left.is_some() && dev(place).is_some() && left != dev(place)
+}
+
 /// Short stable hash of a prefix path (6 hex digits, FNV-1a) for telling the same store game in
 /// two prefixes apart.
 pub fn prefix_hash(p: &Path) -> String {

@@ -337,7 +337,7 @@ fn launch_helper(g: &ScannedGame) -> crate::client_launch::Args {
 fn launcher_for_install_uninstall() {
     let (_t, home) = fixture();
     let ctx = crate::scan::winprefix::tests::ctx(&home);
-    let Some(LaunchSpec::Command { args, .. }) = launcher_command(&ctx, Source::Ubisoft, "635") else { panic!() };
+    let Some(LaunchSpec::Command { args, .. }) = launcher_command(&ctx, Source::Ubisoft, "635", None) else { panic!() };
     let a = helper(&args);
     assert_eq!((a.kind, a.client.as_str()), (crate::client_launch::Kind::Open, "ubisoft"));
     assert_eq!(
@@ -348,9 +348,15 @@ fn launcher_for_install_uninstall() {
     // The copy in the second prefix opens that prefix's client.
     let steam_pfx = home.join(".local/share/Steam/steamapps/compatdata/3000000001/pfx");
     let id = format!("Pro@{}", winprefix::prefix_hash(&steam_pfx));
-    let Some(LaunchSpec::Command { args, .. }) = launcher_command(&ctx, Source::BattleNet, &id) else { panic!() };
+    let Some(LaunchSpec::Command { args, .. }) = launcher_command(&ctx, Source::BattleNet, &id, None) else { panic!() };
     assert!(args.iter().any(|a| a.starts_with(&*steam_pfx.to_string_lossy())), "{args:?}");
-    assert!(launcher_command(&ctx, Source::Ea, "nope").is_none());
+    // … also when that one has the plain id: the folder it is started in counts.
+    let Some(LaunchSpec::Command { args, .. }) = launcher_command(&ctx, Source::BattleNet, "Pro", Some(&steam_pfx))
+    else {
+        panic!()
+    };
+    assert_eq!(helper(&args).prefix, steam_pfx);
+    assert!(launcher_command(&ctx, Source::Ea, "nope", None).is_none());
     let ls: Vec<Source> = launchers_in(&home.join("Games/ubisoft")).into_iter().map(|(s, _)| s).collect();
     assert_eq!(ls, vec![Source::Ea, Source::Ubisoft, Source::Rockstar]);
 }
@@ -530,12 +536,13 @@ fn a_half_written_battle_net_list_takes_no_game_away() {
     let ctx = crate::scan::winprefix::tests::ctx(&home);
     let mut db = crate::db::Db::open_memory().unwrap();
     let merge = |ctx: &ScanContext, db: &mut crate::db::Db| {
-        let report = ScanReport {
+        let mut report = ScanReport {
             games: scan(ctx).unwrap(),
             ok_sources: vec![Source::BattleNet, Source::Ubisoft],
             part_errors: ctx.part_errors.take(),
             ..Default::default()
         };
+        db.keep_folders(&mut report).unwrap();
         db.merge_report(&report).unwrap();
         let games = db.load_all().unwrap();
         let there = |s: Source| games.iter().filter(|g| g.source == s && g.installed).count();
@@ -561,4 +568,152 @@ fn a_half_written_battle_net_list_takes_no_game_away() {
     assert!(failed("Faugus/battlenet").has(true, g.launch.as_ref(), &[]));
     assert!(!failed("Faugus/battlenet").has(false, g.launch.as_ref(), &[]), "nothing to lose");
     assert!(!failed("Games/other").has(true, g.launch.as_ref(), &[]));
+}
+
+/// A library with games of one store in several Windows folders: every game keeps its entry, with
+/// its play time and choices, whatever a scan finds first.
+struct Folders {
+    dir: tempfile::TempDir,
+    db: crate::db::Db,
+}
+
+impl Folders {
+    fn new(names: &[&str]) -> Folders {
+        let f = Folders { dir: tempfile::tempdir().unwrap(), db: crate::db::Db::open_memory().unwrap() };
+        names.iter().for_each(|n| std::fs::create_dir_all(f.path(n)).unwrap());
+        f
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    /// Wow, in the folders in this order, as `scan` gives them their ids.
+    fn found(&self, folders: &[&str]) -> Vec<ScannedGame> {
+        let one = |(i, name): (usize, &&str)| {
+            let folder = self.path(name);
+            let id = if i == 0 { "WoW".to_string() } else { second_id("WoW", &folder) };
+            let exe = folder.join("drive_c/Battle.net.exe");
+            let kind = crate::client_launch::Kind::BattleNet;
+            let args = crate::client_launch::Args::new(kind, &folder, &exe, &winprefix::Runner::Unknown);
+            let mut g = ScannedGame::new(Source::BattleNet, &id, "World of Warcraft");
+            g.launch = Some(args.spec());
+            g
+        };
+        folders.iter().enumerate().map(one).collect()
+    }
+
+    /// Another game is always there: a store without any keeps everything.
+    fn scan(&mut self, folders: &[&str]) {
+        let mut games = self.found(folders);
+        games.push(ScannedGame::new(Source::BattleNet, "OSI", "Diablo II"));
+        let mut report = crate::scan::ScanReport { games, ok_sources: vec![Source::BattleNet], ..Default::default() };
+        self.db.keep_folders(&mut report).unwrap();
+        let once = report.games.iter().map(|g| g.source_id.clone()).collect::<Vec<_>>();
+        self.db.keep_folders(&mut report).unwrap();
+        assert_eq!(once, report.games.iter().map(|g| g.source_id.clone()).collect::<Vec<_>>(), "settled at once");
+        self.db.merge_report(&report).unwrap();
+    }
+
+    /// The player marks the entry of the game in this folder: it is told by that later.
+    fn mark(&mut self, folder: &str) {
+        let g = self.entries().into_iter().find(|e| e.1 == folder).unwrap();
+        self.db.set_user_name(g.0, Some(&format!("Mine in {folder}"))).unwrap();
+    }
+
+    /// The entries of the game: id, folder, shown name, installed.
+    fn entries(&self) -> Vec<(GameId, String, String, bool)> {
+        let name = |g: &Game| folder_of(g.launch.as_ref().unwrap()).unwrap().file_name().unwrap().to_owned();
+        let games = self.db.load_all().unwrap().into_iter().filter(|g| g.launch.is_some());
+        let mut v: Vec<_> =
+            games.map(|g| (g.id, name(&g).into_string().unwrap(), g.display_name().to_string(), g.installed)).collect();
+        v.sort_by(|a, b| a.1.cmp(&b.1));
+        v
+    }
+
+    fn check(&self, want: &[(&str, &str, bool)]) {
+        let got = self.entries();
+        let got: Vec<_> = got.iter().map(|(_, f, n, i)| (f.as_str(), n.as_str(), *i)).collect();
+        assert_eq!(got, want);
+    }
+}
+
+#[test]
+fn a_folder_found_earlier_takes_no_entry() {
+    let mut f = Folders::new(&["old", "own"]);
+    f.scan(&["old"]);
+    f.mark("old");
+    f.scan(&["own", "old"]);
+    f.check(&[("old", "Mine in old", true), ("own", "World of Warcraft", true)]);
+    f.mark("own");
+    for order in [["old", "own"], ["own", "old"]] {
+        f.scan(&order);
+        f.check(&[("old", "Mine in old", true), ("own", "Mine in own", true)]);
+    }
+}
+
+#[test]
+fn a_game_uninstalled_in_one_folder_keeps_its_entry_there() {
+    let mut f = Folders::new(&["a", "b"]);
+    f.scan(&["a", "b"]);
+    f.mark("a");
+    f.mark("b");
+    f.scan(&["b"]);
+    f.check(&[("a", "Mine in a", false), ("b", "Mine in b", true)]);
+    f.scan(&["b", "a"]);
+    f.check(&[("a", "Mine in a", true), ("b", "Mine in b", true)]);
+    // Never there before, and now installed while the first one's is gone.
+    let mut f = Folders::new(&["a", "b"]);
+    f.scan(&["a"]);
+    f.mark("a");
+    f.scan(&["b"]);
+    f.check(&[("a", "Mine in a", false), ("b", "World of Warcraft", true)]);
+}
+
+#[test]
+fn a_folder_that_moved_keeps_its_games_entries() {
+    let mut f = Folders::new(&["a", "b"]);
+    f.scan(&["a"]);
+    f.mark("a");
+    std::fs::rename(f.path("a"), f.path("c")).unwrap();
+    f.scan(&["c"]);
+    f.check(&[("c", "Mine in a", true)]);
+    // One that has an entry already doesn't take the gone one's.
+    f.scan(&["c", "b"]);
+    f.mark("b");
+    std::fs::remove_dir_all(f.path("c")).unwrap();
+    f.scan(&["b"]);
+    f.check(&[("b", "Mine in b", true), ("c", "Mine in a", false)]);
+}
+
+/// A library an earlier Lodestar left: the plain id went to whatever was found first.
+#[test]
+fn a_library_from_before_goes_on_as_it_is() {
+    let mut f = Folders::new(&["a", "b"]);
+    let before = f.found(&["b", "a"]);
+    f.db.merge_scan(&before, &[Source::BattleNet]).unwrap();
+    f.mark("a");
+    f.mark("b");
+    let ids: Vec<GameId> = f.entries().iter().map(|e| e.0).collect();
+    f.scan(&["a", "b"]);
+    f.check(&[("a", "Mine in a", true), ("b", "Mine in b", true)]);
+    assert_eq!(f.entries().iter().map(|e| e.0).collect::<Vec<_>>(), ids);
+}
+
+#[test]
+fn a_shortcut_follows_its_game_to_its_id() {
+    let mut f = Folders::new(&["old", "own"]);
+    f.scan(&["old"]);
+    let games = f.found(&["own", "old"]);
+    let into = |id: &str| crate::scan::DroppedShortcut {
+        shortcut: (Source::Desktop, format!("{id}.desktop")),
+        target: (Source::BattleNet, id.to_string()),
+    };
+    let old = second_id("WoW", &f.path("old"));
+    let mut report =
+        crate::scan::ScanReport { games, dropped_shortcuts: vec![into("WoW"), into(&old)], ..Default::default() };
+    f.db.keep_folders(&mut report).unwrap();
+    let own = second_id("WoW", &f.path("own"));
+    let targets: Vec<&str> = report.dropped_shortcuts.iter().map(|d| d.target.1.as_str()).collect();
+    assert_eq!(targets, [own.as_str(), "WoW"]);
 }

@@ -66,7 +66,13 @@ pub enum StoreAction {
     Steam(String),
     /// Open the store client in the game's Wine prefix: `wine_launchers::launcher_command` (looked
     /// up off the UI thread), else `fallback` (the game's own command cut after the launcher .exe).
-    PrefixLauncher { source: Source, source_id: String, fallback: Option<Box<StoreAction>> },
+    PrefixLauncher {
+        source: Source,
+        source_id: String,
+        /// The Windows folder the game is started in.
+        folder: Option<PathBuf>,
+        fallback: Option<Box<StoreAction>>,
+    },
     /// Ask an external add-on (`install` / `uninstall` with `{"id"}`).
     Addon { addon: String, game: String, command: &'static str },
 }
@@ -212,11 +218,12 @@ fn plan(g: &Game, verb: Verb) -> Option<Plan> {
                 return None;
             }
             let fallback = prefix_launcher(g).map(Box::new);
+            let folder = g.launch.as_ref().and_then(crate::scan::wine_launchers::folder_of);
             if install && fallback.is_none() {
                 return None;
             }
             p(
-                StoreAction::PrefixLauncher { source: g.source, source_id: g.source_id.clone(), fallback },
+                StoreAction::PrefixLauncher { source: g.source, source_id: g.source_id.clone(), folder, fallback },
                 format!("Opening {}: {word} {name} there", g.source.display()),
             )
         }
@@ -517,12 +524,13 @@ impl AppState {
         match plan.action {
             StoreAction::OpenUri(u) => spawn_detached(&ctx, "xdg-open".into(), vec![u], vec![], None),
             StoreAction::Run { program, args, env, cwd } => spawn_detached(&ctx, program, args, env, cwd),
-            StoreAction::PrefixLauncher { source, source_id, fallback } => {
+            StoreAction::PrefixLauncher { source, source_id, folder, fallback } => {
                 let mut sctx = crate::scan::ScanContext::from_config(&self.config);
                 sctx.home = self.paths.home.clone();
                 let ctx = self.ctx().clone();
                 let spawned = std::thread::Builder::new().name("store-prefix".into()).spawn(move || {
-                    let found = crate::scan::wine_launchers::launcher_command(&sctx, source, &source_id);
+                    let found =
+                        crate::scan::wine_launchers::launcher_command(&sctx, source, &source_id, folder.as_deref());
                     let run = match (found, fallback.map(|b| *b)) {
                         (Some(LaunchSpec::Command { program, args, cwd, env }), _)
                         | (None, Some(StoreAction::Run { program, args, env, cwd })) => Some((program, args, env, cwd)),
@@ -908,6 +916,7 @@ mod tests {
             Some(StoreAction::PrefixLauncher {
                 source: Source::BattleNet,
                 source_id: "wow".into(),
+                folder: Some("/p/bnet".into()),
                 fallback: Some(Box::new(run))
             })
         );

@@ -1605,6 +1605,7 @@ pub(crate) fn scan_into_library(
         }
     }
     let mut report = scan::run_all(&first_ctx);
+    db.keep_folders(&mut report)?;
     crate::stores::hold_loading(db, &mut report);
     let mut aside = scan::claims::set_aside(&mut report.games, &kept, &scan_ctx.addons.enabled);
     // A claimed game whose row is back (an older Lodestar listed it again) stays listed, so the
