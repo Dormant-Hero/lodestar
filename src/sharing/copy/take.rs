@@ -335,6 +335,8 @@ impl Copy {
         if !about.into.is_absolute() {
             return Err(Stop::NoFolder(about.into));
         }
+        #[cfg(test)]
+        crate::test_support::only_temporary(&about.into);
         room(&about.into, list.bytes().saturating_add(list.around()).saturating_add(MARGIN))?;
         let into = about.into.clone();
         let made = make_into(&into).map_err(failed)?;

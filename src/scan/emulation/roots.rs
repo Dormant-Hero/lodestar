@@ -85,7 +85,15 @@ pub struct Env {
 }
 
 impl Env {
+    /// This PC's drives; in tests none, as what is copied goes into the folders that are found.
     pub fn real(ctx: &ScanContext) -> Env {
+        if cfg!(test) {
+            return Env { system: vec![], removable: vec![], mounts: None };
+        }
+        Env::this_pc(ctx)
+    }
+
+    pub(super) fn this_pc(ctx: &ScanContext) -> Env {
         let user = std::env::var("USER")
             .ok()
             .filter(|u| !u.is_empty())
