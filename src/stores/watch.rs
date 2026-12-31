@@ -194,6 +194,7 @@ fn look_up(ctx: &ScanContext, mut before: Vec<Folder>) -> Vec<Folder> {
         if apps.is_empty() {
             continue;
         }
+        super::set_up::found_in(&crate::scan::winprefix::compat_root(&p.path));
         if let Some(i) = before.iter().position(|f| f.path == p.path) {
             let mut f = before.swap_remove(i);
             // Those of a store switched off since don't count as gone when it is read again.

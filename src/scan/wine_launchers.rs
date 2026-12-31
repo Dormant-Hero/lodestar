@@ -300,6 +300,9 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
                         }
                     }
                     settle(&p.path, &mut found, || ProcTable::real().list());
+                    if !found.is_empty() {
+                        crate::stores::set_up::found_in(&winprefix::compat_root(&p.path));
+                    }
                     (found, errors)
                 })
             })

@@ -30,6 +30,13 @@ const AGAIN: &str = ".lodestar-again";
 /// In either: held while a Lodestar is at work there. Becomes [`DONE`] when the app is there.
 const HOLD: &str = "hold";
 const DONE: &str = "done";
+/// In [`BUSY`]: a store app, or a game of one, was seen in the folder by a Lodestar that wasn't at
+/// work there. Whether the installer got to its end isn't known.
+const FOUND: &str = "found";
+/// In [`BUSY`]: the set-up came to nothing and all of it was to go, even what looks like the app.
+const DROPPED: &str = "dropped";
+/// In the environment of all that a set-up starts, and so of all that those start: which one.
+pub const TAG_VAR: &str = "LODESTAR_SET_UP";
 /// In a folder that Lodestar set up: a [`Record`].
 const RECORD: &str = "lodestar-store.json";
 
@@ -93,14 +100,20 @@ pub struct Ended {
 #[derive(Clone, Copy)]
 struct Times {
     look: Duration,
-    /// umu loads its runtime first, which can take long; the player can cancel.
+    /// umu loads its runtime first, which can take long; the player can cancel. For the installer's
+    /// window to come up, too.
     folder: Duration,
     /// No installer and no app for this long: it was closed.
     closed: Duration,
     /// The same while other programs in the folder go on: helpers of the store may stay for good.
     helpers: Duration,
-    /// The app is there and the installer over, but such programs go on.
+    /// The app is there and the installer over, and nothing goes on: one of its programs may only be
+    /// about to start the next.
+    gap: Duration,
+    /// The same, but such helpers go on.
     settle: Duration,
+    /// The same, but what looks like a part of the installer goes on.
+    rest: Duration,
     /// After asking programs to end, and again after ending them.
     end: Duration,
 }
@@ -109,8 +122,10 @@ const TIMES: Times = Times {
     look: Duration::from_millis(500),
     folder: Duration::from_secs(30 * 60),
     closed: Duration::from_secs(20),
-    helpers: Duration::from_secs(10 * 60),
+    helpers: Duration::from_secs(30 * 60),
+    gap: Duration::from_secs(5),
     settle: Duration::from_secs(60),
+    rest: Duration::from_secs(5 * 60),
     end: Duration::from_secs(5),
 };
 
@@ -133,31 +148,90 @@ struct Made {
     /// All in the folder is from this set-up. Else it stays, whatever happens: the player may
     /// have games in it.
     fresh: bool,
-    _hold: std::fs::File,
+    /// The player's own, empty folder: it stays, empty.
+    theirs: bool,
+    /// The [`TAG_VAR`] of what this one starts.
+    tag: String,
+    hold: std::fs::File,
 }
 
-/// `folder` may be used for a new store app: nothing is in it, or only what a set-up left that
-/// never got as far as the app.
-fn unused(folder: &Path) -> bool {
+impl Drop for Made {
+    /// (Closing it isn't enough: a program that is just being started has it open, too.)
+    fn drop(&mut self) {
+        let _ = self.hold.unlock();
+    }
+}
+
+fn there(p: &Path) -> bool {
+    p.symlink_metadata().is_ok()
+}
+
+/// A first set-up of a store app was cut off in `folder`, or is under way there.
+fn unfinished(folder: &Path) -> bool {
     let is_dir = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_dir());
-    let there = |p: PathBuf| p.symlink_metadata().is_ok();
-    let empty = || std::fs::read_dir(folder).is_ok_and(|mut d| d.next().is_none());
-    let left = || is_dir(&folder.join(BUSY)) && !there(folder.join(RECORD)) && !there(folder.join(BUSY).join(DONE));
-    folder.symlink_metadata().is_err() || is_dir(folder) && (empty() || left())
+    is_dir(folder) && is_dir(&folder.join(BUSY)) && !there(&folder.join(RECORD))
 }
 
-/// A store app was found in `folder`. If Lodestar was closed while its installer ran, nobody saw
-/// it finish: from now on nothing there is cleared away for a new set-up.
+/// `folder` holds only what such a set-up left, which never got as far as the app: it may be
+/// cleared away.
+pub fn only_left(folder: &Path) -> bool {
+    unfinished(folder) && [DONE, FOUND].iter().all(|m| !there(&folder.join(BUSY).join(m)))
+}
+
+/// What is in `folder` was to go and couldn't, or not all of it: no store app to open, even if it
+/// looks like one.
+pub fn dropped(folder: &Path) -> bool {
+    unfinished(folder) && there(&folder.join(BUSY).join(DROPPED))
+}
+
+/// `folder` isn't one to open or look for games in: a set-up is at work there, or what is in it was
+/// to go ([`dropped`]). One where an app was found before stays in sight: its games are in the
+/// library.
+pub fn hidden(folder: &Path) -> bool {
+    dropped(folder) || only_left(folder) && held(folder)
+}
+
+/// A Lodestar is at work on the first set-up in `folder`.
+fn held(folder: &Path) -> bool {
+    std::fs::File::open(folder.join(BUSY).join(HOLD)).is_ok_and(|f| {
+        let free = f.try_lock_shared().is_ok();
+        let _ = f.unlock();
+        !free
+    })
+}
+
+/// `folder` may be used for a new store app: nothing is in it, or a set-up that was cut off.
+fn unused(folder: &Path) -> bool {
+    let empty = || {
+        folder.symlink_metadata().is_ok_and(|m| m.is_dir())
+            && std::fs::read_dir(folder).is_ok_and(|mut d| d.next().is_none())
+    };
+    !there(folder) || empty() || unfinished(folder)
+}
+
+/// A store app, or a game of one, was found in `folder`. If Lodestar was closed while its
+/// installer ran, nobody saw it finish: from now on nothing there is cleared away for a new
+/// set-up.
 pub fn found_in(folder: &Path) {
-    let busy = folder.join(BUSY);
-    if !busy.is_dir() || busy.join(DONE).exists() {
+    if !only_left(folder) || dropped(folder) {
         return;
     }
+    let (hold, found) = (folder.join(BUSY).join(HOLD), folder.join(BUSY).join(FOUND));
     // (Not while one is at work, which sees it by itself.)
-    let free = std::fs::File::open(busy.join(HOLD)).map_or(true, |f| f.try_lock().is_ok());
-    if free && let Err(e) = std::fs::File::create(busy.join(DONE)) {
+    if held(folder) {
+        return;
+    }
+    // (A new name needs no room, a new file may.)
+    if let Err(e) = std::fs::rename(&hold, &found).or_else(|_| std::fs::File::create(&found).map(drop)) {
         log::warn!("store set-up: {}: {e}", folder.display());
     }
+}
+
+/// From its next start on, the store app that Lodestar set up in `folder` runs with this Proton.
+pub fn change_proton(folder: &Path, proton: &Path) -> std::io::Result<()> {
+    let r = Record::of(folder).ok_or(std::io::ErrorKind::NotFound)?;
+    let text = serde_json::to_vec_pretty(&Record { proton: proton.to_path_buf(), ..r })?;
+    crate::fsutil::write_atomic(&folder.join(RECORD), &text).map_err(std::io::Error::other)
 }
 
 /// Where a store app is set up: `~/Games/Lodestar/Battle.net`, or "Battle.net 2" where that is
@@ -196,7 +270,8 @@ fn env(store: &str) -> Vec<(String, String)> {
     v.into_iter().map(|(k, x)| (k.to_string(), x.to_string())).collect()
 }
 
-/// What the store's installer is given, so that it asks for as little as it can.
+/// What the store's installer is given, so that it asks for as little as it can. (Taken from Faugus
+/// Launcher, MIT.)
 fn args(store: Source, lang: &str) -> Vec<String> {
     match store {
         Source::BattleNet => {
@@ -253,10 +328,40 @@ impl SetUp<'_> {
         umu: Option<String>,
         times: Times,
     ) -> Result<PathBuf, Ended> {
-        let real = SetUp { folder: real(&self.folder), proton: self.proton.clone(), lang: self.lang.clone(), ..*self };
-        real.go(net, now, cancel, step, umu, times).inspect_err(|e| {
+        self.real().go(net, now, cancel, step, umu, times).inspect_err(|e| {
             log::warn!("store set-up: {:?} stopped: {e:?}", self.installer.store);
         })
+    }
+
+    /// The same, with the links on the way to its folder followed: umu does that too, and programs
+    /// are found by this name. A new folder itself stays as it is named: nothing is set up, or
+    /// cleared, through a link.
+    fn real(&self) -> SetUp<'_> {
+        let whole = std::fs::canonicalize(&self.folder).ok().filter(|_| self.again);
+        let folder = whole.unwrap_or_else(|| real(&self.folder));
+        SetUp { folder, proton: self.proton.clone(), lang: self.lang.clone(), ..*self }
+    }
+
+    /// All in the folder is from a set-up that came to nothing. Not so once the app is there: it may
+    /// have been finished without Lodestar. And never with a game in it.
+    pub fn removable(&self) -> bool {
+        let games = || {
+            winprefix::prefix_in(&self.folder).is_some_and(|p| {
+                let (games, unread) = wine_launchers::scan_prefix(&p);
+                !games.is_empty() || !unread.is_empty()
+            })
+        };
+        !self.again && only_left(&self.folder) && (self.app().is_none() || dropped(&self.folder)) && !games()
+    }
+
+    /// Remove what an earlier set-up here left behind. What is left after that, else None. (Also said
+    /// of a folder whose drive is gone: what is on it is.)
+    pub fn take_left(&self) -> Option<PathBuf> {
+        let real = self.real();
+        match real.begin(TIMES) {
+            Ok(made) => real.take_back(&made, TIMES),
+            Err(_) => Some(self.folder.clone()),
+        }
     }
 
     fn go(
@@ -269,14 +374,14 @@ impl SetUp<'_> {
         times: Times,
     ) -> Result<PathBuf, Ended> {
         let made = self.begin(times)?;
-        let done = match self.app().filter(|_| !self.again) {
-            // The set-up before this one got that far.
+        let done = match self.app().filter(|_| !self.again && there(&self.busy().join(DONE))) {
+            // The set-up before this one got to its end, but couldn't write the record.
             Some(exe) => Ok(exe),
-            None => self.steps(net, now, cancel, step, umu, times),
+            None => self.steps(&made, net, now, cancel, step, umu, times),
         };
         let exe = done.map_err(|why| Ended { why, left: self.take_back(&made, times) })?;
         // From here on it is the player's, who may be signing in already: nothing goes any more.
-        self.keep().map_err(|why| Ended { why, left: made.fresh.then(|| self.folder.clone()) })?;
+        self.keep().map_err(|why| Ended { why, left: (!self.again).then(|| self.folder.clone()) })?;
         Ok(exe)
     }
 
@@ -293,7 +398,10 @@ impl SetUp<'_> {
 
     /// Make the folder, or take over one of our own; and hold it.
     fn begin(&self, times: Times) -> Result<Made, Ended> {
-        let stop = |why| Ended { why, left: None };
+        // (What an earlier one left is still there, unless somebody is at work on it.)
+        let left = |why| why == Stop::Disk && !self.again && unfinished(&self.folder);
+        let stop = |why| Ended { why, left: left(why).then(|| self.folder.clone()) };
+        let theirs = !self.again && there(&self.folder) && !unfinished(&self.folder);
         let made = self.folders().map_err(stop)?;
         let hold = match std::fs::File::create(self.busy().join(HOLD)) {
             Ok(f) => f,
@@ -305,9 +413,16 @@ impl SetUp<'_> {
             }
         };
         // Another one is at work: all here is its own.
-        hold.try_lock().map_err(|_| stop(Stop::InUse))?;
-        let fresh = !self.again && self.app().is_none();
-        if fresh && made.is_empty() {
+        // (Or somebody only looks whether one is.)
+        let free = (0..10).any(|i| {
+            std::thread::sleep(Duration::from_millis(if i == 0 { 0 } else { 30 }));
+            hold.try_lock().is_ok()
+        });
+        if !free {
+            return Err(stop(Stop::InUse));
+        }
+        let fresh = self.removable();
+        if fresh && made.is_empty() && !theirs {
             log::info!("store set-up: beginning anew in {}", self.folder.display());
             let left = |why| Ended { why, left: Some(self.folder.clone()) };
             if !self.end(times, &|_| true) {
@@ -315,7 +430,11 @@ impl SetUp<'_> {
             }
             self.clear().map_err(|e| left(disk(e)))?;
         }
-        Ok(Made { above: made, fresh, _hold: hold })
+        // (What is cleared away is gone; what isn't, is to stay.)
+        let _ = std::fs::remove_file(self.busy().join(DROPPED));
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let tag = format!("{}-{}", std::process::id(), since.as_nanos());
+        Ok(Made { above: made, fresh, theirs, tag, hold })
     }
 
     /// The folders made for this, the outermost first. None are new: it was there, and is ours.
@@ -330,9 +449,7 @@ impl SetUp<'_> {
                 return Err(Stop::InUse);
             }
         } else if !unused(&self.folder) {
-            // One whose record couldn't be written gets it now.
-            let done = self.busy().join(DONE).is_file() && self.folder.join(RECORD).symlink_metadata().is_err();
-            return if done && self.app().is_some() { Ok(vec![]) } else { Err(Stop::Taken) };
+            return Err(Stop::Taken);
         }
         let busy = self.busy();
         let mut new: Vec<&Path> = busy.ancestors().take_while(|p| p.symlink_metadata().is_err()).collect();
@@ -368,8 +485,10 @@ impl SetUp<'_> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn steps(
         &self,
+        made: &Made,
         net: &Arc<dyn Net>,
         now: i64,
         cancel: &AtomicBool,
@@ -382,7 +501,7 @@ impl SetUp<'_> {
         let setup = self.installer.fetch(net, &self.busy(), now, cancel, &mut progress).map_err(Stop::Installer)?;
         if winprefix::prefix_in(&self.folder).is_none_or(|p| !itch::complete(&p)) {
             step(Step::Folder);
-            self.make_prefix(cancel, umu.clone(), times)?;
+            self.make_prefix(made, cancel, umu.clone(), times)?;
         }
         step(Step::Checking);
         // Once more, right before it runs: it lay on the disk meanwhile.
@@ -390,8 +509,12 @@ impl SetUp<'_> {
         if cancel.load(Ordering::Relaxed) {
             return Err(Stop::CANCELLED);
         }
+        // The player may have opened the app or a game while it loaded.
+        if !made.fresh && self.inside(&ProcTable::real().list()).into_iter().any(works) {
+            return Err(Stop::InUse);
+        }
         step(Step::Window);
-        self.install(&setup, cancel, umu, times)
+        self.install(made, &setup, cancel, umu, times)
     }
 
     fn spec(&self, exe: &Path, umu: Option<String>) -> LaunchSpec {
@@ -405,11 +528,12 @@ impl SetUp<'_> {
         winprefix::run_in_prefix_with(&prefix, exe, &args, umu, None, &home)
     }
 
-    fn start(&self, mut cmd: Command) -> Result<Started, Stop> {
+    fn start(&self, made: &Made, mut cmd: Command) -> Result<Started, Stop> {
         use std::os::unix::process::CommandExt;
         cmd.envs(env(client_name(self.installer.store).unwrap_or("")))
             // (These windows were only ever tried through X.)
             .env("PROTON_ENABLE_WAYLAND", "0")
+            .env(TAG_VAR, &made.tag)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -423,12 +547,15 @@ impl SetUp<'_> {
     }
 
     /// The Windows folder, without the installer yet and without a window.
-    fn make_prefix(&self, cancel: &AtomicBool, umu: Option<String>, times: Times) -> Result<(), Stop> {
+    fn make_prefix(&self, made: &Made, cancel: &AtomicBool, umu: Option<String>, times: Times) -> Result<(), Stop> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Stop::CANCELLED);
+        }
         let spec = self.spec(Path::new("/"), umu);
         let (script, env, _) = itch::prefix_script(&spec).ok_or(Stop::Proton)?;
         let mut cmd = Command::new("sh");
         cmd.arg("-c").arg(script).envs(env);
-        let mut child = self.start(cmd)?;
+        let mut child = self.start(made, cmd)?;
         let t0 = Instant::now();
         while !child.ended() {
             if cancel.load(Ordering::Relaxed) {
@@ -444,44 +571,78 @@ impl SetUp<'_> {
     }
 
     /// Run the installer until the app is there.
-    fn install(&self, setup: &Path, cancel: &AtomicBool, umu: Option<String>, times: Times) -> Result<PathBuf, Stop> {
+    fn install(
+        &self,
+        made: &Made,
+        setup: &Path,
+        cancel: &AtomicBool,
+        umu: Option<String>,
+        times: Times,
+    ) -> Result<PathBuf, Stop> {
         let LaunchSpec::Command { program, args, cwd, env } = self.spec(setup, umu) else { return Err(Stop::Proton) };
         let mut cmd = Command::new(program);
         cmd.args(args).envs(env);
         if let Some(d) = cwd {
             cmd.current_dir(d);
         }
-        let mut child = self.start(cmd)?;
+        let mut child = self.start(made, cmd)?;
         let table = ProcTable::real();
         let mains: Vec<String> =
             default_main(client_name(self.installer.store).unwrap_or("")).iter().map(|m| m.to_string()).collect();
-        // The installer has been seen, or what started it is over.
-        let mut began = false;
-        // Since when it is gone: with the app there, and without.
-        let (mut there, mut gone): (Option<Instant>, Option<Instant>) = (None, None);
+        let t0 = Instant::now();
+        // The installer has been seen.
+        let mut seen = false;
+        // The installer is over. Since when does what looks like a part of it go on; since when do
+        // only helpers, which may stay for good; since when nothing.
+        let (mut part, mut helpers, mut quiet): (Option<Instant>, Option<Instant>, Option<Instant>) =
+            (None, None, None);
         loop {
             let ended = child.ended();
             let procs = table.list();
             let inside = self.inside(&procs);
             let runs = inside.iter().any(|p| is_setup(p));
-            began |= runs || ended;
-            let app = self.app();
-            let more = inside.iter().any(|p| works(p) && !app.as_ref().is_some_and(|a| self.is_its(p, a)));
+            // An app that was there before says nothing about the installer; a new one says that it ran.
+            let app = self.app().filter(|_| made.fresh || seen || runs);
+            seen |= runs || app.is_some();
+            let others = || inside.iter().filter(|p| works(p) && !app.as_ref().is_some_and(|a| self.is_its(p, a)));
+            let (more, installing) = (others().next().is_some(), others().any(|p| installs(p)));
+            // (Not one that the player opened meanwhile.)
+            let opened = main_procs(&procs, &self.folder, &mains).iter().any(|p| p.env(TAG_VAR) == Some(&made.tag));
             let long = |since: &mut Option<Instant>, most| since.get_or_insert_with(Instant::now).elapsed() > most;
-            match app {
+            if runs || !installing {
+                part = None;
+            }
+            if runs || installing {
+                helpers = None;
+            }
+            if runs || more {
+                quiet = None;
+            }
+            // Nothing but this is left to wait for, and it was waited for: a part of the installer,
+            // helpers, or the next program.
+            let mut waited = |a, b, c| match (installing, more) {
+                (true, _) => long(&mut part, a),
+                (_, true) => long(&mut helpers, b),
+                _ => long(&mut quiet, c),
+            };
+            match app.clone() {
                 // Some installers stay until the app they opened is closed.
-                Some(exe) if !main_procs(&procs, &self.folder, &mains).is_empty() => return Ok(exe),
-                Some(exe) if began && !runs => {
-                    if !more || long(&mut there, times.settle) {
+                Some(exe) if opened => return Ok(exe),
+                Some(exe) if !runs => {
+                    if waited(times.rest, times.settle, times.gap) {
                         return Ok(exe);
                     }
                 }
-                None if began && !runs => {
-                    if long(&mut gone, if more { times.helpers } else { times.closed }) {
-                        return Err(Stop::Closed);
+                Some(_) => {}
+                None if runs => {}
+                None if seen || ended => {
+                    // It may go on in another program, which hands over to a third.
+                    if waited(4 * times.helpers, times.helpers, times.closed) {
+                        return Err(if seen { Stop::Closed } else { Stop::Proton });
                     }
                 }
-                _ => (there, gone) = (None, None),
+                None if t0.elapsed() > times.folder => return Err(Stop::Proton),
+                None => {}
             }
             if cancel.load(Ordering::Relaxed) {
                 return Err(Stop::CANCELLED);
@@ -492,7 +653,8 @@ impl SetUp<'_> {
 
     /// `p` is the store app at `exe`, or one of its helpers beside it.
     fn is_its(&self, p: &Proc, exe: &Path) -> bool {
-        let dirs = exe.parent().map(|d| dir_forms(&self.folder, d)).unwrap_or_default();
+        let prefix = winprefix::prefix_in(&self.folder).unwrap_or_else(|| self.folder.clone());
+        let dirs = exe.parent().map(|d| dir_forms(&prefix, d)).unwrap_or_default();
         p.image().is_some_and(|i| image_under(&i, &dirs))
     }
 
@@ -517,33 +679,58 @@ impl SetUp<'_> {
         Ok(())
     }
 
-    /// Everything as it was before. What couldn't be taken back, else None.
+    /// Everything as it was before. What couldn't be taken back, else None. (Of one that ran again
+    /// nothing is told: what its installer changed in the app isn't known.)
     fn take_back(&self, made: &Made, times: Times) -> Option<PathBuf> {
         if !made.fresh {
-            // The installer goes; the app stays, open or not.
-            let app = self.app();
-            self.end(times, &|p| works(p) && !app.as_ref().is_some_and(|a| self.is_its(p, a)));
-            let _ = std::fs::remove_dir_all(self.busy());
-            return None;
+            self.end_own(made, times);
+            // (The mark of a first set-up stays: it isn't finished.)
+            if self.again {
+                let _ = std::fs::remove_dir_all(self.busy());
+                return None;
+            }
+            let _ = std::fs::remove_file(self.busy().join("setup.exe"));
+            return Some(self.folder.clone());
         }
-        if self.end(times, &|_| true) {
+        let _ = std::fs::File::create(self.busy().join(DROPPED));
+        let mut gone = self.end(times, &|_| true);
+        if gone {
+            let folder = || if made.theirs { Ok(()) } else { std::fs::remove_dir(&self.folder) };
             let all = self.clear().and_then(|()| std::fs::remove_dir_all(self.busy()));
             // (What tells whose it is goes last, so that a later set-up can go on with the rest.)
-            if let Err(e) = all.and_then(|()| std::fs::remove_dir(&self.folder)) {
+            if let Err(e) = all.and_then(|()| folder()) {
                 log::warn!("store set-up: {} couldn't be removed: {e}", self.folder.display());
+                gone = false;
             }
         }
         for d in made.above.iter().rev().filter(|d| **d != self.folder) {
             // (Only an empty one.)
             let _ = std::fs::remove_dir(d);
         }
-        self.folder.symlink_metadata().is_ok().then(|| self.folder.clone())
+        (!gone).then(|| self.folder.clone())
+    }
+
+    /// End what this set-up started, and nothing else: the app stays, open or not, and so does a
+    /// game the player began meanwhile.
+    fn end_own(&self, made: &Made, times: Times) {
+        let app = self.app();
+        let own = |p: &Proc| p.env(TAG_VAR) == Some(&made.tag);
+        let its = |p: &Proc| app.as_ref().is_some_and(|a| self.is_its(p, a));
+        let procs = ProcTable::real().list();
+        // Wine's own programs are shared by all that runs there.
+        let shared = self.inside(&procs).into_iter().any(|p| works(p) && (!own(p) || its(p)));
+        self.end(times, &|p| own(p) && !its(p) && (works(p) || !shared || !of_wine(p)));
     }
 
     /// The programs in this folder: all of them began with this set-up.
     fn inside<'p>(&self, procs: &'p [Proc]) -> Vec<&'p Proc> {
         let me = std::process::id() as i32;
-        procs.iter().filter(|p| p.pid != me && p.in_prefix(&self.folder)).collect()
+        // (Its folder may be named through a link.)
+        let linked = |p: &Proc| {
+            let real = p.env("WINEPREFIX").and_then(|w| std::fs::canonicalize(w).ok());
+            real.is_some_and(|w| winprefix::compat_root(&w) == self.folder)
+        };
+        procs.iter().filter(|p| p.pid != me && (p.in_prefix(&self.folder) || linked(p))).collect()
     }
 
     /// End the programs in the folder that `which` names; whether none is left.
@@ -572,8 +759,7 @@ impl SetUp<'_> {
     }
 }
 
-/// `p` with the links on the way to it followed: umu does the same, and programs are found by
-/// this name. The folder itself stays as it is named.
+/// `p` with the links on the way to it followed, but not one that it is itself.
 fn real(p: &Path) -> PathBuf {
     match (p.parent(), p.file_name()) {
         (Some(up), Some(name)) => std::fs::canonicalize(up).unwrap_or_else(|_| real(up)).join(name),
@@ -616,6 +802,18 @@ fn works(p: &Proc) -> bool {
     let windows = ["c:/windows/system32/", "c:/windows/syswow64/", "c:/windows/explorer.exe"];
     let own = i.starts_with("c:/") && (i.ends_with("/msiexec.exe") || !windows.iter().any(|w| i.starts_with(w)));
     own || is_setup(p)
+}
+
+/// One of those that work is a part of an installer, by where it runs from or its name.
+fn installs(p: &Proc) -> bool {
+    let i = p.image().unwrap_or_default();
+    let name = i.rsplit('/').next().unwrap_or("");
+    i.contains("/temp/") || ["setup", "install", "msiexec"].iter().any(|w| name.contains(w))
+}
+
+/// One that every program in the folder needs.
+fn of_wine(p: &Proc) -> bool {
+    p.image().is_some_and(|i| i.starts_with("c:/windows/") || i.rsplit('/').next() == Some("wineserver"))
 }
 
 fn disk(e: std::io::Error) -> Stop {

@@ -308,6 +308,10 @@ impl Found {
     /// that knows the runner fills it in.
     fn add(&mut self, dir: &Path, origin: impl Into<String>, runner: Runner) {
         let Some(path) = prefix_in(dir) else { return };
+        // (Not while a store app is set up there, nor what a cancelled set-up couldn't take away.)
+        if crate::stores::set_up::hidden(&compat_root(&path)) {
+            return;
+        }
         let canon = path.canonicalize().unwrap_or_else(|_| path.clone());
         if let Some(&i) = self.index.get(&canon) {
             if self.list[i].runner == Runner::Unknown {

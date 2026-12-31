@@ -168,3 +168,14 @@ fn reads_the_kernels_events() {
     let v = events(&b);
     assert_eq!(v, [(1, libc::IN_MOVED_TO, "system.reg".into()), (-1, libc::IN_Q_OVERFLOW, "".into())]);
 }
+
+/// Lodestar was closed while a store app was set up: once it is seen, its folder is never cleared.
+#[test]
+fn an_app_that_is_watched_isnt_what_a_set_up_left() {
+    let (_t, home) = fixture_home();
+    let folder = home.join("Games/ubisoft");
+    std::fs::create_dir(folder.join(".lodestar-setup")).unwrap();
+    assert!(crate::stores::set_up::only_left(&folder));
+    look_up(&ctx(&home), vec![]);
+    assert!(!crate::stores::set_up::only_left(&folder));
+}
