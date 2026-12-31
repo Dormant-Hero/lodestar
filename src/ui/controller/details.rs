@@ -6,6 +6,7 @@ use crate::achievements::State;
 use crate::images::{ImageCache, ImgSize};
 use crate::model::*;
 use crate::sharing_app::in_library::FromPc;
+use crate::stores::download::State as Stands;
 use crate::theme::Ref;
 use crate::theme::render::draw::*;
 use crate::theme::{Fit, TextStyle};
@@ -193,6 +194,7 @@ pub fn draw(
     opacity: f32,
     achievements: Option<&crate::achievements::State>,
     saves: Option<&(String, bool)>,
+    download: Option<&crate::stores_app::GameDownload>,
 ) -> DetailsOut {
     let mut out = DetailsOut::default();
     let mut p = ui.painter_at(screen);
@@ -201,7 +203,7 @@ pub fn draw(
     p.rect_filled(screen, 0.0, look.bg);
     paint_backdrop(&page, images, game);
     paint_title(&page, images, game);
-    paint_meta_line(&page, game, primary);
+    paint_meta_line(&page, game, primary, download);
 
     let mut moving = false;
     if s.focus >= ACHIEVEMENTS && !achievements_focusable(achievements) {
@@ -214,6 +216,9 @@ pub fn draw(
         Primary::OpenInSteam => paint_steam_library_note(&page, rects[0].bottom()),
         Primary::OpenEpicLauncher => paint_note(&page, rects[0].bottom(), crate::store_app::EPIC_LAUNCHER_NOTE),
         _ => {}
+    }
+    if let Some(d) = download {
+        paint_download(&page, rects[0].bottom(), &d.progress);
     }
     if let Some((pos, true)) = ui.input(|i| i.pointer.hover_pos().map(|p| (p, i.pointer.primary_clicked()))) {
         out.clicked = rects.iter().position(|r| r.contains(pos));
@@ -331,7 +336,7 @@ fn paint_title(page: &Page, images: &mut ImageCache, game: &Game) {
 }
 
 /// Source · developer · year · genres, led by a "NOT INSTALLED" pill when it isn't.
-fn paint_meta_line(page: &Page, game: &Game, primary: Primary) {
+fn paint_meta_line(page: &Page, game: &Game, primary: Primary, download: Option<&crate::stores_app::GameDownload>) {
     let Page { p, look, sw, .. } = *page;
     // (Which other PC has it is in the pill.)
     let paired = game.source == crate::model::Source::Paired;
@@ -358,8 +363,12 @@ fn paint_meta_line(page: &Page, game: &Game, primary: Primary) {
         let g = p.layout_no_wrap(
             match primary {
                 Primary::FromPc(from) => from.stands().unwrap_or_else(|| game.source_name().into()).to_uppercase(),
-                _ if game.downloading => "NOT INSTALLED · DOWNLOADING".into(),
-                _ => "NOT INSTALLED".into(),
+                _ => match download.map(|d| d.state) {
+                    None => "NOT INSTALLED".into(),
+                    Some(Some(Stands::Paused)) => "NOT INSTALLED · DOWNLOAD PAUSED".into(),
+                    Some(Some(Stands::Stopped)) => "NOT INSTALLED · DOWNLOAD STOPPED".into(),
+                    Some(_) => "NOT INSTALLED · DOWNLOADING".into(),
+                },
             },
             look.bold(0.0165),
             look.text,
@@ -850,6 +859,23 @@ fn paint_note(page: &Page, buttons_bottom: f32, text: &str) {
     let Page { p, look, screen, sw, .. } = *page;
     let g = layout_line(p, text, look.medium(0.019), look.dim, 0.6 * sw);
     paint_galley(p, pos2(screen.left() + 0.06 * sw, buttons_bottom + look.h(0.013)), &g, look.dim, SHADOW, 0.0);
+}
+
+/// How far a store app is with loading the game, in the same place: the line, and a thin bar under it.
+fn paint_download(page: &Page, buttons_bottom: f32, d: &crate::progress::Progress) {
+    let Page { p, look, screen, sw, .. } = *page;
+    let at = pos2(screen.left() + 0.06 * sw, buttons_bottom + look.h(0.011));
+    let tag = p.layout_no_wrap(crate::saves::EXPERIMENTAL.into(), look.medium(0.0155), look.favorite);
+    let text = layout_line(p, &d.says, look.medium(0.019), look.text, 0.6 * sw - tag.size().x - look.h(0.02));
+    let (w, h) = (text.size().x, text.size().y);
+    paint_galley(p, at, &text, look.text, SHADOW, 0.0);
+    paint_galley(p, pos2(at.x + w + look.h(0.02), at.y + (h - tag.size().y) / 2.0), &tag, look.favorite, SHADOW, 0.0);
+    if let Some(part) = d.part {
+        let bar = Rect::from_min_size(pos2(at.x, at.y + h + look.h(0.004)), vec2(look.h(0.42), look.h(0.005)));
+        p.rect_filled(bar, cr(bar.height() / 2.0), fade(Color32::WHITE, 0.18));
+        let done = Rect::from_min_size(bar.min, vec2((bar.width() * part).max(bar.height()), bar.height()));
+        p.rect_filled(done, cr(bar.height() / 2.0), look.accent);
+    }
 }
 
 /// A download arrow over a tray, centred on `c`, `w` wide.

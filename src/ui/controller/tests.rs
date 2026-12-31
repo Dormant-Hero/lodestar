@@ -1426,19 +1426,8 @@ fn a_game_a_store_app_loads_shows_that_app() {
     assert_eq!((st.library.games[0].id, ControllerUi::primary(&st, id)), (id, details::Primary::Play));
 }
 
-/// The controller details page of such a game says what the desktop page says under its
-/// button, word for word.
-#[test]
-fn the_details_page_says_to_install_it_in_epics_launcher() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut st = AppState::for_test(dir.path());
-    st.use_theme(Part::Controller, "Lodestar");
-    let mut g = crate::model::ScannedGame::new(Source::Epic, "abc", "S'Morge");
-    g.launch = Some(LaunchSpec::Url("com.epicgames.launcher://apps/ns%3Ai%3Aabc?action=launch&silent=true".into()));
-    g.installed = false;
-    crate::db::Db::open(&st.paths.db_file()).unwrap().merge_scan(&[g], &[Source::Epic]).unwrap();
-    st.reload_library();
-    let id = st.library.games[0].id;
+/// The texts on the page of the game `id`.
+fn page_texts(st: &mut AppState, id: GameId) -> Vec<String> {
     let mut ui = ControllerUi::new();
     ui.refresh_collections(&st.library);
     ui.screen = Screen::Details;
@@ -1455,11 +1444,54 @@ fn the_details_page_says_to_install_it_in_epics_launcher() {
     for _ in 0..2 {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 800.0));
         let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-        let mut full = ctx.run_ui(input, |eui| ui.show(eui, &mut st, &[]));
+        let mut full = ctx.run_ui(input, |eui| ui.show(eui, st, &[]));
         full.textures_delta.clear();
         texts.clear();
         full.shapes.iter().for_each(|c| walk(&c.shape, &mut texts));
     }
+    texts
+}
+
+/// The page of a game that a store app loads: how far it is, and that app.
+#[test]
+fn the_details_page_shows_how_far_a_store_app_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.use_theme(Part::Controller, "Lodestar");
+    st.library = lib_of(&[(1, "Quest")]);
+    for (what, pill, button, line) in [
+        ("battlenet-going", "DOWNLOADING", "Show Battle.net", "Battle.net is downloading it: 51 %"),
+        ("ea-paused", "DOWNLOAD PAUSED", "Show the EA app", "Paused in the EA app (51 %, 12.8 GB of 25.1 GB)"),
+        (
+            "ubisoft-stopped",
+            "DOWNLOAD STOPPED",
+            "Show Ubisoft Connect",
+            "Stopped (51 %, 12.8 GB of 25.1 GB). Open Ubisoft Connect to go on.",
+        ),
+    ] {
+        st.pretend_download(1, what);
+        let texts = page_texts(&mut st, 1);
+        for t in [&format!("NOT INSTALLED · {pill}"), button, line, "Experimental"] {
+            assert!(texts.iter().any(|x| x == t), "{what}: {t}: {texts:?}");
+        }
+        assert!(!texts.iter().any(|t| t == "Play"), "{what}");
+    }
+}
+
+/// The controller details page of such a game says what the desktop page says under its
+/// button, word for word.
+#[test]
+fn the_details_page_says_to_install_it_in_epics_launcher() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.use_theme(Part::Controller, "Lodestar");
+    let mut g = crate::model::ScannedGame::new(Source::Epic, "abc", "S'Morge");
+    g.launch = Some(LaunchSpec::Url("com.epicgames.launcher://apps/ns%3Ai%3Aabc?action=launch&silent=true".into()));
+    g.installed = false;
+    crate::db::Db::open(&st.paths.db_file()).unwrap().merge_scan(&[g], &[Source::Epic]).unwrap();
+    st.reload_library();
+    let id = st.library.games[0].id;
+    let texts = page_texts(&mut st, id);
     assert!(texts.iter().any(|t| t == crate::store_app::EPIC_LAUNCHER_NOTE), "{texts:?}");
     assert!(texts.iter().any(|t| t == "Open in Epic"), "{texts:?}");
 }

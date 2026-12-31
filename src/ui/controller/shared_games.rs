@@ -168,7 +168,6 @@ impl ControllerUi {
 
     /// `LODESTAR_CONTROLLER_OPEN=their-games[-question|-coming|-off]:<name>`: that game of a paired PC, on its page.
     fn debug_their_games(&mut self, st: &mut AppState, now: f64) {
-        use crate::library::CollectionKind;
         let Some(rest) = self.debug_launch.as_deref().and_then(|w| w.strip_prefix("their-games")) else { return };
         let (what, name) = rest.split_once(':').map(|(w, n)| (w.to_string(), n.to_string())).unwrap_or_default();
         let Some(id) = st.library.games.iter().find(|g| g.name == name).map(|g| g.id) else { return };
@@ -176,16 +175,22 @@ impl ControllerUi {
             return;
         }
         self.debug_launch = None;
+        self.debug_show(st, id, now);
+        if what == "-question" {
+            return self.press_from_pc(st, id, now);
+        }
+        crate::sharing_app::in_library::pretend(st, &what, id);
+    }
+
+    /// The page of the game `id`, for a picture.
+    pub(super) fn debug_show(&mut self, st: &mut AppState, id: GameId, now: f64) {
+        use crate::library::CollectionKind;
         self.refresh_collections(&st.library);
         if let Some(all) = self.colls.iter().position(|c| c.collection.kind == CollectionKind::All) {
             self.enter_collection(&st.library, all, now);
         }
         self.refresh_list(&st.library);
         self.show_details_of(st, id, now);
-        if what == "-question" {
-            return self.press_from_pc(st, id, now);
-        }
-        crate::sharing_app::in_library::pretend(st, &what, id);
     }
 
     /// Per frame while one of the pages is open.

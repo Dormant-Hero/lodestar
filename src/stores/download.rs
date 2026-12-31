@@ -8,8 +8,6 @@
 //!
 //! Of the logs only those lines are taken, and nothing of their text is shown, kept or logged.
 
-#![allow(dead_code)] // The page that shows it comes next.
-
 use crate::model::Source;
 use crate::progress::Progress;
 use crate::scan::wine_launchers::{PrefixData, battlenet, ea};

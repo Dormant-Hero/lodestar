@@ -295,8 +295,16 @@ impl ControllerUi {
         self.refresh_question(st, now);
     }
 
-    /// Screenshot hook: `LODESTAR_CONTROLLER_OPEN=stores[:…]`, with `pretend_set_ups`' words.
+    /// Screenshot hook: `LODESTAR_CONTROLLER_OPEN=stores[:…]`, with `pretend_set_ups`' words, or
+    /// `download-<store>-<state>:<name>`, that game on its page (`pretend_download`).
     pub(super) fn debug_stores(&mut self, st: &mut AppState, now: f64) {
+        if let Some(rest) = self.debug_launch.as_deref().and_then(|w| w.strip_prefix("download-")) {
+            let (what, name) = rest.split_once(':').unwrap_or((rest, ""));
+            let Some(id) = st.library.games.iter().find(|g| g.name == name).map(|g| g.id) else { return };
+            st.pretend_download(id, what);
+            self.debug_launch = None;
+            return self.debug_show(st, id, now);
+        }
         let Some(what) = self.debug_launch.as_deref().and_then(|w| w.strip_prefix("stores")) else { return };
         let what = what.trim_start_matches(':').to_string();
         self.debug_launch = None;

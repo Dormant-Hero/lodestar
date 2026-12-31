@@ -229,6 +229,7 @@ impl DesktopUi {
             super::missing_ui::page_hint(ui, g, &pal);
             super::missing_ui::steam_library_hint(ui, Some(&caps), &pal);
             super::missing_ui::epic_launcher_hint(ui, Some(&caps), &pal);
+            super::progress_ui::download(ui, st, g, &pal);
             ui.add_space(10.0);
             let mut acts = vec![];
             let saved = saves_chip(st, g.id);
@@ -546,6 +547,7 @@ impl DesktopUi {
         super::missing_ui::page_hint(ui, g, &pal);
         super::missing_ui::steam_library_hint(ui, Some(&caps), &pal);
         super::missing_ui::epic_launcher_hint(ui, Some(&caps), &pal);
+        super::progress_ui::download(ui, st, g, &pal);
         if emulator_hint(ui, g, &pal) {
             self.push(Action::Settings(super::settings::Tab::Emulation));
         }

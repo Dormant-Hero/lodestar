@@ -172,6 +172,8 @@ pub struct DesktopUi {
     kept_widths: [bool; 3],
     /// The games that are being copied from another PC, and how far each is.
     coming: std::collections::HashMap<GameId, f32>,
+    /// The games a store app loads, and how that stands.
+    loading: std::collections::HashMap<GameId, &'static str>,
     cache: ViewCache,
     /// Library filter (search, sort, installed …). Its `sources` stays empty: the Sources entries
     /// are `src_sel` (they tell cloud services apart, which `Source` can't).
@@ -328,6 +330,7 @@ impl Default for DesktopUi {
             sizes: frame::ResolvedFrame::default(),
             kept_widths: [false; 3],
             coming: Default::default(),
+            loading: Default::default(),
             cache: ViewCache::default(),
             filter: Filter::default(),
             src_sel: vec![],
@@ -492,6 +495,7 @@ impl DesktopUi {
         self.refresh_view_for(&st.library);
         self.refresh_caps(st);
         self.coming = st.games_coming();
+        self.loading = st.downloads_stand();
         let screen = (ctx.content_rect().size(), ctx.zoom_factor());
         // Also during the first frames, while egui settles the side panels' sizes.
         if self.last_screen != Some(screen) || self.frame < 3 {

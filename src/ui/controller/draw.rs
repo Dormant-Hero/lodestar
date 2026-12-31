@@ -233,6 +233,7 @@ impl ControllerUi {
         };
         let ach = crate::ui::achievements::for_game(st, id);
         let saves = saves_mark(st, id);
+        let download = st.download_of(&game);
         let Some(ds) = self.details.as_mut() else {
             return false;
         };
@@ -249,6 +250,7 @@ impl ControllerUi {
             opacity,
             ach.as_ref(),
             saves.as_ref(),
+            download.as_ref(),
         );
         if let (Some(b), true) = (out.clicked, interactive) {
             if let Some(d) = &mut self.details {

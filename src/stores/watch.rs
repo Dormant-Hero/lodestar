@@ -127,7 +127,6 @@ impl Watch {
     }
 
     /// How far the game `id` of `store` in the Windows folder `prefix` is. None: not known (yet).
-    #[allow(dead_code)] // The page that shows it comes next.
     pub fn download(&self, prefix: &Path, store: Source, id: &str) -> Option<Download> {
         let s = self.state.lock();
         let is = |(p, s, i): &(PathBuf, Source, String)| *s == store && i == id && same_prefix(p, prefix);

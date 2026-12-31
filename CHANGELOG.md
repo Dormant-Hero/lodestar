@@ -12,6 +12,10 @@
   - This hasn't been tried with the real stores yet, so it may not work.
 - **A game that a store's app is downloading is in your library from the start**, as "Not installed · Downloading", with a
   button that shows the store's app. There is no Play until it is all there. What you set meanwhile, such as a favourite, stays.
+  - Its page shows how far the download is, on the desktop and in controller mode, and says when it was paused or stopped.
+    Where a store doesn't say how big the game is, you see how much is there so far.
+  - This has only been tried with made-up downloads so far, and is made for Battle.net and the EA app first. When in
+    doubt, the store's app is right.
 - An EA game that the EA app is still downloading no longer shows as installed.
 
 ## 0.18.31 — 31 December 2026
