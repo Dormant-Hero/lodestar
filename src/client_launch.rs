@@ -320,13 +320,6 @@ pub fn opens(args: &[String]) -> Option<(PathBuf, String)> {
     parse_kind_args(kind, &mut rest.iter().cloned()).ok().map(|a| (a.prefix, a.client))
 }
 
-/// The Windows folder that `args`, a `--client-launch` line, is about.
-pub fn folder(args: &[String]) -> Option<PathBuf> {
-    let i = args.iter().position(|a| a == "--client-launch")?;
-    let [_, kind, rest @ ..] = &args[i..] else { return None };
-    parse_kind_args(Kind::parse(kind)?, &mut rest.iter().cloned()).ok().map(|a| a.prefix)
-}
-
 /// Parse the options after `--client-launch <kind>`.
 pub fn parse_kind_args(kind: Kind, it: &mut dyn Iterator<Item = String>) -> anyhow::Result<Args> {
     let mut a = Args::new(kind, Path::new(""), Path::new(""), &Runner::Unknown);

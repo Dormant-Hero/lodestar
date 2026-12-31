@@ -342,7 +342,7 @@ pub fn second_id(id: &str, folder: &Path) -> String {
 pub fn folder_of(launch: &LaunchSpec) -> Option<PathBuf> {
     let LaunchSpec::Command { args, env, .. } = launch else { return None };
     let own = || env.iter().find(|(k, _)| k == "WINEPREFIX").map(|(_, v)| v.into());
-    crate::client_launch::folder(args).or_else(own)
+    crate::client_launch::spec_prefix(args).or_else(own)
 }
 
 /// The command that opens the store client holding `source_id` (for Install / Uninstall, which
