@@ -225,11 +225,12 @@ impl DesktopUi {
                     if self.coll_sel == Some(id) {
                         self.set_lib_sel(LibSel::All);
                     }
+                    let only_here = if st.shares_collections() { " on this PC only" } else { "" };
                     Self::commit_collections(st, colls);
                     self.show_undo(
                         ctx,
                         super::super::UndoWhat::Collections(before),
-                        format!("Deleted the collection “{name}”"),
+                        format!("Deleted the collection “{name}”{only_here}"),
                         self.selected,
                     );
                 }
@@ -483,7 +484,8 @@ impl DesktopUi {
                         RowPick::Saves => Action::BackUpSaves(ids),
                     });
                 }
-                if ui.button("Delete collection").clicked() {
+                let only_here = if st.shares_collections() { " on this PC" } else { "" };
+                if ui.button(format!("Delete collection{only_here}")).clicked() {
                     acts.push(Action::DeleteCollection(id));
                 }
             });
