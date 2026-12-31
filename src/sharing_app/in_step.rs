@@ -268,6 +268,18 @@ impl AppState {
         self.sharing.pcs.iter().any(|p| p.in_step)
     }
 
+    /// Hours that were played on `pc` count here. (Also when it is off for it: the player had kept them before.)
+    pub(crate) fn has_hours_of(&self, pc: &PairedPc) -> bool {
+        self.db.counts_played(&pc.key).unwrap_or(false)
+    }
+
+    /// `pc` is about to be removed: its hours that count here stay all the same, or not.
+    pub(crate) fn keep_hours_of(&mut self, pc: &PairedPc, keep: bool) {
+        if let Err(e) = self.db.keep_played(&pc.key, keep.then_some(&pc.name)) {
+            log::warn!("in step: {e:#}");
+        }
+    }
+
     fn read_what_came_first(&mut self) {
         let now = now_unix();
         let on = self.sharing.pcs.iter().filter(|p| p.in_step);

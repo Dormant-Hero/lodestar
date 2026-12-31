@@ -1582,7 +1582,6 @@ mod emu_dupes;
 mod emu_roms;
 mod fold;
 pub mod paired;
-#[allow(dead_code)] // (Until the app uses it.)
 pub mod played;
 mod sessions;
 pub mod sharing;

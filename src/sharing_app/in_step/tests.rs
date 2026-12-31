@@ -251,3 +251,119 @@ fn what_came_first_is_said_once_and_can_be_undone() {
     assert!(is_favourite(&t.desk, QUEST) && collections(&t.desk).len() == 1);
     assert!(!is_favourite(&t.lap, QUEST));
 }
+
+/// A PC is removed: its hours stay when the player says so, and all else that is here in any case.
+#[test]
+fn the_hours_of_a_removed_pc() {
+    for keep in [true, false] {
+        let mut t = Two::new(GAMES, GAMES);
+        not_a_copy(&mut t);
+        star(&mut t.desk, QUEST);
+        for (st, secs) in [(&mut t.desk, 3600), (&mut t.lap, 7200)] {
+            let id = id(st, QUEST);
+            st.set_play_stats(id, secs, 1, Some(now_unix() - 50));
+        }
+        assert!(!t.lap.has_hours_of(&pc(&t.lap)));
+        both_on(&mut t);
+        assert!(t.until(|t| t.lap.has_hours_of(&pc(&t.lap)) && is_favourite(&t.lap, QUEST)));
+        let desk = pc(&t.lap);
+        t.lap.keep_hours_of(&desk, keep);
+        t.lap.remove_paired_pc(&desk);
+        let g = t.lap.library.get(id(&t.lap, QUEST)).unwrap();
+        assert_eq!((g.total_secs(), g.favorite), (if keep { 10_800 } else { 7200 }, true));
+    }
+}
+
+/// They were kept, and the PC is paired again and removed again, without the switch.
+#[test]
+fn kept_hours_are_asked_for_again() {
+    for keep in [true, false] {
+        let mut t = Two::new(GAMES, GAMES);
+        not_a_copy(&mut t);
+        let quest = id(&t.desk, QUEST);
+        t.desk.set_play_stats(quest, 3600, 1, Some(now_unix() - 50));
+        both_on(&mut t);
+        assert!(t.until(|t| t.lap.has_hours_of(&pc(&t.lap))));
+        let desk = pc(&t.lap);
+        t.lap.keep_hours_of(&desk, true);
+        t.lap.remove_paired_pc(&desk);
+        t.lap.db.add_paired_pc(&desk.key, "Desk", "", 1).unwrap();
+        t.lap.reload_sharing();
+        let desk = pc(&t.lap);
+        assert!(!desk.in_step && t.lap.has_hours_of(&desk));
+        t.lap.keep_hours_of(&desk, keep);
+        t.lap.remove_paired_pc(&desk);
+        let hours = t.lap.library.get(id(&t.lap, QUEST)).unwrap().hours_of_each();
+        assert_eq!(hours, keep.then(|| "Never played here, 1h 0m on Desk".to_string()));
+    }
+}
+
+/// Both were changed while the other one was off. What was done last counts, not who is looked at last.
+#[test]
+fn changes_made_apart_have_their_own_time() {
+    let mut t = Two::new(GAMES, GAMES);
+    let score = |st: &mut AppState, n| {
+        let id = id(st, QUEST);
+        let mut e = st.library.get(id).unwrap().edits.clone();
+        e.user_score = Some(n);
+        st.set_edits(id, e);
+    };
+    let has = |st: &AppState| st.library.get(id(st, QUEST)).unwrap().edits.user_score;
+    let known = |st: &AppState| {
+        let of = st.db.steps().unwrap();
+        of.get(&id(st, QUEST)).and_then(|v| v.get(&crate::db::steps::Field::Score)).map(|k| k.at)
+    };
+    // (Nobody has asked the other yet.)
+    for st in [&mut t.desk, &mut t.lap] {
+        let other = pc(st).id;
+        st.db.keep_in_step(other, true).unwrap();
+        st.db.settle_steps(now_unix()).unwrap();
+    }
+    score(&mut t.lap, 80);
+    let alone = |st: &mut AppState| {
+        st.sharing.pcs = st.db.paired_pcs().unwrap();
+        let begun = Instant::now();
+        while known(st).is_none() {
+            st.give_changes_their_time(Instant::now());
+            std::thread::sleep(Duration::from_millis(5));
+            assert!(begun.elapsed() < Duration::from_secs(20));
+        }
+    };
+    alone(&mut t.lap);
+    let first = known(&t.lap).unwrap();
+    while now_unix() <= first {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    score(&mut t.desk, 40);
+    t.desk.sharing.pcs = t.desk.db.paired_pcs().unwrap();
+    t.desk.leave_in_step();
+    assert!(known(&t.desk).unwrap() > first, "as it closes, too");
+    both_on(&mut t);
+    assert!(t.until(|t| has(&t.lap) == Some(40)));
+    a_while(&mut t);
+    assert_eq!((has(&t.desk), has(&t.lap)), (Some(40), Some(40)));
+}
+
+/// Nothing came yet and nobody knows whether it is on there: the page doesn't say that all is well.
+#[test]
+fn it_says_so_until_the_two_have_spoken() {
+    let mut t = Two::new(GAMES, GAMES);
+    let desk = pc(&t.lap).id;
+    t.lap.keep_in_step(desk, true);
+    let line = "Starts once Desktop is running and has this on too.";
+    assert_eq!(t.lap.in_step_says(&pc(&t.lap)), (line.into(), false));
+    let lap = pc(&t.desk).id;
+    t.desk.keep_in_step(lap, true);
+    assert!(t.until(|t| t.lap.sharing.in_step.met.contains(&desk)));
+    // Lodestar starts anew, with the other PC off.
+    t.lap.sharing.in_step = Default::default();
+    t.lap.reload_sharing();
+    assert_eq!(t.lap.in_step_with(&pc(&t.lap)), With::On);
+}
+
+#[test]
+fn what_came_is_said_in_full() {
+    let came = |favourites, collections, games, names| came_words(&Came { favourites, collections, games, names });
+    assert_eq!(came(0, 0, 0, 1), "a new name for 1 collection");
+    assert_eq!(came(1, 2, 3, 2), "1 favourite, 2 collections, changes to 3 games and new names for 2 collections");
+}

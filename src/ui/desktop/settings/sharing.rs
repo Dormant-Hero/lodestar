@@ -45,6 +45,8 @@ pub(crate) struct SharingPage {
     ways: bool,
     /// Remove was clicked for this PC once: it asks.
     removing: Option<i64>,
+    /// … and the hours that were played there go too.
+    drop_hours: bool,
     /// Saves were just switched on for this PC, and save backups are off: it asks about those.
     backups_too: Option<i64>,
     /// The games of a PC, when that page is open.
@@ -331,11 +333,11 @@ fn remove_row(ui: &mut Ui, st: &AppState, p: &mut SharingPage, pc: &PairedPc, pa
     let asking = p.removing == Some(pc.id);
     // (Never "this PC": that is the one the player sits at.)
     let title = format!("Remove {}{}", pc.name, if asking { "?" } else { "" });
-    let says = st.removing_says(pc, asking);
+    let says = if asking { AppState::REMOVED_STAY.into() } else { AppState::REMOVING.into() };
     row(ui, pal, &title, &[(says, if asking { pal.text } else { pal.dim })], |ui| {
         if !asking {
             if ui.button("Remove…").clicked() {
-                p.removing = Some(pc.id);
+                (p.removing, p.drop_hours) = (Some(pc.id), false);
             }
             return;
         }
@@ -347,6 +349,17 @@ fn remove_row(ui: &mut Ui, st: &AppState, p: &mut SharingPage, pc: &PairedPc, pa
             act = Some(Do::Remove(pc.clone()));
         }
     });
+    if asking {
+        egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 14, top: 0, bottom: 8 }).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if st.has_hours_of(pc) {
+                let mut keep = !p.drop_hours;
+                ui.checkbox(&mut keep, AppState::hours_label(pc));
+                p.drop_hours = !keep;
+            }
+            ui.add(egui::Label::new(RichText::new(st.removing_ends(pc)).size(11.5).color(pal.dim)).wrap());
+        });
+    }
     act
 }
 
@@ -743,7 +756,10 @@ fn do_it(st: &mut AppState, p: &mut SharingPage, act: Option<Do>) -> bool {
                 p.code.clear();
             }
         }
-        Some(Do::Remove(pc)) => st.remove_paired_pc(&pc),
+        Some(Do::Remove(pc)) => {
+            st.keep_hours_of(&pc, !p.drop_hours);
+            st.remove_paired_pc(&pc);
+        }
         Some(Do::NewKey) => st.replace_sharing_key(),
         Some(Do::ShareHere(n)) => st.share_on(&n),
         Some(Do::StopSharingOn(n)) => st.stop_sharing_on(&n),

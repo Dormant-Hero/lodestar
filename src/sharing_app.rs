@@ -368,6 +368,8 @@ impl AppState {
         }
         self.note_those_being_added(pc.id);
         self.reload_sharing();
+        // (Its hours went with it, or have the name they were kept under.)
+        self.reload_library();
     }
 
     /// The command that lets the other PC in here, looked up on the side (None: not known yet, or
