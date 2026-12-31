@@ -285,4 +285,4 @@ fn stamped(token: Item, signature: &[u8], beside: &[Cert], roots: &[Root]) -> Re
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

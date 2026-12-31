@@ -12,6 +12,9 @@
 //!
 //! [`watch`] notices games installed or removed in a Windows store app.
 
+// (Used by the set-up, which comes next.)
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod installer;
 pub mod watch;
 
 use crate::client_launch::procs::{Proc, main_procs};

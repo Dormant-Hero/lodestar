@@ -5,7 +5,7 @@ use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair, RSA_PKCS1_SHA256, RsaKeyPair};
 
 /// 1 Dec 2026, 12:00 UTC.
-const NOW: i64 = 1_796_126_400;
+pub const NOW: i64 = 1_796_126_400;
 const DAY: i64 = 86_400;
 const FIRM: &str = "Made Up Games, Inc.";
 
@@ -366,6 +366,12 @@ fn checked(p: &[u8], by: &Expected, now: i64) -> Result<(), Refused> {
     let file = dir.path().join("setup.exe");
     std::fs::write(&file, p).unwrap();
     check(&file, by, now)
+}
+
+/// A program signed by a made-up firm, and who that is.
+pub fn signed_program() -> (Vec<u8>, Expected) {
+    let (w, p) = (World::new(), program(true));
+    (attach(p.clone(), &w.stamped(&p, NOW - DAY)), w.expected())
 }
 
 #[test]
