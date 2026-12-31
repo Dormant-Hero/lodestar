@@ -218,7 +218,7 @@ fn bytes(link: &mut Link, size: usize) -> Result<Vec<u8>, wire::Error> {
 }
 
 /// Which list this is, told by all that is in it.
-fn tag_of(games: &[Shown]) -> String {
+pub(super) fn tag_of<T: serde::Serialize>(games: &[T]) -> String {
     let mut all = Sha256::new();
     games.iter().for_each(|g| all.update(serde_json::to_vec(g).unwrap_or_default()));
     all.finalize().iter().take(16).map(|b| format!("{b:02x}")).collect()

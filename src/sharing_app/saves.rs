@@ -1060,6 +1060,8 @@ impl AppState {
             Asked::Installed { reply } => {
                 let _ = reply.send(self.games_to_show(&pc));
             }
+            // (It isn't on yet.)
+            Asked::InStep { reply } => drop(reply.send(Err(No::Off))),
             Asked::Files { game, reply } => self.give_files(&pc, game, reply),
             Asked::News { games, reply } => {
                 let _ = reply.send(self.heard_news(&pc, games));
