@@ -622,8 +622,8 @@ fn a_store_app_that_runs_is_put_in_front_only_when_it_is_opened() {
         fake.procs.push(wine_proc(500, &pfx, "C:\\Ubisoft\\upc.exe", &[]));
         fake.procs.push(wine_proc(501, &pfx, "C:\\games\\game.exe", &[]));
         fake.window = window.map(Duration::from_secs);
-        let said = launch(&a, &mut fake).unwrap();
-        assert_eq!(fake.deliveries.len(), 1);
+        let said = launch(&a, &mut fake).map_err(|e| e.to_string());
+        assert_eq!((fake.deliveries.len(), fake.colds.len()), (1, 0));
         (fake.raised.take(), fake.t, said)
     };
     // At once; or when it is out of the tray.
@@ -631,11 +631,36 @@ fn a_store_app_that_runs_is_put_in_front_only_when_it_is_opened() {
     assert_eq!((raised, t), (vec![(Duration::ZERO, vec![500])], Duration::ZERO));
     let (raised, ..) = run(Kind::Open, Some(4));
     assert_eq!(raised, [(Duration::from_secs(4), vec![500])]);
-    // It never shows one: said, and not waited for long.
+    // It never shows one: that is no success, and not waited for long.
     let (raised, t, said) = run(Kind::Open, None);
-    assert!(raised.is_empty() && t < Duration::from_secs(30) && said.contains("no window"), "{t:?} {said}");
+    assert!(raised.is_empty() && t < Duration::from_secs(30), "{t:?}");
+    assert!(said.unwrap_err().contains("no window"));
     // A game's start leaves it where it is.
     assert!(run(Kind::Generic, Some(0)).0.is_empty());
+}
+
+/// The player closed the store app and opens it again while it still shuts down.
+#[test]
+fn a_store_app_that_was_just_quitting_is_started_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let pfx = dir.path().join("ubi");
+    let mut a = Args::new(Kind::Open, &pfx, &pfx.join("drive_c/UbisoftConnect.exe"), &Runner::Unknown);
+    a.client = "ubisoft".into();
+    // Its Wine may be gone before it can be asked, too. And it starts again, or fails once more.
+    for (reached, starts) in [(true, true), (false, true), (true, false)] {
+        let mut fake = Fake::new(dir.path().join("log"), dir.path().join("clients"));
+        fake.window = None;
+        fake.procs.push(wine_proc(500, &pfx, "C:\\Ubisoft\\upc.exe", &[]));
+        fake.at = Some((Duration::from_secs(2), Box::new(|f: &mut Fake| f.procs.clear())));
+        if !reached {
+            fake.on_deliver = Box::new(|_, _, _| (Delivery::Unreachable("no wineserver".into()), vec![]));
+        }
+        fake.cold_proc = starts.then(|| wine_proc(501, &pfx, "C:\\Ubisoft\\upc.exe", &[]));
+        let said = launch(&a, &mut fake);
+        assert_eq!(fake.colds.len(), 1, "once");
+        assert_eq!(said.is_ok(), starts, "{said:?}");
+        assert!(starts || said.unwrap_err().is::<EndedEarly>());
+    }
 }
 
 /// A store app that ends before it is up is told; one that takes its time isn't.
