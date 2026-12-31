@@ -4376,7 +4376,7 @@ fn a_paired_pc_is_one_row_until_it_is_opened() {
         frame_with(ui, st, vec![]);
         frame_with(ui, st, vec![])
     };
-    let says = "Saves: by themselves · May copy games: yes";
+    let says = "Saves: by themselves · Favourites: off · May copy games: yes";
     let (takes, gives, shows) =
         (takes_label("Laptop"), gives_label("Laptop"), crate::sharing_app::in_library::shows_label("Laptop"));
     let inside =

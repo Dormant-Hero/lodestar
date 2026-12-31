@@ -9,7 +9,7 @@ use super::copies::{aside, came};
 use crate::app::AppState;
 use crate::db::Db;
 use crate::db::sharing::PairedPc;
-use crate::db::steps::Changed;
+use crate::db::steps::{Came, Changed};
 use crate::model::{GameId, now_unix};
 use crate::saves::received::No;
 use crate::sharing::identity::PublicKey;
@@ -61,6 +61,10 @@ pub struct InStep {
     telling: Vec<(i64, State, Coming<Arc<Said>>)>,
     /// PCs that have it on, while it is off here: when they asked last.
     wanted: HashMap<i64, Instant>,
+    /// What came first from each PC, while that can be taken back.
+    first: HashMap<i64, Came>,
+    /// … and hasn't been said yet: which PC.
+    news: Vec<i64>,
     /// The player is changing something (a game's details, a collection), or can still undo it: nothing comes in
     /// between. The window says so each time it is drawn, and it stays so while it is out of sight.
     pub changing: bool,
@@ -100,6 +104,34 @@ enum Says {
     /// It is off there.
     Off,
     Older,
+}
+
+/// The switch.
+pub fn steps_label(pc: &str) -> String {
+    format!("Share favourites and collections with {pc}")
+}
+
+/// All there is to it.
+pub const STEPS_HELP: &str = "Favourites, collections, notes, tags, scores, completion status and play time are the same \
+     on both PCs once this is on at both. What each has is put together first; after that, the later change counts. \
+     Games you hide are left out. Deleting a whole collection only deletes it on that PC.";
+
+/// "5 favourites and 2 collections".
+fn came_words(c: &Came) -> String {
+    let some = |n: usize, one: &str, many: &str| (n > 0).then(|| format!("{n} {}", if n == 1 { one } else { many }));
+    let games = some(c.games, "game", "games").map(|g| format!("changes to {g}"));
+    let names = some(c.names, "collection", "collections");
+    let names = names.map(|n| format!("{} for {n}", if c.names == 1 { "a new name" } else { "new names" }));
+    let favourites = some(c.favourites, "favourite", "favourites");
+    let all = [favourites, some(c.collections, "collection", "collections"), games, names];
+    let mut all: Vec<String> = all.into_iter().flatten().collect();
+    let last = all.pop().unwrap_or_default();
+    if all.is_empty() { last } else { format!("{} and {last}", all.join(", ")) }
+}
+
+fn upper(s: String) -> String {
+    let mut rest = s.chars();
+    rest.next().into_iter().flat_map(char::to_uppercase).chain(rest).collect()
 }
 
 /// How it is with one PC.
@@ -180,9 +212,68 @@ impl AppState {
         self.reload_library();
     }
 
+    /// The line under the switch, and whether something is up to the player.
+    pub(crate) fn in_step_says(&self, pc: &PairedPc) -> (String, bool) {
+        let name = &pc.name;
+        match self.in_step_with(pc) {
+            With::Off { wanted: true } => (format!("{name} has this on already and waits for this PC."), true),
+            With::Off { wanted: false } => {
+                ("Nothing is lost: lists, play time and notes are put together. Both PCs need this on.".into(), false)
+            }
+            With::Waits => (format!("Waiting for {name}: turn this on there too, in Share between PCs."), true),
+            With::Older => (format!("{name} needs a newer Lodestar for this."), true),
+            With::NotYet => (format!("Starts once {name} is running and has this on too."), false),
+            With::On => match self.sharing.in_step.first.get(&pc.id) {
+                Some(c) => {
+                    (format!("{} came. Undo removes them here and turns this off.", upper(came_words(c))), false)
+                }
+                None => ("Both ways, automatically, with play time and notes.".into(), false),
+            },
+        }
+    }
+
+    /// What came first from `pc` can still be taken back.
+    pub(crate) fn can_take_back(&self, pc: &PairedPc) -> bool {
+        pc.in_step && self.sharing.in_step.first.contains_key(&pc.id)
+    }
+
+    /// … and the player wants that. It is switched off with it.
+    pub(crate) fn undo_in_step(&mut self, pc: i64) {
+        let there = match self.db.take_back(pc, now_unix()) {
+            Ok(there) => there,
+            Err(e) => return self.notify_error(format!("Couldn't undo that: {e:#}")),
+        };
+        self.reload_sharing();
+        self.reload_library();
+        let name = self.sharing.pcs.iter().find(|p| p.id == pc).map(|p| p.name.clone());
+        if let Some(name) = name.filter(|_| there) {
+            self.notify(format!("Undone. Favourites and collections are no longer shared with {name}"));
+        }
+    }
+
+    /// Something came for the first time from a PC (its number), once: "12 favourites and 2 collections came from
+    /// Laptop." Not while a game runs.
+    pub(crate) fn came_in_step(&mut self) -> Option<(i64, String)> {
+        if self.sharing.in_step.news.is_empty() || !self.launcher.active_games().is_empty() {
+            return None;
+        }
+        let pc = self.sharing.in_step.news.remove(0);
+        let name = &self.sharing.pcs.iter().find(|p| p.id == pc)?.name;
+        let came = self.sharing.in_step.first.get(&pc)?;
+        Some((pc, format!("{} came from {name}.", upper(came_words(came)))))
+    }
+
     /// Favourites, collections and so on are shared with a PC: what the player deletes here stays there.
     pub(crate) fn shares_collections(&self) -> bool {
         self.sharing.pcs.iter().any(|p| p.in_step)
+    }
+
+    fn read_what_came_first(&mut self) {
+        let now = now_unix();
+        let on = self.sharing.pcs.iter().filter(|p| p.in_step);
+        let of = |p: &PairedPc| Some((p.id, self.db.came_first(p.id, now).ok()??));
+        self.sharing.in_step.first = on.clone().filter_map(of).collect();
+        self.sharing.in_step.met = on.filter(|p| self.db.has_met(&p.key).unwrap_or(false)).map(|p| p.id).collect();
     }
 
     /// The paired PCs were read anew.
@@ -197,6 +288,7 @@ impl AppState {
         s.told.retain(|pc, _| is_on(pc));
         s.heard.retain(|h| is_on(&h.0));
         s.wanted.retain(|pc, _| !is_on(pc));
+        self.read_what_came_first();
     }
 
     /// How it is with the PC `pc`, for its line on the page.
@@ -366,6 +458,13 @@ impl AppState {
             ask.known = Some((tag, games));
         }
         s.met.insert(pc);
+        if !taken.changed.is_empty() {
+            let had = s.first.contains_key(&pc);
+            self.read_what_came_first();
+            if !had && self.sharing.in_step.first.contains_key(&pc) {
+                self.sharing.in_step.news.push(pc);
+            }
+        }
         if taken.hours || !taken.changed.is_empty() {
             self.reload_library();
         }

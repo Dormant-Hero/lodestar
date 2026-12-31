@@ -331,9 +331,7 @@ impl Db {
 
 mod take;
 pub use take::{Changed, Joined, Renamed, TheirCollection, TheirField, Theirs};
-#[allow(dead_code)] // (Until the app uses it.)
 pub(super) mod undo;
-#[allow(unused_imports)] // (Until the app uses it.)
 pub use undo::Came;
 
 #[cfg(test)]

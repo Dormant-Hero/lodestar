@@ -24,7 +24,6 @@ pub mod copies;
 pub mod games;
 pub mod games_page;
 pub mod in_library;
-#[allow(dead_code)] // (Until there is a switch.)
 pub mod in_step;
 pub mod saves;
 

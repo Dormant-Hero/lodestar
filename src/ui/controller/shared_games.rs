@@ -10,6 +10,7 @@ use crate::sharing_app::games_page::{
     wants_folder,
 };
 use crate::sharing_app::in_library::{ELSEWHERE, FromPc, Question, SAVES_TOO, SHOWS_NOTE, shows_label};
+use crate::sharing_app::in_step::{STEPS_HELP, With, steps_label};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -30,6 +31,9 @@ pub enum GamesAct {
     GivesPc(i64, bool),
     /// Its games are in this library, or not.
     Shows(i64, bool),
+    /// Favourites, collections and so on are the same on this PC, or not.
+    InStep(i64, bool),
+    TakeBack(i64),
     /// Say what would come of this game.
     Pick(i64, GameId),
     Copy,
@@ -78,6 +82,8 @@ impl ControllerUi {
             GamesAct::Gives(pc, on) => st.give_games_to(pc, on),
             GamesAct::GivesPc(pc, on) => st.give_pc_games_to(pc, on),
             GamesAct::Shows(pc, on) => st.show_games_of(pc, on),
+            GamesAct::InStep(pc, on) => st.keep_in_step(pc, on),
+            GamesAct::TakeBack(pc) => st.undo_in_step(pc),
             GamesAct::StartsWith(pc, game, program) => st.copied_starts_with(pc, game, &program),
             GamesAct::AddMyself(pc, game) => st.copied_seen(pc, Some(game)),
             GamesAct::Proton(path) => st.copy_with_proton(path),
@@ -152,10 +158,15 @@ impl ControllerUi {
         f(st);
     }
 
-    /// Screenshot runs (`LODESTAR_CONTROLLER_OPEN=games-on[:copies]`): the games of the first paired PC, once it is
-    /// connected, with made-up copies under way.
+    /// Screenshot runs (`LODESTAR_CONTROLLER_OPEN=…`), once the first paired PC is connected: its page (`paired-pc`), or
+    /// its games (`games-on[:copies]`), with made-up copies under way.
     pub(super) fn debug_games_on(&mut self, st: &mut AppState, now: f64) {
         self.debug_their_games(st, now);
+        if self.debug_launch.as_deref() == Some("paired-pc") {
+            let Some(pc) = st.sharing.pcs.first().map(|p| p.id).filter(|pc| st.connected_to(*pc)) else { return };
+            self.debug_launch = None;
+            return self.menu_act(st, Act::Sharing(super::sharing::SharingAct::Pc(pc)), now);
+        }
         let Some(what) = self.debug_launch.as_deref().and_then(|w| w.strip_prefix("games-on")) else { return };
         let copies = what == ":copies";
         let Some(pc) = st.sharing.pcs.first().map(|p| p.id).filter(|pc| st.connected_to(*pc)) else { return };
@@ -233,6 +244,18 @@ pub(super) fn of_pc(st: &AppState, pc: &PairedPc, v: &mut Vec<Item>) {
     v.push(Item::action(games, act(GamesAct::Page(pc.id))).with_help(COPY_NOTE));
     let shows = act(GamesAct::Shows(pc.id, !pc.shows));
     v.push(Item::value(shows_label(&pc.name), settings::on(pc.shows), shows).with_help(SHOWS_NOTE));
+    let steps = act(GamesAct::InStep(pc.id, !pc.in_step));
+    let (says, _) = st.in_step_says(pc);
+    // (All there is to it, while the player decides.)
+    let decides = st.in_step_with(pc) == With::Off { wanted: false };
+    let help = if decides { STEPS_HELP.into() } else { says.clone() };
+    v.push(Item::value(steps_label(&pc.name), settings::on(pc.in_step), steps).with_help(help));
+    if st.can_take_back(pc) {
+        let help = format!("{says} {} keeps what it has, and what it got from here.", pc.name);
+        v.push(
+            Item::action(format!("Undo what came from {}", pc.name), act(GamesAct::TakeBack(pc.id))).with_help(help),
+        );
+    }
     let switch = act(GamesAct::Gives(pc.id, !pc.gives));
     v.push(Item::value(gives_label(&pc.name), settings::on(pc.gives), switch).with_help(gives_note(pc)));
     if pc.gives {

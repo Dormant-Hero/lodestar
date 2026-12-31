@@ -1342,6 +1342,9 @@ impl ControllerUi {
         self.refresh_update(st, now);
         self.refresh_saves(st);
         self.refresh_sharing(st);
+        if let Some((_, text)) = st.came_in_step() {
+            st.notify_long(format!("{text} Undo is in Share between your PCs."));
+        }
         self.debug_games_on(st, now);
         self.refresh_shared_games(st);
         self.refresh_stores(st);

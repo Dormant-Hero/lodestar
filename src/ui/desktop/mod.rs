@@ -509,6 +509,7 @@ impl DesktopUi {
         self.videos_dropped(&ctx, st);
         self.opened_from_controller(st);
         self.video_batch_done(&ctx, st);
+        self.came_in_step(&ctx, st);
         self.covers_hovered = false;
         self.draw_panels(ui, st);
         self.write_homes(st);

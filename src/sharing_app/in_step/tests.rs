@@ -218,3 +218,36 @@ fn the_hours_of_both_are_added_up_once() {
     assert_eq!(shows(&t.lap), 12_600);
     quiet(&t);
 }
+
+/// Said once, on the PC where something came, and taken back there: the other one keeps all it has.
+#[test]
+fn what_came_first_is_said_once_and_can_be_undone() {
+    let mut t = Two::new(GAMES, GAMES);
+    star(&mut t.desk, QUEST);
+    put_in(&mut t.desk, "Sofa", &["Racer", QUEST]);
+    let (desk, lap) = (pc(&t.lap).id, pc(&t.desk).id);
+    assert!(t.lap.in_step_says(&pc(&t.lap)).0.starts_with("Nothing is lost"));
+    t.desk.keep_in_step(lap, true);
+    assert!(t.until(|t| t.lap.in_step_says(&pc(&t.lap)).0 == "Desktop has this on already and waits for this PC."));
+    assert!(t.until(|t| t.desk.in_step_says(&pc(&t.desk)).1), "it waits");
+    t.lap.keep_in_step(desk, true);
+    assert!(t.until(|t| t.lap.can_take_back(&pc(&t.lap))));
+    let said = (desk, "1 favourite and 1 collection came from Desktop.".to_string());
+    assert_eq!((t.lap.came_in_step(), t.lap.came_in_step()), (Some(said), None));
+    let line = "1 favourite and 1 collection came. Undo removes them here and turns this off.";
+    assert_eq!(t.lap.in_step_says(&pc(&t.lap)), (line.into(), false));
+    a_while(&mut t);
+    // Nothing came there, and nothing is said of what comes later.
+    assert!(!t.desk.can_take_back(&pc(&t.desk)));
+    star(&mut t.lap, "Cards");
+    assert!(t.until(|t| is_favourite(&t.desk, "Cards")));
+    assert_eq!((t.desk.came_in_step(), t.lap.came_in_step()), (None, None));
+    quiet(&t);
+
+    t.lap.undo_in_step(desk);
+    assert!(!is_favourite(&t.lap, QUEST) && is_favourite(&t.lap, "Cards") && collections(&t.lap).is_empty());
+    assert!(!pc(&t.lap).in_step && !t.lap.can_take_back(&pc(&t.lap)));
+    a_while(&mut t);
+    assert!(is_favourite(&t.desk, QUEST) && collections(&t.desk).len() == 1);
+    assert!(!is_favourite(&t.lap, QUEST));
+}

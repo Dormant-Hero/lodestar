@@ -566,11 +566,13 @@ mod tests {
         assert_eq!(labels(&page), ["Share with my other PCs", "Laptop", "Keep Lodestar running", "Pair a PC…"]);
         let row = page.iter().find(|i| i.label == "Laptop").unwrap();
         assert_eq!(row.value.as_deref(), Some("Connected"));
-        assert_eq!(row.help.as_deref(), Some("Saves: by themselves · May copy games: yes"));
+        assert_eq!(row.help.as_deref(), Some("Saves: by themselves · Favourites: off · May copy games: yes"));
         ui.menu_act(st, act(SharingAct::Pc(pc)), 0.0);
         let (takes, shows, gives) =
             (takes_label("Laptop"), crate::sharing_app::in_library::shows_label("Laptop"), gives_label("Laptop"));
-        let all = [SHARE_SAVES, SYNC_ALL, &takes, "Games on Laptop", &shows, &gives, GIVES_PC, "Remove Laptop…"];
+        let steps = crate::sharing_app::in_step::steps_label("Laptop");
+        let all =
+            [SHARE_SAVES, SYNC_ALL, &takes, "Games on Laptop", &shows, &steps, &gives, GIVES_PC, "Remove Laptop…"];
         let m = ui.menus.last().unwrap();
         assert_eq!(labels(&m.items), all);
         // (Said once, for all of it.)

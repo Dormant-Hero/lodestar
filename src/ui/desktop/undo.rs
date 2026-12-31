@@ -22,6 +22,8 @@ pub(crate) enum UndoWhat {
     Removed(crate::missing_app::RemovedGames),
     /// Games given their first video (Add videos, a drop in Edit Game Details), and the files.
     Videos(Vec<(GameId, std::path::PathBuf)>),
+    /// What came first from this PC of the player's (its number).
+    InStep(i64),
 }
 
 /// "Hid X — Undo" toast.
@@ -83,6 +85,15 @@ impl DesktopUi {
             self.show_undo(ctx, UndoWhat::Videos(added), text, None);
         } else {
             st.notify(text);
+        }
+    }
+
+    /// Favourites and so on came from another PC for the first time: say so, with Undo. (Not over another Undo.)
+    pub(super) fn came_in_step(&mut self, ctx: &egui::Context, st: &mut AppState) {
+        if self.undo.is_none()
+            && let Some((pc, text)) = st.came_in_step()
+        {
+            self.show_undo(ctx, UndoWhat::InStep(pc), text, None);
         }
     }
 
@@ -226,6 +237,7 @@ impl DesktopUi {
                 UndoWhat::Collections(before) => self.restore_collections(st, before.clone()),
                 UndoWhat::Arrange(id, l) => details::save_layout(st, *id, *l),
                 UndoWhat::Removed(r) => st.restore_removed(r),
+                UndoWhat::InStep(pc) => st.undo_in_step(*pc),
                 UndoWhat::Videos(added) => {
                     // Only a video that is still the one added (not one chosen since).
                     for (id, path) in added {
