@@ -1,5 +1,8 @@
 //! Small helpers shared by the test modules (compiled for `cargo test` only).
 
+mod guard;
+
+pub(crate) use guard::only_temporary;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 

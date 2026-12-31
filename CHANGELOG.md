@@ -42,7 +42,7 @@
     install the game on this PC instead.
   - A game may not start if its installer set up something outside its folder, such as in the Windows registry. Install it on
     this PC then.
-  - Start the game once and close it before you get its saves.
+  - Tick "Get its saves too" to get its saves with it. If you get them later instead, start the game once and close it first.
   - This has only been tried with made-up games so far, so it still needs testing.
 - Games from other stores and Java games can't be copied yet.
 

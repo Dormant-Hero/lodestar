@@ -369,6 +369,10 @@ fn game_item(pc: &PairedPc, g: &OnPage) -> Item {
     }
 }
 
+fn saves_item(saves: Option<bool>) -> Option<Item> {
+    saves.map(|on| Item::value(SAVES_TOO, settings::on(on), act(GamesAct::SavesToo(!on))))
+}
+
 /// The one question before a game of the library is copied from the PC that has it.
 fn question_items(q: &Question) -> Vec<Item> {
     let mut v = vec![];
@@ -383,7 +387,7 @@ fn question_items(q: &Question) -> Vec<Item> {
             _ => Item::value("Starts with", now, act(GamesAct::Proton(next))),
         });
     }
-    v.extend(q.saves.map(|on| Item::value(SAVES_TOO, settings::on(on), act(GamesAct::SavesToo(!on)))));
+    v.extend(saves_item(q.saves));
     if q.can {
         v.push(Item::action("Copy", act(GamesAct::Copy)));
     } else if q.elsewhere {
@@ -411,8 +415,8 @@ fn look_items(st: &AppState) -> Vec<Item> {
         v.push(Item::info("Files", names_line(f)));
     }
     if found().next().is_some() {
-        let titles = ["Saves", "Never copied", "Logins", "Its saves"];
-        v.extend(titles.into_iter().zip(notes(look)).map(|(title, note)| Item::info(title, note)));
+        let saves = st.saves_too().unwrap_or_default();
+        v.extend(notes(look, saves).into_iter().map(|(title, note)| Item::info(title, note)));
     }
     for f in found() {
         v.push(Item::info("Copy", found_line(f, &st.paths.home)));
@@ -445,6 +449,7 @@ fn look_items(st: &AppState) -> Vec<Item> {
     }
     v.extend(full.then(another_folder));
     if found().next().is_some() && !full {
+        v.extend(saves_item(st.saves_too()));
         v.push(Item::action("Copy it", act(GamesAct::Copy)));
     }
     v.push(close);
@@ -485,6 +490,12 @@ mod tests {
         ui.menu_act(&mut t.lap, pick, 0.0);
         assert!(find(&ui, "Copy it").is_none(), "nothing is known of it yet");
         assert!(t.until(|t| !t.lap.sharing.copies.look.as_ref().unwrap().looking()));
+        fresh(&mut ui, &mut t.lap);
+        // (Its saves come with it, unless the player says no.)
+        assert_eq!(t.lap.saves_too(), Some(true));
+        let saves = find(&ui, SAVES_TOO).unwrap();
+        ui.menu_act(&mut t.lap, saves, 0.0);
+        assert_eq!(t.lap.saves_too(), Some(false));
         fresh(&mut ui, &mut t.lap);
         let copy = find(&ui, "Copy it").unwrap();
         ui.menu_act(&mut t.lap, copy, 0.0);

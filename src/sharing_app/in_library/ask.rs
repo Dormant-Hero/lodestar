@@ -105,7 +105,6 @@ impl FromPc {
 /// The player wants this game: what it consists of there is in [`crate::sharing_app::copies::Look`].
 struct Asking {
     game: GameId,
-    saves: bool,
     /// What it is called there, when only the player knows whether it is the same game.
     maybe: Option<String>,
 }
@@ -118,6 +117,8 @@ pub struct Offers {
     /// By the PC and its number there.
     by_theirs: HashMap<(i64, GameId), GameId>,
     asking: Option<Asking>,
+    /// The saves of what is looked at are wanted too.
+    saves: bool,
     /// The game the player said yes to, until its copy is there.
     begun: Option<GameId>,
     /// Screenshot runs: the other PC is taken for one that is off.
@@ -270,8 +271,7 @@ impl AppState {
         let Some(shown) = all.into_iter().find(|g| g.told.id == o.theirs) else { return };
         let maybe = o.maybe.then(|| shown.told.name.clone());
         self.look_into(o.pc, vec![shown]);
-        let saves = self.db.kv_get(NO_SAVES).is_none();
-        self.sharing.in_library.offers.asking = Some(Asking { game, saves, maybe });
+        self.sharing.in_library.offers.asking = Some(Asking { game, maybe });
     }
 
     pub(crate) fn copy_question(&self) -> Option<Question> {
@@ -299,7 +299,7 @@ impl AppState {
                 (q.can, q.elsewhere) = (!full, full);
                 let all = || look.protons.iter().map(|p| (p.name.clone(), p.path.clone())).collect();
                 q.proton = look.starts_with().map(|p| (p.name.clone(), all()));
-                q.saves = (!self.saves_off_with(look.pc)).then_some(asking.saves);
+                q.saves = self.saves_too();
             }
             Some(Plan { found: Err(end), .. }) => {
                 q.lines.push((end_line(end, pc), true));
@@ -320,28 +320,34 @@ impl AppState {
         self.sharing.copies.look.as_ref().map_or("the other PC".into(), |l| self.pc_named(l.pc))
     }
 
+    /// The tick for the saves of what is looked at. None: with none shared with that PC nothing is asked about them.
+    pub(crate) fn saves_too(&self) -> Option<bool> {
+        let look = self.sharing.copies.look.as_ref()?;
+        (!self.saves_off_with(look.pc)).then_some(self.sharing.in_library.offers.saves)
+    }
+
     pub(crate) fn copy_with_saves(&mut self, on: bool) {
-        if let Some(a) = &mut self.sharing.in_library.offers.asking {
-            a.saves = on;
-        }
+        self.sharing.in_library.offers.saves = on;
+    }
+
+    /// Other games are looked at: the tick is as the player left it the last time.
+    pub(in crate::sharing_app) fn saves_as_the_last_time(&mut self) {
+        self.sharing.in_library.offers.saves = self.db.kv_get(NO_SAVES).is_none();
     }
 
     /// The player's answer. False: the copy can't begin just now, and the question stays.
     pub(crate) fn answer_copy(&mut self, copy: bool) -> bool {
-        let asked = self.sharing.in_library.offers.asking.as_ref().map(|a| (a.game, a.saves));
         if copy {
-            // (With saves off for that PC nothing was asked about them.)
-            let asks = self.sharing.copies.look.as_ref().is_some_and(|l| !self.saves_off_with(l.pc));
-            let asked_too = asked.filter(|_| asks);
-            let saves = asked_too.is_some_and(|a| a.1);
-            if !self.copy_games_and(saves) {
+            let saves = self.saves_too();
+            if !self.copy_games_and(saves.unwrap_or_default()) {
                 return false;
             }
-            if let Some((_, saves)) = asked_too {
+            if let Some(saves) = saves {
                 let kept = if saves { self.db.kv_delete(NO_SAVES) } else { self.db.kv_set(NO_SAVES, "1") };
                 kept.unwrap_or_else(|e| log::warn!("sharing: an answer couldn't be kept: {e:#}"));
             }
-            self.sharing.in_library.offers.begun = asked.map(|a| a.0);
+            let o = &mut self.sharing.in_library.offers;
+            o.begun = o.asking.as_ref().map(|a| a.game);
         }
         self.stop_asking_to_copy();
         self.sharing.copies.look = None;

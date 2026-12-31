@@ -133,7 +133,7 @@ fn the_answers_are_remembered() {
     t.lap.sharing.copies.rows.clear();
     let asking = |st: &mut AppState| {
         st.ask_to_copy(id);
-        st.sharing.in_library.offers.asking.as_ref().unwrap().saves
+        st.saves_too() == Some(true)
     };
     assert!(!asking(&mut t.lap));
 }
