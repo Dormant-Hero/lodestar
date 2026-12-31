@@ -1,7 +1,8 @@
 //! Side-panel menus (quick menu, game options, sort, themes, launch options, settings with
 //! tabs) and centred panels (confirmations, the in-game menu, "Which button opens Lodestar's
 //! menu?"). An item can carry a help text: one panel under the list shows the selected (or
-//! hovered) item's, and one that has more to it opens that with the Options button.
+//! hovered) item's, and one that has more to it opens that with the Options button
+//! or a right click.
 
 use super::look::Look;
 use super::power::Power;
@@ -370,7 +371,7 @@ pub struct Item {
     pub help: Option<String>,
     /// How much of it is done, 0 to 1: a thin bar under the row.
     pub bar: Option<f32>,
-    /// What its Options button does (the one that opens a game's options).
+    /// What its Options button does (the one that opens a game's options), and a right click on it.
     pub more: Option<Act>,
 }
 
@@ -574,6 +575,8 @@ pub struct MenuOut {
     pub clicked: Option<usize>,
     /// The row the pointer has just moved on; not one that only lies under a resting pointer.
     pub pointed: Option<usize>,
+    /// The row under the pointer, moving or not.
+    pub under: Option<usize>,
     pub animating: bool,
     /// Click outside the panel.
     pub dismissed: bool,
@@ -802,6 +805,7 @@ impl Menu {
         }
         let at = pointer.map(|(pos, _)| pos);
         out.pointed = hovered.filter(|_| self.pointer_at.is_some_and(|before| before != at));
+        out.under = hovered;
         self.pointer_at = Some(at);
         if hovered != self.hovered {
             // The next frame sizes the help panel for the row now under the pointer.
@@ -1282,6 +1286,54 @@ mod tests {
             }
             assert!(m.selected_act() == Some(&Act::CloseMenu) && (fits || m.read.end > 0.0), "{sentences}");
         }
+    }
+
+    /// With the mouse a right click on a row does what its Options button does, whichever row is
+    /// selected; on one without options, or while something covers the menu, nothing.
+    #[test]
+    fn a_right_click_opens_a_rows_options() {
+        use crate::ui::controller::ControllerUi;
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = crate::app::AppState::for_test(dir.path());
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0));
+        let look = Look::new(&st, screen);
+        let ctx = st.ctx().clone();
+        let mut more = Item::action("more", Act::Quit);
+        more.more = Some(Act::StoresMenu);
+        let mut ui = ControllerUi::new();
+        ui.menus.push(Menu::new(MenuKind::Quick, "T", vec![Item::action("plain", Act::Quit), more], 0.0));
+        let frame = |ui: &mut ControllerUi, st: &mut crate::app::AppState, at: Pos2, right: bool, covered: bool| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            let mut events = vec![egui::Event::PointerMoved(at)];
+            if right {
+                events.extend([button(true), button(false)]);
+            }
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut full = ctx.run_ui(input, |eui| {
+                ui.draw_top_menu(eui, st, &look, (!covered).then_some((at, false)), 1.0, 0.016);
+            });
+            full.textures_delta.clear();
+        };
+        // Where the rows are.
+        let mut rows = [None; 2];
+        for y in (0..800).step_by(4) {
+            let at = pos2(1100.0, y as f32);
+            frame(&mut ui, &mut st, at, false, false);
+            if let Some(i) = ui.menus[0].hovered {
+                rows[i] = Some(at);
+            }
+        }
+        let [plain, more] = rows.map(|r| r.expect("on the screen"));
+        frame(&mut ui, &mut st, plain, true, false);
+        frame(&mut ui, &mut st, more, true, true);
+        assert_eq!((ui.menus.len(), ui.menus[0].sel), (1, 0));
+        frame(&mut ui, &mut st, more, true, false);
+        assert_eq!((ui.menus[0].sel, &ui.menus[1].kind), (1, &MenuKind::Stores));
     }
 
     #[test]

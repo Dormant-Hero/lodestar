@@ -1490,7 +1490,13 @@ impl ControllerUi {
             }
             card_choice::draw(ui.painter(), st, m, out.reserved, ui.max_rect(), look, now);
         }
-        if let Some(t) = out.tab {
+        // A right click on a row: what its Options button does.
+        let options = out.under.filter(|_| ui.input(|i| i.pointer.secondary_clicked()));
+        let options = options.and_then(|i| Some((i, m.items[i].more.clone()?)));
+        if let Some((i, a)) = options {
+            m.sel = i;
+            self.menu_act(st, a, now);
+        } else if let Some(t) = out.tab {
             self.settings_tab(st, t);
         } else if let Some(i) = out.clicked {
             m.sel = i;
