@@ -92,6 +92,7 @@ fn a_deleted_collection_is_known_as_gone() {
     assert!(db.settle_steps(200).unwrap());
     assert!(db.shared_collections().unwrap()[0].gone);
     assert_eq!(kept(&db, ids[0], Field::In(1)), None);
+    assert_eq!(user::new_id(&db, &[]), 2);
     user::save(&db, &sofa);
     assert!(db.settle_steps(300).unwrap());
     assert_eq!(db.shared_collections().unwrap(), std::slice::from_ref(&was));

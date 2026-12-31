@@ -362,7 +362,7 @@ impl DesktopUi {
                 }
             }
             DlgKind::New(ids) => {
-                let id = user::next_id(&colls);
+                let id = user::new_id(&st.db, &colls);
                 let name = user::unique_name(&colls, &d.name, None);
                 let n = ids.len();
                 colls.push(UserCollection { id, name: name.clone(), games: ids, rule: None });
@@ -373,7 +373,7 @@ impl DesktopUi {
                 }
             }
             DlgKind::Smart(rule) => {
-                let id = user::next_id(&colls);
+                let id = user::new_id(&st.db, &colls);
                 colls.push(UserCollection {
                     id,
                     name: user::unique_name(&colls, &d.name, None),
