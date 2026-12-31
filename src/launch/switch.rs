@@ -65,13 +65,6 @@ fn client_name(src: Source) -> &'static str {
     }
 }
 
-/// The wait for a game that its store's app was to start gave up, and nobody knows why: most often
-/// the app waits for a sign-in.
-pub(crate) fn store_didnt_start(name: &str, source: Source) -> String {
-    let client = client_name(source);
-    format!("{name} didn't start. Open {client}, sign in if it asks, and press Play again.")
-}
-
 impl AppState {
     /// Before a launch of `id`: true = go ahead. Otherwise another game Lodestar launched runs and
     /// the setting says to ask first or to close it first (the launch then happens later).

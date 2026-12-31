@@ -1223,19 +1223,7 @@ impl AppState {
         // counted, keeps no session and makes no backup.
         if self.launcher.ended_unstarted(id) {
             log::info!("game {id}: its launch ended before the game started");
-            // (A failure said so itself.)
-            let gave_up = !self.launcher.stop_asked(id) && !self.failed_launches.contains(&id);
-            let store = self.launcher.launched_via(id) == Some(crate::launch::Via::StoreClient);
             self.launch_never_started(id);
-            if gave_up
-                && store
-                && let Some(g) = self.library.get(id)
-            {
-                // The player may be busy in the store's window: it stays a while.
-                let text = crate::launch::switch::store_didnt_start(g.display_name(), g.source);
-                log::warn!("{text}");
-                self.push_toast_for(text, true, Duration::from_secs(30));
-            }
             return;
         }
         log::info!("game {id} exited after {secs}s");

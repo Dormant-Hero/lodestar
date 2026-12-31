@@ -195,8 +195,7 @@ impl AppState {
             return;
         }
         let LaunchSpec::Command { program, args, cwd, env } = l.app.open_spec() else { return };
-        // (One that is said to run may be quitting: then it is started again.)
-        if let Some(folder) = l.folder().filter(|_| !self.no_launch) {
+        if let Some(folder) = l.folder().filter(|_| !l.open && !self.no_launch) {
             self.stores.opening.push((l.app.store, folder.to_path_buf()));
         }
         self.stores.trouble.retain(|(s, p, _)| !(*s == l.app.store && Some(p.as_path()) == l.folder()));

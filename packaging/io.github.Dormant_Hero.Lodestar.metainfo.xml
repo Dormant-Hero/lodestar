@@ -80,14 +80,6 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.18.31" date="2026-12-31" type="stable">
-      <description>
-        <p>Games that only your other PC has are in your library too, ready to copy, and PC games can be copied between your
-          PCs as well as emulated ones (experimental, off until you allow it). Open Battle.net, the EA app, Ubisoft Connect
-          and Rockstar's launcher from Lodestar, and games you install there appear by themselves (experimental). One Saves
-          button on a game's page has everything for its saves, and backups can be moved or removed.</p>
-      </description>
-    </release>
     <release version="0.18.30" date="2026-12-29" type="stable">
       <description>
         <p>Play waits while saves are being put back, so a game never starts with some old and some new saves. Saves of

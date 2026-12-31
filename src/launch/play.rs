@@ -177,12 +177,7 @@ pub fn play(
                     // Stopped (or given up) before the game ever ran: not a play. A failure said so.
                     if report.failed.is_none() {
                         db.undo_launch(id, prev)?;
-                        let store = l.launched_via(id) == Some(super::Via::StoreClient) && !l.stop_asked(id);
-                        say(&if store {
-                            super::switch::store_didnt_start(&name, game.source)
-                        } else {
-                            format!("{name} didn't start")
-                        });
+                        say(&format!("{name} didn't start"));
                     }
                     return Ok(finish(l, report, say));
                 }
