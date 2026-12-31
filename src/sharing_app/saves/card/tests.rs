@@ -492,7 +492,8 @@ fn saves_from_one_pc_change_what_is_said_of_another() {
     save(&t.lap, "quest", "slot.sav", "two");
     look(&mut t);
     let here = t.desk.sharing.exchanges.seen[&(to, quest)].here.clone();
-    let seen = Seen { known: Known::Newer, since: None, here, there: "others".into(), after_play: None };
+    let seen =
+        Seen { known: Known::Newer, found: Known::Newer, since: None, here, there: "others".into(), after_play: None };
     t.desk.sharing.exchanges.seen.insert((attic, quest), seen);
     choose(&mut t, Choice::Get);
     assert!(t.until(|t| t.desk.newer_lines(quest) == ["Played on both PCs"]), "{:?}", t.desk.newer_lines(quest));
@@ -671,4 +672,49 @@ fn a_sync_leaves_old_backups_while_backups_are_off() {
     choose(&mut t, Choice::Get);
     assert_eq!(both(&t)[0].as_deref(), Some("two"));
     assert!(old.iter().all(|p| p.exists()));
+}
+
+/// "Newer saves on Laptop" stays while a game was only started here, also with that PC off: it can't be told of anything
+/// then. Changed ones make it both, and with those from before put back it is as the look found it.
+#[test]
+fn a_game_that_was_only_started_isnt_played_on_both() {
+    let mut t = all_the_same();
+    let (to, quest, there) = (pc(&t.desk).id, id(&t.desk, QUEST), id(&t.lap, QUEST));
+    t.by_itself();
+    t.for_a_while(Duration::from_millis(400));
+    save(&t.lap, "quest", "slot.sav", "two");
+    t.lap.saves_after_play(there);
+    assert!(t.until(|t| !news(&t.desk).is_empty()));
+    look(&mut t);
+    t.desk.close_card(to, quest);
+    t.lap.config.sharing.enabled = false;
+    t.lap.sharing_switched();
+    assert!(t.until(|t| !t.desk.connected_to(to)));
+    let looked = |t: &Two| t.desk.sharing.exchanges.seen.values().all(|s| s.after_play.is_none());
+    for (now, line) in
+        [("one", "Newer saves on Laptop"), ("three", "Played on both PCs"), ("one", "Newer saves on Laptop")]
+    {
+        save(&t.desk, "quest", "slot.sav", now);
+        t.desk.saves_after_play(quest);
+        assert!(t.until(looked));
+        assert_eq!(t.desk.newer_lines(quest), [line], "{now}");
+    }
+}
+
+/// The one click finds that the laptop went back to earlier saves meanwhile: it asks, and nothing is newer there now.
+#[test]
+fn a_question_ends_what_an_earlier_look_found() {
+    let mut t = all_the_same();
+    let (to, quest) = (pc(&t.desk).id, id(&t.desk, QUEST));
+    save(&t.lap, "quest", "slot.sav", "two");
+    look(&mut t);
+    choose(&mut t, Choice::Get);
+    save(&t.lap, "quest", "slot.sav", "three");
+    look_all(&mut t);
+    assert_eq!(t.desk.newer_lines(quest), ["Newer saves on Laptop"]);
+    save(&t.lap, "quest", "slot.sav", "one");
+    t.desk.sync_the_clear(to);
+    t.settle();
+    assert_eq!(read(&t.desk, "quest", "slot.sav").as_deref(), Some("two"));
+    assert!(t.desk.whose_shown(to, quest).is_some() && t.desk.newer_lines(quest).is_empty());
 }

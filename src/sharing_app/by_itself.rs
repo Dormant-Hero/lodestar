@@ -809,7 +809,12 @@ impl AppState {
         // (This PC told of new ones too, since both had the same.)
         let own = self.save_ref(game)?;
         let note = self.db.shared_game(pc.id, &own).ok().and_then(|s| s.note);
-        said(!Self::has_heard(w, &own, note.as_ref()), w.stuck.get(&game).cloned())
+        // (A look read the saves here too. Only started since, they aren't new: that is found out after the game closed.)
+        let both = match self.seen_there(pc.id, game) {
+            Some(_) => Self::told_since(w, &own, note.as_ref()),
+            None => !Self::has_heard(w, &own, note.as_ref()),
+        };
+        said(both, w.stuck.get(&game).cloned())
     }
 
     /// What is known without a look, for the button that opens one.
@@ -836,7 +841,13 @@ impl AppState {
     /// The other PC has these saves: nothing was told it since both had the same.
     fn has_heard(w: &With, own: &GameRef, note: Option<&Note>) -> bool {
         let told = w.tells.get(&own.key()).filter(|t| t.name == own.name);
-        !told.is_some_and(|t| t.due || t.told > note.map_or(0, |n| n.at))
+        !told.is_some_and(|t| t.due) && !Self::told_since(w, own, note)
+    }
+
+    /// It was told of new ones here since both had the same.
+    fn told_since(w: &With, own: &GameRef, note: Option<&Note>) -> bool {
+        let told = w.tells.get(&own.key()).filter(|t| t.name == own.name);
+        told.is_some_and(|t| t.told > note.map_or(0, |n| n.at))
     }
 
     pub(super) fn told_all(&self, pc: &PairedPc, game: GameId, note: &Note) -> bool {

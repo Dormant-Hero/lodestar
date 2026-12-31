@@ -143,6 +143,8 @@ impl Card {
 #[derive(Clone, Debug)]
 pub(in crate::sharing_app) struct Seen {
     pub known: Known,
+    /// What the look itself found: so again once the saves here are as they were then.
+    found: Known,
     /// What both had when they were last the same then. Once that is another, saves went between them.
     since: Option<Note>,
     /// This PC's saves then.
@@ -545,7 +547,7 @@ impl AppState {
             _ => return,
         };
         let since = self.note_with(pair.pc, pair.here);
-        let seen = Seen { known, since, here: here.into(), there: there.into(), after_play: None };
+        let seen = Seen { known, found: known, since, here: here.into(), there: there.into(), after_play: None };
         self.sharing.exchanges.seen.insert((pair.pc, pair.here), seen);
     }
 
@@ -586,8 +588,8 @@ impl AppState {
                     Ok(Ok(Some((now, _)))) => {
                         let seen = &mut self.sharing.exchanges.seen;
                         seen.retain(|its, s| *its != k || s.there != now.digest);
-                        if let Some(s) = seen.get_mut(&k).filter(|s| s.here != now.digest) {
-                            s.known = Known::Both;
+                        if let Some(s) = seen.get_mut(&k) {
+                            s.known = if s.here == now.digest { s.found } else { Known::Both };
                         }
                         None
                     }
