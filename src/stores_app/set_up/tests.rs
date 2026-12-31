@@ -83,6 +83,13 @@ fn another_launchers_one_is_said_to_stay() {
     let q = asked(&mut st, Source::Ea, None, vec![proton("GE")]);
     let says = "The one from Lutris stays as it is, with its games. They aren't in the new one.";
     assert!(q.lines.iter().any(|l| l == says), "{:?}", q.lines);
+    // (In a sentence it is "the EA app".)
+    let all = q.lines.join(" ");
+    assert!(
+        all.contains("The EA app then loads the rest itself.") && all.contains("sign in in the EA app's own window")
+    );
+    assert_eq!(q.title, "Set up the EA app?");
+    assert!(q.note.unwrap().starts_with("Nobody has set up the EA app with Lodestar yet"));
 }
 
 #[test]
@@ -137,7 +144,7 @@ fn how_far_it_is_and_cancelling() {
     assert!(st.set_up_question().is_none());
     st.pretend_set_up(Source::Ea, "installer");
     let p = st.set_up_progress(Source::Ea).unwrap();
-    assert_eq!((p.says.as_str(), p.part), ("EA app's installer is open. Follow it there.", None));
+    assert_eq!((p.says.as_str(), p.part), ("The EA app's installer is open. Follow it there.", None));
     assert_eq!(p.lines.last().unwrap(), "Checked that it is EA's");
     st.cancel_set_up(Source::Ea);
     assert_eq!(st.set_up_progress(Source::Ea).unwrap().says, "Cancelling…");

@@ -175,13 +175,21 @@ pub(crate) const AGAIN: &str = "Run its installer once more, in the same folder.
 
 /// The app's name, as its row has it.
 pub(crate) fn name(store: Source) -> &'static str {
-    let place = Place::Linux { program: String::new(), args: vec![] };
-    StoreApp { store, place }.name()
+    app(store).name()
+}
+
+/// … in a sentence, and at the start of one.
+pub(crate) fn said(store: Source) -> (&'static str, &'static str) {
+    (app(store).said(), app(store).said_first())
+}
+
+fn app(store: Source) -> StoreApp {
+    StoreApp { store, place: Place::Linux { program: String::new(), args: vec![] } }
 }
 
 /// How far a set-up is.
 fn progress(i: &Installer, at: Step, cancelled: bool) -> Progress {
-    let (whose, app) = (firm(i.store), name(i.store));
+    let (whose, (_, first)) = (firm(i.store), said(i.store));
     let got = || format!("Got the installer ({} MB)", mb(i.about));
     let (says, part, lines) = match at {
         _ if cancelled => ("Cancelling…".to_string(), None, vec![]),
@@ -195,7 +203,7 @@ fn progress(i: &Installer, at: Step, cancelled: bool) -> Progress {
         Step::Checking => (format!("Checking that the installer is {whose}'s"), None, vec![got()]),
         Step::Window => {
             let checked = format!("Checked that it is {whose}'s");
-            (format!("{app}'s installer is open. Follow it there."), None, vec![got(), checked])
+            (format!("{first}'s installer is open. Follow it there."), None, vec![got(), checked])
         }
     };
     Progress { says, part, lines }
@@ -203,11 +211,11 @@ fn progress(i: &Installer, at: Step, cancelled: bool) -> Progress {
 
 /// Why it stopped, for the player.
 fn reason(stop: Stop, store: Source, folder: &str, again: bool) -> String {
-    let app = name(store);
+    let (_, first) = said(store);
     match stop {
         Stop::Installer(t) => t.text(firm(store)),
         Stop::Taken => format!("{folder} is used by something else. Choose another place."),
-        Stop::InUse if again => format!("{app} is open. Close it, then try again."),
+        Stop::InUse if again => format!("{first} is open. Close it, then try again."),
         Stop::InUse => format!("An installer is still open in {folder}. Close it, then try again."),
         Stop::Disk => format!("{folder} couldn't be written. Is the disk full?"),
         Stop::Proton => "Proton couldn't make the Windows folder. Try again with another Proton.".into(),
@@ -302,7 +310,7 @@ impl AppState {
     pub(crate) fn set_up_question(&self) -> Option<Question> {
         let ask = self.stores.set_ups.ask.as_ref()?;
         let (store, home) = (ask.installer.store, &self.paths.home);
-        let (app, whose) = (name(store), firm(store));
+        let (whose, (app, first)) = (firm(store), said(store));
         let looking = ask.looking.is_some();
         let protons = &ask.found.protons;
         let no_proton = !looking && protons.is_empty();
@@ -312,13 +320,13 @@ impl AppState {
         let new = ask.what == What::New;
         if no_proton {
             lines.push(format!(
-                "{app} is a Windows app. To run it, this PC needs Proton, which is free in Steam and isn't here yet."
+                "{first} is a Windows app. To run it, this PC needs Proton, which is free in Steam and isn't here yet."
             ));
         } else {
             match &ask.what {
                 What::New => {
                     // (A big one brings most of it along.)
-                    let rest = if about < 50 { format!(" {app} then loads the rest itself.") } else { String::new() };
+                    let rest = if about < 50 { format!(" {first} then loads the rest itself.") } else { String::new() };
                     lines.push(format!(
                         "Lodestar gets {whose}'s own installer (about {about} MB), checks that it is {whose}'s, and \
                          runs it.{rest}"
@@ -331,7 +339,8 @@ impl AppState {
                         _ => None,
                     };
                     if !others.is_empty() {
-                        let stay = by.unwrap_or_else(|| format!("The {app} you have stays as it is, with its games."));
+                        let stay = by
+                            .unwrap_or_else(|| format!("The {} you have stays as it is, with its games.", name(store)));
                         lines.push(format!("{stay} They aren't in the new one."));
                     }
                 }
@@ -344,7 +353,7 @@ impl AppState {
                         lines.push("Whether your games and your sign-in stay is up to the installer.".into());
                     }
                 }
-                What::Proton(_) => lines.push(format!("{app} runs with it from the next time it is opened.")),
+                What::Proton(_) => lines.push(format!("{first} runs with it from the next time it is opened.")),
             }
         }
         let folder = tilde(&ask.found.folder, home);
@@ -419,7 +428,7 @@ impl AppState {
         let Some(proton) = ask.proton.or_else(|| ask.found.protons.first().map(|p| p.path.clone())) else {
             return false;
         };
-        let app = name(ask.installer.store);
+        let (app, _) = said(ask.installer.store);
         if self.no_launch {
             self.notify(format!("Skipped (screenshot run): set up {app}"));
             return true;
@@ -460,7 +469,7 @@ impl AppState {
         };
         match std::thread::Builder::new().name("store-set-up".into()).spawn(work) {
             Ok(_) => self.stores.set_ups.jobs.push(Job { store, folder, again, knew, cancel, at, end }),
-            Err(e) => self.notify_error(format!("Couldn't set up {}: {e}", name(store))),
+            Err(e) => self.notify_error(format!("Couldn't set up {}: {e}", said(store).0)),
         }
     }
 
@@ -536,7 +545,7 @@ impl AppState {
         let folder = l.folder()?;
         let new = self.stores.set_ups.new.iter().any(|(s, p)| *s == l.app.store && p == folder);
         (new && l.games == 0).then(|| {
-            let app = l.app.name();
+            let app = l.app.said();
             if l.open {
                 format!("Set up. Sign in in {app}'s own window: games you install there appear here by themselves.")
             } else {
@@ -603,13 +612,13 @@ impl AppState {
     }
 
     fn set_up_done(&mut self, store: Source, folder: &Path, exe: &Path) {
-        let app = name(store);
+        let (app, first) = said(store);
         log::info!("{app} is set up in {}", folder.display());
         let path = winprefix::prefix_in(folder).unwrap_or_else(|| folder.to_path_buf());
         self.stores.set_ups.new.push((store, path.clone()));
         self.stores.looked = None;
         self.watch_stores();
-        self.notify(format!("{app}'s installer has ended. Sign in in {app}'s own window."));
+        self.notify(format!("{first}'s installer has ended. Sign in in {app}'s own window."));
         // Its window to the front, or the app started, if the installer left that to the player.
         let runner = Record::of(folder).map_or(Runner::Unknown, |r| Runner::Proton { path: r.proton });
         let prefix = Prefix { path, origin: String::new(), runner };

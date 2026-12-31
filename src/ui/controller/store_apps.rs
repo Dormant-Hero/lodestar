@@ -5,7 +5,7 @@ use super::*;
 use crate::model::Source;
 use crate::stores::StoreApp;
 use crate::stores::installer::{INSTALLERS, of};
-use crate::stores_app::set_up::{AGAIN, PROTON_IS, Question, firm, name, page_of};
+use crate::stores_app::set_up::{AGAIN, PROTON_IS, Question, firm, name, page_of, said};
 use crate::stores_app::{EXPERIMENTAL_NOTE, Listed, known_for};
 use std::path::PathBuf;
 
@@ -83,7 +83,7 @@ fn app_row(st: &AppState, l: &Listed) -> Item {
 fn store_rows(st: &AppState, store: Source, v: &mut Vec<Item>) {
     let apps: Vec<&Listed> = windows(st).filter(|l| l.app.store == store).collect();
     v.extend(apps.iter().map(|l| app_row(st, l)));
-    let name = name(store);
+    let (name, app) = (name(store), said(store).0);
     if let Some(p) = st.set_up_progress(store) {
         let says = p.part.map_or("Being set up", |_| "Loading").to_string();
         let mut row = Item::value(name, format!("{says} · Cancel"), act(SetUpAct::AskStop(store))).with_help(p.says);
@@ -94,9 +94,9 @@ fn store_rows(st: &AppState, store: Source, v: &mut Vec<Item>) {
     } else if st.can_set_up(store) {
         let row = |says: &str| Item::value(name, says, act(SetUpAct::Ask(store)));
         v.push(if apps.is_empty() {
-            row("Set up…").with_help(format!("{}. Lodestar sets up {name} for you.", known_for(store)))
+            row("Set up…").with_help(format!("{}. Lodestar sets up {app} for you.", known_for(store)))
         } else {
-            let help = format!("Lodestar sets up {name} for you, beside the one you have, which stays as it is.");
+            let help = format!("Lodestar sets up {app} for you, beside the one you have, which stays as it is.");
             row("Set up Lodestar's own…").with_help(help)
         });
     }

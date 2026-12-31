@@ -511,7 +511,7 @@ fn library_row(
         _ => store_apps::several_line(&apps, failed),
     };
     let set_up = (st.can_set_up(r.source) && st.set_up_failed(r.source).is_none()).then(|| {
-        let own = format!("Lodestar sets up {} for you", r.name);
+        let own = format!("Lodestar sets up {} for you", crate::stores_app::set_up::said(r.source).0);
         if apps.is_empty() { own } else { format!("{own}, beside the one you have, which stays as it is") }
     });
     let one = own.as_ref().or(if let [one] = &apps[..] { Some(one) } else { None });

@@ -114,6 +114,28 @@ impl StoreApp {
         }
     }
 
+    /// Its name in a sentence: "the EA app", "Battle.net".
+    pub fn said(&self) -> &'static str {
+        match self.store {
+            Source::Ea => "the EA app",
+            Source::Epic => "the Epic Games Launcher",
+            Source::Rockstar => "the Rockstar Games Launcher",
+            Source::Riot => "the Riot Client",
+            _ => self.name(),
+        }
+    }
+
+    /// … at the start of a sentence: "The EA app", "Battle.net".
+    pub fn said_first(&self) -> &'static str {
+        match self.store {
+            Source::Ea => "The EA app",
+            Source::Epic => "The Epic Games Launcher",
+            Source::Rockstar => "The Rockstar Games Launcher",
+            Source::Riot => "The Riot Client",
+            _ => self.name(),
+        }
+    }
+
     /// Lodestar set it up. Reads its note: not on the UI thread.
     pub fn is_ours(&self) -> bool {
         match &self.place {

@@ -46,9 +46,23 @@ pub(crate) struct Listed {
 impl Listed {
     /// "Battle.net", or "Battle.net (from Lutris)" when that store is here more than once.
     pub fn name(&self) -> String {
+        self.with_which(self.app.name())
+    }
+
+    /// … in a sentence: "the EA app (from Lutris)".
+    pub(crate) fn said(&self) -> String {
+        self.with_which(self.app.said())
+    }
+
+    /// … at its start: "The EA app (from Lutris)".
+    fn said_first(&self) -> String {
+        self.with_which(self.app.said_first())
+    }
+
+    fn with_which(&self, name: &str) -> String {
         match &self.which {
-            Some(w) => format!("{} ({w})", self.app.name()),
-            None => self.app.name().to_string(),
+            Some(w) => format!("{name} ({w})"),
+            None => name.to_string(),
         }
     }
 
@@ -73,7 +87,7 @@ impl Listed {
 
     /// Why it didn't come up, and what to do. `ended`: it had started.
     fn why_not(&self, ended: bool) -> String {
-        let name = self.name();
+        let (name, first) = (self.said(), self.said_first());
         let Place::Windows { prefix, .. } = &self.app.place else { return format!("Couldn't open {name}") };
         // Lodestar's own are put right here, others where they were set up.
         let maker = stores::maker(&prefix.origin).filter(|_| !self.ours);
@@ -92,7 +106,7 @@ impl Listed {
                 None if self.ours => " Choose another one with \"Choose Proton…\".".to_string(),
                 None => String::new(),
             };
-            return format!("{name} can't start: {gone}, which it runs with, isn't on this PC any more.{next}");
+            return format!("{first} can't start: {gone}, which it runs with, isn't on this PC any more.{next}");
         }
         if !ended {
             return format!("Couldn't open {name}. If it is open already, close it and try again.");
@@ -105,7 +119,7 @@ impl Listed {
             }
             None => "Try again. If it happens every time, its Proton or Wine may not work with it.".to_string(),
         };
-        format!("{name} closed again before its window came up. {next}")
+        format!("{first} closed again before its window came up. {next}")
     }
 }
 
@@ -203,9 +217,9 @@ impl AppState {
         self.stores.list.as_ref().is_some_and(|l| !l.is_empty())
     }
 
-    /// The name of the app of the store `s`, if one is here. (Looks nothing up either.)
+    /// The app of the store `s` in a sentence, if one is here. (Looks nothing up either.)
     pub(crate) fn store_app_name(&self, s: Source) -> Option<&'static str> {
-        self.stores.list.iter().flatten().find(|l| l.app.store == s).map(|l| l.app.name())
+        self.stores.list.iter().flatten().find(|l| l.app.store == s).map(|l| l.app.said())
     }
 
     /// Those of one store.
@@ -216,7 +230,7 @@ impl AppState {
     /// The player opens a store app, or has the one that runs come up.
     pub(crate) fn open_store_app(&mut self, l: &Listed) {
         if self.store_opening(l) {
-            self.notify(format!("{} is opening. A first start can take a few minutes.", l.name()));
+            self.notify(format!("{} is opening. A first start can take a few minutes.", l.said_first()));
             return;
         }
         let LaunchSpec::Command { program, args, cwd, env } = l.app.open_spec() else { return };
@@ -225,7 +239,7 @@ impl AppState {
             self.stores.opening.push((l.app.store, folder.to_path_buf()));
         }
         self.stores.trouble.retain(|(s, p, _)| !(*s == l.app.store && Some(p.as_path()) == l.folder()));
-        let message = if l.open { format!("Showing {}", l.name()) } else { format!("Opening {}…", l.name()) };
+        let message = if l.open { format!("Showing {}", l.said()) } else { format!("Opening {}…", l.said()) };
         self.run_store_plan(Plan { action: StoreAction::Run { program, args, env, cwd }, message });
     }
 

@@ -80,7 +80,7 @@ pub(super) fn open_items(ui: &mut Ui, st: &AppState, s: Option<Source>) -> Optio
     let mut any = false;
     for l in s.into_iter().chain(heroic).flat_map(|s| st.apps_of(s)) {
         any = true;
-        if item(ui, st, l, format!("Open {}", l.name()), "") {
+        if item(ui, st, l, format!("Open {}", l.said()), "") {
             chosen = Some(Action::OpenStoreApp(Box::new(l.clone())));
         }
     }
@@ -98,9 +98,9 @@ pub(super) fn open_button(ui: &mut Ui, at: egui::Rect, st: &AppState, l: &Listed
     let (text, tip) = if st.store_opening(l) {
         ("Opening…", "A first start can take a few minutes".to_string())
     } else if l.open {
-        ("Show", format!("{} is open: bring its window up", l.app.name()))
+        ("Show", format!("{} is open: bring its window up", l.app.said_first()))
     } else {
-        ("Open", format!("Open {} to install or update games there", l.app.name()))
+        ("Open", format!("Open {} to install or update games there", l.app.said()))
     };
     // (`put` centres the word on the button.)
     ui.new_child(egui::UiBuilder::new().max_rect(at)).put(at, egui::Button::new(text)).on_hover_text(tip).clicked()
@@ -197,7 +197,7 @@ pub(super) fn buttons(
 /// ••• of one store app. What only suits one that Lodestar set up isn't offered for another
 /// launcher's.
 fn more_menu(ui: &mut Ui, l: &Listed) -> Option<Click> {
-    let more = icon_button(ui, Icon::More, false, MORE_W, &format!("More for {}", l.name()));
+    let more = icon_button(ui, Icon::More, false, MORE_W, &format!("More for {}", l.said()));
     let mut out = None;
     egui::Popup::menu(&more).show(|ui| {
         ui.set_min_width(170.0);
