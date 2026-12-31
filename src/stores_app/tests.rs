@@ -126,6 +126,14 @@ fn a_store_app_that_didnt_start_says_why_until_it_is_opened_again() {
     st.store_app_not_opened(&args(&faugus), true);
     let why = "Battle.net closed again before its window came up. Open it from Faugus to see why.";
     assert_eq!(trouble(&st, 0).as_deref(), Some(why));
+    // One that Lodestar set up is put right in Lodestar.
+    let mut ours = st.store_apps().unwrap()[0].clone();
+    ours.ours = true;
+    assert!(
+        ours.why_not(true).ends_with("choose \"Set up again…\": Lodestar deletes nothing there."),
+        "{}",
+        ours.why_not(true)
+    );
     st.store_app_not_opened(&args(&own), false);
     assert!(trouble(&st, 1).unwrap().starts_with("Couldn't open Ubisoft Connect."));
 

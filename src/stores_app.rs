@@ -17,13 +17,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
+#[allow(dead_code)]
+pub(crate) mod set_up;
+
 /// While a window shows the store apps they are looked up again after this long: which are open.
 pub(crate) const LOOK_AGAIN: Duration = Duration::from_secs(5);
 
 /// The line where the store apps are listed, beside the word Experimental. Finding and starting
 /// these stores' games isn't new, so it names what is.
-pub(crate) const EXPERIMENTAL_NOTE: &str = "Opening them from Lodestar, and new games appearing by themselves, is new and \
-     not fully tested yet. Some store apps or games may not work cleanly.";
+pub(crate) const EXPERIMENTAL_NOTE: &str = "Setting them up and opening them here, and new games appearing by themselves, \
+     is new and not fully tested yet. Some store apps or games may not work cleanly.";
 
 /// A store app as the windows show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +40,8 @@ pub(crate) struct Listed {
     pub open: bool,
     /// Its games in the library, installed (counted for Windows apps only).
     pub games: usize,
+    /// Lodestar set it up: its folder has the note that says so.
+    pub ours: bool,
 }
 
 impl Listed {
@@ -52,7 +57,15 @@ impl Listed {
         matches!(self.app.place, Place::Windows { .. })
     }
 
-    fn folder(&self) -> Option<&Path> {
+    /// Who made its folder, if that is known.
+    pub fn maker(&self) -> Option<&str> {
+        match &self.app.place {
+            Place::Windows { prefix, .. } => stores::maker(&prefix.origin),
+            Place::Linux { .. } => None,
+        }
+    }
+
+    pub fn folder(&self) -> Option<&Path> {
         match &self.app.place {
             Place::Windows { prefix, .. } => Some(&prefix.path),
             Place::Linux { .. } => None,
@@ -63,7 +76,8 @@ impl Listed {
     fn why_not(&self, ended: bool) -> String {
         let name = self.name();
         let Place::Windows { prefix, .. } = &self.app.place else { return format!("Couldn't open {name}") };
-        let maker = stores::maker(&prefix.origin);
+        // Lodestar's own are put right here, others where they were set up.
+        let maker = stores::maker(&prefix.origin).filter(|_| !self.ours);
         let runs_with = match &prefix.runner {
             Runner::Proton { path } => Some(path),
             Runner::Wine { path } => Some(path),
@@ -74,7 +88,11 @@ impl Listed {
                 Runner::Proton { path } => path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
                 _ => crate::scan::winprefix::tilde(gone, Path::new("")),
             };
-            let next = maker.map(|m| format!(" Choose another one in {m}.")).unwrap_or_default();
+            let next = match maker {
+                Some(m) => format!(" Choose another one in {m}."),
+                None if self.ours => " Choose another one with \"Choose Proton…\".".to_string(),
+                None => String::new(),
+            };
             return format!("{name} can't start: {gone}, which it runs with, isn't on this PC any more.{next}");
         }
         if !ended {
@@ -82,6 +100,10 @@ impl Listed {
         }
         let next = match maker {
             Some(m) => format!("Open it from {m} to see why."),
+            None if self.ours => {
+                "Try again. If it happens every time, choose \"Set up again…\": Lodestar deletes nothing there."
+                    .to_string()
+            }
             None => "Try again. If it happens every time, its Proton or Wine may not work with it.".to_string(),
         };
         format!("{name} closed again before its window came up. {next}")
@@ -124,6 +146,7 @@ pub struct StoresState {
     opening: Vec<(Source, PathBuf)>,
     /// A window shows the list.
     shown: AtomicBool,
+    set_ups: set_up::SetUps,
 }
 
 impl StoresState {
@@ -145,7 +168,10 @@ fn listed(found: Vec<(StoreApp, bool)>, home: &Path) -> Looked {
     let which = stores::told_apart(&apps, home);
     apps.into_iter()
         .zip(open.into_iter().zip(which))
-        .map(|(app, (open, which))| Listed { place: app.where_from(home), app, which, open, games: 0 })
+        .map(|(app, (open, which))| {
+            let ours = app.is_ours();
+            Listed { place: app.where_from(home), app, which, open, games: 0, ours }
+        })
         .collect()
 }
 
@@ -201,6 +227,15 @@ impl AppState {
         self.stores.trouble.retain(|(s, p, _)| !(*s == l.app.store && Some(p.as_path()) == l.folder()));
         let message = if l.open { format!("Showing {}", l.name()) } else { format!("Opening {}…", l.name()) };
         self.run_store_plan(Plan { action: StoreAction::Run { program, args, env, cwd }, message });
+    }
+
+    /// Open `app` without a word, or bring up the one that runs.
+    fn open_quietly(&self, app: &StoreApp) {
+        if let LaunchSpec::Command { program, args, cwd, env } = app.open_spec()
+            && !self.no_launch
+        {
+            crate::store_app::spawn_detached(self.ctx(), program, args, env, cwd);
+        }
     }
 
     /// `l` was opened a moment ago and isn't up yet.
@@ -323,6 +358,7 @@ impl AppState {
             self.stores.for_store = true;
             self.rescan_local_libraries();
         }
+        self.poll_set_ups();
         self.look_at_stores();
     }
 

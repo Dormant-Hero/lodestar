@@ -12,8 +12,7 @@
 //!
 //! [`watch`] notices games installed or removed in a Windows store app.
 
-// (Used by the windows, which come next.)
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub mod installer;
 #[allow(dead_code)]
 pub mod set_up;

@@ -677,7 +677,7 @@ fn terminal_args(flags: &[&str], argv: &[String]) -> Vec<String> {
 
 /// Start a program in its own process group with no stdio; reaped on a helper thread. `@lodestar`
 /// is this Lodestar (the helper that opens a Windows store app): its failure is told.
-fn spawn_detached(
+pub(crate) fn spawn_detached(
     ctx: &egui::Context,
     program: String,
     args: Vec<String>,
