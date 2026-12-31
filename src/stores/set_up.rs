@@ -18,6 +18,7 @@ use crate::scan::winprefix::{self, Prefix, Runner};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -234,7 +235,7 @@ impl SetUp<'_> {
     /// Do it, and say where the app's program is. `now`: unix seconds.
     pub fn run(
         &self,
-        net: &dyn Net,
+        net: &Arc<dyn Net>,
         now: i64,
         cancel: &AtomicBool,
         step: &mut dyn FnMut(Step),
@@ -245,7 +246,7 @@ impl SetUp<'_> {
 
     fn run_with(
         &self,
-        net: &dyn Net,
+        net: &Arc<dyn Net>,
         now: i64,
         cancel: &AtomicBool,
         step: &mut dyn FnMut(Step),
@@ -260,7 +261,7 @@ impl SetUp<'_> {
 
     fn go(
         &self,
-        net: &dyn Net,
+        net: &Arc<dyn Net>,
         now: i64,
         cancel: &AtomicBool,
         step: &mut dyn FnMut(Step),
@@ -369,7 +370,7 @@ impl SetUp<'_> {
 
     fn steps(
         &self,
-        net: &dyn Net,
+        net: &Arc<dyn Net>,
         now: i64,
         cancel: &AtomicBool,
         step: &mut dyn FnMut(Step),

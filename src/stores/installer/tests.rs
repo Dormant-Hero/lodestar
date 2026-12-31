@@ -32,6 +32,27 @@ impl Net for FakeNet {
     }
 }
 
+pub(in crate::stores) fn online(net: FakeNet) -> Arc<dyn Net> {
+    Arc::new(net)
+}
+
+/// A server that answers and then says nothing more, for this long.
+struct Stalled(Duration);
+
+impl Net for Stalled {
+    fn get(&self, _: &str, _: Option<&str>, _: u64) -> Result<HttpResponse, String> {
+        Err("not used".into())
+    }
+    fn head(&self, _: &str) -> Result<u16, String> {
+        Err("not used".into())
+    }
+    fn download(&self, _: &str, out: &mut dyn Write, _: u64, _: &mut dyn FnMut(u64)) -> Result<Download, String> {
+        out.write_all(b"MZ").map_err(|e| e.to_string())?;
+        std::thread::sleep(self.0);
+        Err("timed out".into())
+    }
+}
+
 pub(in crate::stores) const URL: &str = "https://setup.example.com/get?app=made-up";
 const FILE: &str = "https://setup.example.com/1.2/Setup.exe";
 
@@ -44,7 +65,7 @@ pub(in crate::stores) fn made_up() -> (Vec<u8>, Installer) {
 /// What comes of it, and what is in the folder then.
 fn fetched(i: &Installer, net: FakeNet) -> (Result<Vec<u8>, Trouble>, usize) {
     let dir = tempfile::tempdir().unwrap();
-    let r = i.fetch(&net, dir.path(), NOW, &AtomicBool::new(false), &mut |_| {});
+    let r = i.fetch(&online(net), dir.path(), NOW, &AtomicBool::new(false), &mut |_| {});
     let r = r.map(|p| std::fs::read(p).unwrap());
     (r, std::fs::read_dir(dir.path()).unwrap().count())
 }
@@ -103,7 +124,7 @@ fn a_download_that_fails_or_is_stopped_leaves_nothing() {
 
     let dir = tempfile::tempdir().unwrap();
     let cancel = AtomicBool::new(false);
-    let net = FakeNet(vec![(URL, 200, None, program.clone())]);
+    let net = online(FakeNet(vec![(URL, 200, None, program.clone())]));
     let r = i.fetch(&net, dir.path(), NOW, &cancel, &mut |_| cancel.store(true, Ordering::Relaxed));
     assert_eq!(r, Err(Trouble::Cancelled));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
@@ -113,13 +134,25 @@ fn a_download_that_fails_or_is_stopped_leaves_nothing() {
 }
 
 #[test]
+fn a_cancel_doesnt_wait_for_a_silent_server() {
+    let (_, i) = made_up();
+    let dir = tempfile::tempdir().unwrap();
+    let (cancel, t0) = (AtomicBool::new(false), std::time::Instant::now());
+    let net: Arc<dyn Net> = Arc::new(Stalled(Duration::from_secs(30)));
+    let r = i.fetch(&net, dir.path(), NOW, &cancel, &mut |_| cancel.store(true, Ordering::Relaxed));
+    assert_eq!(r, Err(Trouble::Cancelled));
+    assert!(t0.elapsed() < Duration::from_secs(15));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
 fn what_a_stopped_download_left_isnt_written_through() {
     let (program, i) = made_up();
     let dir = tempfile::tempdir().unwrap();
     let other = dir.path().join("mine.txt");
     std::fs::write(&other, "mine").unwrap();
     std::os::unix::fs::symlink(&other, dir.path().join("setup.part")).unwrap();
-    let net = FakeNet(vec![(URL, 200, None, program.clone())]);
+    let net = online(FakeNet(vec![(URL, 200, None, program.clone())]));
     let got = i.fetch(&net, dir.path(), NOW, &AtomicBool::new(false), &mut |_| {}).unwrap();
     assert_eq!(std::fs::read(got).unwrap(), program);
     assert_eq!(std::fs::read_to_string(&other).unwrap(), "mine");

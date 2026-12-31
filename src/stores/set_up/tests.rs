@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::authenticode::tests::NOW;
-use crate::stores::installer::tests::{FakeNet, URL, made_up};
+use crate::stores::installer::tests::{FakeNet, URL, made_up, online};
 use crate::test_support::write_exe;
 use std::fs;
 
@@ -70,8 +70,8 @@ impl Pc {
         }
     }
 
-    fn net(&self) -> FakeNet {
-        FakeNet(vec![(URL, 200, None, self.program.clone())])
+    fn net(&self) -> Arc<dyn Net> {
+        online(FakeNet(vec![(URL, 200, None, self.program.clone())]))
     }
 
     /// Run it; cancelled at `stop` (at the installer: once it really runs).
@@ -205,7 +205,7 @@ fn trouble_leaves_nothing_and_says_what_it_was() {
     assert_eq!(r, stopped(Stop::Proton));
     pc.untouched();
     // No connection.
-    let r = pc.set_up().run_with(&FakeNet(vec![]), NOW, &AtomicBool::new(false), &mut |_| {}, None, T);
+    let r = pc.set_up().run_with(&online(FakeNet(vec![])), NOW, &AtomicBool::new(false), &mut |_| {}, None, T);
     assert_eq!(r, stopped(Stop::Installer(Trouble::Download)));
     pc.untouched();
 }

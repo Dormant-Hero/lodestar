@@ -7,7 +7,10 @@ use crate::authenticode::{self, Expected, Refused, Root};
 use crate::model::Source;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
+use std::time::Duration;
 
 /// A store whose app Lodestar can set up.
 #[derive(Clone, Copy, Debug)]
@@ -120,6 +123,55 @@ fn server(url: &str) -> Option<&str> {
     (!host.is_empty() && host.chars().all(plain)).then_some(host)
 }
 
+/// What the thread that loads hands over.
+enum Got {
+    Part(Vec<u8>),
+    End(Result<crate::art::net::Download, String>),
+}
+
+/// Its end of it: nobody listens any more once the player cancelled.
+struct Hand(SyncSender<Got>);
+
+impl Write for Hand {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.send(Got::Part(b.to_vec())).map_err(|_| std::io::ErrorKind::BrokenPipe)?;
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Load `url` into `out`. A connection that says nothing holds a cancel up for its own thread only,
+/// which has nothing to do with the disk.
+fn download(
+    net: &Arc<dyn Net>,
+    url: &str,
+    out: &mut Out,
+    progress: &mut dyn FnMut(u64),
+) -> Result<crate::art::net::Download, String> {
+    let (tx, rx) = sync_channel(16);
+    let (net, from) = (net.clone(), url.to_string());
+    let load = move || {
+        let end = net.download(&from, &mut Hand(tx.clone()), MOST, &mut |_| {});
+        let _ = tx.send(Got::End(end));
+    };
+    std::thread::Builder::new().name("store-installer".into()).spawn(load).map_err(|e| e.to_string())?;
+    loop {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(Got::Part(b)) => {
+                out.write_all(&b).map_err(|e| e.to_string())?;
+                progress(out.written);
+            }
+            Ok(Got::End(end)) => return end,
+            Err(RecvTimeoutError::Timeout) if !out.cancel.load(Ordering::Relaxed) => {}
+            Err(RecvTimeoutError::Timeout) => return Err("cancelled".into()),
+            Err(RecvTimeoutError::Disconnected) => return Err("the download broke off".into()),
+        }
+    }
+}
+
 impl Installer {
     /// The store's own server: the one in the table.
     fn theirs(&self, url: &str) -> bool {
@@ -130,7 +182,7 @@ impl Installer {
     /// say where it is. `now`: unix seconds. `progress`: bytes so far. After any trouble nothing is left in `dir`.
     pub fn fetch(
         &self,
-        net: &dyn Net,
+        net: &Arc<dyn Net>,
         dir: &Path,
         now: i64,
         cancel: &AtomicBool,
@@ -153,7 +205,7 @@ impl Installer {
 
     fn load(
         &self,
-        net: &dyn Net,
+        net: &Arc<dyn Net>,
         part: &Path,
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(u64),
@@ -165,7 +217,7 @@ impl Installer {
         let mut out = Out { file: file.map_err(|_| Trouble::Disk)?, cancel, written: 0, full: false };
         let mut url = self.url.to_string();
         for _ in 0..=MAX_HOPS {
-            let got = net.download(&url, &mut out, MOST, progress);
+            let got = download(net, &url, &mut out, progress);
             if cancel.load(Ordering::Relaxed) {
                 return Err(Trouble::Cancelled);
             }
