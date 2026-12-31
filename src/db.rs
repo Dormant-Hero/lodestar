@@ -218,6 +218,7 @@ impl Db {
         conn.execute_batch(sessions::CREATE)?;
         conn.execute_batch(sharing::CREATE)?;
         conn.execute_batch(paired::CREATE)?;
+        conn.execute_batch(steps::CREATE)?;
         sharing::upgrade(&conn)?;
         Ok(Db { conn })
     }
@@ -1569,6 +1570,8 @@ mod fold;
 pub mod paired;
 mod sessions;
 pub mod sharing;
+#[allow(dead_code)] // (Until the app uses it.)
+pub mod steps;
 
 #[cfg(test)]
 mod tests;
