@@ -973,6 +973,11 @@ impl ControllerUi {
             }
             Nav::Back => self.pop_menu(st),
             Nav::Menu => self.close_menus(st),
+            Nav::Select => {
+                if let Some(a) = self.menus.last().and_then(|m| m.selected_more()).cloned() {
+                    self.menu_act(st, a, now);
+                }
+            }
             Nav::Accept | Nav::Right | Nav::Left => {
                 let act = self.menus.last().and_then(|m| m.selected_act()).cloned();
                 let is_value = matches!(

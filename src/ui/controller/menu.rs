@@ -1,13 +1,13 @@
 //! Side-panel menus (quick menu, game options, sort, themes, launch options, settings with
 //! tabs) and centred panels (confirmations, the in-game menu, "Which button opens Lodestar's
 //! menu?"). An item can carry a help text: one panel under the list shows the selected (or
-//! hovered) item's.
+//! hovered) item's, and one that has more to it opens that with the Options button.
 
 use super::look::Look;
 use super::power::Power;
 use crate::config::SortBy;
 use crate::model::{CompletionStatus, ControllerSupport, GameId};
-use crate::theme::render::draw::{cr, fade, layout_line};
+use crate::theme::render::draw::{Button, Hint, cr, fade, layout_line};
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Color32, FontId, Galley, Painter, Pos2, Rect, pos2, vec2};
 use std::sync::Arc;
@@ -370,11 +370,22 @@ pub struct Item {
     pub help: Option<String>,
     /// How much of it is done, 0 to 1: a thin bar under the row.
     pub bar: Option<f32>,
+    /// What its Options button does (the one that opens a game's options).
+    pub more: Option<Act>,
 }
 
 impl Item {
     pub fn action(label: impl Into<String>, act: Act) -> Item {
-        Item { label: label.into(), value: None, act: Some(act), info: false, danger: false, help: None, bar: None }
+        Item {
+            label: label.into(),
+            value: None,
+            act: Some(act),
+            info: false,
+            danger: false,
+            help: None,
+            bar: None,
+            more: None,
+        }
     }
     pub fn value(label: impl Into<String>, value: impl Into<String>, act: Act) -> Item {
         Item {
@@ -385,11 +396,21 @@ impl Item {
             danger: false,
             help: None,
             bar: None,
+            more: None,
         }
     }
     /// A heading over the rows after it (not selectable).
     pub fn heading(text: impl Into<String>) -> Item {
-        Item { label: text.into(), value: None, act: None, info: true, danger: false, help: None, bar: None }
+        Item {
+            label: text.into(),
+            value: None,
+            act: None,
+            info: true,
+            danger: false,
+            help: None,
+            bar: None,
+            more: None,
+        }
     }
     pub fn info(heading: impl Into<String>, text: impl Into<String>) -> Item {
         Item {
@@ -400,6 +421,7 @@ impl Item {
             danger: false,
             help: None,
             bar: None,
+            more: None,
         }
     }
     pub fn danger(mut self) -> Item {
@@ -685,6 +707,11 @@ impl Menu {
         self.items.get(self.sel).and_then(|i| i.act.as_ref())
     }
 
+    /// What the Options button does on the selected row.
+    pub fn selected_more(&self) -> Option<&Act> {
+        self.items.get(self.sel).and_then(|i| i.more.as_ref())
+    }
+
     /// The screen left of the panel (one sliding in from the right).
     pub fn room_beside(&self, screen: Rect, look: &Look) -> Rect {
         Rect::from_min_max(screen.min, pos2(screen.right() - self.panel_width(screen, look), screen.bottom()))
@@ -948,19 +975,25 @@ impl Menu {
         y + look.h(0.03)
     }
 
+    pub(super) fn own_hints(&self) -> Vec<Hint> {
+        let mut hints = vec![Hint::new(Button::A, "Select")];
+        if self.selected_more().is_some() {
+            hints.push(Hint::new(Button::Select, "Options"));
+        }
+        hints.push(Hint::new(Button::B, "Back"));
+        if !self.tabs.is_empty() {
+            hints.push(Hint::new(Button::LB, "Tabs"));
+        }
+        if !self.centred {
+            hints.push(Hint::new(Button::Start, "Close"));
+        }
+        hints
+    }
+
     /// The button hints along the bottom (Select / Back … unless the menu brings its own).
     fn draw_footer(&self, p: &Painter, look: &Look, inner: Rect, footer_h: f32) {
-        use crate::theme::render::draw::{Button, Hint, paint_hints};
-        let hints = self.hints.clone().unwrap_or_else(|| {
-            let mut hints = vec![Hint::new(Button::A, "Select"), Hint::new(Button::B, "Back")];
-            if !self.tabs.is_empty() {
-                hints.push(Hint::new(Button::LB, "Tabs"));
-            }
-            if !self.centred {
-                hints.push(Hint::new(Button::Start, "Close"));
-            }
-            hints
-        });
+        use crate::theme::render::draw::paint_hints;
+        let hints = self.hints.clone().unwrap_or_else(|| self.own_hints());
         let fr = Rect::from_min_max(pos2(inner.left(), inner.bottom() - footer_h * 0.7), inner.max);
         paint_hints(
             p,

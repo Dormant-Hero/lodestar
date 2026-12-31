@@ -325,6 +325,9 @@ impl Ops for Fake {
         self.schedule(lines);
         Ok(d)
     }
+    fn may_miss_windows(&self) -> bool {
+        false
+    }
     fn raise(&self, pids: &[i32], _last: bool) -> bool {
         let up = self.window.is_some_and(|w| w <= self.t);
         if up {
@@ -637,6 +640,50 @@ fn a_store_app_that_runs_is_put_in_front_only_when_it_is_opened() {
     assert!(said.unwrap_err().contains("no window"));
     // A game's start leaves it where it is.
     assert!(run(Kind::Generic, Some(0)).0.is_empty());
+}
+
+/// The installer has just started the store app, or the player did: a first start takes its time
+/// before a window comes, and that is no failure.
+#[test]
+fn a_store_app_that_is_still_starting_is_waited_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let pfx = dir.path().join("bnet");
+    let mut a = Args::new(Kind::Open, &pfx, &pfx.join("drive_c/Battle.net Launcher.exe"), &Runner::Unknown);
+    a.client = "battlenet".into();
+    let ticks = crate::procfs::clock_ticks();
+    let app = |pid: i32, start: u64| {
+        let p = wine_proc(pid, &pfx, "C:\\Battle.net\\Battle.net.exe", &[]);
+        Proc { start: start * ticks, ..p }
+    };
+    // This helper began 1000 seconds after the PC, the app so many seconds before it.
+    let new = |ago: u64, window: Option<u64>| {
+        let mut fake = Fake::new(dir.path().join("log"), dir.path().join("clients"));
+        fake.procs.push(Proc { pid: std::process::id() as i32, start: 1000 * ticks, ..Default::default() });
+        fake.procs.push(app(9, 1000 - ago));
+        fake.window = window.map(Duration::from_secs);
+        fake
+    };
+    let mut fake = new(3, Some(70));
+    launch(&a, &mut fake).unwrap();
+    assert_eq!(fake.raised.take(), [(Duration::from_secs(70), vec![9])], "in front as soon as it is there");
+    // It begins anew meanwhile, for an update: not started a second time.
+    let mut fake = new(3, Some(40));
+    let again = app(10, 1025);
+    let back = move |f: &mut Fake| f.procs.push(again.clone());
+    let end = move |f: &mut Fake| {
+        f.procs.retain(|p| p.pid != 9);
+        f.at = Some((f.t + Duration::from_secs(5), Box::new(back.clone())));
+    };
+    fake.at = Some((Duration::from_secs(20), Box::new(end)));
+    launch(&a, &mut fake).unwrap();
+    assert_eq!((fake.colds.len(), fake.raised.take()), (0, vec![(Duration::from_secs(40), vec![10])]));
+    // It never shows one: told once a start can't take that long any more.
+    let mut fake = new(100, None);
+    assert!(launch(&a, &mut fake).unwrap_err().to_string().contains("no window"));
+    assert!(fake.t >= Duration::from_secs(200) && fake.t < Duration::from_secs(210), "{:?}", fake.t);
+    // One that has been up for long is told soon.
+    let mut fake = new(900, None);
+    assert!(launch(&a, &mut fake).is_err() && fake.t < Duration::from_secs(20));
 }
 
 /// The player closed the store app and opens it again while it still shuts down.

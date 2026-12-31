@@ -423,8 +423,10 @@ pub(crate) trait Ops {
     fn deliver(&mut self, a: &Args, args: &[String], sync: &[(String, String)], keep: bool)
     -> anyhow::Result<Delivery>;
     /// Bring the window of a store app (its main processes) to the front. False: none is up.
-    /// `last`: no more tries come, so slower ways count too.
+    /// `last`: no more tries come, so ways that can't tell whether one is up count too.
     fn raise(&self, pids: &[i32], last: bool) -> bool;
+    /// A window may be up that `raise` can't tell of: one that Wine draws on Wayland itself.
+    fn may_miss_windows(&self) -> bool;
     fn sleep(&mut self, d: Duration);
     /// Monotonic time.
     fn now(&self) -> Duration;
@@ -576,6 +578,10 @@ impl Ops for RealOps {
         [&own, &inner].into_iter().any(|p| winhide::activate_store_app(None, p).unwrap_or(false))
             // (Wine draws on Wayland itself only where the player chose that.)
             || (last && winhide_wayland::activate(&own, true).is_some())
+    }
+
+    fn may_miss_windows(&self) -> bool {
+        std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
     }
 
     fn sleep(&mut self, d: Duration) {
@@ -1021,23 +1027,55 @@ fn open(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
     Ok(format!("opened {}", a.label()))
 }
 
-/// How long a store app may take to show its window when asked (out of the tray, or half started).
+/// How long a store app that has been up for a while may take to show its window when asked (out
+/// of the tray).
 const SHOW_WAIT: Duration = Duration::from_secs(15);
+/// An app that began this lately may still be starting: a first start unpacks a lot before the
+/// first window comes.
+const STARTING: Duration = Duration::from_secs(300);
+
+/// One of `mains` began lately, and none before that.
+fn is_starting(procs: &[Proc], mains: &[&Proc], ops: &dyn Ops) -> bool {
+    let ticks = crate::procfs::clock_ticks();
+    let me = procs.iter().find(|p| p.pid == std::process::id() as i32).map(|p| p.start);
+    me.zip(mains.iter().map(|p| p.start).min()).is_some_and(|(me, first)| {
+        // (This helper's clock began with it.)
+        let now = me + ops.now().as_secs() * ticks;
+        now.saturating_sub(first) < STARTING.as_secs() * ticks
+    })
+}
 
 /// Put the store app's window in front: its own request only makes the taskbar blink, as the
 /// player clicked in Lodestar and not in it. Only when they asked for the app itself; a game's
-/// start leaves it where it is.
+/// start leaves it where it is. False: it ended, or no window came up in the time it may take.
 fn bring_up(a: &Args, ops: &mut dyn Ops) -> bool {
-    let pids = |o: &dyn Ops| -> Vec<i32> {
-        let procs = o.procs();
-        procs::main_procs(&procs, &a.prefix, &a.mains()).iter().map(|p| p.pid).collect()
-    };
-    let up = wait_for(ops, SHOW_WAIT, POLL, &mut |o| {
-        let pids = pids(o);
-        pids.is_empty() || o.raise(&pids, false)
-    });
-    let pids = pids(ops);
-    !pids.is_empty() && (up || ops.raise(&pids, true))
+    let began = ops.now();
+    let (mut starting, mut slow, mut gone) = (false, false, None);
+    loop {
+        let procs = ops.procs();
+        let mains = procs::main_procs(&procs, &a.prefix, &a.mains());
+        if mains.is_empty() {
+            // (One that is starting may begin anew, after an update.)
+            if !starting || ops.now().saturating_sub(*gone.get_or_insert(ops.now())) >= OPEN_GONE {
+                return false;
+            }
+        } else {
+            gone = None;
+            starting = is_starting(&procs, &mains, ops);
+            let pids: Vec<i32> = mains.iter().map(|p| p.pid).collect();
+            if ops.raise(&pids, false) {
+                return true;
+            }
+            if ops.now().saturating_sub(began) >= SHOW_WAIT {
+                if !starting {
+                    // (Not after a long wait: the player does something else by now.)
+                    return if slow { ops.may_miss_windows() } else { ops.raise(&pids, true) };
+                }
+                slow = true;
+            }
+        }
+        ops.sleep(POLL);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

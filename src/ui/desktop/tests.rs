@@ -4921,6 +4921,39 @@ fn a_failed_set_up_is_said_once() {
     assert!(st.toasts.is_empty(), "gone before it is drawn");
 }
 
+/// The row of a store app that was just set up says what comes next, and all of it can be read
+/// beside its buttons and a number of games.
+#[test]
+fn what_comes_after_a_set_up_fits_its_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = sort_lib();
+    st.no_launch = true;
+    st.paths.home = dir.path().to_path_buf();
+    let folder = dir.path().join("Games/Lodestar/Battle.net");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("lodestar-store.json"), r#"{"store":"battlenet","proton":"/p/GE"}"#).unwrap();
+    let app = crate::stores_app::tests::windows(Source::BattleNet, "", folder.to_str().unwrap());
+    st.pretend_set_up(Source::BattleNet, "done");
+    for (open, says) in
+        [(true, "Sign in in its window to install games."), (false, "Open it to sign in and install games.")]
+    {
+        st.set_store_apps(vec![(app.clone(), open)]);
+        let mut ui = DesktopUi::new();
+        ui.push(Action::SetUpStores);
+        let mut shown = vec![];
+        for _ in 0..40 {
+            shown = frame_with(&mut ui, &mut st, vec![]);
+        }
+        let (at, line) = shown.iter().find(|(_, g)| g.text() == says).expect(says);
+        assert!(!line.elided, "{says}");
+        // (With room to spare for "99 games in library" there.)
+        let beside = |r: &egui::Rect| (r.center().y - at.center().y).abs() < 20.0;
+        let games = shown.iter().find(|(r, g)| g.text() == "No games yet" && beside(r)).map(|(r, _)| *r);
+        let games = games.expect("in the same row");
+        assert!(at.right() + 40.0 < games.left(), "{says} {at:?} {games:?}");
+    }
+}
+
 /// Settings → Libraries → More stores: where each is, how many games, Open or Show; a
 /// store that is here twice has a row for each; Lodestar can set up its own beside any.
 #[test]

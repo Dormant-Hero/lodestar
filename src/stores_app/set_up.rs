@@ -551,12 +551,13 @@ impl AppState {
         let folder = l.folder()?;
         let new = self.stores.set_ups.new.iter().any(|(s, p)| *s == l.app.store && p == folder);
         (new && l.games == 0).then(|| {
-            let app = l.app.said();
-            if l.open {
-                format!("Set up. Sign in in {app}'s own window: games you install there appear here by themselves.")
+            // (It has to fit beside a row's buttons.)
+            let next = if l.open {
+                "Sign in in its window to install games."
             } else {
-                "Open it to sign in and install games.".into()
-            }
+                "Open it to sign in and install games."
+            };
+            next.to_string()
         })
     }
 
@@ -648,6 +649,8 @@ impl AppState {
         let mut why = reason(e.why, store, &at, again);
         if let Some(l) = &e.left {
             why += &format!(" Something is left in {}.", tilde(l, &self.paths.home));
+        } else if !again && e.why == Stop::Closed {
+            why += " Nothing was left behind.";
         }
         let page = matches!(e.why, Stop::Installer(Trouble::Download | Trouble::Elsewhere | Trouble::NotTheirs));
         // (Dropped again while the row is there to say it: `set_up_rows_shown`.)
