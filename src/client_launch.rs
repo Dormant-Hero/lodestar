@@ -783,6 +783,16 @@ fn battlenet(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
         ops.sleep(Duration::from_secs(4));
         refresh_record(a, ops, &mut c);
         mark = logs.mark();
+    } else if let Some(began) = began_lately(a, ops) {
+        // The player opened it a moment ago: it takes no request before it is ready either.
+        let ready = |logs: &LogSet| logs.written_after(began).iter().any(|l| is_bnet_ready(l));
+        if !ready(&logs) {
+            if !wait_for(ops, READY_TIMEOUT, READY_POLL, &mut |_| ready(&logs)) {
+                eprintln!("Battle.net didn't report ready; trying anyway");
+            }
+            ops.sleep(Duration::from_secs(4));
+            mark = logs.mark();
+        }
     }
     let req = vec![format!("--exec=launch {}", a.code)];
     for attempt in 1..=ATTEMPTS {
@@ -907,8 +917,9 @@ fn generic(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
     Ok(format!("handed the request to {} (running) ({d:?})", a.label()))
 }
 
-/// How long a store app the player opens is waited for: a first start sets up a lot.
-const OPEN_WAIT: Duration = Duration::from_secs(300);
+/// How long a store app the player opens is waited for: a first start sets up a lot, and may
+/// download what it needs first.
+const OPEN_WAIT: Duration = Duration::from_secs(900);
 /// It failed when neither it nor what starts it has run for this long.
 const OPEN_GONE: Duration = Duration::from_secs(10);
 
@@ -927,6 +938,15 @@ fn starts_already(a: &Args, ops: &dyn Ops, any: bool) -> bool {
     })
 }
 
+/// About when the running client began, if that was so lately that it may not be ready yet.
+fn began_lately(a: &Args, ops: &dyn Ops) -> Option<std::time::SystemTime> {
+    let me = ops.procs().iter().find(|p| p.pid == std::process::id() as i32)?.start;
+    let first = running(a, ops).iter().map(|p| p.start).min()?;
+    let ago = Duration::from_secs(me.saturating_sub(first) / crate::procfs::clock_ticks());
+    // (A little earlier: this helper may have waited for it, and looked once a second.)
+    (ago < READY_TIMEOUT).then(|| std::time::SystemTime::now() - ago - Duration::from_secs(5))
+}
+
 /// While another helper starts the same store app, wait until it is up or that helper gave up: a
 /// second start would wait for the first app to be closed (umu's `waitforexitandrun`) and then
 /// open it again.
@@ -942,8 +962,12 @@ fn let_it_start(a: &Args, ops: &mut dyn Ops, any: bool) {
 fn open(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
     record::forget(&ops.records_dir(), &a.prefix, a.record_name());
     let_it_start(a, ops, true);
+    // The start waited for may have been a game's, which writes one.
+    record::forget(&ops.records_dir(), &a.prefix, a.record_name());
     if running(a, ops).is_empty() {
-        let tag = format!("{}-{}-opened", winprefix::prefix_hash(&a.prefix), a.record_name());
+        // One of its own: what an earlier opening left behind isn't this one starting.
+        let me = std::process::id();
+        let tag = format!("{}-{}-opened-{me}", winprefix::prefix_hash(&a.prefix), a.record_name());
         let pid = ops.cold_start(a, &a.args, Some(&tag))?;
         // What starts it may end before the app itself is there, and an update runs under another
         // name. Nothing left of the start for a while (Wine's own processes don't count): it failed.
@@ -1080,6 +1104,13 @@ impl LogSet {
             }
         }
         out
+    }
+
+    /// Every line of the log files written to after `t`.
+    fn written_after(&self, t: std::time::SystemTime) -> Vec<String> {
+        let old = |f: &PathBuf| std::fs::metadata(f).and_then(|m| m.modified()).is_ok_and(|m| m < t);
+        let skip: Mark = self.mark().into_iter().filter(|(f, _)| old(f)).collect();
+        self.since(&skip)
     }
 
     /// Every line of every log file.

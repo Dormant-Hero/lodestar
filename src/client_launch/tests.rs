@@ -504,6 +504,48 @@ fn battle_net_cold_start_waits_then_delivers() {
     assert_eq!(record::read_records(&fake.records).len(), 1);
 }
 
+/// Play a moment after the player opened Battle.net: it is asked once it is ready, whether or not
+/// the start had to be waited for. An earlier session's log says nothing about this one.
+#[test]
+fn battle_net_opened_a_moment_ago_is_asked_once_it_is_ready() {
+    let hz = crate::procfs::clock_ticks();
+    let ready = "D [GameController] {Main} Active product set to: OSI_retail";
+    // (Its start after this helper's, in seconds; ready already; is it waited for?)
+    for (after, is_ready, waits) in [(-10, false, true), (20, false, true), (-10, true, false), (-3600, false, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let pfx = dir.path().join("bnet");
+        let logs = pfx.join("drive_c/users/steamuser/AppData/Local/Battle.net/Logs");
+        let mut a = Args::new(Kind::BattleNet, &pfx, &pfx.join("drive_c/B/Battle.net.exe"), &Runner::Unknown);
+        a.code = "OSI".into();
+        let mut fake = Fake::new(logs.join("battle.net-2.log"), dir.path().join("records"));
+        let before = logs.join("battle.net-1.log");
+        append(&before, ready);
+        let day = std::time::SystemTime::now() - Duration::from_secs(86_400);
+        std::fs::File::options().write(true).open(&before).unwrap().set_modified(day).unwrap();
+        append(&fake.log, if is_ready { ready } else { "start" });
+        let mut app = wine_proc(1, &pfx, "C:\\B\\Battle.net.exe", &[]);
+        app.start = (10_000 * hz).saturating_add_signed(after * hz as i64);
+        let me = Proc { pid: std::process::id() as i32, start: 10_000 * hz, ..Default::default() };
+        fake.procs = vec![app, me];
+        if !is_ready {
+            fake.schedule(vec![(30, ready.into())]);
+        }
+        fake.on_deliver = Box::new(|_, _, _| {
+            let said = |l: &str| (0, l.to_string());
+            (
+                Delivery::Exited(Some(0)),
+                vec![
+                    said("I {Main} Command line: --exec=launch OSI"),
+                    said("I {Main} LaunchBinary: uid=osi selectedRegion=EU binaryType=game"),
+                ],
+            )
+        });
+        launch(&a, &mut fake).unwrap();
+        assert_eq!(fake.t >= Duration::from_secs(30), waits, "{after} {is_ready}: {:?}", fake.t);
+        assert_eq!((fake.colds.len(), fake.deliveries.len()), (0, 1));
+    }
+}
+
 #[test]
 fn battle_net_delivery_without_a_trace_tries_other_sync_methods() {
     let dir = tempfile::tempdir().unwrap();
