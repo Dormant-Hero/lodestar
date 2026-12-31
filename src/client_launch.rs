@@ -982,38 +982,42 @@ fn open(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
     let_it_start(a, ops, true);
     // The start waited for may have been a game's, which writes one.
     record::forget(&ops.records_dir(), &a.prefix, a.record_name());
-    if running(a, ops).is_empty() {
-        // One of its own: what an earlier opening left behind isn't this one starting.
-        let me = std::process::id();
-        let tag = format!("{}-{}-opened-{me}", winprefix::prefix_hash(&a.prefix), a.record_name());
-        let pid = ops.cold_start(a, &a.args, Some(&tag))?;
-        // What starts it may end before the app itself is there, and an update runs under another
-        // name. Nothing left of the start for a while (Wine's own processes don't count): it failed.
-        let mut gone = None;
-        let settled = wait_for(ops, OPEN_WAIT, POLL, &mut |o| {
-            let procs = o.procs();
-            if !procs::main_procs(&procs, &a.prefix, &a.mains()).is_empty() {
-                return true;
-            }
-            let of_start = |p: &Proc| {
-                p.env(TAG_VAR) == Some(&tag)
-                    && p.image_name().is_some_and(|n| !crate::launch::hygiene::is_wine_system(&n))
-            };
-            if procs.iter().any(|p| p.pid == pid || of_start(p)) {
-                gone = None;
-                return false;
-            }
-            o.now().saturating_sub(*gone.get_or_insert(o.now())) >= OPEN_GONE
-        });
-        if settled && running(a, ops).is_empty() {
-            return Err(EndedEarly.into());
+    if !running(a, ops).is_empty() {
+        let asked = deliver_any_sync(a, ops, &a.args, true, None);
+        let up = bring_up(a, ops);
+        if !running(a, ops).is_empty() {
+            let d = asked?;
+            anyhow::ensure!(up, "it runs already and was asked to show itself ({d:?}), but no window of it came up");
+            return Ok(format!("{} runs already: asked it to show itself ({d:?}) and put it in front", a.label()));
         }
-        return Ok(format!("opened {}", a.label()));
+        // The player had closed it a moment ago.
+        eprintln!("{} was just quitting: starting it again", a.label());
     }
-    let d = deliver_any_sync(a, ops, &a.args, true, None)?;
-    let up = bring_up(a, ops);
-    let front = if up { "and put it in front" } else { "but found no window of it" };
-    Ok(format!("{} runs already: asked it to show itself ({d:?}) {front}", a.label()))
+    // One of its own: what an earlier opening left behind isn't this one starting.
+    let me = std::process::id();
+    let tag = format!("{}-{}-opened-{me}", winprefix::prefix_hash(&a.prefix), a.record_name());
+    let pid = ops.cold_start(a, &a.args, Some(&tag))?;
+    // What starts it may end before the app itself is there, and an update runs under another
+    // name. Nothing left of the start for a while (Wine's own processes don't count): it failed.
+    let mut gone = None;
+    let settled = wait_for(ops, OPEN_WAIT, POLL, &mut |o| {
+        let procs = o.procs();
+        if !procs::main_procs(&procs, &a.prefix, &a.mains()).is_empty() {
+            return true;
+        }
+        let of_start = |p: &Proc| {
+            p.env(TAG_VAR) == Some(&tag) && p.image_name().is_some_and(|n| !crate::launch::hygiene::is_wine_system(&n))
+        };
+        if procs.iter().any(|p| p.pid == pid || of_start(p)) {
+            gone = None;
+            return false;
+        }
+        o.now().saturating_sub(*gone.get_or_insert(o.now())) >= OPEN_GONE
+    });
+    if settled && running(a, ops).is_empty() {
+        return Err(EndedEarly.into());
+    }
+    Ok(format!("opened {}", a.label()))
 }
 
 /// How long a store app may take to show its window when asked (out of the tray, or half started).
