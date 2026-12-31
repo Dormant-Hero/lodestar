@@ -10,6 +10,8 @@
   - One that you set up with Lutris or another launcher stays as it is, with its games. Lodestar's own comes beside it.
   - You choose the folder or drive, and the Proton. "Set up again" runs the installer once more.
   - This hasn't been tried with the real stores yet, so it may not work.
+- **A game that a store's app is downloading is in your library from the start**, as "Not installed · Downloading", with a
+  button that shows the store's app. There is no Play until it is all there. What you set meanwhile, such as a favourite, stays.
 - An EA game that the EA app is still downloading no longer shows as installed.
 
 ## 0.18.31 — 31 December 2026

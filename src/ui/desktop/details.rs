@@ -36,6 +36,8 @@ pub(crate) enum PlayState {
     OpenInSteam,
     /// Only Epic's own launcher had it: opens that launcher to install it there.
     OpenEpicLauncher,
+    /// Its store app is loading it: brings up that app.
+    ShowStore(Source),
     /// A paired PC has it (sharing_app/in_library.rs).
     FromPc(FromPc),
     NotInstalled,
@@ -46,6 +48,8 @@ pub(crate) fn play_state(g: &Game, running: Option<crate::model::GameId>, caps: 
         PlayState::Running
     } else if g.installed {
         PlayState::Play
+    } else if g.downloading && caps.is_some_and(|c| c.can_install) {
+        PlayState::ShowStore(g.source)
     } else if let Some(from) = caps.and_then(|c| c.from_pc) {
         PlayState::FromPc(from)
     } else if caps.is_some_and(|c| c.can_install && c.not_in_steam_library) {
@@ -745,6 +749,7 @@ impl DesktopUi {
             PlayState::Install => ("Install", pal.accent, pal.accent_text, true),
             PlayState::OpenInSteam => ("Open in Steam", pal.accent, pal.accent_text, true),
             PlayState::OpenEpicLauncher => ("Open in Epic", pal.accent, pal.accent_text, true),
+            PlayState::ShowStore(s) => (crate::store_app::show_store_label(s), pal.surface_alt, pal.text, true),
             PlayState::FromPc(from @ FromPc::Copy(_)) => (from.label(), pal.accent, pal.accent_text, true),
             PlayState::FromPc(from) if from.works() => (from.label(), pal.surface_alt, pal.text, true),
             PlayState::FromPc(from) => (from.label(), pal.surface_alt, pal.dim, false),
@@ -756,7 +761,7 @@ impl DesktopUi {
         let arrow_w = if extra { 32.0 } else { 0.0 };
         // (A PC's name makes for a long label.)
         let size = match state {
-            PlayState::FromPc(FromPc::Copy(_)) => 15.0,
+            PlayState::FromPc(FromPc::Copy(_)) | PlayState::ShowStore(_) => 15.0,
             PlayState::FromPc(from) if !from.works() => 14.0,
             _ => 17.0,
         };
@@ -766,7 +771,7 @@ impl DesktopUi {
         let pause_w = pause_beside.then_some(s);
         let gap = ui.spacing().item_spacing.x;
         let mut bw = play_width(ui.available_width(), gal.size().x + arrow_w, s, gap, pause_w);
-        if matches!(state, PlayState::FromPc(_)) {
+        if matches!(state, PlayState::FromPc(_) | PlayState::ShowStore(_)) {
             bw = pc_width(bw, gal.size().x, ui.available_width() - 3.0 * (s + gap));
         }
         // Short of room beside the Pause button: the icon and label move closer together.
@@ -826,7 +831,9 @@ impl DesktopUi {
             PlayState::FromPc(FromPc::Coming(_)) => paint_icon(p, ir, Icon::Pause, fg),
             PlayState::FromPc(FromPc::Paused(_)) => play_triangle(p, ir, fg),
             PlayState::Install | PlayState::FromPc(_) => paint_icon(p, ir, Icon::Download, fg),
-            PlayState::OpenInSteam | PlayState::OpenEpicLauncher => paint_icon(p, ir, Icon::Link, fg),
+            PlayState::OpenInSteam | PlayState::OpenEpicLauncher | PlayState::ShowStore(_) => {
+                paint_icon(p, ir, Icon::Link, fg)
+            }
             PlayState::NotInstalled => paint_icon(p, ir, Icon::Close, fg),
         }
         p.galley(pos2(ir.right() + gap, main_rect.center().y - gal.size().y / 2.0), gal, fg);
@@ -838,7 +845,9 @@ impl DesktopUi {
                 PlayState::Running | PlayState::Starting => Action::Stop(g.id),
                 PlayState::FromPc(_) => Action::FromPc(g.id),
                 // Open in Steam / the Epic launcher is Install too: `install_game` opens it.
-                PlayState::Install | PlayState::OpenInSteam | PlayState::OpenEpicLauncher => Action::Install(g.id),
+                PlayState::Install | PlayState::OpenInSteam | PlayState::OpenEpicLauncher | PlayState::ShowStore(_) => {
+                    Action::Install(g.id)
+                }
                 _ => Action::Play(g.id),
             });
         }
@@ -991,6 +1000,7 @@ fn play_tooltip(g: &Game, state: PlayState) -> Option<String> {
             Source::Emulator => "ROM not found — is the drive connected? (Settings → Emulation)".to_string(),
             s => format!("Install it from {} first.", s.display()),
         },
+        PlayState::ShowStore(_) => "Pause it, go on with it or cancel it there.".into(),
         PlayState::FromPc(from) => from.tip(),
         PlayState::Play => return None,
     })

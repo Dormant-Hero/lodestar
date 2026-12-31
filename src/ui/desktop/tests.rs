@@ -87,6 +87,8 @@ fn play_state_uses_the_store_caps() {
     assert_eq!(play_state(&g, None, Some(&gone)), PlayState::OpenInSteam, "no longer in the Steam library");
     let epic = StoreCaps { in_epic_launcher: true, ..caps(true) };
     assert_eq!(play_state(&g, None, Some(&epic)), PlayState::OpenEpicLauncher, "only Epic's launcher had it");
+    let loads = Game { downloading: true, source: Source::Ea, ..g.clone() };
+    assert_eq!(play_state(&loads, None, Some(&caps(true))), PlayState::ShowStore(Source::Ea), "never Play or Install");
     g.installed = true;
     assert_eq!(play_state(&g, None, Some(&caps(true))), PlayState::Play);
 }

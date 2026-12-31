@@ -91,7 +91,7 @@ fn every_store_in_one_home() {
     let data = tmp.path().join("lodestar-data");
     std::fs::create_dir_all(&data).unwrap();
     let ctx = ctx_for(&home, &data);
-    let report = run_all(&ctx);
+    let mut report = run_all(&ctx);
     for g in &report.games {
         eprintln!("{:<10} {:<32} {:<40} {:?}", g.source.key(), g.source_id, g.name, g.launch);
     }
@@ -165,9 +165,11 @@ fn every_store_in_one_home() {
 
     // Into the DB twice: the second merge adds nothing and removes nothing.
     let mut db = crate::db::Db::open_memory().unwrap();
+    crate::stores::settle_loading(&db, &mut report).unwrap();
     let s1 = db.merge_scan(&report.games, &report.ok_sources).unwrap();
     assert_eq!(s1.added, report.games.len());
-    let again = run_all(&ctx);
+    let mut again = run_all(&ctx);
+    crate::stores::settle_loading(&db, &mut again).unwrap();
     let s2 = db.merge_scan(&again.games, &again.ok_sources).unwrap();
     assert_eq!((s2.added, s2.removed, s2.uninstalled), (0, 0, 0), "{s2:?}");
     assert_eq!(db.load_all().unwrap().len(), report.games.len());

@@ -1398,6 +1398,34 @@ fn a_game_only_epics_launcher_had_opens_it_from_the_details_page() {
     assert_eq!(details::Primary::OpenEpicLauncher.label(), "Open in Epic");
 }
 
+/// A game that Battle.net loads is there from the start, and A only shows Battle.net. The scan that
+/// lists it says nothing of a new game; the one that finds it installed does.
+#[test]
+fn a_game_a_store_app_loads_shows_that_app() {
+    use crate::scan::wine_launchers::Loading;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let scan = |st: &mut AppState, loading| {
+        let env = vec![("WINEPREFIX".to_string(), "/x/pfx".to_string())];
+        let mut g = crate::model::ScannedGame::new(Source::BattleNet, "S1", "StarCraft");
+        g.launch = Some(LaunchSpec::Command { program: "/x/Battle.net.exe".into(), args: vec![], cwd: None, env });
+        (g.loading, g.installed) = (loading, loading == Loading::No);
+        let stats = crate::db::Db::open(&st.paths.db_file()).unwrap().merge_scan(&[g], &[Source::BattleNet]).unwrap();
+        let said = st.toasts.len();
+        st.scan_done_for_test(stats.added);
+        st.toasts[said..].iter().map(|t| t.text.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(scan(&mut st, Loading::Yes), [""; 0]);
+    let id = st.library.games[0].id;
+    assert_eq!(ControllerUi::primary(&st, id), details::Primary::ShowStore(Source::BattleNet));
+    assert_eq!(st.install_label(&st.library.games[0]), "Show Battle.net");
+    st.no_launch = true;
+    st.install_game(id);
+    assert_eq!(st.toasts.last().unwrap().text, "Skipped (screenshot run): Opening Battle.net");
+    assert_eq!(scan(&mut st, Loading::No), ["1 new game found"]);
+    assert_eq!((st.library.games[0].id, ControllerUi::primary(&st, id)), (id, details::Primary::Play));
+}
+
 /// The controller details page of such a game says what the desktop page says under its
 /// button, word for word.
 #[test]

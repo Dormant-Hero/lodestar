@@ -760,7 +760,7 @@ impl AppState {
         }
         self.scan.running = true;
         self.watch_stores();
-        self.scan.known_before = Some(self.library.games.iter().chain(&self.excl.games).map(|g| g.id).collect());
+        self.scan.known_before = Some(self.known_games());
         let tx = self.bg_tx.clone();
         let ctx = self.ctx.clone();
         let db_path = self.paths.db_file();
@@ -1143,15 +1143,16 @@ impl AppState {
         }
     }
 
+    /// The games a scan doesn't find new. (One that a store app loads is new when it is there.)
+    fn known_games(&self) -> std::collections::HashSet<GameId> {
+        self.library.games.iter().chain(&self.excl.games).filter(|g| !g.downloading).map(|g| g.id).collect()
+    }
+
     /// A library scan finished: show the new library and start what follows a scan.
     fn scan_done(&mut self, report: &ScanReport, added: usize, only: Option<Vec<Source>>) {
         self.scan.running = false;
         self.scan.addons_pending = false;
-        let known = self
-            .scan
-            .known_before
-            .take()
-            .unwrap_or_else(|| self.library.games.iter().chain(&self.excl.games).map(|g| g.id).collect());
+        let known = self.scan.known_before.take().unwrap_or_else(|| self.known_games());
         // Every UI write goes to the DB at once, so the DB (after the scan's commit)
         // has both the scan's and the user's changes. ~1 ms for a few hundred games.
         self.reload_library();
@@ -1197,7 +1198,7 @@ impl AppState {
         }
         self.scan.last = Some(summary);
         if added > 0 && self.scan_count > 0 {
-            let new = self.library.games.iter().filter(|g| !known.contains(&g.id));
+            let new = self.library.games.iter().filter(|g| !g.downloading && !known.contains(&g.id));
             let new: Vec<&str> = new.map(|g| g.display_name()).collect();
             let notice = self.new_games_notice(&new);
             self.notify(notice);
@@ -1533,6 +1534,12 @@ pub(crate) fn time_to_beat_settled(only: Option<crate::metadata::OnlySource>, ha
 
 #[cfg(test)]
 impl AppState {
+    /// A scan that found `added` new games is done, not the first one.
+    pub(crate) fn scan_done_for_test(&mut self, added: usize) {
+        self.scan_count += 1;
+        self.scan_done(&ScanReport::default(), added, None);
+    }
+
     /// A full state on a temporary root (no window, no scan). Spawns the usual worker threads.
     pub(crate) fn for_test(root: &std::path::Path) -> AppState {
         let mut config = Config::default();
@@ -1629,7 +1636,7 @@ pub(crate) fn scan_into_library(
     }
     let mut report = scan::run_all(&first_ctx);
     db.keep_folders(&mut report)?;
-    crate::stores::hold_loading(db, &mut report);
+    crate::stores::settle_loading(db, &mut report)?;
     let mut aside = scan::claims::set_aside(&mut report.games, &kept, &scan_ctx.addons.enabled);
     // A claimed game whose row is back (an older Lodestar listed it again) stays listed, so the
     // row isn't marked missing; the add-on pass folds it.
@@ -1740,9 +1747,10 @@ pub(crate) fn scan_into_library(
     Ok((report, stats))
 }
 
-/// How many of `games` the library didn't have when the scan began. (What another PC has isn't found here.)
+/// How many of `games` the library didn't have when the scan began. (What another PC has isn't found here, and what a
+/// store app still loads isn't there yet.)
 fn new_here(games: &[Game], known: &std::collections::HashSet<GameId>) -> usize {
-    games.iter().filter(|g| g.source != Source::Paired && !known.contains(&g.id)).count()
+    games.iter().filter(|g| g.source != Source::Paired && !g.downloading && !known.contains(&g.id)).count()
 }
 
 /// The games of the paired PCs, but for those that are here since the last time. (No library of this PC's: not in the

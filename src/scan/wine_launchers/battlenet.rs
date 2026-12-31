@@ -199,7 +199,28 @@ pub fn launcher(prefix: &Path) -> Option<PathBuf> {
     client_exe(prefix, &installs)
 }
 
-/// Installed Battle.net games of a prefix.
+/// The newest `Agent.<n>/Logs/AgentUpdate-<time>.log`. Nothing in it is of the sign-in. (Of the Agent's own big log
+/// beside it that can't be said: it is never opened.)
+pub fn update_log(prefix: &Path) -> Option<PathBuf> {
+    let named = |p: &Path, start: &str, end: &str| {
+        p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(start) && n.ends_with(end))
+    };
+    let agent = win_to_unix(prefix, "C:\\ProgramData\\Battle.net\\Agent")?;
+    let versions = super::dirs_in(&agent).into_iter().filter(|d| named(d, "Agent.", ""));
+    let logs = versions.flat_map(|d| super::files_in(&d.join("Logs"))).filter(|f| named(f, "AgentUpdate-", ".log"));
+    logs.max_by_key(|f| (std::fs::metadata(f).and_then(|m| m.modified()).ok(), f.clone()))
+}
+
+/// How much of the product `uid` is loaded, 0 to 1, in a line of that log:
+/// `[I 2026-12-31 13:34:49.0477] s1 Update Progress - 0.5095 (0.5095)`
+pub fn update_progress(line: &str, uid: &str) -> Option<f32> {
+    let (_, said) = line.split_once("] ")?;
+    let (who, far) = said.split_once(" Update Progress - ")?;
+    let far: f32 = far.split_whitespace().next()?.parse().ok()?;
+    (who == uid && (0.0..=1.0).contains(&far)).then_some(far)
+}
+
+/// Battle.net's games of a prefix: those installed, and those its list names as not installed (yet).
 pub fn scan(prefix: &Path) -> anyhow::Result<Vec<Found>> {
     let Some(db) = db_path(prefix) else {
         return Ok(vec![]);
@@ -212,12 +233,22 @@ pub fn scan(prefix: &Path) -> anyhow::Result<Vec<Found>> {
         return Ok(vec![]);
     };
     let mut out: Vec<Found> = vec![];
+    let mut log: Option<String> = None;
     for i in &installs {
-        if is_client(i) || i.install_path.is_empty() || i.installed == Some(false) {
+        if is_client(i) || i.install_path.is_empty() {
             continue;
         }
-        let Some(dir) = win_to_unix(prefix, &i.install_path).filter(|d| d.is_dir()) else {
+        let missing = i.installed == Some(false);
+        let Some(dir) = win_to_unix(prefix, &i.install_path).filter(|d| missing || d.is_dir()) else {
             continue;
+        };
+        let loading = if missing {
+            let read = || update_log(prefix).and_then(|f| crate::scan::util::read_text(f).ok()).unwrap_or_default();
+            let log = log.get_or_insert_with(read);
+            let told = log.lines().any(|l| update_progress(l, &i.uid).is_some());
+            if told { Loading::Yes } else { Loading::Left }
+        } else {
+            Loading::No
         };
         let (code, name) = product_info(i);
         if code.is_empty() || out.iter().any(|f| f.id == code) {
@@ -231,8 +262,8 @@ pub fn scan(prefix: &Path) -> anyhow::Result<Vec<Found>> {
             install_dir: dir,
             exe: client.clone(),
             args: vec![format!("--exec=launch {code}")],
-            launch_ids: vec![],
-            loading: Loading::No,
+            launch_ids: vec![i.uid.clone()],
+            loading,
         });
     }
     Ok(out)

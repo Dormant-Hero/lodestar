@@ -157,6 +157,12 @@ impl Db {
         if !has_rich {
             conn.execute_batch("ALTER TABLE games ADD COLUMN rich_desc TEXT;")?;
         }
+        // A store app loads it, and it isn't installed yet (`Game::downloading`).
+        let has_downloading: bool =
+            conn.prepare("SELECT 1 FROM pragma_table_info('games') WHERE name = 'downloading'")?.exists([])?;
+        if !has_downloading {
+            conn.execute_batch("ALTER TABLE games ADD COLUMN downloading INTEGER NOT NULL DEFAULT 0;")?;
+        }
         // The part of the playtime that the game's own launcher can't know of ([`Db::add_own_playtime`]).
         let has_own_secs: bool =
             conn.prepare("SELECT 1 FROM pragma_table_info('games') WHERE name = 'own_secs'")?.exists([])?;
@@ -230,7 +236,7 @@ impl Db {
         launch_json, art_json, user_art_json, fetched_art_json, meta_json, fetched_meta_json, playtime_secs, \
         last_played, play_count, added, size_bytes, platform, favorite, hidden, tags_json, user_rating, \
         launch_override_json, source_launch_options, controller_override, edits_json, emu_json, modified, missing_since, missing_kept, \
-        installs_json, source_label";
+        installs_json, source_label, downloading";
 
     fn row_to_game(r: &Row) -> rusqlite::Result<Game> {
         let source: String = r.get(1)?;
@@ -261,7 +267,7 @@ impl Db {
         let playtime_secs = r.get::<_, i64>(14)?.max(0) as u64;
         let play_count = r.get::<_, i64>(16)?.max(0) as u32;
         let last_played = trusted_last_played(source, &source_id, playtime_secs, play_count, r.get(15)?);
-        Ok(Game {
+        let mut game = Game {
             id: r.get(0)?,
             source,
             source_id,
@@ -307,8 +313,12 @@ impl Db {
                 .get::<_, Option<i64>>(30)?
                 .map(|since| Missing { since, kept: r.get::<_, i64>(31).unwrap_or(0) != 0 }),
             source_label: r.get::<_, Option<String>>(33)?.filter(|l| !l.trim().is_empty()),
+            downloading: r.get::<_, i64>(34)? != 0,
         }
-        .with_edits_applied())
+        .with_edits_applied();
+        // (The player may have said that it is there.)
+        game.downloading &= !game.installed;
+        Ok(game)
     }
 
     pub fn load_all(&self) -> Result<Vec<Game>> {
@@ -986,6 +996,36 @@ impl Db {
         self.conn.query_row(sql, params![source.key(), source_id], |_| Ok(())).optional().ok().flatten().is_some()
     }
 
+    /// The entries whose games a store app loads.
+    pub fn downloads(&self) -> Result<Vec<DownloadRow>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT id, source, source_id, name, launch_json, install_dir FROM games WHERE downloading AND NOT installed",
+        )?;
+        let rows = st.query_map([], |r| {
+            let launch: Option<LaunchSpec> = r.get::<_, Option<String>>(4)?.and_then(|s| serde_json::from_str(&s).ok());
+            Ok(DownloadRow {
+                id: r.get(0)?,
+                source: Source::from_key(&r.get::<_, String>(1)?).unwrap_or(Source::Manual),
+                source_id: r.get(2)?,
+                name: r.get(3)?,
+                folder: launch.as_ref().and_then(crate::scan::wine_launchers::folder_of),
+                install_dir: r.get::<_, Option<String>>(5)?.map(PathBuf::from),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The store app gave up loading the game: its entry goes, or stays as a game that isn't
+    /// installed when it has something of the user's.
+    pub fn end_download(&self, id: GameId) -> Result<()> {
+        if !in_collections(&self.conn)?.contains(&id) {
+            let sql = format!("DELETE FROM games WHERE id = ?1 AND downloading AND NOT ({USER_DATA})");
+            self.conn.execute(&sql, [id])?;
+        }
+        self.conn.execute("UPDATE games SET downloading = 0 WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     /// [`Db::has_game`] by the library's key.
     pub fn has_game_key(&self, source: &str, source_id: &str) -> bool {
         self.conn
@@ -1023,6 +1063,18 @@ const USER_DATA: &str = "favorite = 1 OR hidden = 1 OR user_name IS NOT NULL OR 
     OR playtime_secs > 0 OR play_count > 0 OR last_played IS NOT NULL OR user_rating IS NOT NULL \
     OR user_art_json != '{}' OR launch_override_json IS NOT NULL OR controller_override IS NOT NULL \
     OR edits_json != '{}' OR missing_kept = 1";
+
+/// An entry whose game a store app loads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DownloadRow {
+    pub id: GameId,
+    pub source: Source,
+    pub source_id: String,
+    pub name: String,
+    /// The Windows folder it is in.
+    pub folder: Option<PathBuf>,
+    pub install_dir: Option<PathBuf>,
+}
 
 /// Library rows taken out by [`Db::take_games`], every column as stored (for Undo).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1216,11 +1268,13 @@ fn upsert_scanned(
     let emu = g.emu.as_ref().map(serde_json::to_string).transpose()?;
     let installs = (!g.installs.is_empty()).then(|| serde_json::to_string(&g.installs)).transpose()?;
     let size = g.size_bytes.map(|v| v.min(i64::MAX as u64) as i64);
+    let loads = !g.installed && g.loading != crate::scan::wine_launchers::Loading::No;
     match existing_row(conn, g, ok, renames)? {
         Some((id, pt, lp)) => {
             // (What the launcher counts, and what only Lodestar could.)
-            let own: i64 =
-                conn.prepare_cached("SELECT own_secs FROM games WHERE id = ?1")?.query_row([id], |r| r.get(0))?;
+            let (own, loaded): (i64, bool) = conn
+                .prepare_cached("SELECT own_secs, downloading FROM games WHERE id = ?1")?
+                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
             let scanned = g.playtime_secs.map_or(0, |s| s.saturating_add(own.max(0) as u64));
             let playtime = (pt.max(0) as u64).max(scanned);
             let last = match (lp, g.last_played) {
@@ -1232,7 +1286,7 @@ fn upsert_scanned(
                  installed=?4, install_dir=?5, launch_json=?6, \
                  art_json=?7, meta_json=?8, playtime_secs=?9, last_played=?10, size_bytes=?11, platform=?12, \
                  source_launch_options=?13, emu_json=?14, installs_json=?15, source_label=?16, missing_since=NULL, \
-                 missing_kept=0 WHERE id=?1",
+                 missing_kept=0, downloading=?17, added=CASE WHEN added = 0 AND ?4 THEN ?18 ELSE added END WHERE id=?1",
             )?
             .execute(params![
                 id,
@@ -1251,16 +1305,20 @@ fn upsert_scanned(
                 emu,
                 installs,
                 g.source_label,
+                loads,
+                now,
             ])?;
             stats.updated += 1;
+            // A game its store app was loading is there now: that is when it is added.
+            stats.added += usize::from(loaded && !loads);
         }
         None => {
             let hidden = starts_hidden(conn, g, copies)?;
             conn.prepare_cached(&format!(
                 "INSERT INTO games (id, source, source_id, name, sort_name, installed, install_dir, launch_json, \
                  art_json, meta_json, playtime_secs, last_played, added, size_bytes, platform, source_launch_options, \
-                 emu_json, installs_json, source_label, hidden) \
-                 VALUES ({}, ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
+                 emu_json, installs_json, source_label, hidden, downloading) \
+                 VALUES ({}, ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
                 Db::NEXT_GAME_ID
             ))?
             .execute(params![
@@ -1275,7 +1333,7 @@ fn upsert_scanned(
                 meta,
                 g.playtime_secs.unwrap_or(0).min(i64::MAX as u64) as i64,
                 g.last_played,
-                now,
+                if loads { 0 } else { now },
                 size,
                 g.platform,
                 g.source_launch_options,
@@ -1283,8 +1341,9 @@ fn upsert_scanned(
                 installs,
                 g.source_label,
                 hidden as i64,
+                loads,
             ])?;
-            stats.added += 1;
+            stats.added += usize::from(!loads);
         }
     }
     Ok(())
@@ -1492,11 +1551,7 @@ fn retire_unseen(
             lists_unowned.insert(g.source);
         }
     }
-    let in_collections: HashSet<GameId> = conn
-        .query_row("SELECT value FROM kv WHERE key = ?1", [crate::library::user::KV], |r| r.get::<_, String>(0))
-        .optional()?
-        .map(|s| crate::library::user::member_ids(&s))
-        .unwrap_or_default();
+    let in_collections = in_collections(conn)?;
     let uninstall = |id: i64| {
         conn.execute("UPDATE games SET installed = 0, installs_json = NULL WHERE id = ?1 AND installed = 1", [id])
     };
@@ -1537,6 +1592,14 @@ fn retire_unseen(
         }
     }
     Ok(())
+}
+
+/// The games that are in one of the user's collections.
+fn in_collections(conn: &Connection) -> Result<HashSet<GameId>> {
+    let kept = conn
+        .query_row("SELECT value FROM kv WHERE key = ?1", [crate::library::user::KV], |r| r.get::<_, String>(0))
+        .optional()?;
+    Ok(kept.map(|s| crate::library::user::member_ids(&s)).unwrap_or_default())
 }
 
 /// May a game with id `new` of `src` take over the row of a vanished game with id `old` and the

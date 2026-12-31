@@ -118,11 +118,15 @@ fn battle_nets_own_list_counts_and_a_half_written_one_waits() {
 fn a_list_that_cant_be_read_holds_up_nobody_else() {
     let (_t, home) = fixture_home();
     let prefix = home.join("Faugus/battlenet");
-    let had: Games = [(Source::BattleNet, "x".to_string()), (Source::Ubisoft, "y".to_string())].into();
+    let had: Games = [Source::BattleNet, Source::Ubisoft].map(|s| ((s, "x".to_string()), Loading::No)).into();
     std::fs::write(prefix.join("drive_c/ProgramData/Battle.net/Agent/product.db"), [0xff, 0xff]).unwrap();
     let r = games_in(&prefix, &[], &had);
     assert!(r.failed && !r.loading);
-    assert_eq!(r.games, [(Source::BattleNet, "x".to_string())].into(), "Battle.net's stay, the others are read");
+    assert_eq!(
+        r.games,
+        [((Source::BattleNet, "x".to_string()), Loading::No)].into(),
+        "Battle.net's stay, the others are read"
+    );
     let r = games_in(&prefix, &[Source::BattleNet.key().to_string()], &had);
     assert!(!r.failed && r.games.is_empty(), "switched off: its list doesn't matter");
 }

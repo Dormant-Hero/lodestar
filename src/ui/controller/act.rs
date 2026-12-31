@@ -725,8 +725,8 @@ impl ControllerUi {
             self.coll_key = Some(self.colls[i].collection.key());
             self.enter_collection(&st.library, i, now);
         }
-        // (Not what only another PC has.)
-        let here = |id: &GameId| st.library.get(*id).is_some_and(|g| g.source != Source::Paired);
+        // (Not what only another PC has, or a store app still loads.)
+        let here = |id: &GameId| st.library.get(*id).is_some_and(|g| g.source != Source::Paired && !g.downloading);
         let of: Vec<usize> = (0..self.list_ids.len()).filter(|&i| here(&self.list_ids[i])).collect();
         let n = of.len();
         if n == 0 {

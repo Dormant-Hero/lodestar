@@ -107,7 +107,9 @@ fn decodes_product_db() {
 fn battlenet_games() {
     let (_t, home) = fixture();
     let pfx = home.join("Faugus/battlenet");
-    let v = battlenet::scan(&pfx).unwrap();
+    let (gone, v): (Vec<_>, Vec<_>) =
+        battlenet::scan(&pfx).unwrap().into_iter().partition(|f| f.loading == Loading::Left);
+    assert_eq!(ids(&gone), [s(Source::BattleNet, "S2", "StarCraft II")], "in the list as not installed");
     assert_eq!(
         ids(&v),
         vec![
@@ -125,6 +127,38 @@ fn battlenet_games() {
     assert!(battlenet::scan(&home.join("Games/plain")).unwrap().is_empty());
     std::fs::write(pfx.join("drive_c/ProgramData/Battle.net/Agent/product.db"), b"\xff\xff").unwrap();
     assert!(battlenet::scan(&pfx).is_err());
+}
+
+/// Battle.net's list names a game from the start of its download, as not installed. That it loads,
+/// the Agent's own log of updates says.
+#[test]
+fn a_battle_net_game_loads_until_the_list_says_it_is_installed() {
+    let t = tempfile::tempdir().unwrap();
+    let (pfx, c) = (t.path(), t.path().join("drive_c"));
+    let agent = c.join("ProgramData/Battle.net/Agent");
+    std::fs::create_dir_all(agent.join("Agent.9886/Logs")).unwrap();
+    std::fs::create_dir_all(c.join("Program Files (x86)/Battle.net")).unwrap();
+    std::fs::write(c.join("Program Files (x86)/Battle.net/Battle.net.exe"), "").unwrap();
+    let list = |installed: u64| {
+        let state = ln(1, &[varint(1 << 3), varint(installed)].concat());
+        let game = [ln(1, b"s1"), ln(2, b"s1"), ln(3, &ln(1, b"C:/Games/StarCraft")), ln(4, &state)].concat();
+        std::fs::write(agent.join("product.db"), ln(1, &game)).unwrap();
+    };
+    let found = || battlenet::scan(pfx).unwrap().into_iter().map(|f| (f.id, f.name, f.loading)).collect::<Vec<_>>();
+    let is = |l: Loading| vec![("S1".to_string(), "StarCraft".to_string(), l)];
+    list(0);
+    assert_eq!(found(), is(Loading::Left), "nothing says that it loads");
+    let log = |name: &str, text: &str| std::fs::write(agent.join("Agent.9886/Logs").join(name), text).unwrap();
+    log("AgentUpdate-1.log", "[I 2026-12-31 13:32:00.0973] agent Update Progress - 1.0000 (1.0000)\n");
+    assert_eq!(found(), is(Loading::Left), "the Agent itself");
+    // The big log is never opened: a folder in its place would fail the reading.
+    std::fs::create_dir(agent.join("Agent.9886/Logs/Agent-20261231.log")).unwrap();
+    log("AgentUpdate-1.log", "[I 2026-12-31 13:34:28.0561] s1 Update Progress - 0.0193 (0.0193)\n");
+    assert_eq!(found(), is(Loading::Yes));
+    list(1);
+    assert_eq!(found(), [], "installed, but its folder isn't there");
+    std::fs::create_dir_all(c.join("Games/StarCraft")).unwrap();
+    assert_eq!(found(), is(Loading::No));
 }
 
 #[test]
@@ -185,11 +219,12 @@ fn a_ubisoft_game_loads_until_its_uninstall_entry_is_there() {
         env: vec![("WINEPREFIX".into(), at.display().to_string())],
         ..Default::default()
     };
-    settle(&pfx, &mut found, || vec![app(&pfx)]);
+    assert!(settle(&pfx, &mut found, || vec![app(&pfx)]));
     assert_eq!(loading(&found), ["5595"], "Ubisoft Connect is open there");
-    settle(&pfx, &mut found, || vec![app(&home.join("Games/other"))]);
-    assert_eq!(loading(&found), [""; 0], "closed: the game counts, entry or not");
-    settle(&pfx, &mut found, || panic!("nothing loads, nobody is asked"));
+    assert!(!settle(&pfx, &mut found, || vec![app(&home.join("Games/other"))]));
+    assert_eq!(found.iter().find(|f| f.id == "5595").unwrap().loading, Loading::Closed);
+    found.retain(|f| f.loading == Loading::No);
+    assert!(!settle(&pfx, &mut found, || panic!("nothing loads, nobody is asked")));
 }
 
 #[test]
@@ -248,7 +283,10 @@ fn riot_and_hoyoplay_games() {
 fn scan_all_prefixes() {
     let (_t, home) = fixture();
     let ctx = crate::scan::winprefix::tests::ctx(&home);
-    let games = scan(&ctx).unwrap();
+    let mut games = scan(&ctx).unwrap();
+    // What a store only names as not installed comes last.
+    let left = games.pop().unwrap();
+    assert_eq!((left.source_id.as_str(), left.loading, left.installed), ("S2", Loading::Left, false));
     let got: Vec<(Source, &str)> = games.iter().map(|g| (g.source, g.source_id.as_str())).collect();
     let steam_pfx = home.join(".local/share/Steam/steamapps/compatdata/3000000001/pfx");
     let dup = format!("Pro@{}", winprefix::prefix_hash(&steam_pfx));
@@ -558,7 +596,7 @@ fn a_half_loaded_ea_game_is_not_installed() {
         assert_eq!(found.len(), 1);
         found[0].loading
     };
-    assert_eq!((loads(true), loads(false)), (Loading::Maybe, Loading::No), "the log says nothing");
+    assert_eq!((loads(true), loads(false)), (Loading::Maybe, Loading::Closed), "the log says nothing");
     log(&[(false, false, "INVALID"), (false, true, "ACTIVE")]);
     assert_eq!((loads(true), loads(false)), (Loading::Yes, Loading::Yes));
     log(&[(false, true, "ACTIVE"), (false, true, "PAUSED")]);

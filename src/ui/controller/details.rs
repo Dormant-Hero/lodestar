@@ -65,6 +65,8 @@ pub enum Primary {
     OpenInSteam,
     /// Only Epic's own launcher had it: A opens that launcher to install it there.
     OpenEpicLauncher,
+    /// Its store app is loading it: A brings up that app.
+    ShowStore(crate::model::Source),
     /// A paired PC has it: A copies it from there, or pauses that.
     FromPc(FromPc),
 }
@@ -89,13 +91,15 @@ impl Primary {
             Primary::Install => "Install",
             Primary::OpenInSteam => "Open in Steam",
             Primary::OpenEpicLauncher => "Open in Epic",
+            Primary::ShowStore(s) => crate::store_app::show_store_label(s),
             Primary::FromPc(from) => from.label(),
         }
     }
 
     /// A copy under way, or nothing to press just now: not in the colour of what starts something.
     fn is_quiet(self) -> bool {
-        matches!(self, Primary::FromPc(from) if from.percent().is_some() || !from.works())
+        matches!(self, Primary::ShowStore(_))
+            || matches!(self, Primary::FromPc(from) if from.percent().is_some() || !from.works())
     }
 
     /// Quits or cancels the game (drawn as a danger button).
@@ -354,6 +358,7 @@ fn paint_meta_line(page: &Page, game: &Game, primary: Primary) {
         let g = p.layout_no_wrap(
             match primary {
                 Primary::FromPc(from) => from.stands().unwrap_or_else(|| game.source_name().into()).to_uppercase(),
+                _ if game.downloading => "NOT INSTALLED · DOWNLOADING".into(),
                 _ => "NOT INSTALLED".into(),
             },
             look.bold(0.0165),
@@ -482,7 +487,7 @@ fn paint_primary_label(page: &Page, r: Rect, bh: f32, game: &Game, primary: Prim
         }
     } else if matches!(primary, Primary::Install | Primary::FromPc(FromPc::Copy(_) | FromPc::Away(_))) {
         download_glyph(p, c, icon_w, fg);
-    } else if matches!(primary, Primary::OpenInSteam | Primary::OpenEpicLauncher) {
+    } else if matches!(primary, Primary::OpenInSteam | Primary::OpenEpicLauncher | Primary::ShowStore(_)) {
         open_glyph(p, c, icon_w, fg);
     } else {
         let h = icon_w;

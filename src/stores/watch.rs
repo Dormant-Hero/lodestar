@@ -16,7 +16,7 @@ use crate::model::Source;
 use crate::scan::ScanContext;
 use crate::scan::wine_launchers::{self, Loading};
 use parking_lot::Mutex;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::os::fd::{AsRawFd as _, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
@@ -36,7 +36,8 @@ const LOOSER: u32 = 4;
 /// How often the files' times are looked at without the kernel's notices.
 const LOOK_EVERY: Duration = Duration::from_secs(60);
 
-type Games = BTreeSet<(Source, String)>;
+/// … and whether they still load.
+type Games = BTreeMap<(Source, String), Loading>;
 
 /// The waiting times (shorter in tests).
 #[derive(Clone, Copy)]
@@ -199,7 +200,7 @@ fn look_up(ctx: &ScanContext, mut before: Vec<Folder>) -> Vec<Folder> {
         if let Some(i) = before.iter().position(|f| f.path == p.path) {
             let mut f = before.swap_remove(i);
             // Those of a store switched off since don't count as gone when it is read again.
-            f.games.retain(|(s, _)| !off.iter().any(|o| o == s.key()));
+            f.games.retain(|(s, _), _| !off.iter().any(|o| o == s.key()));
             v.push(Folder { files: files_of(&p.path, &apps), ..f });
             continue;
         }
@@ -238,7 +239,7 @@ fn files_of(prefix: &Path, apps: &[Source]) -> Vec<PathBuf> {
 /// What reading a folder's games gave.
 struct Read {
     games: Games,
-    /// Others still load.
+    /// Some may still load: their store app is open.
     loading: bool,
     /// Battle.net's list couldn't be read: its games are those it `had`.
     failed: bool,
@@ -248,12 +249,11 @@ fn games_in(prefix: &Path, off: &[String], had: &Games) -> Read {
     let (mut found, errors) = wine_launchers::scan_prefix(prefix);
     let is_off = |s: Source| off.iter().any(|o| o == s.key());
     found.retain(|f| !is_off(f.source));
-    wine_launchers::settle(prefix, &mut found, || ProcTable::real().list());
-    let loading = found.iter().any(|f| f.loading != Loading::No);
-    let mut games: Games = found.into_iter().filter(|f| f.loading == Loading::No).map(|f| (f.source, f.id)).collect();
+    let loading = wine_launchers::settle(prefix, &mut found, || ProcTable::real().list());
+    let mut games: Games = found.into_iter().map(|f| ((f.source, f.id), f.loading)).collect();
     let failed = !errors.is_empty() && !is_off(Source::BattleNet);
     if failed {
-        games.extend(had.iter().filter(|(s, _)| *s == Source::BattleNet).cloned());
+        games.extend(had.iter().filter(|((s, _), _)| *s == Source::BattleNet).map(|(g, l)| (g.clone(), *l)));
     }
     Read { games, loading, failed }
 }
