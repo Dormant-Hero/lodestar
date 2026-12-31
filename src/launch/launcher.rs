@@ -663,6 +663,7 @@ impl Launcher {
         if let Some(state) = self.prelaunch.get(&id)
             && state.compare_exchange(PRE_PENDING, PRE_CANCELLED, Ordering::SeqCst, Ordering::SeqCst).is_ok()
         {
+            self.stop_asked.insert(id);
             return;
         }
         // Just being started: the monitor doesn't know it yet, so the pre-launch thread passes it on.
@@ -914,6 +915,12 @@ impl Launcher {
         self.active.push(id);
         self.started.push(id);
         self.pauses.entry(id).or_default().pause(Instant::now());
+    }
+
+    /// Tests: the wait for `id` gave up before it was seen running.
+    #[cfg(test)]
+    pub fn pretend_gave_up(&mut self, id: GameId) {
+        self.unstarted_ends.insert(id);
     }
 
     /// Tests: the player asked Lodestar to stop `id` (it is closing).
