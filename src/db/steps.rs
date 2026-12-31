@@ -329,5 +329,9 @@ impl Db {
     }
 }
 
+mod take;
+#[allow(unused_imports)] // (Until the app uses it.)
+pub use take::{Changed, Joined, Renamed, TheirCollection, TheirField, Theirs};
+
 #[cfg(test)]
 mod tests;

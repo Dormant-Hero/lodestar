@@ -25,7 +25,8 @@ pub(super) const CREATE: &str = "CREATE TABLE IF NOT EXISTS sharing_pcs (
         gives INTEGER NOT NULL DEFAULT 0,
         gives_pc INTEGER NOT NULL DEFAULT 0,
         shows INTEGER NOT NULL DEFAULT 1,
-        saves INTEGER NOT NULL DEFAULT 0
+        saves INTEGER NOT NULL DEFAULT 0,
+        in_step INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS sharing_games (
         pc INTEGER NOT NULL,
@@ -70,7 +71,7 @@ pub(super) const CREATE: &str = "CREATE TABLE IF NOT EXISTS sharing_pcs (
 /// What a library from an earlier Lodestar lacks: from before saves went by themselves, before games were copied, before
 /// PC games were, or before another PC's games were in the library. After [`CREATE`].
 pub(super) fn upgrade(conn: &rusqlite::Connection) -> Result<()> {
-    for (column, on) in [("by_itself", 0), ("gives", 0), ("gives_pc", 0), ("shows", 1)] {
+    for (column, on) in [("by_itself", 0), ("gives", 0), ("gives_pc", 0), ("shows", 1), ("in_step", 0)] {
         if !conn.prepare("SELECT 1 FROM pragma_table_info('sharing_pcs') WHERE name = ?1")?.exists([column])? {
             conn.execute_batch(&format!("ALTER TABLE sharing_pcs ADD COLUMN {column} INTEGER NOT NULL DEFAULT {on};"))?;
         }
@@ -143,6 +144,8 @@ pub struct PairedPc {
     /// Its games are in this library too ([`Source::Paired`](crate::model::Source::Paired)), as far as it gives them:
     /// that is what the player has to allow there, so this is on until they switch it off.
     pub shows: bool,
+    /// Favourites, collections and the like are the same there and here, as far as that PC has this on too.
+    pub in_step: bool,
 }
 
 /// A game that is copied from a paired PC.
@@ -237,7 +240,8 @@ impl super::Db {
 
     pub fn paired_pcs(&self) -> Result<Vec<PairedPc>> {
         let mut st = self.conn.prepare(
-            "SELECT id, key, name, address, paired, seen, takes, by_itself, gives, gives_pc, saves, shows FROM sharing_pcs
+            "SELECT id, key, name, address, paired, seen, takes, by_itself, gives, gives_pc, saves, shows, in_step
+             FROM sharing_pcs
              ORDER BY id",
         )?;
         let rows = st.query_map([], |r| {
@@ -250,8 +254,21 @@ impl super::Db {
                 (false, true) => SavesWith::Ask,
                 (false, false) => SavesWith::Off,
             };
-            let (gives, gives_pc, shows) = (r.get(8)?, r.get(9)?, r.get(11)?);
-            Ok(key.map(|key| PairedPc { id, key, name, address, paired, seen, takes, saves, gives, gives_pc, shows }))
+            let (gives, gives_pc, shows, in_step) = (r.get(8)?, r.get(9)?, r.get(11)?, r.get(12)?);
+            Ok(key.map(|key| PairedPc {
+                id,
+                key,
+                name,
+                address,
+                paired,
+                seen,
+                takes,
+                saves,
+                gives,
+                gives_pc,
+                shows,
+                in_step,
+            }))
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().flatten().collect())
     }
@@ -323,6 +340,13 @@ impl super::Db {
     /// Whether PC games are among them. (Taken back with the first permission: that one alone doesn't bring it again.)
     pub fn give_pc_games_to(&self, pc: i64, on: bool) -> Result<()> {
         self.conn.execute("UPDATE sharing_pcs SET gives_pc = ?2 WHERE id = ?1", params![pc, on])?;
+        Ok(())
+    }
+
+    /// Whether favourites, collections and the like are kept the same as on the PC `pc`.
+    #[allow(dead_code)] // (Until the app uses it.)
+    pub fn keep_in_step(&self, pc: i64, on: bool) -> Result<()> {
+        self.conn.execute("UPDATE sharing_pcs SET in_step = ?2 WHERE id = ?1", params![pc, on])?;
         Ok(())
     }
 
@@ -563,7 +587,7 @@ pub(super) mod tests {
                 .execute_batch(
                     "ALTER TABLE sharing_pcs DROP COLUMN by_itself; ALTER TABLE sharing_pcs DROP COLUMN gives;
                      ALTER TABLE sharing_pcs DROP COLUMN gives_pc; ALTER TABLE sharing_pcs DROP COLUMN shows;
-                     ALTER TABLE sharing_pcs DROP COLUMN saves;
+                     ALTER TABLE sharing_pcs DROP COLUMN saves; ALTER TABLE sharing_pcs DROP COLUMN in_step;
                      ALTER TABLE sharing_copies DROP COLUMN about;
                      INSERT INTO sharing_copies (copy, pc) VALUES ('old', 1);
                      DROP TABLE sharing_tells; DROP TABLE sharing_news;",
@@ -574,6 +598,7 @@ pub(super) mod tests {
         let pc = db.paired_pcs().unwrap().remove(0);
         assert_eq!((pc.key, pc.takes, pc.saves, pc.gives, pc.gives_pc), (laptop, true, SavesWith::Ask, false, false));
         assert!(pc.shows, "that PC decides what it gives");
+        assert!(!pc.in_step);
         let old = Copying { copy: "old".into(), pc: 1, paused: false, about: None };
         assert_eq!(db.copies().unwrap(), [old]);
         db.share_saves(pc.id, SavesWith::Themselves).unwrap();
