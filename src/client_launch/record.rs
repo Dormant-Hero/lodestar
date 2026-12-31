@@ -7,9 +7,13 @@
 //! * [`started_clients`] lists the records whose client still runs (anything carrying the
 //!   record's tag, or one of its recorded processes); records of clients that are gone are
 //!   deleted on the way.
-//! * [`close_client`] closes one: polite first (Wine's `taskkill /IM <main exe>` through the
-//!   client's own wineserver, which sends its windows WM_CLOSE — clients that minimise to the tray
-//!   ignore it), then SIGTERM, then SIGKILL after a grace period. It only ever signals processes of
+//! * [`close_client`] closes one: polite first, through the client's own wineserver, then SIGTERM,
+//!   then SIGKILL after a grace period. Polite is what Windows does when somebody logs off (Wine's
+//!   `wineboot --end-session`): the client saves and quits, from the tray too. That asks every
+//!   program in the prefix, so with another one there it is `taskkill /IM <main exe>`, which sends
+//!   the client's windows WM_CLOSE (one that minimises to the tray ignores that). What of the
+//!   client isn't its main program (the EA app's services) stays after either and is ended then.
+//!   It only ever signals processes of
 //!   the record's prefix whose program lies in the client's own folders (never a `games` folder
 //!   inside them, never wineserver, never another prefix), and only while the record is still
 //!   alive. It never runs `wineserver -k`. Its record says so meanwhile (`closing`: the helper waits before it
@@ -24,6 +28,13 @@ use std::time::Duration;
 
 /// How long the client gets to close its windows itself.
 const POLITE_GRACE: Duration = Duration::from_secs(8);
+/// How long it gets to save and quit at the end of the session.
+const SESSION_GRACE: Duration = Duration::from_secs(15);
+/// How long `wineboot` may ask: a program that doesn't answer for 5 seconds makes it show a window.
+/// What was asked by then goes on quitting without it.
+const SESSION_ASKS: Duration = Duration::from_millis(4500);
+/// What is left of the client once its main program is gone gets this long.
+const REST_GRACE: Duration = Duration::from_secs(1);
 /// After SIGTERM, how long before SIGKILL.
 const TERM_GRACE: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(250);
@@ -183,8 +194,8 @@ pub fn client_processes<'a>(c: &StartedClient, table: &ProcTable, procs: &'a [Pr
 /// What closing needs from the system (faked in tests).
 pub(crate) trait CloseSys {
     fn table(&self) -> &ProcTable;
-    /// Ask the client to close itself.
-    fn polite(&mut self, c: &StartedClient);
+    /// Ask the client to close itself: how long it gets for that.
+    fn polite(&mut self, c: &StartedClient) -> Duration;
     fn signal(&mut self, p: &Proc, sig: i32);
     fn sleep(&mut self, d: Duration);
 }
@@ -197,8 +208,8 @@ impl CloseSys for RealSys {
     fn table(&self) -> &ProcTable {
         &self.table
     }
-    fn polite(&mut self, c: &StartedClient) {
-        polite_close(c, &self.table);
+    fn polite(&mut self, c: &StartedClient) -> Duration {
+        polite_close(c, &self.table)
     }
     fn signal(&mut self, p: &Proc, sig: i32) {
         // Same process still (pid not reused)?
@@ -253,8 +264,13 @@ pub(crate) fn close_with(c: &StartedClient, sys: &mut dyn CloseSys) -> anyhow::R
             waited += POLL;
         }
     };
-    sys.polite(c);
-    let left = wait_gone(sys, &first, POLITE_GRACE);
+    let grace = sys.polite(c);
+    let mains: Vec<Proc> = procs::main_procs(&first, &c.prefix, &c.main).into_iter().cloned().collect();
+    let left = if mains.is_empty() || wait_gone(sys, &mains, grace).is_empty() {
+        wait_gone(sys, &first, REST_GRACE)
+    } else {
+        still(sys, &first)
+    };
     if left.is_empty() {
         report.closed_politely = true;
         remove_record(c);
@@ -279,20 +295,27 @@ fn remove_record(c: &StartedClient) {
     }
 }
 
-/// `taskkill /IM <main>` (no `/F`: WM_CLOSE to the process' windows) through the client's own
-/// wineserver, with the sync switches its main process runs with.
-fn polite_close(c: &StartedClient, table: &ProcTable) {
+/// Nothing but the client and Wine itself runs in its prefix.
+pub(crate) fn is_alone(c: &StartedClient, table: &ProcTable, procs: &[Proc]) -> bool {
+    let own: Vec<i32> = client_processes(c, table, procs).iter().map(|p| p.pid).collect();
+    let system = crate::launch::hygiene::is_wine_system;
+    let other = |p: &Proc| p.image_name().is_some_and(|n| n.ends_with(".exe") && !system(&n));
+    !own.is_empty() && !procs.iter().any(|p| p.in_prefix(&c.prefix) && !own.contains(&p.pid) && other(p))
+}
+
+/// End the session of the client's prefix, or, with other programs there, `taskkill /IM <main>`
+/// (no `/F`: WM_CLOSE to the process' windows); through the client's own wineserver, with the sync
+/// switches its main process runs with. How long the client gets then.
+pub(crate) fn polite_close(c: &StartedClient, table: &ProcTable) -> Duration {
     let runner = super::parse_runner(&c.runner);
     let Some(wine) = super::wine_binary(&runner) else {
-        return;
+        return Duration::ZERO;
     };
     let procs = table.list();
     let sync = procs::main_procs(&procs, &c.prefix, &c.main).first().map(|p| p.sync_env()).unwrap_or_default();
-    for name in &c.main {
+    let run = |args: &[&str], limit: Duration| {
         let mut cmd = std::process::Command::new(&wine);
-        cmd.arg("taskkill")
-            .arg("/IM")
-            .arg(name)
+        cmd.args(args)
             .env("WINEPREFIX", &c.prefix)
             .env("WINEDEBUG", "-all")
             .env_remove(super::TAG_VAR)
@@ -304,16 +327,24 @@ fn polite_close(c: &StartedClient, table: &ProcTable) {
             cmd.env(k, v);
         }
         if let Ok(mut child) = cmd.spawn() {
-            for _ in 0..40 {
-                if child.try_wait().ok().flatten().is_some() {
+            let t0 = std::time::Instant::now();
+            while child.try_wait().ok().flatten().is_none() {
+                if t0.elapsed() >= limit {
+                    let _ = child.kill();
+                    let _ = child.wait();
                     break;
                 }
                 std::thread::sleep(POLL);
             }
-            if child.try_wait().ok().flatten().is_none() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
         }
+    };
+    if is_alone(c, table, &procs) {
+        // (It may say that it failed: with a service that stays, for one.)
+        run(&["wineboot", "--end-session"], SESSION_ASKS);
+        return SESSION_GRACE;
     }
+    for name in &c.main {
+        run(&["taskkill", "/IM", name], Duration::from_secs(10));
+    }
+    POLITE_GRACE
 }
