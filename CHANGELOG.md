@@ -68,8 +68,15 @@
   When you turn saves on for a PC and save backups are off, Lodestar asks once whether you want those too.
 
 ### The stores' own apps (experimental)
-- **Open Battle.net, EA app, Ubisoft Connect and Rockstar's launcher from Lodestar**, if Lutris, Bottles, Faugus, Heroic or
-  Steam set them up on your PC. They are in ☰ → Store apps, in Settings → Libraries → More stores, in a store's
+- **Lodestar can set up Battle.net, EA app, Ubisoft Connect and Rockstar's launcher for you**: Settings → Libraries → More
+  stores → "Set up…", also in controller mode. Lodestar gets the store's own installer from the store, checks that it is
+  the store's, and runs it with the Proton you have. You sign in in the store's own window, and Lodestar never sees your
+  password. Nothing is loaded until you say yes, and Cancel removes what was made.
+  - One that you set up with Lutris or another launcher stays as it is, with its games. Lodestar's own comes beside it.
+  - You choose the folder or drive, and the Proton. "Set up again" runs the installer once more.
+  - This hasn't been tried with the real stores yet, so please say how it went.
+- **Open Battle.net, EA app, Ubisoft Connect and Rockstar's launcher from Lodestar**, if you had Lodestar set them up, or if Lutris, Bottles, Faugus, Heroic or
+  Steam did. They are in ☰ → Store apps, in Settings → Libraries → More stores, in a store's
   right-click menu in the sidebar, under Add game → From a store, and in controller mode under Menu → Store apps. A search
   that finds nothing leads there too. Steam, Heroic, Epic's launcher and itch are in the desktop menu as well.
 - A **Store apps button for the top bar**, if you want one: Settings → Appearance → Top bar. It isn't on the bar until you
