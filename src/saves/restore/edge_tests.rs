@@ -429,3 +429,107 @@ fn a_rename_over_an_entry_counts_as_play() {
     assert_eq!(fs::read(f.roots[0].join("sub/x/b.sav")).unwrap(), b"the game's new b");
     assert_eq!(fs::read(f.roots[0].join("sub/x/b.sav.before-restore")).unwrap(), b"old b");
 }
+
+/// The files in `folders`, with their content (links to a folder, or to nothing, left out).
+fn contents(folders: &[&Path]) -> Vec<(PathBuf, Vec<u8>)> {
+    let files = folders.iter().flat_map(|d| files_under(d));
+    files.filter(|p| p.is_file()).map(|p| (p.clone(), fs::read(p).unwrap())).collect()
+}
+
+/// Cut off in the middle, and then found by the next start.
+fn cut_off_at(f: &F, at: Point) {
+    assert!(restore(&req(f, &ok), Faults { fail: None, crash: Some(at) }).is_err());
+    assert!(journal_path(&f.journal).exists());
+}
+
+fn next_start(f: &F) -> Vec<Recovered> {
+    recover_all(&f.journal, &HashSet::new(), &ok_w)
+}
+
+/// The player moves `from` and leaves a link in its place.
+fn move_and_link(from: &Path, to: &Path) {
+    fs::rename(from, to).unwrap();
+    std::os::unix::fs::symlink(to, from).unwrap();
+}
+
+/// Cut off, and the player moved a save folder since and left a link in its place, wherever that leads: nothing is
+/// changed in any folder, it is said once and to the end, and no other restore waits for it.
+#[test]
+fn an_interrupted_restore_whose_folder_is_a_link_now_is_left_to_the_player() {
+    for to in ["elsewhere", "another folder of it", "nowhere", "the folder above"] {
+        let f = fx_at(&["s/up/one", "s/two"], &[TWO, TWO], &[TWO_OLD, TWO_OLD]);
+        cut_off_at(&f, Point::Commit);
+        let moved = f.home.join("moved");
+        let link = if to == "the folder above" { f.home.join("s/up") } else { f.roots[0].clone() };
+        match to {
+            "another folder of it" => move_and_link(&link, &f.roots[1].join("in")),
+            "nowhere" => {
+                fs::rename(&link, &moved).unwrap();
+                std::os::unix::fs::symlink(f.home.join("not there"), &link).unwrap();
+            }
+            _ => move_and_link(&link, &moved),
+        }
+        let saves = || contents(&[&f.home.join("s"), &moved]);
+        let all = saves();
+        let r = next_start(&f).remove(0);
+        assert_eq!((r.settled, r.stuck(), r.linked.as_deref()), (true, false, Some(link.as_path())), "{to}: {r:?}");
+        let said = r.message();
+        assert!(said.contains(&link.display().to_string()) && said.contains("it changed nothing"), "{said}");
+        assert_eq!(saves(), all, "{to}");
+        assert!(!unfinished(&f.journal, &HashSet::new()) && next_start(&f).is_empty(), "{to}");
+        // Another game's restore goes on.
+        let other = fx_at(&["s/other"], &[TWO], &[TWO_OLD]);
+        restore(&Request { journal_dir: &f.journal, ..req(&other, &ok) }, Faults::default()).unwrap();
+        // What the message says: the folder is put back, and "Before a restore" has the earlier saves.
+        fs::remove_file(&link).unwrap();
+        let from = if to == "another folder of it" { f.roots[1].join("in") } else { moved };
+        fs::rename(&from, &link).unwrap();
+        assert!(next_start(&f).is_empty(), "it doesn't act later: {to}");
+        let list = super::super::store::list_game(&f.folder, &game(), &Default::default());
+        let undo = list.into_iter().find(|b| b.kind == Kind::BeforeRestore).unwrap();
+        restore(&Request { backup: &undo.path, now: 3_000, ..req(&f, &ok) }, Faults::default()).unwrap();
+        for root in &f.roots {
+            assert_eq!(fs::read(root.join("a.sav")).unwrap(), b"old a", "{to}");
+            assert_eq!(fs::read(root.join("sub/x/b.sav")).unwrap(), b"old b", "{to}");
+        }
+    }
+}
+
+/// Two that waited for their drives, whose folders are links when they come back, end as well, and each keeps its note.
+/// So does one that had finished, where something that can't be tidied is left.
+#[test]
+fn waiting_restores_and_leftovers_end_at_a_link_too() {
+    let f = fx_at(&["s/one", "s/two"], &[TWO, TWO], &[TWO_OLD, TWO_OLD]);
+    let g = fx_at(&["s/other"], &[TWO], &[TWO_OLD]);
+    let moved = |f: &F| f.home.join("moved");
+    for f in [&f, &g] {
+        let crash = Faults { fail: None, crash: Some(Point::Commit) };
+        assert!(restore(&Request { journal_dir: &f.journal, ..req(f, &ok) }, crash).is_err());
+        fs::rename(&f.roots[0], moved(f)).unwrap();
+        assert!(next_start(f)[0].away.is_some());
+    }
+    fs::rename(waiting_path(&g.journal, 1), waiting_path(&f.journal, 2)).unwrap();
+    let saves = |f: &F| contents(&[&f.home.join("s"), &moved(f)]);
+    let all = [saves(&f), saves(&g)];
+    for f in [&f, &g] {
+        std::os::unix::fs::symlink(moved(f), &f.roots[0]).unwrap();
+    }
+    let r = next_start(&f);
+    assert!(r.len() == 2 && r.iter().all(|r| r.settled && r.linked.is_some()), "{r:?}");
+    assert_eq!([saves(&f), saves(&g)], all);
+    assert!(!unfinished(&f.journal, &HashSet::new()));
+    let notes = fs::read_dir(&f.journal).unwrap().flatten();
+    assert_eq!(notes.filter(|n| n.file_name().to_string_lossy().contains(".linked-")).count(), 2);
+
+    let f = fx_at(&["s/one"], &[TWO], &[TWO_OLD]);
+    cut_off_at(&f, Point::Commit);
+    let mut j = journal_of(&f);
+    j.state = State::Committed;
+    write_journal(&f.journal, &j).unwrap();
+    fs::write(&j.entries[0].aside, b"written later").unwrap();
+    move_and_link(&f.roots[0], &moved(&f));
+    let r = next_start(&f).remove(0);
+    assert!(r.settled && r.was_done && r.linked.is_some(), "{r:?}");
+    assert!(!unfinished(&f.journal, &HashSet::new()));
+    assert_eq!(fs::read(&j.entries[0].aside).unwrap(), b"written later");
+}
