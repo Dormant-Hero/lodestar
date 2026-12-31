@@ -109,6 +109,8 @@ struct Folder {
     files: Vec<PathBuf>,
     /// Its games when it was last read.
     games: Games,
+    /// Not read yet.
+    new: bool,
     /// Read it then.
     due: Option<Instant>,
     failed: u32,
@@ -137,11 +139,16 @@ fn run(
         };
         if let Some(ctx) = next {
             off.clone_from(&ctx.config.disabled_sources);
-            folders = look_up(&ctx, folders, times);
+            folders = look_up(&ctx, folders);
             if folders.is_empty() {
                 return;
             }
+            // Watched first, then read: what is written in between is noticed.
             watch_files(&mut folders, notices.as_mut());
+            for f in folders.iter_mut().filter(|f| f.new) {
+                read_again(f, &off, times);
+                f.new = false;
+            }
             #[cfg(test)]
             {
                 state.lock().looks += 1;
@@ -175,7 +182,7 @@ fn run(
 
 /// The folders with a store app whose games Lodestar lists. One watched already keeps what was
 /// read of it: a change the scan was too early for still shows.
-fn look_up(ctx: &ScanContext, mut before: Vec<Folder>, times: Times) -> Vec<Folder> {
+fn look_up(ctx: &ScanContext, mut before: Vec<Folder>) -> Vec<Folder> {
     let off = &ctx.config.disabled_sources;
     let mut v = vec![];
     for p in crate::scan::winprefix::find_prefixes(ctx) {
@@ -194,17 +201,16 @@ fn look_up(ctx: &ScanContext, mut before: Vec<Folder>, times: Times) -> Vec<Fold
             v.push(Folder { files: files_of(&p.path, &apps), ..f });
             continue;
         }
-        let mut f = Folder {
+        v.push(Folder {
             files: files_of(&p.path, &apps),
             games: Games::new(),
             path: p.path,
+            new: true,
             due: None,
             failed: 0,
             loading: 0,
             times: None,
-        };
-        read_again(&mut f, off, times);
-        v.push(f);
+        });
     }
     v
 }

@@ -218,7 +218,9 @@ impl AppState {
 
     /// It is up.
     pub(crate) fn store_app_opened(&mut self, args: &[String]) {
-        self.was_opening(args);
+        if let Some(l) = self.was_opening(args) {
+            self.stores.trouble.retain(|(s, p, _)| !(*s == l.app.store && Some(p.as_path()) == l.folder()));
+        }
     }
 
     /// It didn't come up: told now, and its row says so until it is opened again or runs.
