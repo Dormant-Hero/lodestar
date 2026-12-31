@@ -86,6 +86,24 @@ pub fn compat_root(prefix: &Path) -> PathBuf {
     prefix.to_path_buf()
 }
 
+/// The Windows folder was deleted or renamed. Not: it is on a drive that isn't connected.
+pub fn is_gone(prefix: &Path) -> bool {
+    is_gone_below(prefix, &["/run/media", "/media", "/mnt"].map(Path::new))
+}
+
+/// `drives`: the folders where drives appear, each in a folder of its own.
+fn is_gone_below(prefix: &Path, drives: &[&Path]) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    if prefix.exists() {
+        return false;
+    }
+    let Some(place) = drives.iter().find(|d| prefix.starts_with(d)) else { return true };
+    // What is left of the way there: on the drive itself, or only where it would be?
+    let dev = |p: &Path| std::fs::metadata(p).ok().map(|m| m.dev());
+    let left = prefix.ancestors().find_map(dev);
+    left.is_some() && dev(place).is_some() && left != dev(place)
+}
+
 /// Short stable hash of a prefix path (6 hex digits, FNV-1a) for telling the same store game in
 /// two prefixes apart.
 pub fn prefix_hash(p: &Path) -> String {
@@ -290,6 +308,10 @@ impl Found {
     /// that knows the runner fills it in.
     fn add(&mut self, dir: &Path, origin: impl Into<String>, runner: Runner) {
         let Some(path) = prefix_in(dir) else { return };
+        // (Not while a store app is set up there, nor what a cancelled set-up couldn't take away.)
+        if crate::stores::set_up::hidden(&compat_root(&path)) {
+            return;
+        }
         let canon = path.canonicalize().unwrap_or_else(|_| path.clone());
         if let Some(&i) = self.index.get(&canon) {
             if self.list[i].runner == Runner::Unknown {
@@ -297,8 +319,17 @@ impl Found {
             }
             return;
         }
+        let (mut origin, mut runner) = (origin.into(), runner);
+        // One that Lodestar set up is Lodestar's wherever it lies, and keeps its Proton.
+        let root = compat_root(&path);
+        if let Some(r) = crate::stores::set_up::Record::of(&root) {
+            origin = format!("Lodestar: {}", file_name(&root));
+            if r.proton.join("proton").is_file() {
+                runner = Runner::Proton { path: r.proton };
+            }
+        }
         self.index.insert(canon, self.list.len());
-        self.list.push(Prefix { path, origin: origin.into(), runner });
+        self.list.push(Prefix { path, origin, runner });
     }
 }
 

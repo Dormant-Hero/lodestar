@@ -51,6 +51,8 @@ pub enum Act {
     LaunchersMenu,
     /// Menu → Store apps, and one of the store apps there.
     StoresMenu,
+    /// … and setting one up (store_apps.rs).
+    SetUpStore(super::store_apps::SetUpAct),
     OpenStoreApp(Box<crate::stores::StoreApp>),
     /// Settings → Categories: which categories controller mode lists.
     CategoriesMenu,
@@ -366,21 +368,39 @@ pub struct Item {
     pub danger: bool,
     /// Shown in the menu's help panel while this item is selected or hovered.
     pub help: Option<String>,
+    /// How much of it is done, 0 to 1: a thin bar under the row.
+    pub bar: Option<f32>,
 }
 
 impl Item {
     pub fn action(label: impl Into<String>, act: Act) -> Item {
-        Item { label: label.into(), value: None, act: Some(act), info: false, danger: false, help: None }
+        Item { label: label.into(), value: None, act: Some(act), info: false, danger: false, help: None, bar: None }
     }
     pub fn value(label: impl Into<String>, value: impl Into<String>, act: Act) -> Item {
-        Item { label: label.into(), value: Some(value.into()), act: Some(act), info: false, danger: false, help: None }
+        Item {
+            label: label.into(),
+            value: Some(value.into()),
+            act: Some(act),
+            info: false,
+            danger: false,
+            help: None,
+            bar: None,
+        }
     }
     /// A heading over the rows after it (not selectable).
     pub fn heading(text: impl Into<String>) -> Item {
-        Item { label: text.into(), value: None, act: None, info: true, danger: false, help: None }
+        Item { label: text.into(), value: None, act: None, info: true, danger: false, help: None, bar: None }
     }
     pub fn info(heading: impl Into<String>, text: impl Into<String>) -> Item {
-        Item { label: heading.into(), value: Some(text.into()), act: None, info: true, danger: false, help: None }
+        Item {
+            label: heading.into(),
+            value: Some(text.into()),
+            act: None,
+            info: true,
+            danger: false,
+            help: None,
+            bar: None,
+        }
     }
     pub fn danger(mut self) -> Item {
         self.danger = true;
@@ -410,6 +430,9 @@ pub enum MenuKind {
     Launchers,
     /// Menu → Store apps (store_apps.rs).
     Stores,
+    /// "Set up Battle.net?", and what can be chosen for it.
+    SetUpStore,
+    SetUpChoice,
     Categories,
     LaunchOptions(GameId),
     Completion(GameId),
@@ -1074,6 +1097,16 @@ impl Menu {
             let g = layout_line(lp, v, look.medium(0.022), sub, value_max);
             let w = g.size().x;
             lp.galley(pos2(r.right() - look.h(0.022) - w, r.center().y - g.size().y / 2.0), g, sub);
+        }
+        if let Some(part) = it.bar {
+            let track = Rect::from_min_max(
+                pos2(tx, r.bottom() - look.h(0.008)),
+                pos2(r.right() - look.h(0.022), r.bottom() - look.h(0.004)),
+            );
+            let round = cr(look.h(0.002));
+            lp.rect_filled(track, round, fade(sub, 0.35));
+            let done = Rect::from_min_size(track.min, vec2(track.width() * part.clamp(0.0, 1.0), track.height()));
+            lp.rect_filled(done, round, if selected { fg } else { look.accent });
         }
         if let Some(g) = label {
             lp.galley_with_override_text_color(pos2(tx, r.center().y - g.size().y / 2.0), g.clone(), fg);

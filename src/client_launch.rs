@@ -463,6 +463,7 @@ impl Ops for RealOps {
         let mut cmd = std::process::Command::new(program);
         cmd.args(args)
             .envs(env.iter().map(|(k, v)| (k, v)))
+            .envs(crate::stores::set_up::env_of(&a.prefix, std::env::var("WINEDLLOVERRIDES").ok().as_deref()))
             // Only this helper needs Lodestar's root (for its records).
             .env_remove("LODESTAR_HOME")
             .stdin(std::process::Stdio::null())

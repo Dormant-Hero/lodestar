@@ -109,6 +109,8 @@ pub(crate) struct SettingsDlg {
     pub(super) pick: Option<(super::libraries::PathTarget, super::add::Pick)>,
     /// Libraries: expanded rows.
     pub(super) expanded: Vec<Source>,
+    /// Libraries: scroll to the stores' own apps once ("Set up a store app…" was clicked).
+    pub(super) to_stores: bool,
     /// Libraries: the store apps that aren't here and can't be set up are shown.
     pub(super) other_stores: bool,
     /// Libraries: expanded add-on rows (add-on ids).
@@ -169,6 +171,7 @@ impl SettingsDlg {
             new_ignore: String::new(),
             pick: None,
             expanded: vec![],
+            to_stores: false,
             other_stores: false,
             expanded_addons: vec![],
             epic_found: None,

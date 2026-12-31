@@ -375,31 +375,58 @@ impl Db {
     /// stay as they are as well.
     pub fn merge_report(&mut self, report: &crate::scan::ScanReport) -> Result<MergeStats> {
         let r = report;
-        let games = self.beside_held(&r.games, &r.part_errors)?;
-        self.merge(&games, &r.ok_sources, &r.dropped_shortcuts, &r.part_errors, &r.left_alone)
+        self.merge(&r.games, &r.ok_sources, &r.dropped_shortcuts, &r.part_errors, &r.left_alone)
     }
 
-    /// A game that two Windows folders have is listed by its plain id for one of them. When that
-    /// one's list failed, the scan gives the plain id to the other: it keeps its own instead.
-    fn beside_held<'a>(
-        &self,
-        scanned: &'a [ScannedGame],
-        failed: &[crate::scan::PartError],
-    ) -> Result<std::borrow::Cow<'a, [ScannedGame]>> {
-        use crate::scan::wine_launchers::{folder_of, second_id};
-        let mut games = std::borrow::Cow::Borrowed(scanned);
-        if failed.iter().all(|e| e.folder.is_none()) {
-            return Ok(games);
-        }
-        let held = held_rows(&self.conn, failed)?;
-        for (i, g) in scanned.iter().enumerate().filter(|(_, g)| held.contains(&(g.source, g.source_id.clone()))) {
-            if let Some(folder) = g.launch.as_ref().and_then(folder_of)
-                && !failed.iter().any(|e| e.folder.as_ref() == Some(&folder))
-            {
-                games.to_mut()[i].source_id = second_id(&g.source_id, &folder);
+    /// A game of a Windows store app that two Windows folders have is listed by its plain id for one
+    /// of them, and for the others by one that names the folder. A scan gives the plain one to the
+    /// first folder it finds. Here every game keeps the id, and so the entry with its play time and
+    /// choices, that its folder has in the library: whatever is found first today, and also when the
+    /// game is gone from the folder with the plain one. That folder has it for as long as it is there.
+    pub fn keep_folders(&self, report: &mut crate::scan::ScanReport) -> Result<()> {
+        use crate::client_launch::procs::same_prefix;
+        use crate::scan::wine_launchers::{folder_of, plain_id, second_id};
+        let mut renamed: HashMap<(Source, String), String> = HashMap::new();
+        {
+            let mut row =
+                self.conn.prepare_cached("SELECT launch_json FROM games WHERE source = ?1 AND source_id = ?2")?;
+            let mut launch = |src: Source, id: &str| -> Result<Option<Option<LaunchSpec>>> {
+                let json = row.query_row(params![src.key(), id], |r| r.get::<_, Option<String>>(0)).optional()?;
+                Ok(json.map(|j| j.and_then(|s| serde_json::from_str(&s).ok())))
+            };
+            for g in report.games.iter().filter(|g| crate::client_launch::client_name(g.source).is_some()) {
+                let Some(folder) = g.launch.as_ref().and_then(folder_of) else { continue };
+                let plain = plain_id(&g.source_id);
+                let second = second_id(plain, &folder);
+                let id = match launch(g.source, plain)?.flatten().as_ref().and_then(folder_of) {
+                    Some(first) if same_prefix(&first, &folder) => plain,
+                    Some(first) if !crate::scan::winprefix::is_gone(&first) => &second,
+                    _ if launch(g.source, &second)?.is_some() => &second,
+                    _ => &g.source_id,
+                };
+                if id != g.source_id {
+                    renamed.insert((g.source, g.source_id.clone()), id.to_string());
+                }
             }
         }
-        Ok(games)
+        if renamed.is_empty() {
+            return Ok(());
+        }
+        let rename = |src: Source, id: &mut String| {
+            if let Some(new) = renamed.get(&(src, id.clone())) {
+                id.clone_from(new);
+            }
+        };
+        for g in &mut report.games {
+            rename(g.source, &mut g.source_id);
+            if let Some((src, id)) = &mut g.duplicate_of {
+                rename(*src, id);
+            }
+        }
+        for d in &mut report.dropped_shortcuts {
+            rename(d.target.0, &mut d.target.1);
+        }
+        Ok(())
     }
 
     fn merge(

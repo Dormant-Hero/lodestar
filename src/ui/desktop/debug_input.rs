@@ -529,7 +529,11 @@ impl DesktopUi {
     /// Settings pages that need more than a tab: settings-emulation-…, settings-hidden…,
     /// romm-…, settings-missing.
     fn debug_open_settings(&mut self, st: &mut AppState, what: &str, id: GameId) -> bool {
-        if let Some(rest) = what.strip_prefix("settings-games-on") {
+        if let Some(rest) = what.strip_prefix("settings-stores") {
+            // settings-stores[:battlenet=loading,ea=left,ask=ubisoft]: `pretend_set_ups`' words.
+            self.push(Action::SetUpStores);
+            st.pretend_set_ups(rest.trim_start_matches(':'));
+        } else if let Some(rest) = what.strip_prefix("settings-games-on") {
             // settings-games-on[:copies]: the games of the first paired PC, with made-up copies under way.
             let Some(pc) = st.sharing.pcs.first().map(|p| p.id) else { return true };
             if rest == ":copies" {

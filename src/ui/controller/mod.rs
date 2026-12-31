@@ -906,6 +906,7 @@ impl ControllerUi {
             MenuKind::SharingPair => st.stop_pairing(),
             MenuKind::SyncSaves(pc, id) => st.close_card(pc, id),
             MenuKind::SharedGame => drop(st.answer_copy(false)),
+            MenuKind::SetUpStore => drop(st.answer_set_up(false)),
             // (Closing the question starts nothing.)
             MenuKind::ItchAsk(..) => st.itch_answer(crate::itch_app::ask::Answer::Cancel),
             MenuKind::BeforePlay(..) => st.answer_before_play(&crate::sharing_app::before_play::Answer::Cancel),
@@ -1343,8 +1344,9 @@ impl ControllerUi {
         self.refresh_saves(st);
         self.refresh_sharing(st);
         self.debug_games_on(st, now);
+        self.debug_stores(st, now);
         self.refresh_shared_games(st);
-        self.refresh_stores(st);
+        self.refresh_stores(st, now);
         self.refresh_optiscaler(st, now);
         self.refresh_itch(st, now);
         self.refresh_before_play(st, now);

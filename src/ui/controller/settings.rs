@@ -172,6 +172,7 @@ impl ControllerUi {
                 Self::autostart_items(st, &mut v);
                 Self::app_menu_items(st, &mut v);
                 v.push(Item::action("Launchers", Act::LaunchersMenu));
+                v.push(Item::action("Store apps", Act::StoresMenu).with_help(super::store_apps::ABOUT));
                 v.push(Item::value("Categories", Self::categories_summary(st), Act::CategoriesMenu));
                 Self::saves_settings_items(st, &mut v);
                 v.push(Item::heading("Your other PCs"));

@@ -110,6 +110,8 @@ pub(crate) enum Action {
     GamesOn(i64),
     /// Open a store's own app, or bring up the one that runs.
     OpenStoreApp(Box<crate::stores_app::Listed>),
+    /// Settings → Libraries, at the stores whose app Lodestar can set up.
+    SetUpStores,
     /// "Your other PCs" right-click → Hide these games.
     HideTheirGames,
     /// The button of a game that a paired PC has: copy it, or pause that.
@@ -433,6 +435,12 @@ impl DesktopUi {
                 }
             }
             Action::OpenStoreApp(l) => st.open_store_app(&l),
+            Action::SetUpStores => {
+                self.apply(ctx, st, Action::Settings(settings::Tab::Library));
+                if let Some(d) = &mut self.dlg.settings {
+                    d.to_stores = true;
+                }
+            }
             Action::SettingsAt(tab, section) => {
                 self.apply(ctx, st, Action::Settings(tab));
                 if let Some(d) = &mut self.dlg.settings {

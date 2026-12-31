@@ -1,5 +1,16 @@
 # Lodestar changelog
 
+## Unreleased
+
+### The stores' own apps (experimental)
+- **Lodestar can set up Battle.net, EA app, Ubisoft Connect and Rockstar's launcher for you**: Settings → Libraries → More
+  stores → "Set up…", also in controller mode. Lodestar gets the store's own installer from the store, checks that it is
+  the store's, and runs it with the Proton you have. You sign in in the store's own window, and Lodestar never sees your
+  password. Nothing is loaded until you say yes, and Cancel removes what was made.
+  - One that you set up with Lutris or another launcher stays as it is, with its games. Lodestar's own comes beside it.
+  - You choose the folder or drive, and the Proton. "Set up again" runs the installer once more.
+  - This hasn't been tried with the real stores yet, so it may not work.
+
 ## 0.18.31 — 31 December 2026
 
 ### Your other PC's games in your library (experimental)

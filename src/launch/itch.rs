@@ -99,9 +99,10 @@ pub(crate) fn complete(prefix: &Path) -> bool {
     set_up(prefix) || set_up(&prefix.join("pfx"))
 }
 
-type Script = (String, Vec<(String, String)>, PathBuf);
+pub(crate) type Script = (String, Vec<(String, String)>, PathBuf);
 
-fn prefix_script(launch: &LaunchSpec) -> Option<Script> {
+/// What makes the prefix `launch` runs in, its environment, and where.
+pub(crate) fn prefix_script(launch: &LaunchSpec) -> Option<Script> {
     let LaunchSpec::Command { program, env, .. } = launch else { return None };
     let prefix = ItchProton::of(launch).prefix?;
     // umu's own word for it; Proton's script runs Wine's own program for that.

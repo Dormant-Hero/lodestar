@@ -8,7 +8,15 @@ use crate::procfs;
 use std::path::{Path, PathBuf};
 
 /// Environment variables read from `/proc/<pid>/environ` (the rest is skipped).
-const WANTED_ENV: &[&str] = &["WINEPREFIX", "WINEFSYNC", "WINEESYNC", "WINENTSYNC", "PROTON_NO_NTSYNC", super::TAG_VAR];
+const WANTED_ENV: &[&str] = &[
+    crate::stores::set_up::TAG_VAR,
+    "WINEPREFIX",
+    "WINEFSYNC",
+    "WINEESYNC",
+    "WINENTSYNC",
+    "PROTON_NO_NTSYNC",
+    super::TAG_VAR,
+];
 
 /// The Wine sync switches a client joining a running wineserver must match (`PROTON_NO_NTSYNC`:
 /// the NTSync game option, read by Proton's wineserver).

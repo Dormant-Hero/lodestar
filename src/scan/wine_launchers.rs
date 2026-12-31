@@ -11,7 +11,8 @@
 //!
 //! `source_id` = the store's game id (Battle.net launch code, Ubisoft install id, EA offer /
 //! content id, Rockstar title id, Riot product, HoYoPlay game_biz). When the same game is in a
-//! second prefix, that copy gets `@<prefix hash>` appended (the first one keeps the plain id).
+//! second prefix, that copy gets `@<prefix hash>` appended. Which one keeps the plain id is settled
+//! with the library: `Db::keep_folders`.
 //! Install / Uninstall go through the client: [`launcher_command`].
 
 pub mod battlenet;
@@ -299,6 +300,9 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
                         }
                     }
                     settle(&p.path, &mut found, || ProcTable::real().list());
+                    if !found.is_empty() {
+                        crate::stores::set_up::found_in(&winprefix::compat_root(&p.path));
+                    }
                     (found, errors)
                 })
             })
@@ -333,6 +337,11 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
     Ok(out)
 }
 
+/// The store's own id in a game's.
+pub fn plain_id(id: &str) -> &str {
+    id.rsplit_once('@').map_or(id, |(id, _)| id)
+}
+
 /// The id of a game that another Windows folder than `folder` has as well, and has the plain one of.
 pub fn second_id(id: &str, folder: &Path) -> String {
     format!("{id}@{}", winprefix::prefix_hash(folder))
@@ -347,14 +356,21 @@ pub fn folder_of(launch: &LaunchSpec) -> Option<PathBuf> {
 
 /// The command that opens the store client holding `source_id` (for Install / Uninstall, which
 /// the client does), or brings up the one that runs. `None` when the game's prefix or client is
-/// gone. Builds a spec only.
-pub fn launcher_command(ctx: &ScanContext, source: Source, source_id: &str) -> Option<LaunchSpec> {
-    let (id, hash) = match source_id.rsplit_once('@') {
-        Some((id, h)) => (id, Some(h)),
-        None => (source_id, None),
-    };
+/// gone. `folder`: the Windows folder the game is started in, as another may have the same game.
+/// Builds a spec only.
+pub fn launcher_command(
+    ctx: &ScanContext,
+    source: Source,
+    source_id: &str,
+    folder: Option<&Path>,
+) -> Option<LaunchSpec> {
+    let id = plain_id(source_id);
     let mut prefixes = winprefix::find_prefixes(ctx);
-    prefixes.retain(|p| hash.is_none_or(|h| winprefix::prefix_hash(&p.path) == h));
+    prefixes.retain(|p| match (folder, source_id.rsplit_once('@')) {
+        (Some(f), _) => crate::client_launch::procs::same_prefix(&p.path, f),
+        (None, Some((_, hash))) => winprefix::prefix_hash(&p.path) == hash,
+        (None, None) => true,
+    });
     let mut hit =
         prefixes.into_iter().find(|p| scan_prefix(&p.path).0.iter().any(|f| f.source == source && f.id == id))?;
     let exe = launchers_in(&hit.path).into_iter().find(|(s, _)| *s == source)?.1;

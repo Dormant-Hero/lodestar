@@ -12,6 +12,8 @@
 //!
 //! [`watch`] notices games installed or removed in a Windows store app.
 
+pub mod installer;
+pub mod set_up;
 pub mod watch;
 
 use crate::client_launch::procs::{Proc, main_procs};
@@ -45,7 +47,8 @@ pub fn apps(ctx: &ScanContext) -> Vec<StoreApp> {
     together(v)
 }
 
-/// The apps of a store that is here more than once follow its first one.
+/// The apps of a store that is here more than once follow its first one: the one Lodestar set up
+/// before all others.
 fn together(mut v: Vec<StoreApp>) -> Vec<StoreApp> {
     let mut order: Vec<Source> = vec![];
     for a in &v {
@@ -53,7 +56,7 @@ fn together(mut v: Vec<StoreApp>) -> Vec<StoreApp> {
             order.push(a.store);
         }
     }
-    v.sort_by_key(|a| order.iter().position(|s| *s == a.store));
+    v.sort_by_cached_key(|a| (order.iter().position(|s| *s == a.store), !a.is_ours()));
     v
 }
 
@@ -85,6 +88,7 @@ pub fn windows_apps(ctx: &ScanContext) -> Vec<StoreApp> {
             (p, apps)
         })
         .filter(|(_, apps)| !apps.is_empty())
+        .inspect(|(p, _)| set_up::found_in(&winprefix::compat_root(&p.path)))
         .collect();
     let mut prefixes: Vec<Prefix> = found.iter().map(|(p, _)| p.clone()).collect();
     winprefix::resolve_runners(ctx, &mut prefixes);
@@ -107,6 +111,36 @@ impl StoreApp {
             Source::Rockstar => "Rockstar Games Launcher",
             Source::Riot => "Riot Client",
             s => s.display(),
+        }
+    }
+
+    /// Its name in a sentence: "the EA app", "Battle.net".
+    pub fn said(&self) -> &'static str {
+        match self.store {
+            Source::Ea => "the EA app",
+            Source::Epic => "the Epic Games Launcher",
+            Source::Rockstar => "the Rockstar Games Launcher",
+            Source::Riot => "the Riot Client",
+            _ => self.name(),
+        }
+    }
+
+    /// … at the start of a sentence: "The EA app", "Battle.net".
+    pub fn said_first(&self) -> &'static str {
+        match self.store {
+            Source::Ea => "The EA app",
+            Source::Epic => "The Epic Games Launcher",
+            Source::Rockstar => "The Rockstar Games Launcher",
+            Source::Riot => "The Riot Client",
+            _ => self.name(),
+        }
+    }
+
+    /// Lodestar set it up. Reads its note: not on the UI thread.
+    pub fn is_ours(&self) -> bool {
+        match &self.place {
+            Place::Windows { prefix, .. } => set_up::Record::of(&winprefix::compat_root(&prefix.path)).is_some(),
+            Place::Linux { .. } => false,
         }
     }
 
@@ -140,7 +174,8 @@ impl StoreApp {
 }
 
 /// What tells the apps of one store apart when it is here more than once: who made each one's
-/// folder ("from Lutris"), or the folder's name where that says too little. None for a store that is here once.
+/// folder ("from Lutris"), or the folder's name where that says too little. None for a store that
+/// is here once, and for the only one that Lodestar set up.
 pub fn told_apart(apps: &[StoreApp], home: &Path) -> Vec<Option<String>> {
     fn of(a: &StoreApp) -> Option<(Option<&str>, PathBuf)> {
         match &a.place {
@@ -149,10 +184,14 @@ pub fn told_apart(apps: &[StoreApp], home: &Path) -> Vec<Option<String>> {
         }
     }
     let folder = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let ours: Vec<Source> = apps.iter().filter(|a| a.is_ours()).map(|a| a.store).collect();
     apps.iter()
         .enumerate()
         .map(|(i, a)| {
             let (by, at) = of(a)?;
+            if a.is_ours() && ours.iter().filter(|s| **s == a.store).count() == 1 {
+                return None;
+            }
             let others: Vec<_> = apps
                 .iter()
                 .enumerate()

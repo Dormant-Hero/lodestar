@@ -47,6 +47,7 @@ mod optiscaler_ui;
 mod own_window;
 mod pad;
 mod persist;
+mod progress_ui;
 mod random;
 mod remove_backup;
 mod rich;
@@ -54,6 +55,7 @@ mod romm_ui;
 mod saves_ui;
 mod score;
 mod scroll;
+mod set_up_ui;
 mod settings;
 mod shared_games;
 pub(crate) mod shared_saves;
@@ -613,6 +615,9 @@ impl DesktopUi {
         // "Back up all" finished and its toast's Show was clicked.
         if std::mem::take(&mut st.saves.show_page) {
             self.open_backups_page(st, backups::BackupsPage::default());
+        }
+        if std::mem::take(&mut st.stores.show_page) {
+            self.push(Action::SetUpStores);
         }
         let view_mode = st.config.desktop.view;
         match view_mode {

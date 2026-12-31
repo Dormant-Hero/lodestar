@@ -94,7 +94,7 @@ fn store_id(g: &Game) -> Option<String> {
         Source::Epic | Source::Gog | Source::Amazon => Some(id.to_string()),
         Source::BattleNet | Source::Ea | Source::Ubisoft | Source::Rockstar | Source::Riot | Source::HoYoPlay => {
             // (`@…`: a second copy, in another prefix of this PC.)
-            Some(id.rsplit_once('@').map_or(id, |(id, _)| id).to_string())
+            Some(crate::scan::wine_launchers::plain_id(id).to_string())
         }
         _ => None,
     }

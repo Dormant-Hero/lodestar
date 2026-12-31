@@ -10,6 +10,9 @@ mod app_menu;
 mod app_menu_app;
 mod art;
 mod art_app;
+// (For the set-up of the stores' own apps, which comes next.)
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+mod authenticode;
 mod autostart;
 mod autostart_app;
 mod awake;
@@ -51,6 +54,7 @@ mod names;
 mod optiscaler;
 mod optiscaler_app;
 mod procfs;
+mod progress;
 mod romm;
 mod romm_app;
 mod running_app;

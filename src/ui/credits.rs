@@ -18,6 +18,11 @@ pub const THANKS: &[(&str, &str, &str)] = &[
         "emulator cores, the thumbnail collection and the game databases behind ROM matching",
         "https://www.libretro.com",
     ),
+    (
+        "Faugus Launcher",
+        "how the installers of the stores' Windows apps are started",
+        "https://github.com/Faugus/faugus-launcher",
+    ),
     ("No-Intro, Redump and GameTDB", "the game lists that let Lodestar recognise ROM files", "https://no-intro.org"),
     ("egui", "the toolkit Lodestar's windows are drawn with", "https://github.com/emilk/egui"),
     ("Rust", "the language Lodestar is written in", "https://www.rust-lang.org"),

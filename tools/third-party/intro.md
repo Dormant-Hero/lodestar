@@ -31,6 +31,7 @@ notices" below.
 | Playnite's default Desktop and Fullscreen themes (`assets/playnite/default-theme.bin`: their resource dictionaries, derived styles and views, which imported Playnite themes inherit every file they don't ship from) | Playnite's open-source default themes (`Themes/Desktop/Default`, `Themes/Fullscreen/Default`), comments removed, compressed by `tools/gen-playnite-defaults.py` | MIT, Copyright (c) 2020 Josef Nemec (notice below) |
 | The "Top Bar" controller layout (`assets/themes/top-bar.toml`, called "Playnite Classic" before 0.16.3) | Lodestar's own drawing, arranged after Playnite's default Fullscreen theme (`Views/Main.xaml`, `Views/GameDetails.xaml`, `DerivedStyles/ListGameItemStyle.xaml`: bar heights, positions, focus look) | MIT, Copyright (c) 2020 Josef Nemec (notice below) |
 | Steam app cache format (how Steam's sharded `appcache/appinfo/appinfo_XX.vdf` files are laid out) | Lodestar's own reader, written from the format description in SteamDB's SteamAppInfo (its README and parser) | Facts only, no code copied. SteamAppInfo: MIT, Copyright (c) 2020 SteamDB (notice below). |
+| Setting up the stores' own Windows apps (the switches their installers are started with) | Faugus Launcher | MIT, Copyright (c) 2024 Faugus (notice below) |
 | Emulator knowledge (where emulators are installed, how they start games, folder names of ROM collections) | Written for Lodestar from the emulators' own documentation, Flathub manifests, Playnite's emulator definitions and ES-DE's find rules | Facts only, no files copied. Playnite and ES-DE: MIT (notices below). |
 | BIOS / firmware list (file names, checksums and regions used to check BIOS files) | Collected for Lodestar from libretro's `System.dat` (libretro-database), DuckStation's and Batocera's BIOS lists and the emulators' documentation | Facts only, no files copied. libretro-database: CC BY-SA 4.0 |
 | Controller mappings (SDL_GameControllerDB) | Built in by the `gilrs` library | zlib licence (notice under "Extra notices") |
@@ -98,6 +99,20 @@ Copyright (c) 2020 SteamDB
 (The MIT licence text is the one under "Licence texts" below.)
 ```
 
+### Faugus Launcher
+
+What the installers of Battle.net, the EA app, Ubisoft Connect and Rockstar's launcher are started
+with when Lodestar sets one of them up was taken from Faugus Launcher
+(https://github.com/Faugus/faugus-launcher).
+
+```
+MIT License
+
+Copyright (c) 2024 Faugus
+
+(The MIT licence text is the one under "Licence texts" below.)
+```
+
 ### The Rust standard library
 
 Every Rust program contains parts of the Rust standard library: MIT OR Apache-2.0, Copyright
@@ -126,6 +141,10 @@ it. Their content belongs to them and their contributors.
 | RomM | games on your own RomM server | https://romm.app |
 | Ludusavi Manifest (GitHub) | where games keep their saves, for save backups (MIT, by mtkennerly; compiled from PCGamingWiki, whose content is CC BY-NC-SA 3.0) | https://github.com/mtkennerly/ludusavi-manifest |
 | OptiScaler (GitHub) | its pinned release, downloaded only when you turn OptiScaler on for a game (GPL-3.0, by the OptiScaler team, with the components it bundles under their own licences; a separate program, not part of Lodestar, and not made or supported by its team for Lodestar) | https://github.com/optiscaler/OptiScaler |
+| Battle.net | the installer of its own Windows app, only when you have Lodestar set that app up (a separate program under the store's own terms, not part of Lodestar) | https://www.blizzard.com |
+| EA | the installer of its own Windows app, only when you have Lodestar set that app up (a separate program under the store's own terms, not part of Lodestar) | https://www.ea.com |
+| Ubisoft Connect | the installer of its own Windows app, only when you have Lodestar set that app up (a separate program under the store's own terms, not part of Lodestar) | https://www.ubisoft.com |
+| Rockstar Games | the installer of its own Windows app, only when you have Lodestar set that app up (a separate program under the store's own terms, not part of Lodestar) | https://www.rockstargames.com |
 
 Game names, console names, store names and logos are trademarks of their owners. Lodestar is
 not affiliated with or endorsed by any of them.

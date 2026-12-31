@@ -634,7 +634,7 @@ pub fn find_prefixes(ctx: &ScanContext) -> Vec<Prefix> {
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut out = vec![];
     for (p, origin) in cands {
-        if !is_prefix(&p) {
+        if !is_prefix(&p) || crate::stores::set_up::hidden(&p) {
             continue;
         }
         let canon = p.canonicalize().unwrap_or_else(|_| p.clone());

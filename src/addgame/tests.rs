@@ -788,6 +788,10 @@ fn finds_prefixes() {
     );
     mk(&h.join("Games/lutris-foo"));
     mk(&h.join(".wine"));
+    // What a cancelled set-up of a store app couldn't take away holds no games.
+    mk(&h.join("Games/dropped"));
+    std::fs::create_dir(h.join("Games/dropped/.lodestar-setup")).unwrap();
+    std::fs::write(h.join("Games/dropped/.lodestar-setup/dropped"), "").unwrap();
     let v = find_prefixes(&ctx(h));
     let got: Vec<(String, String)> = v
         .iter()
