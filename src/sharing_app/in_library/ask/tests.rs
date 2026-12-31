@@ -1,6 +1,7 @@
 use super::super::super::games::tests::{QUEST, rom_here};
 use super::super::super::saves::tests::{GAMES, Two, pc};
 use super::*;
+use crate::db::sharing::SavesWith;
 use crate::edit_app::NewGame;
 use crate::model::Source;
 
@@ -39,13 +40,18 @@ fn a_game_of_the_library_is_copied_after_one_question() {
     assert_eq!(q.lines.len(), 1, "{:?}", q.lines);
     assert!(q.lines[0].0.contains(" into ~/roms/psx") && !q.lines[0].1, "{:?}", q.lines);
     assert_eq!((q.saves, q.proton), (Some(true), None));
+    // It goes by the choice for that PC, whether saves are backed up or not.
     t.lap.config.save_backups.enabled = false;
-    assert_eq!(t.lap.copy_question().unwrap().saves, None, "no backups of saves are made, so none are replaced");
+    assert_eq!(t.lap.copy_question().unwrap().saves, Some(true));
+    let desk = pc(&t.lap).id;
+    t.lap.share_saves(desk, SavesWith::Off);
+    assert_eq!(t.lap.copy_question().unwrap().saves, None, "none go between the two");
     assert!(t.lap.answer_copy(true));
     assert_eq!(t.lap.pc_button(id), Some(FromPc::Busy("One moment…")));
     assert!(t.lap.copy_question().is_none());
     assert!(t.until(|t| t.lap.sharing.copies.done.len() == 1));
     assert!(t.lap.paths.home.join("roms/psx/q.chd").is_file());
+    assert!(!t.lap.sharing.copies.done[0].saves, "not asked, not wanted");
 }
 
 #[test]
@@ -115,7 +121,7 @@ fn what_is_in_the_way_leads_to_the_page() {
 #[test]
 fn the_answers_are_remembered() {
     let (mut t, id) = two();
-    t.lap.config.save_backups.enabled = true;
+    t.lap.config.save_backups.enabled = false;
     assert_eq!(ask(&mut t, id).saves, Some(true));
     t.lap.copy_with_saves(false);
     assert_eq!(t.lap.copy_question().unwrap().saves, Some(false));

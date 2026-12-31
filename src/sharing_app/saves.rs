@@ -687,7 +687,7 @@ impl AppState {
         self.config.sharing.enabled && self.sharing.pcs.iter().any(|p| p.saves != SavesWith::Off)
     }
 
-    fn saves_off_with(&self, pc: i64) -> bool {
+    pub(super) fn saves_off_with(&self, pc: i64) -> bool {
         self.sharing.pcs.iter().any(|p| p.id == pc && p.saves == SavesWith::Off)
     }
 

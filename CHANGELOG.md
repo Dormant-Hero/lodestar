@@ -15,7 +15,7 @@
     the copy is, and you can pause or cancel it there. The bar at the bottom says it too, and a click on it shows all
     copies. Copies wait while you play.
   - Once it is copied, the game keeps what you gave it before: favourite, collections, tags and pictures.
-  - Tick "Get its saves too" to get its saves with it. For a Windows game, Lodestar makes the game's Windows folder first,
+  - Tick "Get its saves too" to get its saves with it, when saves go between the two PCs. For a Windows game, Lodestar makes the game's Windows folder first,
     and Proton may download its runtime for that.
   - When the other PC is off, its games stay listed and the button says that it isn't connected.
   - If you don't want them, right-click "Your other PCs" in the sidebar → Hide these games, or turn off that switch. They go

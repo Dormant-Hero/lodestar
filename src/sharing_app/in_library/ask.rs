@@ -142,7 +142,7 @@ pub struct Question {
     pub lines: Vec<Said>,
     /// What starts a Windows game, and what else could.
     pub proton: Option<(String, Vec<(String, PathBuf)>)>,
-    /// The tick for its saves. None: there is nothing to ask.
+    /// The tick for its saves. None: no saves go between the two PCs, so there is nothing to ask.
     pub saves: Option<bool>,
     /// It can be copied.
     pub can: bool,
@@ -299,7 +299,7 @@ impl AppState {
                 (q.can, q.elsewhere) = (!full, full);
                 let all = || look.protons.iter().map(|p| (p.name.clone(), p.path.clone())).collect();
                 q.proton = look.starts_with().map(|p| (p.name.clone(), all()));
-                q.saves = self.config.save_backups.enabled.then_some(asking.saves);
+                q.saves = (!self.saves_off_with(look.pc)).then_some(asking.saves);
             }
             Some(Plan { found: Err(end), .. }) => {
                 q.lines.push((end_line(end, pc), true));
@@ -330,12 +330,14 @@ impl AppState {
     pub(crate) fn answer_copy(&mut self, copy: bool) -> bool {
         let asked = self.sharing.in_library.offers.asking.as_ref().map(|a| (a.game, a.saves));
         if copy {
-            // (Without backups of saves nothing was asked about them.)
-            let saves = asked.is_some_and(|a| a.1) && self.config.save_backups.enabled;
+            // (With saves off for that PC nothing was asked about them.)
+            let asks = self.sharing.copies.look.as_ref().is_some_and(|l| !self.saves_off_with(l.pc));
+            let asked_too = asked.filter(|_| asks);
+            let saves = asked_too.is_some_and(|a| a.1);
             if !self.copy_games_and(saves) {
                 return false;
             }
-            if let Some((_, saves)) = asked.filter(|_| self.config.save_backups.enabled) {
+            if let Some((_, saves)) = asked_too {
                 let kept = if saves { self.db.kv_delete(NO_SAVES) } else { self.db.kv_set(NO_SAVES, "1") };
                 kept.unwrap_or_else(|e| log::warn!("sharing: an answer couldn't be kept: {e:#}"));
             }
