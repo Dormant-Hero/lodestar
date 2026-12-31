@@ -51,6 +51,7 @@ use crate::launch::scope::{self, Scope};
 use crate::model::{LaunchSpec, Source};
 use crate::scan::winprefix::{self, Prefix, Runner};
 use procs::{Proc, ProcTable};
+use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -922,13 +923,23 @@ fn starts_already(a: &Args, ops: &dyn Ops, any: bool) -> bool {
     let procs = ops.procs();
     let me = std::process::id() as i32;
     let since = procs.iter().find(|p| p.pid == me).map_or(u64::MAX, |p| p.start);
-    procs.iter().filter(|p| p.pid != me && (p.start, p.pid) < (since, me)).any(|p| {
-        let Some(i) = p.cmdline.iter().position(|x| x == "--client-launch") else { return false };
-        let [_, kind, rest @ ..] = &p.cmdline[i..] else { return false };
-        let Some(kind) = Kind::parse(kind).filter(|k| any || *k == Kind::Open) else { return false };
-        parse_kind_args(kind, &mut rest.iter().cloned())
-            .is_ok_and(|o| procs::same_prefix(&o.prefix, &a.prefix) && o.record_name() == a.record_name())
+    let same: Vec<(&Proc, Kind)> = procs.iter().filter_map(|p| Some((p, starts_same(a, p)?))).collect();
+    // What starts a helper (a wrapper, a shell, the AppImage's own process) has the helper's words
+    // among its own, and lasts as long: only the last one in such a row is the helper. This one's
+    // own parents would be waited for in vain, and so would another's that waits for this one.
+    let pass_on: HashSet<i32> = same.iter().flat_map(|(p, _)| procs::ancestors(&procs, p)).collect();
+    same.iter().any(|(p, kind)| {
+        p.pid != me && !pass_on.contains(&p.pid) && (p.start, p.pid) < (since, me) && (any || *kind == Kind::Open)
     })
+}
+
+/// `p` has the words of a helper for the same store app in the same folder: what it does there.
+fn starts_same(a: &Args, p: &Proc) -> Option<Kind> {
+    let i = p.cmdline.iter().position(|x| x == "--client-launch")?;
+    let [_, kind, rest @ ..] = &p.cmdline[i..] else { return None };
+    let kind = Kind::parse(kind)?;
+    let o = parse_kind_args(kind, &mut rest.iter().cloned()).ok()?;
+    (procs::same_prefix(&o.prefix, &a.prefix) && o.record_name() == a.record_name()).then_some(kind)
 }
 
 /// About when the running client began, if that was so lately that it may not be ready yet.
