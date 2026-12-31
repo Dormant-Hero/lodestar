@@ -200,8 +200,16 @@ impl DesktopUi {
                     }
                     if let Some((text, pc)) = copying {
                         let text = truncated(ui.painter(), &text, FontId::proportional(12.0), pal.dim, COPY_W);
-                        // (As high as the texts beside it: the bar doesn't grow when a copy begins.)
-                        let r = ui.add(egui::Button::new(text).frame(false).small());
+                        // (Laid out like the count beside it, not as a button: it is on the same line, and the bar
+                        // doesn't grow when a copy begins.)
+                        let (rect, r) = ui.allocate_exact_size(text.size(), Sense::click());
+                        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text.text()));
+                        if r.has_focus() {
+                            let ring = ui.visuals().selection.stroke;
+                            ui.painter().rect_stroke(rect.expand(2.0), 4.0, ring, egui::StrokeKind::Outside);
+                        }
+                        ui.painter().galley(rect.min, text, pal.dim);
+                        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
                         if r.on_hover_text("Shows all copies, to pause or stop them").clicked() {
                             self.push(Action::GamesOn(pc));
                         }
