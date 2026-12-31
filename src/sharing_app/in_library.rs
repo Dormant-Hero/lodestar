@@ -27,8 +27,8 @@ pub fn shows_label(pc: &str) -> String {
 }
 /// Where they come back after "Hide these games".
 pub const BACK: &str = "Settings → Share between PCs shows them again.";
-pub const SHOWS_NOTE: &str =
-    "The games it lets this PC copy are listed with those that aren't installed. Turn this off to hide them.";
+/// (Short: a row has one line for it, beside the switch.)
+pub const SHOWS_NOTE: &str = "Those you can copy are listed with the games that aren't installed.";
 
 /// A connected PC is asked again after this. (That is one short message, unless its list changed.)
 const EVERY: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5 * 60_000 });

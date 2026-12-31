@@ -75,11 +75,10 @@ pub fn unread_line(n: usize) -> Option<String> {
     })
 }
 
-pub fn gives_note(pc: &PairedPc) -> String {
-    let what = "Emulated games, never BIOS files, keys or logins.";
+pub fn gives_note(pc: &PairedPc) -> &'static str {
     match pc.gives {
-        true => what.into(),
-        false => format!("{what} Once this is on, you can let {} copy PC games too.", pc.name),
+        true => "Emulated games, never BIOS files, keys or logins.",
+        false => "Emulated games, no BIOS files, keys or logins. You can then add PC games.",
     }
 }
 

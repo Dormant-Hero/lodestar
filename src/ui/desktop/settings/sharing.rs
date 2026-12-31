@@ -498,7 +498,7 @@ fn games_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, pal: &Pal) -> Option<Do
         }
     });
     let mut on = pc.gives;
-    let notes = [(gives_note(pc), pal.dim)];
+    let notes = [(gives_note(pc).to_string(), pal.dim)];
     row_tagged(ui, pal, &gives_label(&pc.name), Some(crate::saves::EXPERIMENTAL), &notes, |ui| {
         if crate::ui::widgets::toggle_switch(ui, &mut on, 20.0, pal.accent).changed() {
             act = Some(Do::Gives(pc.id, on));
