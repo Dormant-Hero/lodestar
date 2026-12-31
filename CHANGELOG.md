@@ -78,8 +78,9 @@
   A Ubisoft game that is still downloading waits until it is there.
 - Install and Uninstall bring up a Windows store app that is open already.
 - When a Windows store app doesn't start, Lodestar says why, and what you can do.
-- None of this has been tried with the real store apps yet, so it still needs testing. Finding and starting the games of
-  these stores works as before.
+- This still needs testing. Opening was tried with the real Battle.net, EA app and Ubisoft Connect, and a game installed and
+  removed in Battle.net appeared and went by itself. Rockstar's launcher, and new games in the other stores, haven't been
+  tried yet. Finding and starting the games of these stores works as before.
 
 ### Save backups
 - **One "Saves" button on the game's page** has everything for its saves: back up now, restore the latest, all backups, and
