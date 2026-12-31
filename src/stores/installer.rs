@@ -222,4 +222,4 @@ impl Write for Out<'_> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -5,7 +5,7 @@ use crate::art::net::{Download, HttpResponse};
 use crate::authenticode::tests::{NOW, signed_program};
 
 /// Answers from a list of (url, status, location, body).
-struct FakeNet(Vec<(&'static str, u16, Option<&'static str>, Vec<u8>)>);
+pub(in crate::stores) struct FakeNet(pub Vec<(&'static str, u16, Option<&'static str>, Vec<u8>)>);
 
 impl Net for FakeNet {
     fn get(&self, _: &str, _: Option<&str>, _: u64) -> Result<HttpResponse, String> {
@@ -32,11 +32,11 @@ impl Net for FakeNet {
     }
 }
 
-const URL: &str = "https://setup.example.com/get?app=made-up";
+pub(in crate::stores) const URL: &str = "https://setup.example.com/get?app=made-up";
 const FILE: &str = "https://setup.example.com/1.2/Setup.exe";
 
 /// A made-up store's program, and where it is offered.
-fn made_up() -> (Vec<u8>, Installer) {
+pub(in crate::stores) fn made_up() -> (Vec<u8>, Installer) {
     let (program, signed_by) = signed_program();
     (program, Installer { store: Source::BattleNet, url: URL, signed_by, about: 1000, proven: false })
 }

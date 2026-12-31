@@ -315,8 +315,17 @@ impl Found {
             }
             return;
         }
+        let (mut origin, mut runner) = (origin.into(), runner);
+        // One that Lodestar set up is Lodestar's wherever it lies, and keeps its Proton.
+        let root = compat_root(&path);
+        if let Some(r) = crate::stores::set_up::Record::of(&root) {
+            origin = format!("Lodestar: {}", file_name(&root));
+            if r.proton.join("proton").is_file() {
+                runner = Runner::Proton { path: r.proton };
+            }
+        }
         self.index.insert(canon, self.list.len());
-        self.list.push(Prefix { path, origin: origin.into(), runner });
+        self.list.push(Prefix { path, origin, runner });
     }
 }
 

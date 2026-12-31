@@ -362,3 +362,17 @@ fn real_registry_timing() {
         d.0.len()
     );
 }
+
+#[test]
+fn a_store_app_lodestar_set_up_is_its_own_on_any_drive() {
+    let (_t, home) = fixture_home();
+    let one = home.join("extra/one");
+    let proton = home.join("Proton-A");
+    std::fs::create_dir_all(&proton).unwrap();
+    let record = serde_json::json!({ "store": "battlenet", "proton": proton });
+    std::fs::write(one.join("lodestar-store.json"), record.to_string()).unwrap();
+    let get = || find_prefixes(&ctx(&home)).into_iter().find(|p| p.path == one).unwrap();
+    assert_eq!((get().origin.as_str(), get().runner), ("Lodestar: one", Runner::Unknown), "its Proton is gone");
+    std::fs::write(proton.join("proton"), "").unwrap();
+    assert_eq!(get().runner, Runner::Proton { path: proton });
+}

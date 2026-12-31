@@ -15,6 +15,8 @@
 // (Used by the set-up, which comes next.)
 #[cfg_attr(not(test), allow(dead_code))]
 pub mod installer;
+#[allow(dead_code)]
+pub mod set_up;
 pub mod watch;
 
 use crate::client_launch::procs::{Proc, main_procs};
@@ -88,6 +90,7 @@ pub fn windows_apps(ctx: &ScanContext) -> Vec<StoreApp> {
             (p, apps)
         })
         .filter(|(_, apps)| !apps.is_empty())
+        .inspect(|(p, _)| set_up::found_in(&winprefix::compat_root(&p.path)))
         .collect();
     let mut prefixes: Vec<Prefix> = found.iter().map(|(p, _)| p.clone()).collect();
     winprefix::resolve_runners(ctx, &mut prefixes);
