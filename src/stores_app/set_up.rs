@@ -551,12 +551,13 @@ impl AppState {
         let folder = l.folder()?;
         let new = self.stores.set_ups.new.iter().any(|(s, p)| *s == l.app.store && p == folder);
         (new && l.games == 0).then(|| {
-            let app = l.app.said();
-            if l.open {
-                format!("Set up. Sign in in {app}'s own window: games you install there appear here by themselves.")
+            // (It has to fit beside a row's buttons.)
+            let next = if l.open {
+                "Sign in in its window to install games."
             } else {
-                "Open it to sign in and install games.".into()
-            }
+                "Open it to sign in and install games."
+            };
+            next.to_string()
         })
     }
 

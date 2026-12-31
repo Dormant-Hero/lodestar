@@ -211,8 +211,7 @@ fn a_new_one_says_to_sign_in() {
         l.games = games;
         st.next_after_set_up(&l)
     };
-    let says = next(&mut st, true, 0).unwrap();
-    assert!(says.starts_with("Set up. Sign in in Ubisoft Connect's own window"), "{says}");
+    assert_eq!(next(&mut st, true, 0).unwrap(), "Sign in in its window to install games.");
     // Closed without signing in: Open brings it back.
     assert_eq!(next(&mut st, false, 0).unwrap(), "Open it to sign in and install games.");
     assert_eq!(next(&mut st, true, 1), None);
