@@ -422,6 +422,9 @@ pub(crate) trait Ops {
     /// Run `a.exe args` with the prefix's own Wine build (same wineserver) and `sync`.
     fn deliver(&mut self, a: &Args, args: &[String], sync: &[(String, String)], keep: bool)
     -> anyhow::Result<Delivery>;
+    /// Bring the window of a store app (its main processes) to the front. False: none is up.
+    /// `last`: no more tries come, so slower ways count too.
+    fn raise(&self, pids: &[i32], last: bool) -> bool;
     fn sleep(&mut self, d: Duration);
     /// Monotonic time.
     fn now(&self) -> Duration;
@@ -561,6 +564,17 @@ impl Ops for RealOps {
                 Delivery::Exited(None)
             }
         })
+    }
+
+    fn raise(&self, pids: &[i32], last: bool) -> bool {
+        use crate::launch::{game_pids::nspids, winhide, winhide_wayland};
+        let own: Vec<u32> = pids.iter().map(|p| *p as u32).collect();
+        // A window may carry the pid its program has inside a container.
+        let inner = pids.iter().flat_map(|p| nspids(&self.table.root, *p)).filter(|p| *p > 1).map(|p| p as u32);
+        let inner: Vec<u32> = inner.filter(|p| !own.contains(p)).collect();
+        [&own, &inner].into_iter().any(|p| winhide::activate_store_app(None, p).unwrap_or(false))
+            // (Wine draws on Wayland itself only where the player chose that.)
+            || (last && winhide_wayland::activate(&own, true).is_some())
     }
 
     fn sleep(&mut self, d: Duration) {
@@ -997,7 +1011,28 @@ fn open(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
         return Ok(format!("opened {}", a.label()));
     }
     let d = deliver_any_sync(a, ops, &a.args, true, None)?;
-    Ok(format!("{} runs already: asked it to show itself ({d:?})", a.label()))
+    let up = bring_up(a, ops);
+    let front = if up { "and put it in front" } else { "but found no window of it" };
+    Ok(format!("{} runs already: asked it to show itself ({d:?}) {front}", a.label()))
+}
+
+/// How long a store app may take to show its window when asked (out of the tray, or half started).
+const SHOW_WAIT: Duration = Duration::from_secs(15);
+
+/// Put the store app's window in front: its own request only makes the taskbar blink, as the
+/// player clicked in Lodestar and not in it. Only when they asked for the app itself; a game's
+/// start leaves it where it is.
+fn bring_up(a: &Args, ops: &mut dyn Ops) -> bool {
+    let pids = |o: &dyn Ops| -> Vec<i32> {
+        let procs = o.procs();
+        procs::main_procs(&procs, &a.prefix, &a.mains()).iter().map(|p| p.pid).collect()
+    };
+    let up = wait_for(ops, SHOW_WAIT, POLL, &mut |o| {
+        let pids = pids(o);
+        pids.is_empty() || o.raise(&pids, false)
+    });
+    let pids = pids(ops);
+    !pids.is_empty() && (up || ops.raise(&pids, true))
 }
 
 // ---------------------------------------------------------------------------------------------

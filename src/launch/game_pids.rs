@@ -144,7 +144,7 @@ fn pids(proc_root: &Path, id: GameId, steam_appid: Option<u32>, windows: bool) -
 }
 
 /// A process' pids in nested pid namespaces (`NSpid:` beyond the first).
-fn nspids(proc_root: &Path, pid: i32) -> Vec<i32> {
+pub(crate) fn nspids(proc_root: &Path, pid: i32) -> Vec<i32> {
     std::fs::read_to_string(proc_root.join(pid.to_string()).join("status"))
         .ok()
         .and_then(|s| {
