@@ -9,7 +9,8 @@
 //!   deleted on the way.
 //! * [`close_client`] closes one: polite first, through the client's own wineserver, then SIGTERM,
 //!   then SIGKILL after a grace period. Polite is what Windows does when somebody logs off (Wine's
-//!   `wineboot --end-session`): the client saves and quits, from the tray too. That asks every
+//!   `wineboot --end-session --shutdown`): the client saves and quits, from the tray too. (Without the
+//!   second word the session begins anew right away, with what starts with Windows: Battle.net does.) That asks every
 //!   program in the prefix, so with another one there it is `taskkill /IM <main exe>`, which sends
 //!   the client's windows WM_CLOSE (one that minimises to the tray ignores that). What of the
 //!   client isn't its main program (the EA app's services) stays after either and is ended then.
@@ -340,7 +341,10 @@ pub(crate) fn polite_close(c: &StartedClient, table: &ProcTable) -> Duration {
     };
     if is_alone(c, table, &procs) {
         // (It may say that it failed: with a service that stays, for one.)
-        run(&["wineboot", "--end-session"], SESSION_ASKS);
+        // Without "--shutdown" the session begins anew: Battle.net, which starts with Windows, was
+        // back within a second, without the record's tag. So it looked like the player's own, and
+        // was never closed again.
+        run(&["wineboot", "--end-session", "--shutdown"], SESSION_ASKS);
         return SESSION_GRACE;
     }
     for name in &c.main {

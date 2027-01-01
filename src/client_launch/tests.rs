@@ -1173,7 +1173,7 @@ fn a_client_is_asked_as_at_a_log_off_only_when_nothing_else_runs_there() {
     std::fs::remove_dir_all(root.join("106")).unwrap();
     assert!(record::is_alone(&c, &t, &t.list()), "Wine's own programs and other prefixes don't count");
     record::polite_close(&c, &t);
-    let asked = format!("taskkill /IM Battle.net.exe|{HOME_PFX}\nwineboot --end-session|{HOME_PFX}\n");
+    let asked = format!("taskkill /IM Battle.net.exe|{HOME_PFX}\nwineboot --end-session --shutdown|{HOME_PFX}\n");
     assert_eq!(std::fs::read_to_string(&said).unwrap(), asked);
     // A program doesn't answer: Wine would show a window about it after 5 seconds.
     script("exec sleep 30");
@@ -1184,6 +1184,39 @@ fn a_client_is_asked_as_at_a_log_off_only_when_nothing_else_runs_there() {
     let ea = ["C:\\Program Files\\Electronic Arts\\EA Desktop\\EA Desktop\\EADesktop.exe"];
     fake_proc(&root, 107, 7, &ea, &[("WINEPREFIX", HOME_PFX)]);
     assert!(!record::is_alone(&c, &t, &t.list()));
+}
+
+/// The end of the session takes Wine's own services with it, all at once: that is a polite end, nothing is
+/// waited for or signalled, and the next launch neither finds a record nor waits for one that closes.
+#[test]
+fn a_client_that_goes_with_all_of_its_windows_folder() {
+    struct Sys(ProcTable, Duration);
+    impl record::CloseSys for Sys {
+        fn table(&self) -> &ProcTable {
+            &self.0
+        }
+        fn polite(&mut self, c: &StartedClient) -> Duration {
+            for p in self.0.list().iter().filter(|p| p.in_prefix(&c.prefix)) {
+                std::fs::remove_dir_all(self.0.root.join(p.pid.to_string())).unwrap();
+            }
+            Duration::from_secs(15)
+        }
+        fn signal(&mut self, p: &Proc, _: i32) {
+            panic!("{} is signalled", p.pid);
+        }
+        fn sleep(&mut self, d: Duration) {
+            self.1 += d;
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (root, records) = (dir.path().join("proc"), dir.path().join("clients"));
+    bnet_session(&root);
+    let c = bnet_record(&records, "T1", vec![RecordedPid { pid: 100, start: 5 }]);
+    let mut sys = Sys(ProcTable { root }, Duration::ZERO);
+    let r = record::close_with(&c, &mut sys).unwrap();
+    assert!(r.closed_politely && sys.1.is_zero(), "{r:?}, {:?}", sys.1);
+    assert!(!c.record.exists() && !record::is_closing(&records, Path::new(HOME_PFX), "battlenet"));
+    assert!(record::started_clients_in(&records, &sys.0).is_empty());
 }
 
 #[test]

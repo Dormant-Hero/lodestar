@@ -164,7 +164,8 @@ fn the_table_names_each_store_once_over_https() {
         assert!(server(i.url).is_some() && i.theirs(i.url), "{}", i.url);
         assert_eq!(INSTALLERS.iter().filter(|x| x.store == i.store).count(), 1);
         assert_eq!(of(i.store).unwrap().url, i.url);
-        assert!(i.about < MOST && !i.proven);
+        assert!(i.about < MOST);
+        assert_eq!(i.proven, i.store == Source::BattleNet, "only what somebody has signed in to");
         // Microsoft's authority is trusted for Ubisoft only.
         let microsoft = i.signed_by.roots.contains(&Root::Microsoft);
         assert_eq!(microsoft, i.store == Source::Ubisoft);
