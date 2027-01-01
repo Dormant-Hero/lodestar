@@ -202,7 +202,11 @@ impl ControllerUi {
             }
         } else if install {
             // Not installed: Install leads (Play would only fail or open the store anyway).
-            items.push(Item::action(st.install_label(g), Act::Install(id)));
+            let item = Item::action(st.install_label(g), Act::Install(id));
+            items.push(match st.download_of(g) {
+                Some(d) => item.with_help([&[d.progress.says][..], &d.progress.lines].concat().join("\n")),
+                None => item,
+            });
         } else {
             items.push(Item::action("Play", Act::Play(id)));
             // The game's other actions ("Settings", "Launcher" …); the main one is what Play runs.

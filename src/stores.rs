@@ -12,15 +12,17 @@
 //!
 //! [`watch`] notices games installed or removed in a Windows store app.
 
+pub mod download;
 pub mod installer;
 pub mod set_up;
 pub mod watch;
 
 use crate::client_launch::procs::{Proc, main_procs};
 use crate::client_launch::{Args, Kind, client_name};
-use crate::model::{LaunchSpec, Source};
+use crate::model::{LaunchSpec, ScannedGame, Source};
+use crate::scan::wine_launchers::{self, Loading};
 use crate::scan::winprefix::{self, Prefix};
-use crate::scan::{ScanContext, wine_launchers};
+use crate::scan::{ScanContext, ScanReport};
 use std::path::{Path, PathBuf};
 
 /// One store app on this computer.
@@ -103,37 +105,52 @@ pub fn windows_apps(ctx: &ScanContext) -> Vec<StoreApp> {
         .collect()
 }
 
+/// The name of a store's app.
+fn name(store: Source) -> &'static str {
+    match store {
+        Source::Epic => "Epic Games Launcher",
+        Source::Itch => "itch",
+        Source::Rockstar => "Rockstar Games Launcher",
+        Source::Riot => "Riot Client",
+        s => s.display(),
+    }
+}
+
+/// … in a sentence: "the EA app", "Battle.net".
+pub fn said(store: Source) -> &'static str {
+    match store {
+        Source::Ea => "the EA app",
+        Source::Epic => "the Epic Games Launcher",
+        Source::Rockstar => "the Rockstar Games Launcher",
+        Source::Riot => "the Riot Client",
+        _ => name(store),
+    }
+}
+
+/// … at its start: "The EA app", "Battle.net".
+pub fn said_first(store: Source) -> &'static str {
+    match store {
+        Source::Ea => "The EA app",
+        Source::Epic => "The Epic Games Launcher",
+        Source::Rockstar => "The Rockstar Games Launcher",
+        Source::Riot => "The Riot Client",
+        _ => name(store),
+    }
+}
+
 impl StoreApp {
     pub fn name(&self) -> &'static str {
-        match self.store {
-            Source::Epic => "Epic Games Launcher",
-            Source::Itch => "itch",
-            Source::Rockstar => "Rockstar Games Launcher",
-            Source::Riot => "Riot Client",
-            s => s.display(),
-        }
+        name(self.store)
     }
 
     /// Its name in a sentence: "the EA app", "Battle.net".
     pub fn said(&self) -> &'static str {
-        match self.store {
-            Source::Ea => "the EA app",
-            Source::Epic => "the Epic Games Launcher",
-            Source::Rockstar => "the Rockstar Games Launcher",
-            Source::Riot => "the Riot Client",
-            _ => self.name(),
-        }
+        said(self.store)
     }
 
     /// … at the start of a sentence: "The EA app", "Battle.net".
     pub fn said_first(&self) -> &'static str {
-        match self.store {
-            Source::Ea => "The EA app",
-            Source::Epic => "The Epic Games Launcher",
-            Source::Rockstar => "The Rockstar Games Launcher",
-            Source::Riot => "The Riot Client",
-            _ => self.name(),
-        }
+        said_first(self.store)
     }
 
     /// Lodestar set it up. Reads its note: not on the UI thread.
@@ -233,23 +250,65 @@ pub fn maker(origin: &str) -> Option<&str> {
     origin.split_once(": ").map(|(m, _)| m)
 }
 
-/// A game its store app still loads isn't installed yet: it waits outside the library until it is
-/// there ([`watch`] sees that). One the library has as installed stays as it is.
-pub fn hold_loading(db: &crate::db::Db, report: &mut crate::scan::ScanReport) {
-    let mut held: Vec<Source> = vec![];
-    report.games.retain(|g| {
-        let hold = g.loading && !db.has_installed(g.source, &g.source_id);
-        if hold {
+/// A game its store app still loads isn't installed yet: it is listed as not installed until it is
+/// there ([`watch`] sees that). One the library has as installed stays as it is, unless the store
+/// itself says that it isn't.
+///
+/// An entry that was loading goes when the store's own files don't name its game any more. Where they
+/// can't be asked, or its drive isn't there, it stays as it is.
+pub fn settle_loading(db: &crate::db::Db, report: &mut ScanReport) -> anyhow::Result<()> {
+    let rows = db.downloads()?;
+    let was_loading = |g: &ScannedGame| rows.iter().any(|r| (r.source, &r.source_id) == (g.source, &g.source_id));
+    let mut not_there: Vec<Source> = vec![];
+    report.games.retain_mut(|g| {
+        let loads = match g.loading {
+            Loading::No => return true,
+            Loading::Maybe => !db.has_installed(g.source, &g.source_id),
+            Loading::Closed => was_loading(g),
+            Loading::Yes => true,
+            Loading::Left if was_loading(g) => true,
+            Loading::Left => {
+                not_there.push(g.source);
+                return false;
+            }
+        };
+        g.loading = if loads { Loading::Yes } else { Loading::No };
+        g.installed = !loads;
+        if loads {
             log::info!("{} is still loading in its store app", g.name);
-            held.push(g.source);
+            not_there.push(g.source);
         }
-        !hold
+        true
     });
-    for s in held {
+    for s in not_there {
         if let Some((_, r)) = report.per_source.iter_mut().find(|(x, _)| *x == s) {
             r.found = r.found.saturating_sub(1);
         }
     }
+    for row in rows.iter().filter(|r| report.ok_sources.contains(&r.source)) {
+        if report.games.iter().any(|g| (g.source, &g.source_id) == (row.source, &row.source_id)) {
+            continue;
+        }
+        if gave_up(row, report) {
+            log::info!("{} is no longer loading in its store app", row.name);
+            db.end_download(row.id)?;
+        } else {
+            report.left_alone.push((row.source, row.source_id.clone()));
+        }
+    }
+    Ok(())
+}
+
+/// The store's files, all there to be read, don't name the game of `row` any more.
+fn gave_up(row: &crate::db::DownloadRow, report: &ScanReport) -> bool {
+    let Some(folder) = &row.folder else { return true };
+    if winprefix::is_gone(folder) {
+        return true;
+    }
+    let unread = report.part_errors.iter().any(|e| e.folder.as_ref() == Some(folder));
+    let has_app = || wine_launchers::launchers_in(folder).iter().any(|(s, _)| *s == row.source);
+    let drive = row.install_dir.as_deref().and_then(Path::parent).is_none_or(Path::is_dir);
+    !unread && drive && has_app()
 }
 
 /// `--store-apps`: the list as text.

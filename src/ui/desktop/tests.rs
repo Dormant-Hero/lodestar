@@ -87,6 +87,8 @@ fn play_state_uses_the_store_caps() {
     assert_eq!(play_state(&g, None, Some(&gone)), PlayState::OpenInSteam, "no longer in the Steam library");
     let epic = StoreCaps { in_epic_launcher: true, ..caps(true) };
     assert_eq!(play_state(&g, None, Some(&epic)), PlayState::OpenEpicLauncher, "only Epic's launcher had it");
+    let loads = Game { downloading: true, source: Source::Ea, ..g.clone() };
+    assert_eq!(play_state(&loads, None, Some(&caps(true))), PlayState::ShowStore(Source::Ea), "never Play or Install");
     g.installed = true;
     assert_eq!(play_state(&g, None, Some(&caps(true))), PlayState::Play);
 }
@@ -5048,5 +5050,35 @@ fn the_settings_list_the_windows_store_apps() {
     for why in ["Battle.net closed again", "Ubisoft Connect (from Bottles) closed again"] {
         let (_, g) = shown.iter().find(|(r, g)| g.text().starts_with(why) && r.left() < 900.0).expect(why);
         assert!(!g.elided && g.text().ends_with(" to see why."), "{}", g.text());
+    }
+}
+
+/// The page of a game that a store app loads: how far it is, and that app; never Play, Install or a percentage
+/// nobody gave.
+#[test]
+fn the_page_shows_how_far_a_store_app_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Quest", Source::BattleNet)]);
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(1);
+    for (what, button, line) in [
+        ("battlenet-going", "Show Battle.net", "Battle.net is downloading it: 51 %"),
+        ("battlenet-stopped", "Show Battle.net", "Stopped (51 %). Open Battle.net to go on."),
+        ("ea-paused", "Show the EA app", "Paused in the EA app (51 %, 12.8 GB of 25.1 GB)"),
+        ("ubisoft-far", "Show Ubisoft Connect", "Ubisoft Connect is downloading it: 12.8 GB so far"),
+    ] {
+        st.pretend_download(1, what);
+        let mut shown = vec![];
+        for _ in 0..4 {
+            shown = frame_with(&mut ui, &mut st, vec![]);
+        }
+        let texts: Vec<&str> = shown.iter().map(|(_, g)| g.text()).collect();
+        for t in [button, line, "Experimental"] {
+            assert!(texts.contains(&t), "{what}: {t}: {texts:#?}");
+        }
+        assert!(!texts.contains(&"Play") && !texts.contains(&"Install"), "{what}: {texts:#?}");
+        let below = |t: &str| drawn_at(&shown, t).unwrap().top();
+        assert!(below("Experimental") > below(line) && below(line) > below(button), "{what}");
     }
 }

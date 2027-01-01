@@ -533,6 +533,9 @@ impl DesktopUi {
             // settings-stores[:battlenet=loading,ea=left,ask=ubisoft]: `pretend_set_ups`' words.
             self.push(Action::SetUpStores);
             st.pretend_set_ups(rest.trim_start_matches(':'));
+        } else if let Some(rest) = what.strip_prefix("download-") {
+            // download-<battlenet|ea|ubisoft>-<state>: a store app loads the selected game (`pretend_download`).
+            st.pretend_download(self.selected.unwrap_or(id), rest);
         } else if let Some(rest) = what.strip_prefix("settings-games-on") {
             // settings-games-on[:copies]: the games of the first paired PC, with made-up copies under way.
             let Some(pc) = st.sharing.pcs.first().map(|p| p.id) else { return true };

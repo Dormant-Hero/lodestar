@@ -382,6 +382,7 @@ impl DesktopUi {
                 Some(part) => format!("Copying, {:.0} %", (part * 100.0).floor()),
                 // (Where it is says more: from there it can be copied.)
                 None if g.source == crate::model::Source::Paired => g.source_name().to_string(),
+                None if g.downloading => (*self.loading.get(&g.id).unwrap_or(&"Downloading")).into(),
                 None => "Not installed".into(),
             };
             let r = pill(

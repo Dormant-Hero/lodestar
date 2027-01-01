@@ -140,7 +140,22 @@ pub fn install_plan(g: &Game) -> Option<Plan> {
     if g.installed {
         return None;
     }
-    plan(g, Verb::Install)
+    let plan = plan(g, Verb::Install);
+    if g.downloading {
+        // Its store app loads it already: that one is shown.
+        return plan.map(|p| Plan { message: format!("Opening {}", g.source.display()), ..p });
+    }
+    plan
+}
+
+/// The button of a game whose store app loads it: Install's place, but it only brings up that app.
+pub fn show_store_label(s: Source) -> &'static str {
+    match s {
+        Source::Ea => "Show the EA app",
+        Source::Ubisoft => "Show Ubisoft Connect",
+        Source::Rockstar => "Show Rockstar",
+        _ => "Show Battle.net",
+    }
 }
 
 /// What Install does for `g` in `lib`: a Steam game that is no longer in the account's Steam
@@ -389,6 +404,8 @@ impl AppState {
     pub fn install_label(&self, g: &Game) -> &'static str {
         if g.source == Source::Romm {
             "Download"
+        } else if g.downloading {
+            show_store_label(g.source)
         } else if self.library.not_in_steam_library(g) {
             "Open in Steam"
         } else if installs_in_epic_launcher(g) {

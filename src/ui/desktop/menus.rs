@@ -163,6 +163,8 @@ pub(crate) fn play_entry(
         (from.label(), from.works())
     } else if can_install && g.source == crate::model::Source::Romm {
         ("Download", true)
+    } else if can_install && g.downloading {
+        (crate::store_app::show_store_label(g.source), true)
     } else if can_install && lib.not_in_steam_library(g) {
         // No longer in the Steam library: Install opens it in Steam (steam_owned.rs).
         ("Open in Steam", true)

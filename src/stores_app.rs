@@ -6,11 +6,15 @@
 use crate::app::AppState;
 use crate::client_launch::procs::ProcTable;
 use crate::library::Library;
-use crate::model::{LaunchSpec, Source};
+use crate::model::{Game, GameId, LaunchSpec, Source};
+use crate::progress::Progress;
 use crate::scan::winprefix::Runner;
 use crate::store_app::{Plan, StoreAction};
-use crate::stores::watch::Watch;
+use crate::stores::download::{Download, State};
+use crate::stores::watch::{News, Watch};
 use crate::stores::{self, Place, StoreApp};
+use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,6 +30,18 @@ pub(crate) const LOOK_AGAIN: Duration = Duration::from_secs(5);
 /// these stores' games isn't new, so it names what is.
 pub(crate) const EXPERIMENTAL_NOTE: &str = "Setting them up and opening them here, and new games appearing by themselves, \
      is new and not fully tested yet. Some store apps or games may not work cleanly.";
+
+/// The download of a game, for its page.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct GameDownload {
+    pub progress: Progress,
+    /// None: not known yet.
+    pub state: Option<State>,
+}
+
+/// What the tag beside it says.
+pub(crate) const DOWNLOAD_NOTE: &str = "Lodestar reads this from the store app's own files. It is new and not fully \
+     tested yet: when in doubt, the store app is right.";
 
 /// A store app as the windows show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,6 +178,13 @@ pub struct StoresState {
     /// A message's Show was clicked: the window opens the page with the rows.
     pub(crate) show_page: bool,
     set_ups: set_up::SetUps,
+    /// The watching knows that a game is played, and that the window is in front.
+    playing: bool,
+    focused: bool,
+    /// The game whose download a page shows, and when it last did.
+    shows: Cell<Option<(GameId, Instant)>>,
+    /// A download made up for a picture or a test.
+    pretended: Option<Download>,
 }
 
 impl StoresState {
@@ -360,8 +383,8 @@ impl AppState {
             return;
         }
         let (changed, ctx) = (self.stores.changed.clone(), self.ctx().clone());
-        let watch = Watch::start(sctx, move || {
-            changed.store(true, Ordering::Relaxed);
+        let watch = Watch::start(sctx, move |news| {
+            changed.fetch_or(news == News::Games, Ordering::Relaxed);
             ctx.request_repaint();
         });
         self.stores.watch = watch.inspect_err(|e| log::warn!("the store apps aren't watched: {e}")).ok();
@@ -374,8 +397,104 @@ impl AppState {
             self.stores.for_store = true;
             self.rescan_local_libraries();
         }
+        if let Some(w) = &self.stores.watch {
+            let playing = !self.launcher.active_games().is_empty();
+            if std::mem::replace(&mut self.stores.playing, playing) != playing {
+                w.set_playing(playing);
+            }
+            // The player may come back from the store app.
+            let focused = self.ctx().input(|i| i.focused);
+            if focused && !std::mem::replace(&mut self.stores.focused, focused) {
+                w.look_again();
+            }
+            self.stores.focused = focused;
+        }
         self.poll_set_ups();
         self.look_at_stores();
+    }
+
+    /// How far the store app is with loading `g`, for its page, which shows it now. None: it isn't such a game.
+    pub(crate) fn download_of(&self, g: &Game) -> Option<GameDownload> {
+        if !g.downloading {
+            return None;
+        }
+        // The page was just opened: does a download that stopped go on?
+        let before = self.stores.shows.replace(Some((g.id, Instant::now())));
+        if before.is_none_or(|(id, at)| id != g.id || at.elapsed() > LOOK_AGAIN)
+            && let Some(w) = &self.stores.watch
+        {
+            w.look_again();
+        }
+        let found = self.download_now(g);
+        let state = found.as_ref().map(|d| d.state);
+        if state.is_some_and(|s| s != State::Stopped) {
+            self.ctx().request_repaint_after(Duration::from_secs(1));
+        }
+        let progress = match found {
+            Some(d) => d.progress(stores::said(g.source), stores::said_first(g.source)),
+            None => Progress { says: "Not all of it is here yet".into(), ..Default::default() },
+        };
+        Some(GameDownload { progress, state })
+    }
+
+    fn download_now(&self, g: &Game) -> Option<Download> {
+        let watched = || {
+            let folder = crate::scan::wine_launchers::folder_of(g.launch.as_ref()?)?;
+            let id = crate::scan::wine_launchers::plain_id(&g.source_id);
+            self.stores.watch.as_ref()?.download(&folder, g.source, id)
+        };
+        self.stores.pretended.clone().or_else(watched)
+    }
+
+    /// Where the games stand that store apps load, for their covers.
+    pub(crate) fn downloads_stand(&self) -> HashMap<GameId, &'static str> {
+        let word = |g: &Game| match self.download_now(g).map(|d| d.state) {
+            Some(State::Paused) => "Download paused",
+            Some(State::Stopped) => "Download stopped",
+            _ => "Downloading",
+        };
+        self.library.games.iter().filter(|g| g.downloading).map(|g| (g.id, word(g))).collect()
+    }
+
+    /// Made up for pictures and tests: `<store>-<going|far|quiet|paused|stopped|finishing>`, the game `id` being loaded
+    /// so. (In this run only: nothing is written.)
+    pub(crate) fn pretend_download(&mut self, id: GameId, what: &str) {
+        let (store, what) = what.split_once('-').unwrap_or(("battlenet", what));
+        let (source, exe) = match store {
+            "ea" => (Source::Ea, "/x/pfx/EALauncher.exe"),
+            "ubisoft" => (Source::Ubisoft, "/x/pfx/upc.exe"),
+            _ => (Source::BattleNet, "/x/pfx/Battle.net.exe"),
+        };
+        self.library.update(id, |g| {
+            let env = vec![("WINEPREFIX".to_string(), "/x/pfx".to_string())];
+            g.launch = Some(LaunchSpec::Command { program: exe.into(), args: vec![], cwd: None, env });
+            (g.source, g.installed, g.downloading) = (source, false, true);
+        });
+        let part = match what {
+            "far" => None,
+            "finishing" => Some(1.0),
+            _ => Some(0.51),
+        };
+        let total: u64 = 27_000_949_542;
+        let bytes = source != Source::BattleNet;
+        let line = |at: i64, what: &str| format!("{} {what}", crate::art::limits::clock(1_767_006_000 + at * 60));
+        let mut lines = vec![line(0, "Lodestar saw it loading"), line(4, "Paused"), line(9, "Going on")];
+        let state = match what {
+            "quiet" => State::Quiet,
+            "paused" => State::Paused,
+            "stopped" => State::Stopped,
+            _ => State::Loading,
+        };
+        if state == State::Stopped {
+            lines.push(line(12, "The store app was closed"));
+        }
+        self.stores.pretended = Some(Download {
+            state,
+            part,
+            loaded: bytes.then_some(total / 100 * 51),
+            total: part.filter(|_| bytes).map(|_| total),
+            lines,
+        });
     }
 
     /// A store app's games changed and now is the time to scan (true once per change).

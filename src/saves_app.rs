@@ -865,7 +865,7 @@ impl Batch {
 /// downloaded.
 pub fn can_back_up(g: &Game) -> bool {
     // (Those of a game that only another PC has are there.)
-    !no_rom(g) && !matches!(g.source, Source::Moonlight | Source::Paired) && !g.is_cloud()
+    !no_rom(g) && !matches!(g.source, Source::Moonlight | Source::Paired) && !g.is_cloud() && !g.downloading
 }
 
 /// An emulated game without its game file here.

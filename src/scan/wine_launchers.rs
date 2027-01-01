@@ -39,26 +39,54 @@ pub struct Found {
     pub exe: PathBuf,
     pub args: Vec<String>,
     /// The ids the store client may know the game by, in the order a launch request tries them
-    /// (EA app: content id, then offer id). Empty for the other stores.
+    /// (EA app: content id, then offer id). Battle.net: the one in its files. Empty for the other stores.
     pub launch_ids: Vec<String>,
-    /// No sign yet that all of it is there: a Ubisoft game has its entry from the start of its
-    /// download, and one for uninstalling it after the last file. True only while it may still
-    /// load, see [`settle`].
-    pub loading: bool,
+    pub loading: Loading,
 }
 
-/// Settle which of the games `found` in `prefix` still load: only while their store app runs
-/// there. With the app closed a game counts as it is. `procs` is asked only when needed.
-pub fn settle(prefix: &Path, found: &mut [Found], procs: impl FnOnce() -> Vec<Proc>) {
-    if !found.iter().any(|f| f.loading) {
-        return;
+/// Whether the store app still loads a game.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Loading {
+    #[default]
+    No,
+    /// No sign yet that all of it is there: a Ubisoft game has its entry from the start of its
+    /// download, and one for uninstalling it after the last file. Only while the app is open, see
+    /// [`settle`].
+    Maybe,
+    /// [`Loading::Maybe`], but the app is closed: an entry of the library that was loading still is, any other game
+    /// counts as it is.
+    Closed,
+    /// The store itself says that it isn't installed yet.
+    Yes,
+    /// The store names it as not installed, and nothing tells whether it loads.
+    Left,
+}
+
+/// Settle which of the games `found` in `prefix` may still load: only while their store app runs
+/// there. Of the stores that may load something, those that do. `procs` is asked only when needed.
+pub fn settle(prefix: &Path, found: &mut [Found], procs: impl FnOnce() -> Vec<Proc>) -> Vec<Source> {
+    let mut open = vec![];
+    if found.iter().all(|f| f.loading == Loading::No) {
+        return open;
     }
     let procs = procs();
-    for f in found.iter_mut().filter(|f| f.loading) {
-        let client = crate::client_launch::client_name(f.source).unwrap_or("");
-        let mains: Vec<String> = crate::client_launch::default_main(client).iter().map(|m| m.to_string()).collect();
-        f.loading = !main_procs(&procs, prefix, &mains).is_empty();
+    for f in found.iter_mut().filter(|f| f.loading != Loading::No) {
+        if open.contains(&f.source) {
+            continue;
+        } else if is_open(prefix, f.source, &procs) {
+            open.push(f.source);
+        } else if f.loading == Loading::Maybe {
+            f.loading = Loading::Closed;
+        }
     }
+    open
+}
+
+/// Whether the app of `store` runs in `prefix`.
+pub fn is_open(prefix: &Path, store: Source, procs: &[Proc]) -> bool {
+    let client = crate::client_launch::client_name(store).unwrap_or("");
+    let mains: Vec<String> = crate::client_launch::default_main(client).iter().map(|m| m.to_string()).collect();
+    !main_procs(procs, prefix, &mains).is_empty()
 }
 
 /// A prefix being looked at, with its registry hives read on first use.
@@ -272,7 +300,7 @@ fn to_game(_ctx: &ScanContext, prefix: &Prefix, f: Found, source_id: String) -> 
     let launch = helper_args(prefix, &f).spec();
     let mut g = ScannedGame::new(f.source, source_id, f.name);
     g.loading = f.loading;
-    g.installed = true;
+    g.installed = !matches!(f.loading, Loading::Yes | Loading::Left);
     g.platform = Some("windows".into());
     g.launch = Some(launch);
     g.install_dir = Some(f.install_dir);
@@ -325,14 +353,16 @@ pub fn scan(ctx: &ScanContext) -> anyhow::Result<Vec<ScannedGame>> {
     winprefix::resolve_runners(ctx, &mut ps);
     let mut seen: HashSet<(Source, String)> = HashSet::new();
     let mut out = vec![];
-    for (prefix, (_, found)) in ps.iter().zip(per_prefix) {
-        for f in found {
-            let id = if seen.insert((f.source, f.id.clone())) { f.id.clone() } else { second_id(&f.id, &prefix.path) };
-            if id != f.id && !seen.insert((f.source, id.clone())) {
-                continue;
-            }
-            out.push(to_game(ctx, prefix, f, id));
+    // (What isn't there takes the plain id from no game that is.)
+    let mut found: Vec<(&Prefix, Found)> =
+        ps.iter().zip(per_prefix).flat_map(|(p, (_, found))| found.into_iter().map(move |f| (p, f))).collect();
+    found.sort_by_key(|(_, f)| matches!(f.loading, Loading::Yes | Loading::Left));
+    for (prefix, f) in found {
+        let id = if seen.insert((f.source, f.id.clone())) { f.id.clone() } else { second_id(&f.id, &prefix.path) };
+        if id != f.id && !seen.insert((f.source, id.clone())) {
+            continue;
         }
+        out.push(to_game(ctx, prefix, f, id));
     }
     Ok(out)
 }
@@ -379,4 +409,4 @@ pub fn launcher_command(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

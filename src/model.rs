@@ -1333,9 +1333,9 @@ pub struct ScannedGame {
     #[serde(skip)]
     pub same_as: Option<SameAs>,
     /// Its store app is still loading it: not in the library as installed yet
-    /// (`stores::hold_loading`). Not stored.
+    /// (`stores::settle_loading`). Stored as `Game::downloading`.
     #[serde(skip)]
-    pub loading: bool,
+    pub loading: crate::scan::wine_launchers::Loading,
 }
 
 /// An add-on game's claim on a game another library lists: `"same_as": {"source", "id",
@@ -1388,7 +1388,7 @@ impl ScannedGame {
             source_label: None,
             service: None,
             same_as: None,
-            loading: false,
+            loading: Default::default(),
         }
     }
 }
@@ -1483,6 +1483,10 @@ pub struct Game {
     /// Add-on games: the add-on's source label as scanned (see `ScannedGame::source_label`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_label: Option<String>,
+    /// Its store app is loading it for the first time, or stopped halfway: not installed, and never
+    /// added so far (`stores::settle_loading`).
+    #[serde(default)]
+    pub downloading: bool,
 }
 
 /// A game no longer in the library it came from (e.g. a non-Steam shortcut deleted in Steam).
@@ -1660,6 +1664,7 @@ impl Game {
             installs: vec![],
             missing: None,
             source_label: None,
+            downloading: false,
         }
     }
 

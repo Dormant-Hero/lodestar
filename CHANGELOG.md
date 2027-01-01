@@ -23,9 +23,16 @@
   - You choose the folder or drive, and the Proton. "Set up again" runs the installer once more.
   - Battle.net has been set up and signed in to this way, and it stays signed in. The other three haven't been tried that
     far yet, so they may not work.
+- **A game that a store's app is downloading is in your library from the start**, as "Not installed · Downloading", with a
+  button that shows the store's app. There is no Play until it is all there. What you set meanwhile, such as a favourite, stays.
+  - Its page shows how far the download is, on the desktop and in controller mode, and says when it was paused or stopped.
+    Where a store doesn't say how big the game is, you see how much is there so far.
+  - This has only been tried with made-up downloads so far, and is made for Battle.net and the EA app first. When in
+    doubt, the store's app is right.
 
 ### Fixes
 - After a Battle.net game, Battle.net could come back right after Lodestar closed it, and then stay open. It stays closed now.
+- An EA game that the EA app is still downloading no longer shows as installed.
 
 ## 0.18.31 — 31 December 2026
 

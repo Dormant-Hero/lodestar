@@ -12,7 +12,7 @@
 //!   `Program Files/HoYoPlay/games/*` folders. The game's own exe is started directly (HoYoPlay's
 //!   `launcher.exe` when the exe isn't found).
 
-use super::{Found, PrefixData};
+use super::{Found, Loading, PrefixData};
 use crate::model::Source;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -73,7 +73,7 @@ pub fn riot(p: &PrefixData) -> Vec<Found> {
             exe: client.clone(),
             args: vec![format!("--launch-product={product}"), format!("--launch-patchline={patchline}")],
             launch_ids: vec![],
-            loading: false,
+            loading: Loading::No,
         });
     };
     if let Some(meta) = p.path_of("C:\\ProgramData\\Riot Games\\Metadata") {
@@ -175,7 +175,7 @@ pub fn hoyoplay(p: &PrefixData) -> Vec<Found> {
             exe,
             args,
             launch_ids: vec![],
-            loading: false,
+            loading: Loading::No,
         });
     }
     out

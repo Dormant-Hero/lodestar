@@ -42,9 +42,9 @@ fn random_below(n: usize) -> usize {
 }
 
 /// Pick from `view` (indices into the library), never the game already selected when there
-/// is another one, nor one that only another PC has.
+/// is another one, nor one that only another PC has or that a store app still loads.
 pub(crate) fn pick(lib: &Library, view: &[usize], current: Option<GameId>, r: usize) -> Option<GameId> {
-    let here = view.iter().filter_map(|&i| lib.games.get(i)).filter(|g| g.source != Source::Paired);
+    let here = view.iter().filter_map(|&i| lib.games.get(i)).filter(|g| g.source != Source::Paired && !g.downloading);
     let mut ids: Vec<GameId> = here.map(|g| g.id).collect();
     if ids.len() > 1 {
         ids.retain(|&id| Some(id) != current);
@@ -131,6 +131,8 @@ mod tests {
         let lib = Library::new(vec![fake_game(1, "Theirs", Source::Paired), fake_game(2, "Mine", Source::Steam)]);
         assert!((0..9).all(|r| pick(&lib, &[0, 1], Some(2), r) == Some(2)), "not what only another PC has");
         assert_eq!(pick(&lib, &[0], None, 0), None);
+        let loads = Game { downloading: true, installed: false, ..fake_game(1, "Loads", Source::Ea) };
+        assert_eq!(pick(&Library::new(vec![loads]), &[0], None, 0), None);
         let mut seen = std::collections::HashSet::new();
         for _ in 0..200 {
             seen.insert(random_below(3));
