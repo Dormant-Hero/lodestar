@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.32 — 1 January 2027
 
 ### Favourites, collections and play time on both PCs (experimental)
 - **Two of your PCs can share favourites and collections**, with notes, tags, scores, completion status and play time.

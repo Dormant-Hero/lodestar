@@ -80,6 +80,14 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.32" date="2027-01-01" type="stable">
+      <description>
+        <p>Two of your PCs can share favourites, collections and play time (experimental, off until you turn it on). Lodestar
+          can set up Battle.net, the EA app, Ubisoft Connect and Rockstar's launcher for you, and a game that a store's app
+          is downloading shows in your library with how far it is (experimental). Battle.net stays closed after Lodestar
+          closed it.</p>
+      </description>
+    </release>
     <release version="0.18.31" date="2026-12-31" type="stable">
       <description>
         <p>Games that only your other PC has are in your library too, ready to copy, and PC games can be copied between your
